@@ -3,7 +3,7 @@
 import { ArrowUpRight, Check, CheckCircle2, Clock, Download, Home, Lock, Mail, MapPin, Shield, Star, Unlock, Wallet } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 
-import type { DeliveryChannel, QuizGift, QuizSchema, StartBullet, ThemeConfig } from "@/lib/sites/quiz-schema";
+import type { DeliveryChannel, HeroContrastMode, QuizGift, QuizSchema, StartBullet, ThemeConfig, ThemePreset } from "@/lib/sites/quiz-schema";
 import { questionPhrase, stripMarkers, tightenHeadline } from "@/lib/sites/quiz-polish";
 import { contrastInk, quizPalette, type QuizPalette } from "@/lib/sites/theme";
 
@@ -34,12 +34,13 @@ export function StartScreen({
 }) {
   const palette = quizPalette(theme);
   const start = schema.startScreen;
+  const frame = heroFrame(theme, start.heroContrastMode);
   const gifts = schema.giftsConfig.showOnStart ? schema.giftsConfig.items : [];
-  const tone = startInk(theme);
+  const tone = startInk(frame);
   const copy = (
     <Copy
       schema={schema}
-      theme={theme}
+      theme={frame}
       siteTitle={siteTitle}
       palette={palette}
       tone={tone}
@@ -52,7 +53,7 @@ export function StartScreen({
   const editorialCopy = (
     <Copy
       schema={schema}
-      theme={theme}
+      theme={frame}
       siteTitle={siteTitle}
       palette={palette}
       tone={tone}
@@ -64,20 +65,20 @@ export function StartScreen({
   );
 
   if (start.layout === "editorial_split") {
-    if (compact) return <EditorialMobile palette={palette} theme={theme} start={start} siteTitle={siteTitle} content={editorialCopy} />;
-    if (pinnedSplit) return <EditorialDesktop palette={palette} theme={theme} start={start} siteTitle={siteTitle} content={editorialCopy} />;
+    if (compact) return <EditorialMobile palette={palette} theme={frame} start={start} siteTitle={siteTitle} content={editorialCopy} />;
+    if (pinnedSplit) return <EditorialDesktop palette={palette} theme={frame} start={start} siteTitle={siteTitle} content={editorialCopy} />;
     return (
       <div className="@container/stage h-full min-h-0 w-full">
         <div className="h-full @min-[760px]/stage:hidden">
           <EditorialMobile
             palette={palette}
-            theme={theme}
+            theme={frame}
             start={start}
             siteTitle={siteTitle}
             content={(
               <Copy
                 schema={schema}
-                theme={theme}
+                theme={frame}
                 siteTitle={siteTitle}
                 palette={palette}
                 tone={tone}
@@ -89,13 +90,13 @@ export function StartScreen({
             )}
           />
         </div>
-        <div className="hidden h-full @min-[760px]/stage:block"><EditorialDesktop palette={palette} theme={theme} start={start} siteTitle={siteTitle} content={editorialCopy} /></div>
+        <div className="hidden h-full @min-[760px]/stage:block"><EditorialDesktop palette={palette} theme={frame} start={start} siteTitle={siteTitle} content={editorialCopy} /></div>
       </div>
     );
   }
   if (start.layout === "spotlight_center") {
     return (
-      <Stage palette={palette} theme={theme} start={start} compact={compact} vignette>
+      <Stage palette={palette} theme={frame} start={start} compact={compact} vignette>
         <div className={`relative z-10 flex h-full flex-col justify-center ${compact ? "px-5 py-6" : "px-6 py-8"}`}>
           <div className="mx-auto w-full max-w-2xl">{copy}</div>
         </div>
@@ -104,7 +105,7 @@ export function StartScreen({
   }
   if (start.layout === "swiss_minimal") {
     return (
-      <div className="relative flex h-full min-h-0 flex-col justify-center overflow-hidden" style={{ background: architectural(theme), color: tone.fg, fontFamily: palette.font }}>
+      <div className="relative flex h-full min-h-0 flex-col justify-center overflow-hidden" style={{ background: architectural(frame), color: tone.fg, fontFamily: palette.font }}>
         <div className={`mx-auto flex w-full max-w-3xl flex-col ${compact ? "px-5 py-6" : "px-10 py-8"}`}>
           {copy}
         </div>
@@ -112,7 +113,7 @@ export function StartScreen({
     );
   }
   return (
-    <Stage palette={palette} theme={theme} start={start} compact={compact}>
+    <Stage palette={palette} theme={frame} start={start} compact={compact}>
       <div className={`relative z-10 flex h-full min-h-0 flex-col justify-center ${compact ? "px-5 py-6" : "px-8 py-8 md:px-12"}`}>
         <div className={compact ? "w-full" : "max-w-3xl"}>{copy}</div>
       </div>
@@ -191,7 +192,7 @@ function Stage({
   children: ReactNode;
 }) {
   return (
-    <div className="relative h-full min-h-0 overflow-hidden" style={{ background: architectural(theme), color: palette.fg, fontFamily: palette.font }}>
+    <div className="relative h-full min-h-0 overflow-hidden" style={{ background: architectural(theme), color: startInk(theme).fg, fontFamily: palette.font }}>
       <Media start={start} theme={theme} />
       <Scrim start={start} theme={theme} compact={compact} vignette={vignette} fallback={!start.media.url} />
       {children}
@@ -227,13 +228,13 @@ function Scrim({
   const strength = start.media.overlayOpacity / 100;
   const wash = theme.preset === "dark_premium" ? null : theme.preset === "editorial_warm" ? "246,242,234" : "250,250,250";
   const vertical = wash
-    ? `linear-gradient(180deg, rgba(${wash},0.2) 0%, rgba(${wash},0.62) 48%, rgba(${wash},0.94) 100%)`
+    ? `linear-gradient(180deg, rgba(${wash},${veil(0.06 + strength * 0.22)}) 0%, rgba(${wash},${veil(0.18 + strength * 0.5)}) 48%, rgba(${wash},${veil(0.28 + strength * 0.62)}) 100%)`
     : `linear-gradient(180deg, rgba(0,0,0,${(strength * 0.2).toFixed(2)}) 0%, rgba(0,0,0,${(strength * 0.55).toFixed(2)}) 42%, rgba(0,0,0,${Math.min(0.9, strength + 0.12).toFixed(2)}) 100%)`;
   const horizontal = wash
-    ? `linear-gradient(90deg, rgba(${wash},0.94) 0%, rgba(${wash},0.72) 42%, rgba(${wash},0.08) 100%)`
+    ? `linear-gradient(90deg, rgba(${wash},${veil(0.38 + strength * 0.62)}) 0%, rgba(${wash},${veil(0.08 + strength * 0.38)}) 38%, rgba(${wash},${veil(strength * 0.06)}) 100%)`
     : `linear-gradient(90deg, rgba(0,0,0,${strength.toFixed(2)}) 0%, rgba(0,0,0,${(strength * 0.62).toFixed(2)}) 42%, rgba(0,0,0,${(strength * 0.18).toFixed(2)}) 100%)`;
   const radial = wash
-    ? `radial-gradient(ellipse at center, rgba(${wash},0.55) 0%, rgba(${wash},0.88) 78%)`
+    ? `radial-gradient(ellipse at center, rgba(${wash},${veil(0.42 + strength * 0.5)}) 0%, rgba(${wash},${veil(0.12 + strength * 0.28)}) 46%, rgba(${wash},${veil(strength * 0.05)}) 100%)`
     : `radial-gradient(ellipse at center, rgba(0,0,0,${(strength * 0.35).toFixed(2)}) 0%, rgba(0,0,0,${strength.toFixed(2)}) 78%)`;
   if (compact) return <div className="absolute inset-0" style={{ background: vertical }} aria-hidden />;
   return (
@@ -634,6 +635,20 @@ function glass(dark: boolean): CSSProperties {
 
 function liveMicro(text: string, count: number) {
   return text.replace(/\d+\s*вопрос(?:а|ов)?/i, questionPhrase(count));
+}
+
+function heroFrame(theme: ThemeConfig, mode: HeroContrastMode | undefined): ThemeConfig {
+  return { ...theme, preset: heroPreset(theme.preset, mode ?? "theme") };
+}
+
+function heroPreset(preset: ThemePreset, mode: HeroContrastMode): ThemePreset {
+  if (mode === "dark") return "dark_premium";
+  if (mode === "light") return preset === "editorial_warm" ? "editorial_warm" : "light_minimal";
+  return preset;
+}
+
+function veil(opacity: number) {
+  return Math.min(0.94, Math.max(0, opacity)).toFixed(2);
 }
 
 type StartInk = { headline: string; fg: string; muted: string; line: string; dark: boolean };

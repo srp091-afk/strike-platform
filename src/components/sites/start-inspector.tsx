@@ -6,7 +6,7 @@ import { FileUp, ImagePlus, Loader2, RotateCcw, Sparkles, Trash2, Upload } from 
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 
-import type { DeliveryChannel, GiftType, QuizGift, QuizSchema, StartLayout, ThemePreset, TrustBadgePosition, TrustBadgeVariant } from "@/lib/sites/quiz-schema";
+import type { DeliveryChannel, GiftType, HeroContrastMode, QuizGift, QuizSchema, StartLayout, ThemePreset, TrustBadgePosition, TrustBadgeVariant } from "@/lib/sites/quiz-schema";
 
 const field = "h-10 w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-sm text-[#09090b] outline-none";
 
@@ -30,6 +30,12 @@ const TRUST_VARIANTS: { id: TrustBadgeVariant; label: string }[] = [
 const TRUST_POSITIONS: { id: TrustBadgePosition; label: string }[] = [
   { id: "below_cta", label: "Под кнопкой" },
   { id: "top_header", label: "Сверху" },
+];
+
+const HERO_CONTRAST: { id: HeroContrastMode; label: string }[] = [
+  { id: "theme", label: "По теме" },
+  { id: "dark", label: "Тёмный кадр" },
+  { id: "light", label: "Светлый кадр" },
 ];
 
 const LAYOUTS: { id: StartLayout; label: string }[] = [
@@ -91,6 +97,7 @@ export function StartInspector({
           trustBadgeVariant: start.trustBadgeVariant,
           trustBadgeRating: start.trustBadgeRating,
           trustBadgeAvatars: start.trustBadgeAvatars,
+          heroContrastMode: start.heroContrastMode,
         },
         giftsConfig: {
           ...body.giftsConfig,
@@ -162,6 +169,16 @@ export function StartInspector({
       </Section>
 
       <Section title="Фон" open={focus !== "gifts"}>
+        <div className="grid gap-1">
+          <p className="text-xs text-[#52525b]"><span>Кадр</span></p>
+          <div className="inline-flex flex-wrap rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
+            {HERO_CONTRAST.map((item) => (
+              <button key={item.id} type="button" className={`rounded-md px-2 py-1 ${start.heroContrastMode === item.id ? "bg-[#fff] font-medium text-[#09090b]" : "text-[#71717a]"}`} onClick={() => patch({ heroContrastMode: item.id })}>
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <UploadButton icon="upload" label={busy === "hero_media" ? "Загрузка" : "Загрузить фото или видео"} busy={busy === "hero_media"} onFile={(file) => void upload(siteId, "hero_media", file, setBusy, setError, (asset) => patch({ media: { ...start.media, type: asset.mimeType.startsWith("video/") ? "video" : "image", url: asset.url } }))} />
           <button type="button" className="inline-flex items-center gap-1.5 rounded-lg bg-[#09090b] px-2.5 py-1.5 text-xs font-medium text-[#fff] disabled:opacity-60" disabled={busy === "hero_ai" || busy === "hero_media"} onClick={() => void generateBackground()}>
@@ -178,7 +195,7 @@ export function StartInspector({
         {start.media.url ? (
           <>
             <label className="grid gap-1 text-xs text-[#52525b]">
-              <span>{`Затемнение фона ${start.media.overlayOpacity}%`}</span>
+              <span>{`Интенсивность фона ${start.media.overlayOpacity}%`}</span>
               <input type="range" min={30} max={85} value={start.media.overlayOpacity} onChange={(event) => patch({ media: { ...start.media, overlayOpacity: Number(event.target.value) } })} />
             </label>
             <StudioSelect ariaLabel="Точка фокуса" value={start.media.focalPoint} onChange={(focalPoint) => patch({ media: { ...start.media, focalPoint: focalPoint as QuizSchema["startScreen"]["media"]["focalPoint"] } })} options={[

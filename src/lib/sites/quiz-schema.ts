@@ -102,6 +102,7 @@ export type GiftsConfig = {
 
 export type TrustBadgeVariant = "avatars" | "brands" | "rating" | "dot";
 export type TrustBadgePosition = "below_cta" | "top_header";
+export type HeroContrastMode = "theme" | "dark" | "light";
 
 export type StartScreen = {
   enabled: boolean;
@@ -113,6 +114,7 @@ export type StartScreen = {
   trustBadgeVariant: TrustBadgeVariant;
   trustBadgeRating: string;
   trustBadgeAvatars: string[];
+  heroContrastMode: HeroContrastMode;
   headline: string;
   highlightStyle: HighlightStyle;
   subheadline: { show: boolean; text: string };
@@ -264,6 +266,7 @@ export function blankQuiz(title = "Новый квиз"): QuizSchema {
       trustBadgeVariant: "avatars",
       trustBadgeRating: "4.9",
       trustBadgeAvatars: [],
+      heroContrastMode: "theme",
       headline: title,
       highlightStyle: "badge",
       subheadline: { show: true, text: "Ответьте на несколько вопросов. Мы посчитаем ориентир и свяжемся с вами." },
@@ -394,6 +397,7 @@ function readStart(value: unknown, fallback: StartScreen): StartScreen {
     trustBadgeVariant: readTrustVariant(record.trustBadgeVariant, asRecord(record.trustBadge).variant),
     trustBadgeRating: text(record.trustBadgeRating, text(asRecord(record.trustBadge).rating, "4.9")).slice(0, 8) || "4.9",
     trustBadgeAvatars: readTrustAvatars(record.trustBadgeAvatars ?? asRecord(record.trustBadge).avatars),
+    heroContrastMode: readContrast(record.heroContrastMode ?? record.heroOverlayMode ?? asRecord(record.media).contrastMode),
     headline: text(record.headline, fallback.headline).slice(0, 180),
     highlightStyle: readHighlight(record.highlightStyle),
     subheadline: readToggleText(record.subheadline, fallback.subheadline.text),
@@ -453,6 +457,11 @@ function readTrustVariant(value: unknown, nested: unknown): TrustBadgeVariant {
   const source = value ?? nested;
   if (source === "brands" || source === "rating" || source === "dot" || source === "avatars") return source;
   return "avatars";
+}
+
+function readContrast(value: unknown): HeroContrastMode {
+  if (value === "dark" || value === "light" || value === "theme") return value;
+  return "theme";
 }
 
 function readTrustAvatars(value: unknown) {
