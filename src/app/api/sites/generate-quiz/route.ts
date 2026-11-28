@@ -56,6 +56,7 @@ export async function POST(request: Request) {
             "Язык — русский. Верни JSON со startScreen, giftsConfig, steps, calculator, leadScreen, thankYouScreen, resultPreview, title, subtitle.",
             "startScreen.layout: всегда cinematic_hero, для любой ниши, включая B2B, маркетинг и аудит. swiss_minimal не выбирай.",
             "startScreen.eyebrow.text: точный нишевый тег из 3–5 слов. trustBadge.primaryText: короткий реалистичный факт-заглушка.",
+            "startScreen.trustBadgeVariant: avatars или rating для B2C (люди, авто, клиника, ремонт, жильё); brands или dot для B2B (аудит, агентство, SaaS). startScreen.trustBadgePosition: below_cta. trustBadge.secondaryText: короткая вторая строка до 40 символов. trustBadgeRating: «4.9», если variant rating.",
             "startScreen.headline — это оффер прямого отклика: обещание результата, расчёта или подборки. Это НЕ вопрос анкеты.",
             "Запрещено заканчивать headline знаком ? и запрещено повторять формулировку первого вопроса.",
             "Пример маркетинга: «Узнайте прогноз лидов и CPL для вашего бизнеса ==за 45 секунд==». Пример ремонта: «Рассчитайте точную смету ремонта под ключ ==за 1 минуту==».",

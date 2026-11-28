@@ -1,12 +1,12 @@
 "use client";
 
 import { useRef, useState, type ReactNode } from "react";
-import { FileUp, ImagePlus, Loader2, Sparkles, Trash2, Upload } from "lucide-react";
+import { FileUp, ImagePlus, Loader2, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
 
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 
-import type { DeliveryChannel, GiftType, QuizGift, QuizSchema, StartLayout, ThemePreset } from "@/lib/sites/quiz-schema";
+import type { DeliveryChannel, GiftType, QuizGift, QuizSchema, StartLayout, ThemePreset, TrustBadgePosition, TrustBadgeVariant } from "@/lib/sites/quiz-schema";
 
 const field = "h-10 w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-sm text-[#09090b] outline-none";
 
@@ -19,6 +19,18 @@ const BULLET_ICONS = [
   ["star", "Оценка"],
   ["wallet", "Бюджет"],
 ] as const;
+
+const TRUST_VARIANTS: { id: TrustBadgeVariant; label: string }[] = [
+  { id: "avatars", label: "Люди" },
+  { id: "brands", label: "Бренды" },
+  { id: "rating", label: "Рейтинг" },
+  { id: "dot", label: "Минимум" },
+];
+
+const TRUST_POSITIONS: { id: TrustBadgePosition; label: string }[] = [
+  { id: "below_cta", label: "Под кнопкой" },
+  { id: "top_header", label: "Сверху" },
+];
 
 const LAYOUTS: { id: StartLayout; label: string }[] = [
   { id: "cinematic_hero", label: "Cinematic Hero" },
@@ -44,6 +56,7 @@ export function StartInspector({
 }) {
   const start = draft.startScreen;
   const headlineRef = useRef<HTMLTextAreaElement>(null);
+  const trustFileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [wish, setWish] = useState("");
@@ -68,7 +81,17 @@ export function StartInspector({
     }
       onChange({
         ...draft,
-        startScreen: { ...start, ...body.startScreen, media: start.media, brand: start.brand, layout: start.layout },
+        startScreen: {
+          ...start,
+          ...body.startScreen,
+          media: start.media,
+          brand: start.brand,
+          layout: start.layout,
+          trustBadgePosition: start.trustBadgePosition,
+          trustBadgeVariant: start.trustBadgeVariant,
+          trustBadgeRating: start.trustBadgeRating,
+          trustBadgeAvatars: start.trustBadgeAvatars,
+        },
         giftsConfig: {
           ...body.giftsConfig,
           deliveryChannel: draft.giftsConfig.deliveryChannel,
@@ -190,6 +213,53 @@ export function StartInspector({
           <div className="grid gap-2">
             <input className={field} placeholder="4.9 Google" value={start.trustBadge.primaryText} onChange={(event) => patch({ trustBadge: { ...start.trustBadge, primaryText: event.target.value } })} />
             <input className={field} placeholder="Вторая строка" value={start.trustBadge.secondaryText ?? ""} onChange={(event) => patch({ trustBadge: { ...start.trustBadge, secondaryText: event.target.value } })} />
+            <div className="grid gap-1">
+              <p className="text-xs text-[#52525b]"><span>Оформление</span></p>
+              <div className="inline-flex flex-wrap rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
+                {TRUST_VARIANTS.map((item) => (
+                  <button key={item.id} type="button" className={`rounded-md px-2 py-1 ${start.trustBadgeVariant === item.id ? "bg-[#fff] font-medium text-[#09090b]" : "text-[#71717a]"}`} onClick={() => patch({ trustBadgeVariant: item.id })}>
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid gap-1">
+              <p className="text-xs text-[#52525b]"><span>Позиция</span></p>
+              <div className="inline-flex rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
+                {TRUST_POSITIONS.map((item) => (
+                  <button key={item.id} type="button" className={`rounded-md px-2 py-1 ${start.trustBadgePosition === item.id ? "bg-[#fff] font-medium text-[#09090b]" : "text-[#71717a]"}`} onClick={() => patch({ trustBadgePosition: item.id })}>
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            {start.trustBadgeVariant === "rating" ? (
+              <input className={field} placeholder="4.9" maxLength={8} value={start.trustBadgeRating} onChange={(event) => patch({ trustBadgeRating: event.target.value.slice(0, 8) })} />
+            ) : null}
+            {start.trustBadgeVariant === "avatars" || start.trustBadgeVariant === "brands" ? (
+              <TrustFaces
+                kind={start.trustBadgeVariant}
+                urls={start.trustBadgeAvatars}
+                busy={busy === "trust_avatar"}
+                onUpload={() => trustFileRef.current?.click()}
+                onRemove={(index) => patch({ trustBadgeAvatars: start.trustBadgeAvatars.filter((_, item) => item !== index) })}
+                onReset={() => patch({ trustBadgeAvatars: [] })}
+              />
+            ) : null}
+            <input
+              ref={trustFileRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file || start.trustBadgeAvatars.length >= 4) return;
+                void upload(siteId, "trust_avatar", file, setBusy, setError, (asset) => {
+                  patch({ trustBadgeAvatars: [...start.trustBadgeAvatars, asset.url].slice(0, 4) });
+                });
+              }}
+            />
           </div>
         ) : null}
       </Section>
@@ -347,6 +417,53 @@ export function DeliveryFields({ gifts, onChange }: { gifts: QuizSchema["giftsCo
       ) : null}
       {gifts.deliveryChannel === "email" ? (
         <textarea className={`${field} h-20 py-2`} placeholder="Проверьте «Входящие» или папку «Спам» — отправили расчёт и файл." value={gifts.emailNote ?? ""} onChange={(event) => onChange({ emailNote: event.target.value.slice(0, 180) || null })} />
+      ) : null}
+    </div>
+  );
+}
+
+function TrustFaces({
+  kind,
+  urls,
+  busy,
+  onUpload,
+  onRemove,
+  onReset,
+}: {
+  kind: TrustBadgeVariant;
+  urls: string[];
+  busy: boolean;
+  onUpload: () => void;
+  onRemove: (index: number) => void;
+  onReset: () => void;
+}) {
+  const slots = urls.length > 0 ? urls : ["", "", "", ""];
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="flex">
+        {slots.map((url, index) => (
+          <button
+            key={`${url}-${index}`}
+            type="button"
+            className="relative h-7 w-7 overflow-hidden rounded-full border border-[#e4e4e7] bg-[#f4f4f5]"
+            style={{ marginLeft: index === 0 ? 0 : -8 }}
+            disabled={!url}
+            onClick={() => url && onRemove(index)}
+            aria-label={url ? "Убрать изображение" : "Стандартный кружок"}
+          >
+            {url ? <img src={url} alt="" className={`h-full w-full ${kind === "brands" ? "object-contain p-1" : "object-cover"}`} /> : <span className="text-[10px] text-[#a1a1aa]">{index + 1}</span>}
+          </button>
+        ))}
+      </div>
+      <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-[#e4e4e7] bg-[#fff] px-2 py-1 text-[11px] text-[#09090b] disabled:opacity-50" disabled={busy || urls.length >= 4} onClick={onUpload}>
+        {busy ? <Loader2 size={12} className="animate-spin" /> : <ImagePlus size={12} />}
+        <span>{urls.length >= 4 ? "4 из 4" : "Загрузить"}</span>
+      </button>
+      {urls.length > 0 ? (
+        <button type="button" className="inline-flex items-center gap-1 text-[11px] text-[#71717a]" onClick={onReset}>
+          <RotateCcw size={12} />
+          <span>Сбросить</span>
+        </button>
       ) : null}
     </div>
   );

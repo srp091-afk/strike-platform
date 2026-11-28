@@ -99,7 +99,6 @@ export function StartScreen({
         <div className={`relative z-10 flex h-full flex-col justify-center ${compact ? "px-5 py-6" : "px-6 py-8"}`}>
           <div className="mx-auto w-full max-w-2xl">{copy}</div>
         </div>
-        <Trust start={start} className={compact ? "left-1/2 top-4 -translate-x-1/2" : "left-1/2 top-6 -translate-x-1/2"} dark={theme.preset === "dark_premium"} />
       </Stage>
     );
   }
@@ -109,7 +108,6 @@ export function StartScreen({
         <div className={`mx-auto flex w-full max-w-3xl flex-col ${compact ? "px-5 py-6" : "px-10 py-8"}`}>
           {copy}
         </div>
-        <Trust start={start} className={compact ? "right-4 top-4" : "right-8 top-8"} dark={theme.preset === "dark_premium"} />
       </div>
     );
   }
@@ -118,7 +116,6 @@ export function StartScreen({
       <div className={`relative z-10 flex h-full min-h-0 flex-col justify-center ${compact ? "px-5 py-6" : "px-8 py-8 md:px-12"}`}>
         <div className={compact ? "w-full" : "max-w-3xl"}>{copy}</div>
       </div>
-      <Trust start={start} className={compact ? "right-4 top-4" : "right-8 top-7"} dark={theme.preset === "dark_premium"} />
     </Stage>
   );
 }
@@ -145,7 +142,6 @@ function EditorialDesktop({
       </div>
       <div className="relative min-h-0 min-w-0 overflow-hidden">
         <Media start={start} theme={theme} />
-        <Trust start={start} className="right-5 top-5" dark />
         <BrandMark start={start} theme={theme} siteTitle={siteTitle} className="left-5 top-5" light />
       </div>
     </div>
@@ -275,20 +271,37 @@ function Copy({
   const ink = contrastInk(palette.accent);
   const grid = bulletGrid(start.bullets, compact);
   const sideBySide = !compact && gifts.length === 1 && !centered;
+  const badgeLead = start.highlightStyle === "badge";
+  const headlineLead = badgeLead ? "" : "leading-[1.15]";
   const headlineSize = compact
     ? "mt-3 text-[1.7rem]"
     : editorial
       ? "mt-3 text-[clamp(1.35rem,3.4cqw,3.5rem)]"
       : "mt-3 text-[clamp(1.75rem,3.4vw,3.5rem)]";
+  const trust = trustVisible(start) ? <TrustBadge start={start} theme={theme} /> : null;
+  const trustOnTop = start.trustBadgePosition === "top_header";
+  const brandInCopy = start.layout !== "editorial_split";
+  const brandName = stripMarkers(start.brand.name || siteTitle);
+  const brandVisible = brandInCopy && start.brand.show && Boolean(brandName || start.brand.logoUrl || theme.logoUrl);
   return (
     <div className={`min-w-0 max-w-full ${centered ? "text-center" : "text-left"}`} style={{ color: tone.fg }}>
-      {start.layout === "editorial_split" ? null : <BrandMark start={start} theme={theme} siteTitle={siteTitle} className={centered ? "mb-4 justify-center" : "mb-4"} />}
+      {brandVisible || (trust && trustOnTop) ? (
+        <div className={`mb-4 flex flex-wrap items-center gap-3 ${centered ? "justify-center" : ""}`}>
+          {brandVisible ? <BrandMark start={start} theme={theme} siteTitle={siteTitle} /> : null}
+          {trust && trustOnTop ? (
+            <>
+              {brandVisible ? <span className="h-3 w-px shrink-0" style={{ background: tone.line }} aria-hidden /> : null}
+              {trust}
+            </>
+          ) : null}
+        </div>
+      ) : null}
       {start.eyebrow.show && start.eyebrow.text ? (
         <p className="inline-flex max-w-full rounded-full px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.16em]" style={{ color: tone.fg, border: `1px solid ${tone.line}` }}>
           <span className="min-w-0 break-words">{start.eyebrow.text}</span>
         </p>
       ) : null}
-      <h1 className={`max-w-full break-words font-semibold tracking-[-0.03em] leading-[1.15] ${headlineSize}`} style={{ color: tone.headline }}>
+      <h1 className={`max-w-full break-words font-semibold tracking-[-0.03em] ${headlineLead} ${headlineSize}`} style={{ color: tone.headline, ...(badgeLead ? { lineHeight: "calc(1.36em + 8px)" } : {}) }}>
         <Headline text={tightenHeadline(start.headline)} style={start.highlightStyle} accent={palette.accent} ink={ink} />
       </h1>
       {start.subheadline.show && start.subheadline.text ? (
@@ -306,19 +319,18 @@ function Copy({
           ))}
         </ul>
       ) : null}
-      <div className={sideBySide ? (editorial ? "mt-5 grid min-w-0 gap-3 @min-[1080px]/stage:flex @min-[1080px]/stage:items-center" : "mt-5 grid gap-3 md:flex md:items-center") : "mt-5 grid gap-3"}>
-        <button type="button" className={`${compact ? "min-h-[54px] w-full" : editorial ? "min-h-[48px] w-full @min-[1080px]/stage:w-fit @min-[1080px]/stage:px-6" : "min-h-[54px] w-full justify-self-start md:min-h-[48px] md:w-fit md:px-6"} text-sm font-semibold`} style={{ background: palette.accent, color: ink, borderRadius: palette.radius }} onClick={onStart}>
+      <div className={sideBySide ? (editorial ? "mt-5 grid min-w-0 gap-3 @min-[1080px]/stage:flex @min-[1080px]/stage:flex-wrap @min-[1080px]/stage:items-center" : "mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center") : "mt-5 grid gap-3"}>
+        <button type="button" className={`${compact ? "min-h-[54px] w-full" : editorial ? "min-h-[48px] w-full @min-[1080px]/stage:w-fit @min-[1080px]/stage:px-6" : "min-h-[54px] w-full sm:min-h-[48px] sm:w-fit sm:px-6"} text-sm font-semibold`} style={{ background: palette.accent, color: ink, borderRadius: palette.radius }} onClick={onStart}>
           <span>{start.ctaText || "Начать"}</span>
         </button>
         {gifts.length === 1 && !centered ? (
-          <div className={editorial ? "min-w-0 @min-[1080px]/stage:flex-1" : "min-w-0 md:flex-1"}>
-            <GiftCard gift={gifts[0]!} dark={tone.dark} locked label={schema.giftsConfig.sectionLabel} />
-          </div>
+          <GiftCard gift={gifts[0]!} dark={tone.dark} locked label={schema.giftsConfig.sectionLabel} width={compact ? "full" : "aside"} />
         ) : null}
       </div>
       {start.ctaMicroText.show && start.ctaMicroText.text ? (
         <p className="mt-2 break-words text-[11px]" style={{ color: tone.muted }}><span>{liveMicro(start.ctaMicroText.text, schema.steps.length)}</span></p>
       ) : null}
+      {trust && !trustOnTop ? <div className={`mt-5 flex ${centered ? "justify-center" : ""}`}>{trust}</div> : null}
       {gifts.length > 1 || (gifts.length === 1 && centered) ? (
         <div className={`mt-3 min-w-0 ${compact || editorial ? "grid gap-2 @min-[1200px]/stage:grid-cols-2" : gifts.length > 2 ? "grid grid-cols-3 gap-2" : "grid grid-cols-2 gap-2"}`}>
           {gifts.map((gift) => <GiftCard key={gift.id} gift={gift} dark={tone.dark} locked label={schema.giftsConfig.sectionLabel} />)}
@@ -353,22 +365,108 @@ function BrandMark({
   );
 }
 
-function Trust({ start, className, dark }: { start: QuizSchema["startScreen"]; className: string; dark: boolean }) {
-  if (!start.trustBadge.show || !start.trustBadge.primaryText) return null;
+function trustVisible(start: QuizSchema["startScreen"]) {
+  return start.trustBadge.show && Boolean(start.trustBadge.primaryText);
+}
+
+function TrustBadge({ start, theme }: { start: QuizSchema["startScreen"]; theme: ThemeConfig }) {
+  const tone = startInk(theme);
+  const variant = start.trustBadgeVariant;
+  const secondary = start.trustBadge.secondaryText;
   return (
-    <div className={`absolute z-20 rounded-full px-3 py-1.5 text-[11px] backdrop-blur-md ${className}`} style={glass(dark)}>
-      <Marks text={start.trustBadge.primaryText} />
-      {start.trustBadge.secondaryText ? <span style={{ opacity: 0.72 }}><span>{` · `}</span><Marks text={start.trustBadge.secondaryText} /></span> : null}
+    <div className="inline-flex max-w-full items-center gap-2.5">
+      {variant === "avatars" || variant === "brands" ? <FaceStack start={start} theme={theme} kind={variant} /> : null}
+      {variant === "rating" ? <RatingStars /> : null}
+      {variant === "dot" ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: "#34D399", boxShadow: "0 0 0 4px rgba(52,211,153,0.22)" }} /> : null}
+      <span className="min-w-0 text-left">
+        <span className="block text-[13px] font-medium leading-4" style={{ color: tone.fg }}>
+          {variant === "rating" ? <span className="mr-1.5 font-semibold">{start.trustBadgeRating || "4.9"}</span> : null}
+          <Marks text={start.trustBadge.primaryText} />
+        </span>
+        {secondary ? (
+          <span className="mt-0.5 block text-[12px] leading-4" style={{ color: tone.fg, opacity: 0.65 }}>
+            <Marks text={secondary} />
+          </span>
+        ) : null}
+      </span>
     </div>
   );
 }
 
-export function GiftCard({ gift, dark, locked, action, label, channel = "page" }: { gift: QuizGift; dark: boolean; locked?: boolean; action?: boolean; label?: string; channel?: DeliveryChannel }) {
-  const direct = action && channel === "page";
+function RatingStars() {
   return (
-    <div className="flex min-w-0 items-center gap-3 rounded-2xl px-3 py-2 backdrop-blur-md" style={glass(dark)}>
+    <span className="inline-flex shrink-0 items-center gap-0.5" aria-hidden>
+      {Array.from({ length: 5 }, (_, index) => <Star key={index} size={13} fill="#F5B301" color="#F5B301" strokeWidth={0} />)}
+    </span>
+  );
+}
+
+function FaceStack({ start, theme, kind }: { start: QuizSchema["startScreen"]; theme: ThemeConfig; kind: "avatars" | "brands" }) {
+  const uploaded = start.trustBadgeAvatars ?? [];
+  const count = uploaded.length > 0 ? uploaded.length : 4;
+  const dark = theme.preset === "dark_premium";
+  const ring = surfaceBase(theme);
+  return (
+    <span className="inline-flex shrink-0">
+      {Array.from({ length: count }, (_, index) => {
+        const src = uploaded[index];
+        return (
+          <span
+            key={src || index}
+            className="relative h-7 w-7 overflow-hidden rounded-full"
+            style={{
+              marginLeft: index === 0 ? 0 : -8,
+              zIndex: count - index,
+              boxShadow: `0 0 0 2px ${ring}`,
+              background: kind === "brands" ? (dark ? "rgba(255,255,255,0.10)" : "#F4F4F5") : "#E7E5E4",
+              border: kind === "brands" ? (dark ? "1px solid rgba(255,255,255,0.15)" : "1px solid #E4E4E7") : undefined,
+            }}
+          >
+            {src ? (
+              <img src={src} alt="" className={kind === "brands" ? "h-full w-full object-contain p-1" : "h-full w-full object-cover"} style={kind === "brands" ? { filter: "grayscale(1)" } : undefined} />
+            ) : kind === "brands" ? (
+              <span className="flex h-full w-full items-center justify-center text-[11px] font-semibold" style={{ color: dark ? "#F4F4F5" : "#18181B" }}>{BRAND_MARKS[index % BRAND_MARKS.length]}</span>
+            ) : (
+              <Portrait index={index} />
+            )}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+const BRAND_MARKS = ["A", "N", "S", "K"];
+
+function Portrait({ index }: { index: number }) {
+  const face = PORTRAITS[index % PORTRAITS.length]!;
+  return (
+    <svg viewBox="0 0 64 64" className="h-full w-full" aria-hidden>
+      <circle cx="32" cy="32" r="32" fill={face.ground} />
+      <ellipse cx="32" cy="62" rx="22" ry="16" fill={face.shirt} />
+      <path d={face.hair} fill={face.hairColor} />
+      <ellipse cx="32" cy="34" rx="13" ry="15" fill={face.skin} />
+      <path d={face.fringe} fill={face.hairColor} />
+      <ellipse cx="27" cy="34" rx="1.2" ry="1.4" fill={face.eye} />
+      <ellipse cx="37" cy="34" rx="1.2" ry="1.4" fill={face.eye} />
+    </svg>
+  );
+}
+
+const PORTRAITS = [
+  { ground: "#D6D3D1", skin: "#E7C4A8", hairColor: "#2A211C", shirt: "#44403C", eye: "#3F2E24", hair: "M10 34c1-18 10-24 22-24s21 6 22 24c-3-8-9-11-22-11S13 26 10 34z", fringe: "M20 26c2 6 8 8 12 8s10-2 12-8c-2 3-6 4-12 4s-10-1-12-4z" },
+  { ground: "#E7E5E4", skin: "#F0D0B4", hairColor: "#4A3428", shirt: "#1C1917", eye: "#3F2E24", hair: "M14 28c2-12 8-16 18-16 11 0 17 5 18 16-6-4-10-5-18-5s-12 1-18 5z", fringe: "M22 24c1 2 4 3 10 3s9-1 10-3c-2 1-6 2-10 2s-8-1-10-2z" },
+  { ground: "#D4C4B0", skin: "#C9956C", hairColor: "#1C1410", shirt: "#57534E", eye: "#2A1C14", hair: "M8 36c2-20 12-26 24-26s22 6 24 26c-5-9-12-12-24-12S13 27 8 36z", fringe: "M18 28c3 7 9 9 14 9s11-2 14-9c-3 4-8 5-14 5s-11-1-14-5z" },
+  { ground: "#E4E4E7", skin: "#E8CDB8", hairColor: "#3F3F46", shirt: "#27272A", eye: "#3F3F46", hair: "M16 30c1-14 8-18 16-18s15 4 16 18c-4-3-8-4-16-4s-12 1-16 4z", fringe: "M24 22h16c-1 3-5 5-8 5s-7-2-8-5z" },
+];
+
+export function GiftCard({ gift, dark, locked, action, label, channel = "page", width = "full" }: { gift: QuizGift; dark: boolean; locked?: boolean; action?: boolean; label?: string; channel?: DeliveryChannel; width?: "full" | "aside" }) {
+  const direct = action && channel === "page";
+  const aside = width === "aside";
+  return (
+    <div className={aside ? "inline-flex w-full min-w-0 max-w-full items-center gap-3.5 rounded-2xl px-4 py-2.5 backdrop-blur-md sm:w-fit sm:max-w-[340px]" : "flex min-w-0 items-center gap-3 rounded-2xl px-3 py-2 backdrop-blur-md"} style={glass(dark)}>
       <Cover gift={gift} dark={dark} />
-      <div className="min-w-0 flex-1">
+      <div className={aside ? "min-w-0" : "min-w-0 flex-1"}>
         {label ? <p className="mb-1 text-[10px] uppercase tracking-[0.08em] opacity-55"><span>{label}</span></p> : null}
         <p className="truncate text-xs font-medium"><span>{gift.title}</span></p>
         {gift.subtitle ? <p className="truncate text-[11px] opacity-70"><span>{gift.subtitle}</span></p> : null}
@@ -495,15 +593,14 @@ function Headline({ text, style, accent, ink }: { text: string; style: QuizSchem
         return (
           <span
             key={index}
-            className="rounded-lg"
+            className="inline box-decoration-clone rounded-[6px]"
             style={{
               background: accent,
               color: ink,
               boxDecorationBreak: "clone",
               WebkitBoxDecorationBreak: "clone",
-              padding: "0.08em 0.28em",
-              lineHeight: "inherit",
-              borderRadius: "0.28em",
+              padding: "0.03em 0.2em 0.06em",
+              lineHeight: 1,
             }}
           >
             {value}

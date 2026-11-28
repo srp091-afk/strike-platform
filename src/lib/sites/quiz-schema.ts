@@ -100,12 +100,19 @@ export type GiftsConfig = {
   emailNote?: string | null;
 };
 
+export type TrustBadgeVariant = "avatars" | "brands" | "rating" | "dot";
+export type TrustBadgePosition = "below_cta" | "top_header";
+
 export type StartScreen = {
   enabled: boolean;
   layout: StartLayout;
   brand: { show: boolean; name?: string; logoUrl?: string };
   eyebrow: { show: boolean; text: string };
   trustBadge: { show: boolean; primaryText: string; secondaryText?: string };
+  trustBadgePosition: TrustBadgePosition;
+  trustBadgeVariant: TrustBadgeVariant;
+  trustBadgeRating: string;
+  trustBadgeAvatars: string[];
   headline: string;
   highlightStyle: HighlightStyle;
   subheadline: { show: boolean; text: string };
@@ -253,6 +260,10 @@ export function blankQuiz(title = "Новый квиз"): QuizSchema {
       brand: { show: true, name: "", logoUrl: "" },
       eyebrow: { show: true, text: "2 минуты" },
       trustBadge: { show: true, primaryText: "Без обязательств", secondaryText: "" },
+      trustBadgePosition: "below_cta",
+      trustBadgeVariant: "avatars",
+      trustBadgeRating: "4.9",
+      trustBadgeAvatars: [],
       headline: title,
       highlightStyle: "badge",
       subheadline: { show: true, text: "Ответьте на несколько вопросов. Мы посчитаем ориентир и свяжемся с вами." },
@@ -378,7 +389,11 @@ function readStart(value: unknown, fallback: StartScreen): StartScreen {
     layout: readLayout(record.layout),
     brand: readBrand(record.brand),
     eyebrow: readToggleText(record.eyebrow, fallback.eyebrow.text),
-    trustBadge: readTrust(record.trustBadge, text(record.trustLine, "")),
+    trustBadge: readTrust(record.trustBadge, text(record.trustLine, ""), text(record.trustBadgeSubtext, "")),
+    trustBadgePosition: readTrustPosition(record.trustBadgePosition, asRecord(record.trustBadge).position),
+    trustBadgeVariant: readTrustVariant(record.trustBadgeVariant, asRecord(record.trustBadge).variant),
+    trustBadgeRating: text(record.trustBadgeRating, text(asRecord(record.trustBadge).rating, "4.9")).slice(0, 8) || "4.9",
+    trustBadgeAvatars: readTrustAvatars(record.trustBadgeAvatars ?? asRecord(record.trustBadge).avatars),
     headline: text(record.headline, fallback.headline).slice(0, 180),
     highlightStyle: readHighlight(record.highlightStyle),
     subheadline: readToggleText(record.subheadline, fallback.subheadline.text),
@@ -418,16 +433,31 @@ function readToggleText(value: unknown, fallbackText: string): { show: boolean; 
   return { show: record.show !== false && next.length > 0, text: next };
 }
 
-function readTrust(value: unknown, trustLine: string): StartScreen["trustBadge"] {
+function readTrust(value: unknown, trustLine: string, subtext = ""): StartScreen["trustBadge"] {
   const record = asRecord(value);
   const primary = text(record.primaryText, trustLine).slice(0, 48);
-  const secondary = text(record.secondaryText, "").slice(0, 48);
+  const secondary = text(record.secondaryText, subtext).slice(0, 48);
   const hasObject = Object.keys(record).length > 0;
   return {
     show: hasObject ? record.show !== false && primary.length > 0 : primary.length > 0,
     primaryText: primary,
     ...(secondary ? { secondaryText: secondary } : {}),
   };
+}
+
+function readTrustPosition(value: unknown, nested: unknown): TrustBadgePosition {
+  return value === "top_header" || nested === "top_header" ? "top_header" : "below_cta";
+}
+
+function readTrustVariant(value: unknown, nested: unknown): TrustBadgeVariant {
+  const source = value ?? nested;
+  if (source === "brands" || source === "rating" || source === "dot" || source === "avatars") return source;
+  return "avatars";
+}
+
+function readTrustAvatars(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => text(item, "")).filter((url) => /^https?:\/\//i.test(url)).slice(0, 4);
 }
 
 function readMicro(value: unknown): StartScreen["ctaMicroText"] {

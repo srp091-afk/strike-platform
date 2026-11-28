@@ -90,6 +90,15 @@ export function polishGeneratedQuiz(schema: QuizSchema, prompt: string, rawTitle
         subheadline: { show: true, text: weakSub ? niche.subheadline : sub },
         bullets: { ...schema.startScreen.bullets, show: true, layout: "auto", items: bullets },
         ctaMicroText: { show: true, text: `${questionPhrase(steps.length)} · займёт 45 сек` },
+        trustBadge: {
+          ...schema.startScreen.trustBadge,
+          show: true,
+          primaryText: schema.startScreen.trustBadge.primaryText || "Без обязательств",
+          secondaryText: schema.startScreen.trustBadge.secondaryText || generatedTrust(prompt).secondary,
+        },
+        trustBadgeVariant: generatedTrust(prompt).variant,
+        trustBadgePosition: "below_cta",
+        trustBadgeRating: schema.startScreen.trustBadgeRating || "4.9",
       },
       calculator: { ...schema.calculator, currency: money.symbol },
       resultPreview: {
@@ -111,6 +120,14 @@ function shortBrand(name: string | undefined, headline: string, fallback: string
   const words = clean.split(/\s+/).filter(Boolean);
   if (!clean || words.length > 3 || clean === stripMarkers(headline)) return fallback;
   return words.slice(0, 3).join(" ");
+}
+
+function generatedTrust(prompt: string): { variant: "avatars" | "brands" | "rating" | "dot"; secondary: string } {
+  const text = prompt.toLowerCase();
+  const b2b = /аудит|агентств|b2b|консалт|saas|маркетинг|лид|реклам/.test(text);
+  if (b2b) return { variant: /бренд|логотип|клиент/.test(text) ? "brands" : "dot", secondary: "без обязательств" };
+  if (/отзыв|рейтинг|google|клиник|стомат|медицина/.test(text)) return { variant: "rating", secondary: "по отзывам клиентов" };
+  return { variant: "avatars", secondary: "уже получили расчёт" };
 }
 
 type Pack = { title: string; slug: string; brand: string; headline: string; subheadline: string; bullets: StartBullet[]; steps: QuizStep[] };
