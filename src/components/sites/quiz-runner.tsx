@@ -185,7 +185,7 @@ export function QuizRunner({
         <div className="h-full" style={{ width: `${Math.round(progress * 100)}%`, background: palette.accent }} />
       </div>
       <div className={`mx-auto flex w-full flex-1 flex-col px-5 py-8 sm:py-14 ${resolved && !narrow ? "max-w-4xl" : "max-w-xl"} ${embedded ? "min-h-0 overflow-y-auto" : ""}`}>
-        {theme.logoUrl ? <img src={theme.logoUrl} alt="" className="mb-8 h-8 w-auto object-contain" /> : null}
+        {theme.logoUrl ? <img src={theme.logoUrl} alt="" className="mb-8 max-h-8 w-auto max-w-full object-contain sm:max-h-9" /> : null}
         {shownPhase === "step" && step ? (
           <Question
             step={step}

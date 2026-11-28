@@ -9,6 +9,26 @@ const realInk = {
   "--color-zinc-950": "#09090b",
 } as CSSProperties;
 
+export function IconSwitch({ checked, onChange, label }: { checked: boolean; onChange: (value: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      style={{ backgroundColor: checked ? "#09090b" : "#e4e4e7" }}
+      className="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-0 p-0 transition-colors"
+      onClick={() => onChange(!checked)}
+    >
+      <span
+        aria-hidden="true"
+        style={{ backgroundColor: "#ffffff", width: "1rem", height: "1rem" }}
+        className={`pointer-events-none block h-4 w-4 rounded-full shadow-xs transition-transform ${checked ? "translate-x-4" : "translate-x-0.5"}`}
+      />
+    </button>
+  );
+}
+
 export function StudioToggle({ checked, onChange, label }: { checked: boolean; onChange: (value: boolean) => void; label: string }) {
   return (
     <label className="flex items-center justify-between gap-3 text-xs text-[#52525b]">

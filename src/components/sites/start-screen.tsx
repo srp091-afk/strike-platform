@@ -359,9 +359,12 @@ function BrandMark({
   const name = stripMarkers(start.brand.name || siteTitle);
   if (!logo && !name) return null;
   return (
-    <div className={`flex items-center gap-2 ${className ?? ""} ${light ? "absolute" : ""}`}>
-      {logo ? <img src={logo} alt="" className="h-6 w-auto object-contain" /> : null}
-      {name ? <span className="text-xs font-medium tracking-wide" style={light ? { color: "#F4F4F5" } : undefined}>{name}</span> : null}
+    <div className={`flex max-w-full items-center ${className ?? ""} ${light ? "absolute" : ""}`}>
+      {logo ? (
+        <img src={logo} alt={name || "Логотип"} className="max-h-8 w-auto max-w-full object-contain sm:max-h-9" />
+      ) : (
+        <span className="text-xs font-medium tracking-wide" style={light ? { color: "#F4F4F5" } : undefined}>{name}</span>
+      )}
     </div>
   );
 }

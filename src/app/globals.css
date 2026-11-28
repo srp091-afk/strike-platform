@@ -199,6 +199,32 @@ select:focus,
   border-color: #cf0234;
 }
 
+/* Студия: настоящая светлая шкала. В .portal zinc/white инвертированы. */
+.studio-ink {
+  --color-black: #000000;
+  --color-white: #ffffff;
+  --color-zinc-50: #fafafa;
+  --color-zinc-100: #f4f4f5;
+  --color-zinc-200: #e4e4e7;
+  --color-zinc-300: #d4d4d8;
+  --color-zinc-400: #a1a1aa;
+  --color-zinc-500: #71717a;
+  --color-zinc-600: #52525b;
+  --color-zinc-700: #3f3f46;
+  --color-zinc-800: #27272a;
+  --color-zinc-900: #18181b;
+  --color-zinc-950: #09090b;
+  color: #09090b;
+}
+
+.studio-ink input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not(.studio-plain):focus,
+.studio-ink input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not(.studio-plain):focus-visible,
+.studio-ink textarea:focus,
+.studio-ink textarea:focus-visible {
+  border-color: #a1a1aa;
+  box-shadow: 0 0 0 2px rgba(9, 9, 11, 0.05);
+}
+
 /*
  * Светлая тема внутреннего портала. Публичные страницы (лендинг, вход, цены, демо) остаются тёмными.
  * Вместо переписывания сотен классов шкала цветов инвертируется на уровне CSS-переменных внутри `.portal`:

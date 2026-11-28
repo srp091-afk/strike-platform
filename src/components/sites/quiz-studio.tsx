@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Check, Copy, ExternalLink, Loader2, Monitor, PanelLeft, PanelRight, Play, Smartphone } from "lucide-react";
+import { BarChart3, Check, Copy, ExternalLink, Globe, Loader2, Monitor, PanelLeft, PanelRight, Play, Search, Smartphone, Zap } from "lucide-react";
 
+import { AccentField, LogoField } from "@/components/sites/design-fields";
 import { FooterSettings } from "@/components/sites/quiz-footer";
 import { QuizRunner } from "@/components/sites/quiz-runner";
 import { DeliveryFields, StartInspector } from "@/components/sites/start-inspector";
@@ -14,7 +15,7 @@ import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
 import { emptyFooter, newStep, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig } from "@/lib/sites/quiz-schema";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
-import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
+import { IconSwitch, StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { THEME_LABEL } from "@/lib/sites/theme";
 
 type StudioSite = {
@@ -288,8 +289,8 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
             </aside>
           ) : null}
           {panel === "settings" ? (
-            <main className="min-h-0 min-w-0 flex-1 overflow-y-auto p-8">
-              <div className="mx-auto w-full max-w-xl">{settings}</div>
+            <main className="studio-ink min-h-0 min-w-0 flex-1 overflow-y-auto bg-zinc-50/70">
+              {settings}
             </main>
           ) : (
             <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4">
@@ -340,9 +341,9 @@ function Design({ theme, consultant, siteId, onChange, onConsultant }: { theme: 
           <span>{THEME_LABEL[preset]}</span>
         </button>
       ))}
-      <label className="grid gap-1 text-xs text-[#52525b]"><span>Акцент</span><input className={field} value={theme.accentColor} onChange={(event) => onChange({ ...theme, accentColor: event.target.value })} /></label>
+      <AccentField value={theme.accentColor} onChange={(accentColor) => onChange({ ...theme, accentColor })} />
       <label className="grid gap-1 text-xs text-[#52525b]"><span>Скругление</span><input className={field} type="number" min={0} max={28} value={theme.borderRadius} onChange={(event) => onChange({ ...theme, borderRadius: Number(event.target.value) })} /></label>
-      <label className="grid gap-1 text-xs text-[#52525b]"><span>Логотип, URL</span><input className={field} value={theme.logoUrl} onChange={(event) => onChange({ ...theme, logoUrl: event.target.value })} /></label>
+      <LogoField siteId={siteId} url={theme.logoUrl} onChange={(logoUrl) => onChange({ ...theme, logoUrl })} />
       <ConsultantSettings siteId={siteId} consultant={consultant} onChange={onConsultant} />
     </div>
   );
@@ -370,45 +371,139 @@ function Settings(props: {
 }) {
   const check = normalizeSubdomain(props.subdomain);
   const domain = normalizeCustomDomain(props.customDomain);
+  const openUrl = check.ok ? getPublicSiteUrl(check.slug) : "";
   return (
-    <div className="grid gap-3 text-sm">
-      <label className="grid gap-1 text-xs text-[#52525b]">
-        <span>Субдомен</span>
-        <input className={field} value={props.subdomain} onChange={(event) => props.onSubdomain(event.target.value)} />
-      </label>
-      <p className="text-xs text-[#71717a]"><span>{check.ok ? getPublicSiteDisplayUrl(check.slug) : check.reason}</span></p>
-      {check.ok ? (
-        <div className="flex flex-wrap gap-3 text-xs">
-          <button type="button" className="text-[#cf0234]" onClick={() => props.onCopy(check.slug)}><span>{props.copied ? "Скопировано ✓" : "Скопировать ссылку"}</span></button>
-          <a className="text-[#52525b]" href={getPublicSiteUrl(check.slug)} target="_blank" rel="noopener noreferrer"><span>Открыть</span></a>
+    <div className="mx-auto w-full max-w-[740px] space-y-5 px-6 py-8 pb-20">
+      <header>
+        <h2 className="text-[20px] font-semibold tracking-tight text-zinc-950"><span>Настройки сайта</span></h2>
+        <p className="mt-1 text-[13px] text-zinc-500"><span>Домен, обработка заявок, аналитика, SEO и юридический подвал</span></p>
+      </header>
+
+      <SettingsCard icon={Globe} title="Адрес и домен" hint="Публичный адрес квиза и подключение своего домена">
+        <label>
+          <span className={labelClass}>Адрес сайта (субдомен)</span>
+          <div className="flex items-center gap-2">
+            <div className="flex h-10 min-w-0 flex-1 items-center overflow-hidden rounded-xl border border-zinc-200 bg-white">
+              <span className="shrink-0 border-r border-zinc-100 bg-zinc-50 px-3 text-[12.5px] text-zinc-400">strikeplatform.io/s/</span>
+              <input className="studio-plain h-full min-w-0 flex-1 bg-transparent px-3 text-[13.5px] text-zinc-900 outline-none" value={props.subdomain} onChange={(event) => props.onSubdomain(event.target.value)} />
+            </div>
+            <button type="button" aria-label="Копировать" disabled={!check.ok} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 disabled:opacity-40" onClick={() => { if (check.ok) props.onCopy(check.slug); }}>
+              {props.copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+            </button>
+            {openUrl ? (
+              <a aria-label="Открыть" href={openUrl} target="_blank" rel="noopener noreferrer" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900">
+                <ExternalLink className="h-4 w-4" />
+              </a>
+            ) : (
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-zinc-200 bg-white text-zinc-300">
+                <ExternalLink className="h-4 w-4" />
+              </span>
+            )}
+          </div>
+          {check.ok ? null : <p className="mt-1.5 text-[12px] text-[#b91c1c]"><span>{check.reason}</span></p>}
+        </label>
+        <label className="mt-4 block">
+          <span className={labelClass}>Свой домен</span>
+          <input className={inputClass} value={props.customDomain} placeholder="myagency.com" onChange={(event) => props.onDomain(event.target.value)} />
+          <p className="mt-1.5 text-[11px] leading-snug text-zinc-400"><span>Подключите свой домен через CNAME-запись в DNS.</span></p>
+          {props.customDomain ? (
+            <div className="mt-2 text-[12px] leading-5 text-zinc-500">
+              <p><span>CNAME → cname.vercel-dns.com · A → 76.76.21.21</span></p>
+              <button type="button" className="mt-1 font-medium text-zinc-700" onClick={props.onCheck}><span>Проверить DNS</span></button>
+              {props.domainNote ? <p className="mt-1"><span>{props.domainNote}</span></p> : null}
+              {domain.ok ? null : <p className="text-[#b91c1c]"><span>{domain.reason}</span></p>}
+            </div>
+          ) : null}
+        </label>
+      </SettingsCard>
+
+      <SettingsCard icon={Zap} title="Заявки и интеграции" hint="Куда уходит заявка и кто продолжает диалог">
+        <label className="block">
+          <span className={labelClass}>AI-агент</span>
+          <StudioSelect ariaLabel="AI-агент" value={props.agentId} onChange={props.onAgent} options={[{ value: "", label: "Не привязан" }, ...props.agents.map((agent) => ({ value: agent.id, label: agent.name }))]} />
+          <p className="mt-1.5 text-[11px] leading-snug text-zinc-400"><span>Выбранный агент автоматически подхватит диалог с новой заявкой.</span></p>
+        </label>
+        <div className="mt-4 flex items-center justify-between gap-4 rounded-xl border border-zinc-100 bg-zinc-50/80 px-3.5 py-3">
+          <div className="min-w-0">
+            <p className="text-[13.5px] font-medium text-zinc-900"><span>Создавать лид в лидогенерации</span></p>
+            <p className="mt-0.5 text-[12px] text-zinc-500"><span>Сохранять ответы квиза и контакт в разделе «Лидогенерация»</span></p>
+          </div>
+          <IconSwitch checked={props.analytics.syncLeads} label="Создавать лид в лидогенерации" onChange={(syncLeads) => props.onAnalytics({ ...props.analytics, syncLeads })} />
         </div>
-      ) : null}
+        <label className="mt-4 block">
+          <span className={labelClass}>WhatsApp</span>
+          <input className={inputClass} value={props.analytics.whatsapp} placeholder="+7 999 000-00-00" onChange={(event) => props.onAnalytics({ ...props.analytics, whatsapp: event.target.value })} />
+          <p className="mt-1.5 text-[11px] leading-snug text-zinc-400"><span>Номер для переадресации клиента и приёма заявок.</span></p>
+        </label>
+      </SettingsCard>
+
+      <SettingsCard icon={BarChart3} title="Аналитика и пиксели" hint="Счётчики на опубликованной странице">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <label>
+            <span className={labelClass}>Meta Pixel ID</span>
+            <input className={inputClass} value={props.analytics.metaPixelId} placeholder="123456789012345" onChange={(event) => props.onAnalytics({ ...props.analytics, metaPixelId: event.target.value })} />
+          </label>
+          <label>
+            <span className={labelClass}>Google Analytics (GA4)</span>
+            <input className={inputClass} value={props.analytics.ga4Id} placeholder="G-XXXXXXXXXX" onChange={(event) => props.onAnalytics({ ...props.analytics, ga4Id: event.target.value })} />
+          </label>
+          <label>
+            <span className={labelClass}>Яндекс.Метрика</span>
+            <input className={inputClass} value={props.analytics.yandexMetrikaId} placeholder="98765432" onChange={(event) => props.onAnalytics({ ...props.analytics, yandexMetrikaId: event.target.value })} />
+          </label>
+        </div>
+      </SettingsCard>
+
+      <SettingsCard icon={Search} title="SEO и превью ссылок" hint="Заголовок и описание в поиске и при отправке ссылки">
+        <label className="block">
+          <span className="mb-1.5 flex items-center justify-between">
+            <span className="text-[12.5px] font-medium text-zinc-700">SEO-заголовок (Title)</span>
+            <span className="text-[11px] tabular-nums text-zinc-400">{props.seo.title.length} / 60</span>
+          </span>
+          <input className={inputClass} value={props.seo.title} onChange={(event) => props.onSeo({ ...props.seo, title: event.target.value })} />
+        </label>
+        <label className="mt-4 block">
+          <span className="mb-1.5 flex items-center justify-between">
+            <span className="text-[12.5px] font-medium text-zinc-700">SEO-описание (Description)</span>
+            <span className="text-[11px] tabular-nums text-zinc-400">{props.seo.description.length} / 160</span>
+          </span>
+          <textarea className={`${areaClass} h-20`} value={props.seo.description} onChange={(event) => props.onSeo({ ...props.seo, description: event.target.value })} />
+        </label>
+      </SettingsCard>
+
       <FooterSettings footer={props.footer} onChange={props.onFooter} />
-      <label className="grid gap-1 text-xs text-[#52525b]">
-        <span>Свой домен</span>
-        <input className={field} value={props.customDomain} placeholder="myagency.com" onChange={(event) => props.onDomain(event.target.value)} />
-      </label>
-      {props.customDomain ? (
-        <div className="rounded-xl border border-[#e4e4e7] p-3 text-xs leading-5 text-[#52525b]">
-          <p><span>CNAME → cname.vercel-dns.com</span></p>
-          <p><span>или A → 76.76.21.21</span></p>
-          <button type="button" className="mt-2 text-[#cf0234]" onClick={props.onCheck}><span>Проверить DNS</span></button>
-          {props.domainNote ? <p className="mt-2"><span>{props.domainNote}</span></p> : null}
-          {domain.ok ? null : <p><span>{domain.reason}</span></p>}
-        </div>
-      ) : null}
-      <label className="grid gap-1 text-xs text-[#52525b]">
-        <span>AI-агент</span>
-        <StudioSelect ariaLabel="AI-агент" value={props.agentId} onChange={props.onAgent} options={[{ value: "", label: "Не привязан" }, ...props.agents.map((agent) => ({ value: agent.id, label: agent.name }))]} />
-      </label>
-      <StudioToggle label="Создавать лид в лидогенерации" checked={props.analytics.syncLeads} onChange={(syncLeads) => props.onAnalytics({ ...props.analytics, syncLeads })} />
-      <label className="grid gap-1 text-xs text-[#52525b]"><span>WhatsApp</span><input className={field} value={props.analytics.whatsapp} onChange={(event) => props.onAnalytics({ ...props.analytics, whatsapp: event.target.value })} /></label>
-      <label className="grid gap-1 text-xs text-[#52525b]"><span>Meta Pixel</span><input className={field} value={props.analytics.metaPixelId} onChange={(event) => props.onAnalytics({ ...props.analytics, metaPixelId: event.target.value })} /></label>
-      <label className="grid gap-1 text-xs text-[#52525b]"><span>GA4</span><input className={field} value={props.analytics.ga4Id} onChange={(event) => props.onAnalytics({ ...props.analytics, ga4Id: event.target.value })} /></label>
-      <label className="grid gap-1 text-xs text-[#52525b]"><span>Яндекс.Метрика</span><input className={field} value={props.analytics.yandexMetrikaId} onChange={(event) => props.onAnalytics({ ...props.analytics, yandexMetrikaId: event.target.value })} /></label>
-      <label className="grid gap-1 text-xs text-[#52525b]"><span>SEO title</span><input className={field} value={props.seo.title} onChange={(event) => props.onSeo({ ...props.seo, title: event.target.value })} /></label>
-      <label className="grid gap-1 text-xs text-[#52525b]"><span>SEO description</span><textarea className={`${field} h-20 py-2`} value={props.seo.description} onChange={(event) => props.onSeo({ ...props.seo, description: event.target.value })} /></label>
     </div>
+  );
+}
+
+const labelClass = "mb-1.5 block text-[12.5px] font-medium text-zinc-700";
+const inputClass = "h-10 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-[13.5px] text-zinc-900 outline-none placeholder:text-zinc-400";
+const areaClass = "w-full resize-none rounded-xl border border-zinc-200 bg-white p-3 text-[13.5px] text-zinc-900 outline-none placeholder:text-zinc-400";
+
+function SettingsCard({
+  icon: Icon,
+  title,
+  hint,
+  children,
+}: {
+  icon: typeof Globe;
+  title: string;
+  hint: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+      <div className="mb-5 flex items-start gap-3 border-b border-zinc-100 pb-4">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700">
+          <Icon className="h-4 w-4" />
+        </span>
+        <div className="min-w-0">
+          <h3 className="text-[15px] font-semibold text-zinc-900"><span>{title}</span></h3>
+          <p className="mt-0.5 text-[12.5px] text-zinc-500"><span>{hint}</span></p>
+        </div>
+      </div>
+      {children}
+    </section>
   );
 }
 

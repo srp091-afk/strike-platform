@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { FileText, Trash2 } from "lucide-react";
 
-import { StudioToggle } from "@/components/sites/studio-controls";
+import { IconSwitch } from "@/components/sites/studio-controls";
 import { emptyFooter, footerLink, type QuizFooterConfig, type QuizFooterLink, type QuizSchema, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
 
 const STRIKE_URL = "https://strikeplatform.io?utm_source=powered_by";
@@ -150,8 +151,8 @@ function DocModal({ link, tone, onClose }: { link: QuizFooterLink; tone: Tone; o
   );
 }
 
-const field = "h-11 w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-sm text-[#09090b] outline-none";
-const area = "min-h-20 w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 py-2 text-sm text-[#09090b] outline-none";
+const field = "h-10 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-[13.5px] text-zinc-900 outline-none placeholder:text-zinc-400";
+const area = "w-full resize-none rounded-xl border border-zinc-200 bg-white p-3 text-[13.5px] text-zinc-900 outline-none placeholder:text-zinc-400";
 
 export function FooterSettings({ footer, onChange }: { footer: QuizFooterConfig; onChange: (footer: QuizFooterConfig) => void }) {
   const current = { ...emptyFooter(), ...footer, links: footer.links ?? [] };
@@ -170,48 +171,69 @@ export function FooterSettings({ footer, onChange }: { footer: QuizFooterConfig;
     patch({ links: current.links.map((item) => (item.id === id ? { ...item, ...next } : item)) });
   }
   return (
-    <section className="grid gap-3 rounded-xl border border-[#e4e4e7] p-3">
-      <p className="text-sm font-medium text-[#09090b]"><span>Подвал сайта (Футер)</span></p>
-      <StudioToggle label="Показывать подвал на сайте" checked={current.enabled} onChange={setEnabled} />
+    <section className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+      <div className={`flex items-start justify-between gap-4 ${current.enabled ? "mb-5 border-b border-zinc-100 pb-4" : ""}`}>
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700">
+            <FileText className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-[15px] font-semibold text-zinc-900"><span>Подвал сайта (Футер)</span></h3>
+            <p className="mt-0.5 text-[12.5px] text-zinc-500"><span>Реквизиты и документы внизу опубликованного сайта</span></p>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2 pt-1">
+          <span className="text-[12px] text-zinc-500">Показывать на сайте</span>
+          <IconSwitch checked={current.enabled} label="Показывать на сайте" onChange={setEnabled} />
+        </div>
+      </div>
       {current.enabled ? (
-        <div className="grid gap-3">
-          <label className="grid gap-1 text-xs text-[#52525b]">
-            <span>Компания / Юрлицо</span>
-            <input className={field} value={current.companyName ?? ""} placeholder="ООО «Стоматология Улыбка»" onChange={(event) => patch({ companyName: event.target.value })} />
+        <div className="grid gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label>
+              <span className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">Компания / Юрлицо</span>
+              <input className={field} value={current.companyName ?? ""} placeholder="ООО «Стоматология Улыбка»" onChange={(event) => patch({ companyName: event.target.value })} />
+            </label>
+            <label>
+              <span className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">Адрес и контакты</span>
+              <input className={field} value={current.contactInfo ?? ""} onChange={(event) => patch({ contactInfo: event.target.value })} />
+            </label>
+          </div>
+          <label>
+            <span className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">Реквизиты (ИНН, ОГРН, рег. номер, лицензия)</span>
+            <textarea className={`${area} h-20`} value={current.legalDetails ?? ""} onChange={(event) => patch({ legalDetails: event.target.value })} />
           </label>
-          <label className="grid gap-1 text-xs text-[#52525b]">
-            <span>Реквизиты (ИНН, ОГРН, рег. номер, лицензия)</span>
-            <textarea className={area} value={current.legalDetails ?? ""} onChange={(event) => patch({ legalDetails: event.target.value })} />
-          </label>
-          <label className="grid gap-1 text-xs text-[#52525b]">
-            <span>Адрес и контакты</span>
-            <textarea className={area} value={current.contactInfo ?? ""} onChange={(event) => patch({ contactInfo: event.target.value })} />
-          </label>
-          <label className="grid gap-1 text-xs text-[#52525b]">
-            <span>Дисклеймер</span>
-            <textarea className={area} value={current.disclaimer ?? ""} placeholder="Необязательно" onChange={(event) => patch({ disclaimer: event.target.value })} />
+          <label>
+            <span className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">Дисклеймер</span>
+            <textarea className={`${area} h-16`} value={current.disclaimer ?? ""} placeholder="Необязательно" onChange={(event) => patch({ disclaimer: event.target.value })} />
           </label>
           <div className="grid gap-2">
-            <p className="text-xs text-[#52525b]"><span>Документы и ссылки</span></p>
+            <p className="text-[12.5px] font-medium text-zinc-700"><span>Документы и ссылки</span></p>
             {current.links.map((item) => (
-              <div key={item.id} className="grid gap-2 rounded-xl border border-[#e4e4e7] p-3">
-                <input className={field} aria-label="Название документа" value={item.label} onChange={(event) => updateLink(item.id, { label: event.target.value })} />
-                <div className="inline-flex w-fit rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
-                  {([{ id: "url", label: "Ссылка (URL)" }, { id: "modal", label: "Текст в окне" }] as const).map((mode) => (
-                    <button key={mode.id} type="button" className={`rounded-md px-2 py-1 ${item.mode === mode.id ? "bg-[#fff] font-medium text-[#09090b]" : "text-[#71717a]"}`} onClick={() => updateLink(item.id, { mode: mode.id })}>
-                      <span>{mode.label}</span>
-                    </button>
-                  ))}
+              <div key={item.id} className="relative rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-4">
+                <button type="button" aria-label="Удалить документ" className="absolute right-3 top-3 grid h-7 w-7 place-items-center rounded-lg text-zinc-400 hover:bg-white hover:text-zinc-700" onClick={() => patch({ links: current.links.filter((link) => link.id !== item.id) })}>
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+                <div className="grid gap-2 pr-8">
+                  <input className={field} aria-label="Название документа" value={item.label} onChange={(event) => updateLink(item.id, { label: event.target.value })} />
+                  <div className="inline-flex w-fit rounded-lg bg-zinc-100 p-0.5 text-[11px]">
+                    {([{ id: "url", label: "Ссылка (URL)" }, { id: "modal", label: "Текст в окне" }] as const).map((mode) => (
+                      <button key={mode.id} type="button" className={`rounded-md px-2 py-1 ${item.mode === mode.id ? "bg-white font-medium text-zinc-900" : "text-zinc-500"}`} onClick={() => updateLink(item.id, { mode: mode.id })}>
+                        <span>{mode.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {item.mode === "url" ? (
+                    <input className={field} aria-label="URL документа" placeholder="https://" value={item.url ?? ""} onChange={(event) => updateLink(item.id, { url: event.target.value })} />
+                  ) : (
+                    <textarea className={`${area} h-20`} aria-label="Текст документа" placeholder="Текст документа" value={item.content ?? ""} onChange={(event) => updateLink(item.id, { content: event.target.value })} />
+                  )}
                 </div>
-                {item.mode === "url" ? (
-                  <input className={field} aria-label="URL документа" placeholder="https://" value={item.url ?? ""} onChange={(event) => updateLink(item.id, { url: event.target.value })} />
-                ) : (
-                  <textarea className={area} aria-label="Текст документа" placeholder="Текст документа" value={item.content ?? ""} onChange={(event) => updateLink(item.id, { content: event.target.value })} />
-                )}
-                <button type="button" className="text-left text-xs text-[#cf0234]" onClick={() => patch({ links: current.links.filter((link) => link.id !== item.id) })}><span>Удалить</span></button>
               </div>
             ))}
-            <button type="button" className="text-left text-sm text-[#cf0234]" onClick={() => patch({ links: [...current.links, footerLink()] })}><span>+ Добавить документ</span></button>
+            <button type="button" className="w-full rounded-xl border border-dashed border-zinc-300 py-2.5 text-[13px] font-medium text-zinc-700 hover:border-zinc-400" onClick={() => patch({ links: [...current.links, footerLink()] })}>
+              <span>+ Добавить документ</span>
+            </button>
           </div>
         </div>
       ) : null}

@@ -13,6 +13,7 @@ const FILES = {
   jpg: { group: "image", mime: "image/jpeg" },
   jpeg: { group: "image", mime: "image/jpeg" },
   png: { group: "image", mime: "image/png" },
+  svg: { group: "image", mime: "image/svg+xml" },
   webp: { group: "image", mime: "image/webp" },
   avif: { group: "image", mime: "image/avif" },
   mp4: { group: "video", mime: "video/mp4" },
@@ -44,6 +45,12 @@ export async function POST(request: Request) {
     const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
     const spec = FILES[extension as keyof typeof FILES];
     if (!spec) return Response.json({ error: "Этот формат не подходит." }, { status: 400 });
+    if (kind === "logo") {
+      if (!new Set(["png", "jpg", "jpeg", "webp", "svg"]).has(extension)) {
+        return Response.json({ error: "Нужен PNG, SVG, WebP или JPEG." }, { status: 400 });
+      }
+      if (file.size > 2 * 1024 * 1024) return Response.json({ error: "Файл больше 2 МБ." }, { status: 400 });
+    }
     if ((kind === "gift_cover" || kind === "logo" || kind === "option_image" || kind === "match_image" || kind === "consultant_avatar" || kind === "trust_avatar") && spec.group !== "image") {
       return Response.json({ error: "Нужно изображение." }, { status: 400 });
     }
@@ -59,6 +66,13 @@ export async function POST(request: Request) {
 
     const admin = createSupabaseAdminClient();
     await ensureBucket(admin);
+    if (extension === "svg") {
+      await admin.storage.updateBucket(BUCKET, {
+        public: true,
+        fileSizeLimit: LIMIT.video,
+        allowedMimeTypes: Object.values(FILES).map((item) => item.mime),
+      });
+    }
     const safe = `${file.name.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "file"}.${extension}`;
     const path = `${userId}/${siteId}/${kind}/${Date.now()}-${safe}`;
     const upload = await admin.storage.from(BUCKET).upload(path, Buffer.from(await file.arrayBuffer()), {
