@@ -9,6 +9,7 @@ import { CalculationLoader, ResultPreviewCard } from "@/components/sites/result-
 import { ConsultantHost, ExpertSign, resolveConsultant, useConsultantNarrow } from "@/components/sites/step-consultant";
 import { Gift } from "lucide-react";
 
+import { QuizSiteFooter } from "@/components/sites/quiz-footer";
 import { GiftProgress, StartScreen, UnlockedGifts } from "@/components/sites/start-screen";
 
 type Answer = { optionIds: string[]; text: string; value: number };
@@ -160,16 +161,21 @@ export function QuizRunner({
 
   const narrow = useConsultantNarrow(compact);
   const resolved = shownPhase === "step" && step ? resolveConsultant(schema.consultant, step) : null;
-  const shellClass = `${embedded ? "relative flex h-full min-h-0 flex-col" : "relative flex min-h-[100dvh] flex-col"} quiz-canvas`;
+  const shellClass = `${embedded ? "relative flex min-h-0 min-w-0 flex-1 flex-col" : "relative flex min-h-[100dvh] flex-col"} quiz-canvas`;
   const canvas = canvasStyle(theme, palette);
   const runningTotal = schema.calculator.enabled && estimate > 0 ? `${schema.calculator.label}: ${formatAmount(schema, estimate)}` : null;
+  const foot = <QuizSiteFooter schema={schema} theme={theme} phase={shownPhase} embedded={embedded} />;
+  function stage(screen: ReactNode) {
+    if (!embedded) return <>{screen}{foot}</>;
+    return <div className="relative flex h-full min-h-0 flex-col">{screen}{foot}</div>;
+  }
   if (shownPhase === "start") {
-    return (
+    return stage(
       <div className={shellClass} style={canvas}>
         <div className={embedded ? "min-h-0 flex-1" : "h-[100dvh] overflow-hidden"}>
           <StartScreen schema={schema} theme={theme} siteTitle={siteTitle} compact={compact} pinnedSplit={embedded && !compact} onStart={() => { setPhase("step"); if (live && siteId) void sendEvent(siteId, "quiz_start"); }} />
         </div>
-      </div>
+      </div>,
     );
   }
 
@@ -229,7 +235,7 @@ export function QuizRunner({
       {resolved && narrow && step ? <ConsultantHost resolved={resolved} palette={palette} compact framed={embedded} stepId={step.id} variant="bubble" /> : null}
     </div>
   );
-  return shell;
+  return stage(shell);
 }
 
 function Question(props: {

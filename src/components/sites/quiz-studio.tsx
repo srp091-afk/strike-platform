@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, Copy, ExternalLink, Loader2, Monitor, PanelLeft, PanelRight, Play, Smartphone } from "lucide-react";
 
+import { FooterSettings } from "@/components/sites/quiz-footer";
 import { QuizRunner } from "@/components/sites/quiz-runner";
 import { DeliveryFields, StartInspector } from "@/components/sites/start-inspector";
 import { ResultInspector } from "@/components/sites/result-inspector";
@@ -11,7 +12,7 @@ import { ConsultantSettings, HelperInspector } from "@/components/sites/consulta
 import { listSubmissions, saveQuiz } from "@/app/funnels/site-actions";
 import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
-import { newStep, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig } from "@/lib/sites/quiz-schema";
+import { emptyFooter, newStep, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig } from "@/lib/sites/quiz-schema";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { THEME_LABEL } from "@/lib/sites/theme";
@@ -178,6 +179,8 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
       onCheck={() => void checkDomain(site.id, setDomainNote)}
       copied={copied}
       onCopy={(slug) => void copyLink(slug)}
+      footer={draft.footer ?? emptyFooter()}
+      onFooter={(footer) => setDraft((current) => ({ ...current, footer }))}
     />
   );
 
@@ -354,6 +357,8 @@ function Settings(props: {
   analytics: AnalyticsConfig;
   seo: SeoConfig;
   domainNote: string;
+  footer: QuizSchema["footer"];
+  onFooter: (footer: QuizSchema["footer"]) => void;
   onSubdomain: (value: string) => void;
   onDomain: (value: string) => void;
   onAgent: (value: string) => void;
@@ -378,6 +383,7 @@ function Settings(props: {
           <a className="text-[#52525b]" href={getPublicSiteUrl(check.slug)} target="_blank" rel="noopener noreferrer"><span>Открыть</span></a>
         </div>
       ) : null}
+      <FooterSettings footer={props.footer} onChange={props.onFooter} />
       <label className="grid gap-1 text-xs text-[#52525b]">
         <span>Свой домен</span>
         <input className={field} value={props.customDomain} placeholder="myagency.com" onChange={(event) => props.onDomain(event.target.value)} />

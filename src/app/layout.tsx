@@ -6,7 +6,7 @@ import { AppShell } from "@/components/app-shell";
 import { GoogleTranslatePatch } from "@/components/google-translate-patch";
 import { AppSidebarSkeleton } from "@/components/app-sidebar";
 import { CookieConsent } from "@/components/CookieConsent";
-import { SiteFooter } from "@/components/site-footer";
+import { SiteFooterGate } from "@/components/site-footer-gate";
 import { SidebarData } from "@/components/sidebar-data";
 import { Toaster } from "@/components/ui/toaster";
 
@@ -103,8 +103,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               </Suspense>
             }
             footer={
-              <Suspense fallback={<div className="mt-auto h-14 border-t border-zinc-800 bg-black" />}>
-                <SiteFooter />
+              <Suspense fallback={null}>
+                <SiteFooterGate />
               </Suspense>
             }
           >

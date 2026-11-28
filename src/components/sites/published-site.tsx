@@ -3,6 +3,7 @@ import Script from "next/script";
 import { notFound } from "next/navigation";
 
 import { LandingView } from "@/components/landing-view";
+import { PoweredByStrikeBadge } from "@/components/sites/quiz-footer";
 import { QuizRunner } from "@/components/sites/quiz-runner";
 import { getLanding } from "@/lib/landings";
 import type { SiteRecord } from "@/lib/sites/store";
@@ -24,6 +25,7 @@ export function PublishedSite({ site, live }: { site: SiteRecord; live: boolean 
           <h1 className="text-3xl font-semibold"><span>{site.status === "paused" ? "Сайт на паузе" : "Сайт ещё не опубликован"}</span></h1>
           <p className="mt-3 text-sm text-[#52525b]"><span>{site.title}</span></p>
         </div>
+        <PoweredByStrikeBadge preset="light_minimal" floating />
       </main>
     );
   }
@@ -35,7 +37,14 @@ export function PublishedSite({ site, live }: { site: SiteRecord; live: boolean 
       </>
     );
   }
-  if (site.siteType === "landing") return <LandingBridge id={site.id} />;
+  if (site.siteType === "landing") {
+    return (
+      <>
+        <LandingBridge id={site.id} />
+        <PoweredByStrikeBadge preset="light_minimal" floating />
+      </>
+    );
+  }
   notFound();
 }
 

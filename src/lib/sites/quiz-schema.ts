@@ -104,6 +104,23 @@ export type TrustBadgeVariant = "avatars" | "brands" | "rating" | "dot";
 export type TrustBadgePosition = "below_cta" | "top_header";
 export type HeroContrastMode = "theme" | "dark" | "light";
 
+export type QuizFooterLink = {
+  id: string;
+  label: string;
+  mode: "url" | "modal";
+  url?: string;
+  content?: string;
+};
+
+export type QuizFooterConfig = {
+  enabled: boolean;
+  companyName?: string;
+  legalDetails?: string;
+  contactInfo?: string;
+  disclaimer?: string;
+  links?: QuizFooterLink[];
+};
+
 export type StartScreen = {
   enabled: boolean;
   layout: StartLayout;
@@ -203,6 +220,7 @@ export type QuizSchema = {
   resultPreview: ResultPreview;
   consultant: QuizConsultant;
   hideBranding: boolean;
+  footer: QuizFooterConfig;
 };
 
 export type ThemeConfig = {
@@ -323,6 +341,7 @@ export function blankQuiz(title = "Новый квиз"): QuizSchema {
       primaryAction: { label: "", url: "", type: "none" },
     },
     hideBranding: false,
+    footer: emptyFooter(),
     resultPreview: disabledResult(),
     consultant: defaultConsultant(false),
   };
@@ -377,7 +396,16 @@ export function parseQuizSchema(value: unknown): QuizSchema {
     resultPreview: readResult(record.resultPreview),
     consultant: readConsultant(record.consultant),
     hideBranding: record.hideBranding === true,
+    footer: readFooter(record.footer),
   };
+}
+
+export function emptyFooter(): QuizFooterConfig {
+  return { enabled: false, companyName: "", legalDetails: "", contactInfo: "", disclaimer: "", links: [] };
+}
+
+export function footerLink(label = "Новый документ"): QuizFooterLink {
+  return { id: `doc-${Math.random().toString(36).slice(2, 8)}`, label, mode: "modal", url: "", content: "" };
 }
 
 function legacyBonus(value: unknown) {
@@ -951,6 +979,34 @@ export function parseSeo(value: unknown, title = ""): SeoConfig {
     description: text(record.description, "").slice(0, 180),
     ogImageUrl: text(record.ogImageUrl, ""),
     faviconUrl: text(record.faviconUrl, ""),
+  };
+}
+
+function readFooter(value: unknown): QuizFooterConfig {
+  const record = asRecord(value);
+  const links = Array.isArray(record.links) ? record.links.map(readFooterLink).filter((item): item is QuizFooterLink => item !== null).slice(0, 12) : [];
+  return {
+    enabled: record.enabled === true,
+    companyName: text(record.companyName, "").slice(0, 120),
+    legalDetails: text(record.legalDetails, "").slice(0, 240),
+    contactInfo: text(record.contactInfo, "").slice(0, 240),
+    disclaimer: text(record.disclaimer, "").slice(0, 400),
+    links,
+  };
+}
+
+function readFooterLink(value: unknown): QuizFooterLink | null {
+  const record = asRecord(value);
+  const label = text(record.label, "").slice(0, 80);
+  const url = text(record.url, "").slice(0, 400);
+  const content = text(record.content, "").slice(0, 8000);
+  if (!label && !url && !content) return null;
+  return {
+    id: (text(record.id, "") || `doc-${Math.random().toString(36).slice(2, 8)}`).slice(0, 40),
+    label: label || "Документ",
+    mode: record.mode === "url" ? "url" : "modal",
+    url,
+    content,
   };
 }
 
