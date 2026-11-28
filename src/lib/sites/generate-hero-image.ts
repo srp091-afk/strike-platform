@@ -1,6 +1,6 @@
 import "server-only";
 
-import { generateFluxPhotograph } from "@/lib/generate-creatives";
+import { FLUX_HERO_MODEL, generateFluxPhotograph } from "@/lib/generate-creatives";
 import type { StartLayout, ThemePreset } from "@/lib/sites/quiz-schema";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -17,7 +17,7 @@ export async function prepareHeroImage(input: {
 }): Promise<HeroFile | null> {
   if (!process.env.REPLICATE_API_TOKEN?.trim()) return null;
   try {
-    const remote = await generateFluxPhotograph(heroPrompt(input), "16:9");
+    const remote = await generateFluxPhotograph(heroPrompt(input), "16:9", 0, FLUX_HERO_MODEL);
     const response = await fetch(remote, {
       signal: AbortSignal.timeout(60_000),
       headers: { Accept: "image/*" },

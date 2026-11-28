@@ -42,6 +42,7 @@ const languageLabels: Record<CreativeLanguage, string> = {
 };
 
 const FLUX_MODEL = "black-forest-labs/flux-dev";
+export const FLUX_HERO_MODEL = "black-forest-labs/flux-schnell";
 
 // Short on purpose: Flux CLIP truncates prompts at 77 tokens, so a long
 // prefix pushes the subject/condition tail out of the prompt entirely.
@@ -157,8 +158,8 @@ export async function generateImageWithFlux(
   }
 }
 
-/** Same Flux model as Ads & SMM, but throws instead of swapping in a placeholder. */
-export async function generateFluxPhotograph(prompt: string, aspectRatio: string, attempt = 0): Promise<string> {
+/** Фото без запасной заглушки. Фон квиза передаёт Flux Schnell, реклама эту функцию не вызывает. */
+export async function generateFluxPhotograph(prompt: string, aspectRatio: string, attempt = 0, model = FLUX_MODEL): Promise<string> {
   if (!process.env.REPLICATE_API_TOKEN?.trim()) {
     throw new Error("REPLICATE_API_TOKEN is not set");
   }
@@ -166,7 +167,7 @@ export async function generateFluxPhotograph(prompt: string, aspectRatio: string
   let prediction;
   try {
     prediction = await replicate.predictions.create({
-      model: FLUX_MODEL,
+      model,
       input: {
         prompt: safePrompt,
         aspect_ratio: aspectRatio,
@@ -181,7 +182,7 @@ export async function generateFluxPhotograph(prompt: string, aspectRatio: string
       const waitMs = 12_000 + attempt * 4_000;
       console.warn(`[generateFluxPhotograph] 429, retry ${attempt + 1}/3 in ${waitMs}ms`);
       await new Promise((resolve) => setTimeout(resolve, waitMs));
-      return generateFluxPhotograph(prompt, aspectRatio, attempt + 1);
+      return generateFluxPhotograph(prompt, aspectRatio, attempt + 1, model);
     }
     throw error;
   }
