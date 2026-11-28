@@ -19,10 +19,10 @@ export async function prepareHeroImage(input: {
   try {
     const remote = await generateFluxPhotograph(heroPrompt(input), "16:9");
     const response = await fetch(remote, {
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(60_000),
       headers: { Accept: "image/*" },
     });
-    if (!response.ok) return null;
+    if (!response.ok) throw new Error(`hero download ${response.status}`);
     const bytes = Buffer.from(await response.arrayBuffer());
     if (bytes.length < 32) return null;
     const header = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
@@ -30,7 +30,7 @@ export async function prepareHeroImage(input: {
     return { bytes, contentType };
   } catch (error) {
     console.error("[generate-hero-image]", error instanceof Error ? error.message : error);
-    return null;
+    throw heroFailure(error);
   }
 }
 
@@ -62,7 +62,7 @@ export async function storeHeroImage(userId: string, siteId: string, file: HeroF
   }
 }
 
-/** Ждёт картинку не дольше timeoutMs. Если Flux не успел или ключ не задан — null, без исключения. */
+/** Ждёт картинку не дольше timeoutMs. Ошибка уходит на кнопку текстом, квиз из-за фона не падает. */
 export async function generateHeroImage(input: {
   userId: string;
   siteId: string;
@@ -73,48 +73,58 @@ export async function generateHeroImage(input: {
   timeoutMs?: number;
   prepared?: Promise<HeroFile | null>;
 }): Promise<string | null> {
-  const timeoutMs = input.timeoutMs ?? 140_000;
+  const timeoutMs = input.timeoutMs ?? 170_000;
   const prepared = input.prepared ?? prepareHeroImage(input);
   const file = await Promise.race([
     prepared,
     new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
   ]);
-  if (!file) return null;
-  return storeHeroImage(input.userId, input.siteId, file);
+  if (!file) throw new Error("Фон не успел сгенерироваться. Нажмите ещё раз.");
+  const url = await storeHeroImage(input.userId, input.siteId, file);
+  if (!url) throw new Error("Не удалось сохранить фон.");
+  return url;
+}
+
+function heroFailure(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/429|throttl|rate limit/i.test(message)) return new Error("Сервис картинок занят. Подождите полминуты и нажмите ещё раз.");
+  if (/timeout|aborted|download/i.test(message)) return new Error("Фон не успел скачаться. Нажмите ещё раз.");
+  return new Error("Не удалось сгенерировать фон. Попробуйте ещё раз.");
 }
 
 function heroPrompt(input: { nichePrompt: string; theme: ThemePreset; layout: StartLayout; wish?: string }) {
   const wish = input.wish?.trim().slice(0, 140);
-  const scene = wish
-    ? `Photograph this exact scene and nothing else: ${wish}.`
-    : sceneFor(input.nichePrompt);
+  const scene = wish ? `Photograph only this: ${wish}.` : sceneFor(input.nichePrompt);
   const light = input.theme === "light_minimal"
-    ? "Bright natural daylight, pale stone, quiet luxury."
+    ? "Bright daylight."
     : input.theme === "editorial_warm"
-      ? "Warm editorial daylight, travertine and oak, soft shadow."
-      : "Moody low-key lighting, deep shadows, one soft architectural highlight.";
+      ? "Warm daylight."
+      : "Soft low light.";
   const frame = input.layout === "cinematic_hero" || input.layout === "spotlight_center"
-    ? "Wide frame with calm empty space on the left and the subject on the right."
-    : "One clear subject, generous negative space, no clutter.";
-  return `No text, no letters, no numbers, no logos, no watermark, no collage. Pure editorial photography. ${scene} ${frame} ${light}`;
+    ? "Wide photo, empty space on the left, subject on the right."
+    : "One subject, generous empty space.";
+  return `${scene} ${frame} ${light} No text, no logos, no watermark.`;
 }
 
 function sceneFor(prompt: string) {
   const text = prompt.toLowerCase();
+  if (/стомат|имплант|винир|брекет|ортодонт|зуб/.test(text)) {
+    return "Premium dental treatment room, one modern dental chair, soft daylight, no people.";
+  }
+  if (/клиник|медицин|врач|лечен/.test(text)) {
+    return "Premium medical consultation room, one examination chair, soft daylight, no people.";
+  }
   if (/ремонт|ванн|интерьер|отделк|кухн|строител/.test(text)) {
     return "Minimal designer apartment interior, precise joinery, quiet materials.";
   }
   if (/недвиж|вилл|квартир|апартамент|бали|дуба|дом\b/.test(text)) {
-    return "Premium contemporary architecture, a quiet villa of stone and glass.";
+    return "Premium contemporary villa of stone and glass, quiet daylight.";
   }
   if (/авто|машин|пригон/.test(text)) {
     return "A single premium car in a quiet concrete gallery, soft side light.";
   }
-  if (/стомат|клиник|имплант|винир|медицин/.test(text)) {
-    return "Calm premium clinic interior, stone, soft daylight, no signage.";
-  }
   if (/маркет|b2b|агентств|аудит|реклам|лид|заявк|консалт|продаж/.test(text)) {
-    return "Atmospheric modern dark glass office, tall windows, architectural light, empty room.";
+    return "Modern glass office, tall windows, empty desk, soft daylight.";
   }
-  return "Premium architectural interior matched to the brief, one clear subject.";
+  return "One clear premium subject matched to the brief, quiet daylight.";
 }

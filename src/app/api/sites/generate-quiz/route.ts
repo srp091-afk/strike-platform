@@ -43,7 +43,10 @@ export async function POST(request: Request) {
     const userId = await getEffectiveUserId();
     const agent = body.agentId ? await loadAgent(userId, body.agentId) : null;
     const preset = body.preset === "light_minimal" || body.preset === "editorial_warm" ? body.preset : "dark_premium";
-    const heroPromise = prepareHeroImage({ nichePrompt: prompt, theme: preset, layout: "cinematic_hero" });
+    const heroPromise = prepareHeroImage({ nichePrompt: prompt, theme: preset, layout: "cinematic_hero" }).catch((error: unknown) => {
+      console.error("[generate-quiz] фон не собрался", error instanceof Error ? error.message : error);
+      return null;
+    });
     const completion = await getOpenAI().chat.completions.create({
       model: "gpt-4o-mini",
       temperature: 0.4,

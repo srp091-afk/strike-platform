@@ -37,9 +37,8 @@ export async function POST(request: Request) {
       theme,
       layout,
       wish: body.wish?.trim().slice(0, 140) ?? "",
-      timeoutMs: 140_000,
+      timeoutMs: 170_000,
     });
-    if (!url) return Response.json({ error: "Не удалось сгенерировать фон. Попробуйте ещё раз." }, { status: 502 });
     return Response.json({ url });
   } catch (error) {
     const message = error instanceof Error && error.message.includes("Нужно войти") ? "Нужно войти." : error instanceof Error ? error.message : "Не удалось сгенерировать фон.";

@@ -158,22 +158,33 @@ export async function generateImageWithFlux(
 }
 
 /** Same Flux model as Ads & SMM, but throws instead of swapping in a placeholder. */
-export async function generateFluxPhotograph(prompt: string, aspectRatio: string): Promise<string> {
+export async function generateFluxPhotograph(prompt: string, aspectRatio: string, attempt = 0): Promise<string> {
   if (!process.env.REPLICATE_API_TOKEN?.trim()) {
     throw new Error("REPLICATE_API_TOKEN is not set");
   }
   const safePrompt = prompt.startsWith("No text,") ? prompt : `${FLUX_NO_TEXT_PREFIX}${prompt}`;
-  let prediction = await replicate.predictions.create({
-    model: FLUX_MODEL,
-    input: {
-      prompt: safePrompt,
-      aspect_ratio: aspectRatio,
-      output_format: "webp",
-      output_quality: 90,
-      num_outputs: 1,
-      seed: Math.floor(Math.random() * 2_147_483_647),
-    },
-  });
+  let prediction;
+  try {
+    prediction = await replicate.predictions.create({
+      model: FLUX_MODEL,
+      input: {
+        prompt: safePrompt,
+        aspect_ratio: aspectRatio,
+        output_format: "webp",
+        output_quality: 90,
+        num_outputs: 1,
+        seed: Math.floor(Math.random() * 2_147_483_647),
+      },
+    });
+  } catch (error) {
+    if (isFluxThrottle(error) && attempt < 3) {
+      const waitMs = 12_000 + attempt * 4_000;
+      console.warn(`[generateFluxPhotograph] 429, retry ${attempt + 1}/3 in ${waitMs}ms`);
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      return generateFluxPhotograph(prompt, aspectRatio, attempt + 1);
+    }
+    throw error;
+  }
   if (!isTerminalStatus(prediction.status)) {
     prediction = await replicate.wait(prediction, { interval: 1000 });
   }
@@ -187,6 +198,12 @@ export async function generateFluxPhotograph(prompt: string, aspectRatio: string
     throw new Error("Flux returned no image");
   }
   return imageUrl;
+}
+
+function isFluxThrottle(error: unknown) {
+  const status = (error as { response?: { status?: number }; status?: number })?.response?.status ?? (error as { status?: number })?.status;
+  const message = error instanceof Error ? error.message : String(error);
+  return status === 429 || /\b429\b|throttl|rate limit/i.test(message);
 }
 
 function isTerminalStatus(status: unknown) {

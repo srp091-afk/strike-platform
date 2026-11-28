@@ -116,7 +116,7 @@ export function StartInspector({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         siteId,
-        nichePrompt: `${title}. ${stripMarkers(start.headline)}`.trim(),
+        nichePrompt: `${title}. ${stripMarkers(start.headline)} ${stripMarkers(start.subheadline.text)}`.trim(),
         theme: preset,
         layout: start.layout,
         wish,
