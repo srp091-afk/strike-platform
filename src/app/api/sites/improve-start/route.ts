@@ -24,7 +24,7 @@ export async function POST(request: Request) {
             "headline: оффер прямого отклика, обещание результата. Это не вопрос. Не заканчивай на ?. В == == строго 1–3 слова, до 24 символов.",
             "subheadline: 1–2 прямых предложения, которые снимают возражение. bullets: ровно 4 коротких пункта, цифры оберни в **двойные звёздочки**.",
             "eyebrow: 3–5 слов. trustBadge.primaryText: короткий проверяемый факт-заглушка. ctaText: глагол результата. ctaMicroText.text: «N вопросов · займёт 45 сек».",
-            "giftsConfig.items: один релевантный лид-магнит, type file, без выдуманного fileUrl.",
+            "giftsConfig.items: один релевантный бонус, type file, без выдуманного fileUrl.",
             "Верни JSON { startScreen, giftsConfig }. Не меняй layout, media и brand.",
           ].join("\n"),
         },

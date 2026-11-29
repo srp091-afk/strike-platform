@@ -309,7 +309,7 @@ export function StartInspector({
         <ToggleText label="Подпись под кнопкой" value={start.ctaMicroText} onChange={(ctaMicroText) => patch({ ctaMicroText })} />
       </Section>
 
-      <Section title="Лид-магниты" open={focus === "gifts"}>
+      <Section title="Бонусы и подарки" open={focus === "gifts"}>
         <GiftsEditor siteId={siteId} draft={draft} onChange={onChange} busy={busy} setBusy={setBusy} setError={setError} />
       </Section>
     </div>
@@ -340,17 +340,17 @@ function GiftsEditor({
   }
   return (
     <div className="grid gap-3">
-      <StudioToggle label="На старте" checked={gifts.showOnStart} onChange={(showOnStart) => patch({ showOnStart })} />
+      <StudioToggle label="Показывать на старте" checked={gifts.showOnStart} onChange={(showOnStart) => patch({ showOnStart })} />
       <StudioToggle label="Напоминать на шагах" checked={gifts.showInProgress} onChange={(showInProgress) => patch({ showInProgress })} />
       <StudioToggle label="Выдавать на экране «Спасибо»" checked={gifts.showOnThankYou} onChange={(showOnThankYou) => patch({ showOnThankYou })} />
       <DeliveryFields gifts={gifts} onChange={patch} />
       <input className={field} value={gifts.sectionLabel} onChange={(event) => patch({ sectionLabel: event.target.value })} />
       {gifts.items.map((item) => (
         <div key={item.id} className="relative grid gap-2 rounded-xl border border-[#e4e4e7] p-3">
-          <button type="button" className="absolute right-2 top-2 text-[#a1a1aa] hover:text-[#09090b]" aria-label="Удалить подарок" onClick={() => patch({ items: gifts.items.filter((entry) => entry.id !== item.id) })}>
+          <button type="button" className="absolute right-2 top-2 text-[#a1a1aa] hover:text-[#09090b]" aria-label="Удалить бонус" onClick={() => patch({ items: gifts.items.filter((entry) => entry.id !== item.id) })}>
             <Trash2 className="h-3.5 w-3.5" />
           </button>
-          <StudioSelect ariaLabel="Тип подарка" value={item.type} onChange={(type) => update(item.id, { type: type as GiftType })} options={[{ value: "file", label: "Файл / PDF" }, { value: "link", label: "Ссылка / Каталог" }, { value: "discount", label: "Скидка / Расчёт" }]} />
+          <StudioSelect ariaLabel="Тип бонуса" value={item.type} onChange={(type) => update(item.id, { type: type as GiftType })} options={[{ value: "file", label: "Файл / PDF" }, { value: "link", label: "Ссылка / Каталог" }, { value: "discount", label: "Скидка / Расчёт" }]} />
           <input className={field} placeholder="Название" value={item.title} onChange={(event) => update(item.id, { title: event.target.value })} />
           <input className={field} placeholder="Короткое описание" value={item.subtitle} onChange={(event) => update(item.id, { subtitle: event.target.value })} />
           {item.type === "link" ? <input className={field} placeholder="https://" value={item.actionUrl ?? ""} onChange={(event) => update(item.id, { actionUrl: event.target.value || null })} /> : null}
@@ -368,8 +368,8 @@ function GiftsEditor({
         </div>
       ))}
       {gifts.items.length < 3 ? (
-        <button type="button" className="text-left text-xs text-[#cf0234]" onClick={() => patch({ items: [...gifts.items, { id: `g-${Math.random().toString(36).slice(2, 7)}`, type: "file", title: "Новый подарок", subtitle: "", coverUrl: null, fileUrl: null, fileName: null, actionUrl: null, actionLabel: "Скачать PDF" }] })}>
-          <span>+ Добавить подарок</span>
+        <button type="button" className="text-left text-xs text-[#cf0234]" onClick={() => patch({ items: [...gifts.items, { id: `g-${Math.random().toString(36).slice(2, 7)}`, type: "file", title: "Новый бонус", subtitle: "", coverUrl: null, fileUrl: null, fileName: null, actionUrl: null, actionLabel: "Скачать PDF" }] })}>
+          <span>+ Добавить бонус</span>
         </button>
       ) : null}
     </div>

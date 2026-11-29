@@ -7,10 +7,10 @@ import type { QuizSchema, QuizStep, ThemeConfig } from "@/lib/sites/quiz-schema"
 import { computeQuizResult } from "@/lib/sites/quiz-calculator";
 import { CalculationLoader, ResultPreviewCard } from "@/components/sites/result-preview";
 import { ConsultantHost, ExpertSign, noteTone, resolveConsultant, useConsultantNarrow } from "@/components/sites/step-consultant";
-import { Gift } from "lucide-react";
+import { Gift, Lock } from "lucide-react";
 
 import { QuizSiteFooter } from "@/components/sites/quiz-footer";
-import { GiftProgress, StartScreen, UnlockedGifts } from "@/components/sites/start-screen";
+import { StartScreen, UnlockedGifts, stepsLeftLabel } from "@/components/sites/start-screen";
 
 type Answer = { optionIds: string[]; text: string; value: number };
 
@@ -195,7 +195,7 @@ export function QuizRunner({
             answer={answers[step.id]}
             palette={palette}
             estimateText={runningTotal}
-            gift={<GiftProgress schema={schema} remaining={Math.max(1, total - schema.steps.findIndex((item) => item.id === step.id))} palette={palette} />}
+            bonusTitle={schema.giftsConfig.showInProgress ? schema.giftsConfig.items.map((item) => item.title.trim()).find(Boolean) ?? null : null}
             onChoose={choose}
             onText={(value) => setAnswers((current) => ({ ...current, [step.id]: { optionIds: [], text: value, value: 0 } }))}
             onSlide={(value) => setAnswers((current) => ({ ...current, [step.id]: { optionIds: [], text: "", value } }))}
@@ -239,6 +239,45 @@ export function QuizRunner({
   return stage(shell);
 }
 
+const RAIL = {
+  dark: { line: "rgba(255,255,255,0.07)", quiet: "rgba(255,255,255,0.55)", strong: "rgba(255,255,255,0.90)", chip: "rgba(255,255,255,0.04)", chipLine: "rgba(255,255,255,0.08)", track: "rgba(255,255,255,0.15)" },
+  light: { line: "rgba(9,9,11,0.07)", quiet: "rgba(9,9,11,0.55)", strong: "rgba(9,9,11,0.90)", chip: "rgba(9,9,11,0.03)", chipLine: "rgba(9,9,11,0.08)", track: "rgba(9,9,11,0.15)" },
+  warm: { line: "rgba(28,25,23,0.09)", quiet: "rgba(28,25,23,0.55)", strong: "rgba(28,25,23,0.90)", chip: "rgba(28,25,23,0.04)", chipLine: "rgba(28,25,23,0.10)", track: "rgba(28,25,23,0.15)" },
+} as const;
+
+function StepRail({ index, total, bonusTitle, palette, tone }: { index: number; total: number; bonusTitle: string | null; palette: ReturnType<typeof quizPalette>; tone: ReturnType<typeof noteTone> }) {
+  const ink = RAIL[tone];
+  const last = index >= total - 1;
+  const ahead = Math.max(1, total - index);
+  const prefix = last ? "Последний шаг · " : `Ещё ${stepsLeftLabel(ahead)} · `;
+  const done = total > 0 ? Math.round(((index + 1) / total) * 100) : 0;
+  const Icon = last ? Gift : Lock;
+  return (
+    <div className="@container/rail mb-6 flex flex-wrap items-center justify-between gap-3 border-b pb-5 @min-[640px]/rail:mb-7" style={{ borderColor: ink.line }}>
+      <div className="flex min-w-0 items-center gap-3">
+        <p className="shrink-0 text-[12px] font-medium tracking-wide" style={{ color: ink.quiet }}><span>{`Шаг ${index + 1} из ${total}`}</span></p>
+        <div className="flex items-center gap-1" aria-hidden="true">
+          {Array.from({ length: total }, (_, mark) => (
+            <span key={mark} className="h-1 w-4 rounded-full" style={{ background: palette.accent, opacity: mark <= index ? 1 : 0.12 }} />
+          ))}
+        </div>
+      </div>
+      {bonusTitle ? (
+        <div className="inline-flex w-fit max-w-full items-center gap-2.5 rounded-full px-3 py-1.5" style={{ background: ink.chip, border: `1px solid ${ink.chipLine}` }}>
+          <Icon size={13} strokeWidth={1.75} className="shrink-0" color={palette.accent} style={{ opacity: last ? 1 : 0.8 }} />
+          <p className="min-w-0 truncate text-[12px] leading-4">
+            <span style={{ color: ink.quiet }}>{prefix}</span>
+            <span className="font-medium" style={{ color: ink.strong }}>{bonusTitle}</span>
+          </p>
+          <span className="hidden h-1 w-8 shrink-0 overflow-hidden rounded-full @min-[640px]/rail:block" aria-hidden="true" style={{ background: ink.track }}>
+            <span className="block h-full rounded-full" style={{ width: `${done}%`, background: palette.accent }} />
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function Question(props: {
   step: QuizStep;
   index: number;
@@ -246,7 +285,7 @@ function Question(props: {
   answer?: Answer;
   palette: ReturnType<typeof quizPalette>;
   estimateText: string | null;
-  gift?: ReactNode;
+  bonusTitle: string | null;
   onChoose: (id: string, advance: boolean) => void;
   onText: (value: string) => void;
   onSlide: (value: number) => void;
@@ -264,9 +303,8 @@ function Question(props: {
   const aside = props.consultant && !props.narrow ? <ConsultantHost resolved={props.consultant} palette={palette} compact={false} framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} /> : null;
   return (
     <div className="flex flex-1 flex-col">
-      <p className="text-xs font-medium" style={{ color: props.palette.muted }}><span>{`Шаг ${props.index + 1} из ${props.total}`}</span></p>
-      {props.gift}
-      <div className={aside ? "mt-3 grid grid-cols-[minmax(0,1fr)_minmax(220px,300px)] items-start gap-x-6" : "mt-3"}>
+      <StepRail index={props.index} total={props.total} bonusTitle={props.bonusTitle} palette={palette} tone={props.tone} />
+      <div className={aside ? "grid grid-cols-[minmax(0,1fr)_minmax(220px,300px)] items-start gap-x-6" : ""}>
       <div>
       <h2 className="text-3xl font-semibold tracking-tight"><span>{step.title}</span></h2>
       {step.subtitle ? <p className="mt-3 leading-6" style={{ color: palette.muted }}><span>{step.subtitle}</span></p> : null}

@@ -488,19 +488,6 @@ function GiftAction({ gift }: { gift: QuizGift }) {
   return null;
 }
 
-export function GiftProgress({ schema, remaining, lead, palette }: { schema: QuizSchema; remaining: number; lead?: boolean; palette: QuizPalette }) {
-  const gifts = schema.giftsConfig.items;
-  if (!schema.giftsConfig.showInProgress || gifts.length === 0) return null;
-  const dark = palette.bg === "#0A0A0C";
-  const names = gifts.map((item) => item.title).join(", ");
-  return (
-    <div className="mb-5 flex items-center gap-2 rounded-full px-3 py-1.5 text-xs" style={{ ...glass(dark), color: palette.fg }}>
-      {lead ? <Unlock size={13} strokeWidth={1.5} /> : <Lock size={13} strokeWidth={1.5} />}
-      <span>{lead ? `Последний шаг — укажите контакт, чтобы открыть: ${names}` : `Осталось ${stepsLeftLabel(remaining)} до бонуса: ${gifts[0]?.title ?? ""}`}</span>
-    </div>
-  );
-}
-
 export function UnlockedGifts({ schema, palette }: { schema: QuizSchema; palette: QuizPalette }) {
   const config = schema.giftsConfig;
   const channel = config.deliveryChannel;
