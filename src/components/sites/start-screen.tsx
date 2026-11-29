@@ -3,6 +3,7 @@
 import { ArrowUpRight, Check, CheckCircle2, Clock, Download, Home, Lock, Mail, MapPin, Shield, Star, Unlock, Wallet } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 
+import { TRUST_PORTRAITS } from "@/lib/sites/ai-avatars";
 import type { DeliveryChannel, HeroContrastMode, QuizGift, QuizSchema, StartBullet, ThemeConfig, ThemePreset } from "@/lib/sites/quiz-schema";
 import { questionPhrase, stripMarkers, tightenHeadline } from "@/lib/sites/quiz-polish";
 import { contrastInk, quizPalette, type QuizPalette } from "@/lib/sites/theme";
@@ -407,31 +408,30 @@ function RatingStars() {
 
 function FaceStack({ start, theme, kind }: { start: QuizSchema["startScreen"]; theme: ThemeConfig; kind: "avatars" | "brands" }) {
   const uploaded = start.trustBadgeAvatars ?? [];
-  const count = uploaded.length > 0 ? uploaded.length : 4;
+  const faces = uploaded.length > 0 ? uploaded : kind === "avatars" ? TRUST_PORTRAITS : [];
+  const count = faces.length > 0 ? faces.length : 4;
   const dark = theme.preset === "dark_premium";
   const ring = surfaceBase(theme);
   return (
     <span className="inline-flex shrink-0">
       {Array.from({ length: count }, (_, index) => {
-        const src = uploaded[index];
+        const src = faces[index];
         return (
           <span
             key={src || index}
-            className="relative h-7 w-7 overflow-hidden rounded-full"
+            className="relative h-7 w-7 shrink-0 overflow-hidden rounded-full ring-2 ring-[var(--face-ring)]"
             style={{
               marginLeft: index === 0 ? 0 : -8,
               zIndex: count - index,
-              boxShadow: `0 0 0 2px ${ring}`,
               background: kind === "brands" ? (dark ? "rgba(255,255,255,0.10)" : "#F4F4F5") : "#E7E5E4",
               border: kind === "brands" ? (dark ? "1px solid rgba(255,255,255,0.15)" : "1px solid #E4E4E7") : undefined,
+              ["--face-ring" as string]: ring,
             }}
           >
             {src ? (
               <img src={src} alt="" className={kind === "brands" ? "h-full w-full object-contain p-1" : "h-full w-full object-cover"} style={kind === "brands" ? { filter: "grayscale(1)" } : undefined} />
-            ) : kind === "brands" ? (
-              <span className="flex h-full w-full items-center justify-center text-[11px] font-semibold" style={{ color: dark ? "#F4F4F5" : "#18181B" }}>{BRAND_MARKS[index % BRAND_MARKS.length]}</span>
             ) : (
-              <Portrait index={index} />
+              <span className="flex h-full w-full items-center justify-center text-[11px] font-semibold" style={{ color: dark ? "#F4F4F5" : "#18181B" }}>{BRAND_MARKS[index % BRAND_MARKS.length]}</span>
             )}
           </span>
         );
@@ -441,28 +441,6 @@ function FaceStack({ start, theme, kind }: { start: QuizSchema["startScreen"]; t
 }
 
 const BRAND_MARKS = ["A", "N", "S", "K"];
-
-function Portrait({ index }: { index: number }) {
-  const face = PORTRAITS[index % PORTRAITS.length]!;
-  return (
-    <svg viewBox="0 0 64 64" className="h-full w-full" aria-hidden>
-      <circle cx="32" cy="32" r="32" fill={face.ground} />
-      <ellipse cx="32" cy="62" rx="22" ry="16" fill={face.shirt} />
-      <path d={face.hair} fill={face.hairColor} />
-      <ellipse cx="32" cy="34" rx="13" ry="15" fill={face.skin} />
-      <path d={face.fringe} fill={face.hairColor} />
-      <ellipse cx="27" cy="34" rx="1.2" ry="1.4" fill={face.eye} />
-      <ellipse cx="37" cy="34" rx="1.2" ry="1.4" fill={face.eye} />
-    </svg>
-  );
-}
-
-const PORTRAITS = [
-  { ground: "#D6D3D1", skin: "#E7C4A8", hairColor: "#2A211C", shirt: "#44403C", eye: "#3F2E24", hair: "M10 34c1-18 10-24 22-24s21 6 22 24c-3-8-9-11-22-11S13 26 10 34z", fringe: "M20 26c2 6 8 8 12 8s10-2 12-8c-2 3-6 4-12 4s-10-1-12-4z" },
-  { ground: "#E7E5E4", skin: "#F0D0B4", hairColor: "#4A3428", shirt: "#1C1917", eye: "#3F2E24", hair: "M14 28c2-12 8-16 18-16 11 0 17 5 18 16-6-4-10-5-18-5s-12 1-18 5z", fringe: "M22 24c1 2 4 3 10 3s9-1 10-3c-2 1-6 2-10 2s-8-1-10-2z" },
-  { ground: "#D4C4B0", skin: "#C9956C", hairColor: "#1C1410", shirt: "#57534E", eye: "#2A1C14", hair: "M8 36c2-20 12-26 24-26s22 6 24 26c-5-9-12-12-24-12S13 27 8 36z", fringe: "M18 28c3 7 9 9 14 9s11-2 14-9c-3 4-8 5-14 5s-11-1-14-5z" },
-  { ground: "#E4E4E7", skin: "#E8CDB8", hairColor: "#3F3F46", shirt: "#27272A", eye: "#3F3F46", hair: "M16 30c1-14 8-18 16-18s15 4 16 18c-4-3-8-4-16-4s-12 1-16 4z", fringe: "M24 22h16c-1 3-5 5-8 5s-7-2-8-5z" },
-];
 
 export function GiftCard({ gift, dark, locked, action, label, channel = "page", width = "full" }: { gift: QuizGift; dark: boolean; locked?: boolean; action?: boolean; label?: string; channel?: DeliveryChannel; width?: "full" | "aside" }) {
   const direct = action && channel === "page";

@@ -7,6 +7,8 @@ import { AI_AVATARS, consultantPortrait } from "@/lib/sites/ai-avatars";
 import type { ConsultantMode, QuizConsultant, QuizStep, VoiceLocale, VoiceStyle } from "@/lib/sites/quiz-schema";
 
 const field = "h-11 w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-sm text-[#09090b] outline-none";
+const compact = "h-9 w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-[12.5px] text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-zinc-400 focus:ring-1 focus:ring-zinc-900/5";
+const label = "mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-zinc-500";
 
 export function ConsultantSettings({
   siteId,
@@ -20,13 +22,13 @@ export function ConsultantSettings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return (
-    <div className="mt-6 grid gap-3 border-t border-[#e4e4e7] pt-4">
-      <p className="text-sm font-semibold"><span>Консультант</span></p>
+    <div className="mt-4 grid gap-2.5 border-t border-zinc-200 pt-3">
+      <p className="text-[13px] font-semibold text-zinc-950"><span>Консультант</span></p>
       <StudioToggle label="Показывать консультанта на шагах" checked={consultant.enabled} onChange={(enabled) => onChange({ ...consultant, enabled })} />
       <AvatarGrid consultant={consultant} onPick={(id) => onChange({ ...consultant, aiAvatarId: id, avatarUrl: null })} />
       <div className="flex items-center gap-3">
-        <Portrait consultant={consultant} size={36} />
-        <label className="cursor-pointer text-xs text-[#cf0234]">
+        {consultant.avatarUrl ? <Portrait consultant={consultant} size={28} /> : null}
+        <label className="cursor-pointer text-[11px] font-medium text-zinc-600 transition-colors hover:text-zinc-900">
           <span>{busy ? "Загрузка…" : "Загрузить своё фото"}</span>
           <input className="hidden" type="file" accept="image/*" disabled={busy} onChange={(event) => {
             const file = event.target.files?.[0];
@@ -35,10 +37,10 @@ export function ConsultantSettings({
             void uploadAsset(siteId, "consultant_avatar", file, setBusy, setError, (url) => onChange({ ...consultant, avatarUrl: url }));
           }} />
         </label>
-        <button type="button" className="text-xs text-[#71717a]" onClick={() => onChange({ ...consultant, avatarUrl: null, aiAvatarId: null })}><span>Сбросить</span></button>
+        <button type="button" className="text-[11px] font-medium text-zinc-600 transition-colors hover:text-zinc-900" onClick={() => onChange({ ...consultant, avatarUrl: null, aiAvatarId: null })}><span>Сбросить</span></button>
       </div>
-      <label className="grid gap-1 text-xs text-[#52525b]"><span>Имя</span><input className={field} value={consultant.name} onChange={(event) => onChange({ ...consultant, name: event.target.value.slice(0, 60) })} /></label>
-      <label className="grid gap-1 text-xs text-[#52525b]"><span>Должность</span><input className={field} value={consultant.role} onChange={(event) => onChange({ ...consultant, role: event.target.value.slice(0, 80) })} /></label>
+      <label><span className={label}>Имя</span><input className={compact} value={consultant.name} onChange={(event) => onChange({ ...consultant, name: event.target.value.slice(0, 60) })} /></label>
+      <label><span className={label}>Должность</span><input className={compact} value={consultant.role} onChange={(event) => onChange({ ...consultant, role: event.target.value.slice(0, 80) })} /></label>
       {error ? <p className="text-xs text-[#cf0234]"><span>{error}</span></p> : null}
     </div>
   );
@@ -261,13 +263,16 @@ export function HelperInspector({
 
 function AvatarGrid({ consultant, onPick }: { consultant: QuizConsultant; onPick: (id: string) => void }) {
   return (
-    <div className="grid grid-cols-3 gap-2">
+    <div className="studio-ink grid grid-cols-2 gap-1.5">
       {AI_AVATARS.map((avatar) => {
         const active = !consultant.avatarUrl && consultant.aiAvatarId === avatar.id;
         return (
-          <button key={avatar.id} type="button" className={`overflow-hidden rounded-xl border-2 ${active ? "border-[#09090b]" : "border-[#e4e4e7]"}`} onClick={() => onPick(avatar.id)}>
-            <img src={avatar.previewImageUrl} alt="" className="aspect-square w-full object-cover" />
-            <span className="block truncate px-1 py-1 text-center text-[10px] text-[#52525b]">{avatar.name.split(" ")[0]}</span>
+          <button key={avatar.id} type="button" className={`flex min-w-0 items-center gap-2 rounded-lg border px-1.5 py-1 text-left transition ${active ? "border-zinc-900 bg-zinc-50 ring-2 ring-zinc-900 ring-offset-1" : "border-zinc-200 hover:border-zinc-300"}`} onClick={() => onPick(avatar.id)}>
+            <img src={avatar.previewImageUrl} alt="" className="h-10 w-10 shrink-0 rounded-full border border-zinc-100 object-cover" />
+            <span className="min-w-0">
+              <span className="block truncate text-[11.5px] font-semibold text-zinc-900">{avatar.name.split(" ")[0]}</span>
+              <span className="block truncate text-[10px] text-zinc-500">{avatar.roleHint}</span>
+            </span>
           </button>
         );
       })}

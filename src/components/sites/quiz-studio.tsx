@@ -271,8 +271,9 @@ export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSi
         <Leads rows={leads} onClose={() => setLeadsOpen(false)} />
       ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          {showLeft ? (
-            <aside className="w-[220px] shrink-0 overflow-x-hidden overflow-y-auto border-r border-[#e4e4e7] bg-[#fff] p-3">
+          <aside className={`studio-ink flex h-full min-w-0 shrink-0 flex-col overflow-hidden border-r bg-white transition-[width,border-color] duration-200 ease-out ${showLeft ? "w-[280px] border-zinc-200" : "w-0 border-transparent"}`}>
+            <div className="flex h-full w-[280px] flex-col overflow-hidden">
+            <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-3">
               {panel === "flow" ? (
                 <div className="grid gap-1.5">
                   <FlowButton active={screen === "start"} label="Старт" onClick={() => setScreen("start")} />
@@ -291,8 +292,9 @@ export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSi
                 </div>
               ) : null}
               {panel === "design" ? <Design theme={theme} consultant={draft.consultant} siteId={site.id} onChange={setTheme} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} /> : null}
-            </aside>
-          ) : null}
+            </div>
+            </div>
+          </aside>
           {panel === "settings" ? (
             <main className="studio-ink min-h-0 min-w-0 flex-1 overflow-y-auto bg-zinc-50/70">
               {settings}
@@ -338,16 +340,22 @@ function FlowButton({ active, label, onClick }: { active: boolean; label: string
   );
 }
 
+const designField = "h-9 w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-[12.5px] text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-zinc-400 focus:ring-1 focus:ring-zinc-900/5";
+const designLabel = "mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-zinc-500";
+
 function Design({ theme, consultant, siteId, onChange, onConsultant }: { theme: ThemeConfig; consultant: QuizSchema["consultant"]; siteId: string; onChange: (theme: ThemeConfig) => void; onConsultant: (consultant: QuizSchema["consultant"]) => void }) {
   return (
     <div className="grid gap-3">
       {(Object.keys(THEME_LABEL) as Array<keyof typeof THEME_LABEL>).map((preset) => (
-        <button key={preset} type="button" className={`rounded-xl border px-3 py-3 text-left text-sm ${theme.preset === preset ? "border-[#09090b]" : "border-[#e4e4e7]"}`} onClick={() => onChange({ ...theme, preset })}>
+        <button key={preset} type="button" className={`rounded-lg border px-3 py-2 text-left text-[13px] font-medium transition ${theme.preset === preset ? "border-zinc-900 bg-zinc-50 text-zinc-950" : "border-zinc-200 text-zinc-700 hover:border-zinc-300"}`} onClick={() => onChange({ ...theme, preset })}>
           <span>{THEME_LABEL[preset]}</span>
         </button>
       ))}
       <AccentField value={theme.accentColor} onChange={(accentColor) => onChange({ ...theme, accentColor })} />
-      <label className="grid gap-1 text-xs text-[#52525b]"><span>Скругление</span><input className={field} type="number" min={0} max={28} value={theme.borderRadius} onChange={(event) => onChange({ ...theme, borderRadius: Number(event.target.value) })} /></label>
+      <label>
+        <span className={designLabel}>Скругление</span>
+        <input className={designField} type="number" min={0} max={28} value={theme.borderRadius} onChange={(event) => onChange({ ...theme, borderRadius: Number(event.target.value) })} />
+      </label>
       <LogoField siteId={siteId} url={theme.logoUrl} onChange={(logoUrl) => onChange({ ...theme, logoUrl })} />
       <ConsultantSettings siteId={siteId} consultant={consultant} onChange={onConsultant} />
     </div>
