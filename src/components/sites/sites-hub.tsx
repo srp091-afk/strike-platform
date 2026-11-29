@@ -99,7 +99,7 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
     setOpeningId(site.id);
     setOpeningKind(kind);
     const quiz = site.siteType === "quiz";
-    router.push(!quiz ? `/funnels/builder?id=${site.id}` : kind === "leads" ? `/funnels/${site.id}?panel=leads` : `/funnels/${site.id}`);
+    router.push(!quiz ? `/funnels/builder?id=${site.id}` : kind === "leads" ? `/crm?siteId=${site.id}` : `/funnels/${site.id}`);
   }
 
   async function generate() {
@@ -253,7 +253,7 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
 
       <section className="mt-12 border-t border-zinc-200/70 pt-10">
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <h2 className="text-2xl font-semibold tracking-tight"><span>Мои сайты</span></h2>
+          <h2 className="text-2xl font-semibold tracking-tight text-zinc-950"><span>Мои сайты</span></h2>
           <input value={query} placeholder="Поиск" className="h-10 rounded-xl border border-zinc-200 bg-white px-3.5 text-[13.5px] text-zinc-900 outline-none placeholder:text-zinc-400" onChange={(event) => setQuery(event.target.value)} />
         </div>
         <div className="mt-4 flex gap-2 text-sm">

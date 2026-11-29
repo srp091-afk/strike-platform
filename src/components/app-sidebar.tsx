@@ -4,6 +4,7 @@ import {
   Bot,
   CreditCard,
   Globe,
+  Inbox,
   LayoutDashboard,
   Megaphone,
   Send,
@@ -39,6 +40,7 @@ const ICONS: Record<NavItem["icon"], LucideIcon> = {
   dashboard: LayoutDashboard,
   agents: Bot,
   sites: Globe,
+  crm: Inbox,
   ads: Megaphone,
   outreach: Send,
   smm: Share2,
@@ -79,7 +81,7 @@ function NavLink({
       {active ? <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-strike" /> : null}
       <Icon className="size-[18px] shrink-0" strokeWidth={1.75} />
       {item.beta && collapsed && !locked ? <span aria-hidden className="absolute right-2 top-2 size-1.5 rounded-full bg-strike" /> : null}
-      {badge > 0 && collapsed ? <span aria-hidden className="absolute right-1.5 top-1.5 size-2 rounded-full bg-strike" /> : null}
+      {badge > 0 && collapsed ? <span aria-hidden className={`absolute right-1.5 top-1.5 size-2 rounded-full ${item.href === "/crm" ? "bg-[#cf0234]" : "bg-strike"}`} /> : null}
       {locked && collapsed ? <Lock aria-hidden className="absolute right-1.5 top-1.5 size-3" strokeWidth={2.25} /> : null}
       {collapsed ? null : <span className="min-w-0 flex-1 truncate">{item.label}</span>}
       {item.beta && !collapsed && !locked ? (
@@ -89,7 +91,7 @@ function NavLink({
       ) : null}
       {locked && !collapsed ? <Lock aria-hidden className="size-3.5 shrink-0" strokeWidth={2} /> : null}
       {badge > 0 && !collapsed ? (
-        <span className="shrink-0 rounded-full bg-strike px-1.5 text-[10px] font-semibold leading-4 text-[#fff]">
+        <span className={`shrink-0 rounded-full px-1.5 text-[10px] font-semibold leading-4 text-[#fff] ${item.href === "/crm" ? "bg-[#cf0234]" : "bg-strike"}`}>
           <span>{badge > 99 ? "99+" : badge}</span>
         </span>
       ) : null}
@@ -164,6 +166,7 @@ function SidebarBody({
   noticeCabinetId,
   readNoticeKeys,
   taskCount,
+  crmCount,
   collapsed,
   pathname,
   onToggle,
@@ -179,6 +182,7 @@ function SidebarBody({
   noticeCabinetId: string;
   readNoticeKeys: readonly string[];
   taskCount: number;
+  crmCount: number;
   collapsed: boolean;
   pathname: string;
   onToggle?: () => void;
@@ -222,7 +226,7 @@ function SidebarBody({
             pathname={pathname}
             collapsed={collapsed}
             locked={lockedHrefs.includes(item.href)}
-            badge={item.href === "/ai-tasks" && !lockedHrefs.includes(item.href) ? taskCount : 0}
+            badge={item.href === "/crm" ? crmCount : item.href === "/ai-tasks" && !lockedHrefs.includes(item.href) ? taskCount : 0}
             onNavigate={onNavigate}
           />
         ))}
@@ -259,6 +263,7 @@ export function AppSidebar({
   noticeCabinetId = "",
   readNoticeKeys = [],
   taskCount = 0,
+  crmCount = 0,
 }: {
   account: AccountProfile | null;
   clients?: ClientAccount[];
@@ -269,6 +274,7 @@ export function AppSidebar({
   noticeCabinetId?: string;
   readNoticeKeys?: readonly string[];
   taskCount?: number;
+  crmCount?: number;
 }) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
@@ -314,6 +320,7 @@ export function AppSidebar({
           noticeCabinetId={noticeCabinetId}
           readNoticeKeys={readNoticeKeys}
           taskCount={taskCount}
+          crmCount={crmCount}
           collapsed={collapsed}
           pathname={pathname}
           onToggle={toggleCollapsed}
@@ -355,6 +362,7 @@ export function AppSidebar({
               noticeCabinetId={noticeCabinetId}
               readNoticeKeys={readNoticeKeys}
               taskCount={taskCount}
+              crmCount={crmCount}
               collapsed={false}
               pathname={pathname}
               onToggle={() => setMobileOpen(false)}

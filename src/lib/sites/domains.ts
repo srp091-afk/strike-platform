@@ -22,6 +22,7 @@ export const RESERVED_SUBDOMAINS = [
   "test",
   "staging",
   "dev",
+  "crm",
 ] as const;
 
 const RESERVED = new Set<string>(RESERVED_SUBDOMAINS);
@@ -128,6 +129,7 @@ const PLATFORM_SEGMENTS = new Set([
   "billing",
   "agents",
   "funnels",
+  "crm",
   "sites",
   "ads",
   "leads",

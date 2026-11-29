@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { connection } from "next/server";
 
+import { normalizeAnswers } from "@/lib/crm/leads";
 import { computeQuizResult, type QuizAnswerInput } from "@/lib/sites/quiz-calculator";
 import { parseQuizSchema } from "@/lib/sites/quiz-schema";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -16,7 +17,7 @@ export async function POST(request: Request) {
   const phone = text(body?.phone).slice(0, 32);
   const email = text(body?.email).slice(0, 160);
   const messenger = MESSENGERS.has(text(body?.messenger)) ? text(body?.messenger) : null;
-  const answers = Array.isArray(body?.answers) ? body.answers.slice(0, 20) : [];
+  const answers = normalizeAnswers(body?.answers);
   if (!siteId) return Response.json({ error: "Сайт не найден." }, { status: 400 });
   if (!name && !phone && !email) return Response.json({ error: "Оставьте контакт." }, { status: 400 });
 
@@ -32,12 +33,18 @@ export async function POST(request: Request) {
     site_id: siteId,
     user_id: ownerId,
     site_type: String(site.data.site_type ?? "quiz"),
+    source_type: "site",
+    source_title: String(site.data.title ?? "Сайт").slice(0, 160),
+    status: "new",
     contact_name: name || null,
     contact_phone: phone || null,
     contact_email: email || null,
     preferred_messenger: messenger,
     answers,
+    bonus_title: text(body?.bonusTitle).slice(0, 240) || null,
+    page_url: text(body?.pageUrl).slice(0, 500) || null,
     utm_params: object(body?.utm),
+    updated_at: new Date().toISOString(),
     meta: {
       referrer: text(body?.referrer).slice(0, 300),
       userAgent: request.headers.get("user-agent")?.slice(0, 300) ?? "",
@@ -46,41 +53,15 @@ export async function POST(request: Request) {
     },
   };
   let inserted = await admin.from("site_submissions").insert({ ...payload, calculated_result: calculated });
-  if (inserted.error && /calculated_result/i.test(inserted.error.message)) {
-    inserted = await admin.from("site_submissions").insert(payload);
+  if (inserted.error && /calculated_result|source_type|source_title|bonus_title|page_url|updated_at|status/i.test(inserted.error.message)) {
+    const { source_type: _source, source_title: _title, status: _status, bonus_title: _bonus, page_url: _page, updated_at: _updated, ...legacy } = payload;
+    inserted = await admin.from("site_submissions").insert(legacy);
   }
   if (inserted.error) return Response.json({ error: "Не удалось сохранить заявку." }, { status: 500 });
 
   await admin.from("landings").update({ leads_count: Number(await countLeads(admin, siteId)) }).eq("id", siteId);
   await admin.from("site_events").insert({ site_id: siteId, event_type: "lead_submit", session_id: text(body?.sessionId).slice(0, 80) });
 
-  const analytics = object(site.data.analytics_config);
-  const sync = analytics.syncLeads !== false;
-  const agentId = typeof site.data.agent_id === "string" ? site.data.agent_id : "";
-  if (sync && agentId && phone) {
-    const answerSummary = answers
-      .map((item) => {
-        const row = object(item);
-        const fileUrl = text(row.fileUrl);
-        return `${text(row.question)}: ${text(row.answer)}${fileUrl ? ` (${fileUrl})` : ""}`;
-      })
-      .filter((line) => line !== ": ")
-      .join("\n");
-    const summary = calculated?.plainTextSummary ? `${answerSummary}\n\nРасчёт квиза:\n${calculated.plainTextSummary}` : answerSummary;
-    await admin.from("lead_sessions").insert({
-      agent_id: agentId,
-      phone: phone.replace(/[^\d+]/g, "").slice(0, 20),
-      lead_data: {
-        source: `Квиз: ${String(site.data.title ?? "Сайт")}`,
-        name,
-        email,
-        messenger,
-        summary,
-        result: calculated,
-      },
-      status: "pending",
-    });
-  }
   return Response.json({ ok: true });
 }
 

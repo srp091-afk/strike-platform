@@ -10,12 +10,12 @@ import { QuizRunner } from "@/components/sites/quiz-runner";
 import { DeliveryFields, StartInspector } from "@/components/sites/start-inspector";
 import { ResultInspector } from "@/components/sites/result-inspector";
 import { ConsultantSettings, HelperInspector } from "@/components/sites/consultant-inspector";
-import { listSubmissions, saveQuiz } from "@/app/funnels/site-actions";
+import { saveQuiz } from "@/app/funnels/site-actions";
 import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
 import { DEFAULT_CALC_STEPS, DEFAULT_CALC_TITLE, emptyFooter, newStep, stepAllowsMultiple, type AnalyticsConfig, type CalcDuration, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
-import { IconSwitch, StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
+import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { THEME_LABEL } from "@/lib/sites/theme";
 
 type StudioSite = {
@@ -39,7 +39,7 @@ const field = "h-11 w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 tex
 const LEFT_KEY = "strike_studio_left_panel";
 const RIGHT_KEY = "strike_studio_right_panel";
 
-export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSite; agents: { id: string; name: string }[]; openLeads?: boolean }) {
+export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: string; name: string }[] }) {
   const [title, setTitle] = useState(stripMarkers(site.title));
   const [draft, setDraft] = useState(site.draft);
   const [theme, setTheme] = useState(site.theme);
@@ -55,14 +55,12 @@ export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSi
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [walk, setWalk] = useState(false);
-  const [leadsOpen, setLeadsOpen] = useState(openLeads);
   const [saved, setSaved] = useState(true);
   const [status, setStatus] = useState(site.status);
   const [publishing, setPublishing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [errorText, setErrorText] = useState("");
   const [toast, setToast] = useState<{ href: string } | null>(null);
-  const [leads, setLeads] = useState<Awaited<ReturnType<typeof listSubmissions>>>([]);
   const [testOpen, setTestOpen] = useState(false);
   const [testVars, setTestVars] = useState<Record<string, number>>({});
   const [calcPreview, setCalcPreview] = useState(0);
@@ -76,11 +74,6 @@ export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSi
     chain.current = run.then(() => undefined, () => undefined);
     return run;
   }
-
-  useEffect(() => {
-    if (!openLeads) return;
-    void listSubmissions(site.id).then(setLeads);
-  }, [openLeads, site.id]);
 
   useEffect(() => {
     if (window.localStorage.getItem(LEFT_KEY) === "false") setLeftOpen(false);
@@ -248,9 +241,9 @@ export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSi
               {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
           </div>
-          <button type="button" className="shrink-0 whitespace-nowrap text-[12px] text-[#52525b]" onClick={() => { setLeadsOpen(true); void listSubmissions(site.id).then(setLeads); }}>
+          <Link href={`/crm?siteId=${site.id}`} className="shrink-0 whitespace-nowrap text-[12px] text-[#52525b]">
             <span>{`Заявки (${site.leads})`}</span>
-          </button>
+          </Link>
           <span className="shrink-0 whitespace-nowrap text-[11px] text-[#a1a1aa]"><span>{saved ? "Сохранено" : "Сохраняем…"}</span></span>
           <button type="button" disabled={publishing} className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[12px] font-semibold disabled:opacity-70 ${unpublished ? "bg-[#cf0234] text-[#fff]" : "border border-[#e4e4e7] bg-[#fff] text-[#09090b]"}`} onClick={() => void publish()}>
             {publishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
@@ -268,9 +261,6 @@ export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSi
           <a href={toast.href} target="_blank" rel="noopener noreferrer" className="font-medium text-[#cf0234]"><span>Открыть ↗</span></a>
         </div>
       ) : null}
-      {leadsOpen ? (
-        <Leads rows={leads} onClose={() => setLeadsOpen(false)} />
-      ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <aside className={`studio-ink flex h-full min-w-0 shrink-0 flex-col overflow-hidden border-r bg-white transition-[width,border-color] duration-200 ease-out ${showLeft ? "w-[280px] border-zinc-200" : "w-0 border-transparent"}`}>
             <div className="flex h-full w-[280px] flex-col overflow-hidden">
@@ -318,7 +308,6 @@ export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSi
             </aside>
           ) : null}
         </div>
-      )}
     </div>
   );
 
@@ -437,17 +426,14 @@ function Settings(props: {
           <StudioSelect ariaLabel="AI-агент" value={props.agentId} onChange={props.onAgent} options={[{ value: "", label: "Не привязан" }, ...props.agents.map((agent) => ({ value: agent.id, label: agent.name }))]} />
           <p className="mt-1.5 text-[11px] leading-snug text-zinc-400"><span>Выбранный агент автоматически подхватит диалог с новой заявкой.</span></p>
         </label>
-        <div className="mt-4 flex items-center justify-between gap-4 rounded-xl border border-zinc-100 bg-zinc-50/80 px-3.5 py-3">
-          <div className="min-w-0">
-            <p className="text-[13.5px] font-medium text-zinc-900"><span>Создавать лид в лидогенерации</span></p>
-            <p className="mt-0.5 text-[12px] text-zinc-500"><span>Сохранять ответы квиза и контакт в разделе «Лидогенерация»</span></p>
-          </div>
-          <IconSwitch checked={props.analytics.syncLeads} label="Создавать лид в лидогенерации" onChange={(syncLeads) => props.onAnalytics({ ...props.analytics, syncLeads })} />
+        <div className="mt-4 rounded-xl border border-zinc-100 bg-zinc-50/80 px-3.5 py-3">
+          <p className="text-[13.5px] font-medium text-zinc-900"><span>Все заявки с сайта автоматически сохраняются в раздел CRM</span></p>
+          <Link href={`/crm?siteId=${props.siteId}`} className="mt-1 inline-flex text-[12.5px] font-medium text-[#cf0234]"><span>Открыть CRM →</span></Link>
         </div>
         <label className="mt-4 block">
           <span className={labelClass}>WhatsApp</span>
-          <input className={inputClass} value={props.analytics.whatsapp} placeholder="+7 999 000-00-00" onChange={(event) => props.onAnalytics({ ...props.analytics, whatsapp: event.target.value })} />
-          <p className="mt-1.5 text-[11px] leading-snug text-zinc-400"><span>Номер для переадресации клиента и приёма заявок.</span></p>
+          <input className={inputClass} value={props.analytics.whatsapp} placeholder="+1 234 567 8900" onChange={(event) => props.onAnalytics({ ...props.analytics, whatsapp: event.target.value })} />
+          <p className="mt-1.5 text-[11px] leading-snug text-zinc-400"><span>Номер в международном формате с кодом страны</span></p>
         </label>
       </SettingsCard>
 
@@ -1040,89 +1026,6 @@ function Text({ label, value, placeholder, onChange }: { label: string; value: s
   );
 }
 
-function Leads({ rows, onClose }: { rows: Awaited<ReturnType<typeof listSubmissions>>; onClose: () => void }) {
-  return (
-    <div className="min-h-0 flex-1 overflow-auto p-6">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-xl font-semibold"><span>Заявки</span></h2>
-        <div className="flex gap-3">
-          <button type="button" className="text-sm text-[#cf0234]" onClick={() => downloadCsv(rows)}><span>CSV</span></button>
-          <button type="button" className="text-sm" onClick={onClose}><span>Закрыть</span></button>
-        </div>
-      </div>
-      <table className="w-full text-left text-sm">
-        <thead className="text-xs text-[#71717a]"><tr><th className="py-2">Имя</th><th>Телефон</th><th>Ответы</th><th>Дата</th></tr></thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={String(row.id)} className="border-t border-[#e4e4e7]">
-              <td className="py-3"><span>{String(row.contact_name ?? "")}</span></td>
-              <td><span>{String(row.contact_phone ?? "")}</span></td>
-              <td className="max-w-md">
-                <AnswerSummary value={row.answers} />
-                <CalculatedResult value={row.calculated_result} />
-              </td>
-              <td><span>{String(row.created_at ?? "").slice(0, 16).replace("T", " ")}</span></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {rows.length === 0 ? <p className="mt-6 text-sm text-[#71717a]"><span>Заявок пока нет.</span></p> : null}
-    </div>
-  );
-}
-
-function summarize(value: unknown) {
-  if (!Array.isArray(value)) return "";
-  return value.map((item) => {
-    const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
-    const url = typeof row.fileUrl === "string" ? row.fileUrl : "";
-    const answer = String(row.answer ?? "");
-    return `${String(row.question ?? "")}: ${answer}${url && !answer.includes(url) ? ` ${url}` : ""}`;
-  }).join(" · ");
-}
-
-function AnswerSummary({ value }: { value: unknown }) {
-  if (!Array.isArray(value)) return null;
-  return (
-    <span>
-      {value.map((item, index) => {
-        const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
-        const url = typeof row.fileUrl === "string" && /^https:\/\//.test(row.fileUrl) ? row.fileUrl : "";
-        const name = typeof row.fileName === "string" && row.fileName.trim() ? row.fileName : String(row.answer ?? "Файл");
-        return (
-          <span key={index}>
-            {index > 0 ? " · " : ""}
-            <span>{`${String(row.question ?? "")}: `}</span>
-            {url ? <a className="underline" href={url} target="_blank" rel="noreferrer">{name}</a> : <span>{String(row.answer ?? "")}</span>}
-          </span>
-        );
-      })}
-    </span>
-  );
-}
-
-function CalculatedResult({ value }: { value: unknown }) {
-  const record = value && typeof value === "object" ? (value as Record<string, unknown>) : null;
-  if (!record || record.enabled === false) return null;
-  const kpis = Array.isArray(record.kpis) ? record.kpis : [];
-  const table = record.table && typeof record.table === "object" ? (record.table as { rows?: Array<{ cells?: Array<{ text?: string }> }> }) : null;
-  const rows = table?.rows ?? [];
-  if (kpis.length === 0 && rows.length === 0 && !record.headline) return null;
-  return (
-    <details className="mt-2 rounded-lg bg-[#fafafa] px-2 py-1">
-      <summary className="cursor-pointer text-xs text-[#52525b]"><span>Рассчитанный результат</span></summary>
-      {record.headline ? <p className="mt-1 text-xs"><span>{String(record.headline)}</span></p> : null}
-      {kpis.map((item, index) => {
-        const kpi = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
-        return <p key={index} className="text-xs text-[#3f3f46]"><span>{`${String(kpi.label ?? "")}: ${String(kpi.text ?? "")}`}</span></p>;
-      })}
-      {rows.map((row, index) => (
-        <p key={index} className="text-xs text-[#3f3f46]"><span>{(row.cells ?? []).map((cell) => cell.text ?? "").join(" · ")}</span></p>
-      ))}
-    </details>
-  );
-}
-
 function TestDigits({ draft, values, onChange }: { draft: QuizSchema; values: Record<string, number>; onChange: (values: Record<string, number>) => void }) {
   const keys = [...new Set([...draft.steps.map((step) => step.variableKey).filter((item): item is string => Boolean(item)), ...Object.keys(draft.resultPreview.sampleDefaults ?? {})])];
   return (
@@ -1143,17 +1046,6 @@ function TestDigits({ draft, values, onChange }: { draft: QuizSchema; values: Re
       ))}
     </div>
   );
-}
-
-function downloadCsv(rows: Awaited<ReturnType<typeof listSubmissions>>) {
-  const lines = ["name,phone,email,answers,created_at", ...rows.map((row) => [row.contact_name, row.contact_phone, row.contact_email, summarize(row.answers), row.created_at].map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(","))];
-  const blob = new Blob([lines.join("\n")], { type: "text/csv" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "quiz-leads.csv";
-  link.click();
-  URL.revokeObjectURL(url);
 }
 
 async function checkDomain(id: string, setNote: (value: string) => void) {

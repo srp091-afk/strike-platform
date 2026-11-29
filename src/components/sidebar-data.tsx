@@ -9,6 +9,7 @@ import { lockedModuleHrefs } from "@/lib/config/pricing";
 import { noticeReadKey } from "@/lib/cabinet-notices";
 import { readNotificationReads } from "@/lib/notification-reads";
 import { readCabinetNotices } from "@/lib/read-cabinet-notices";
+import { countNewCrmLeads } from "@/lib/crm/leads";
 import { countPendingApprovals } from "@/lib/proactive/load";
 import { readStrikeWallet } from "@/lib/strike-credits";
 
@@ -25,6 +26,7 @@ export async function SidebarData() {
     : [];
   const assistantOpen = await canUseAssistantPro();
   const taskCount = assistantOpen && walletUserId ? await countPendingApprovals(walletUserId) : 0;
+  const crmCount = walletUserId ? await countNewCrmLeads(walletUserId).catch(() => 0) : 0;
   const lockedHrefs = gate ? [...lockedModuleHrefs(gate.allowedModules)] : [];
   if (!assistantOpen && !lockedHrefs.includes(ASSISTANT_PRO_HREF)) lockedHrefs.push(ASSISTANT_PRO_HREF);
   return (
@@ -38,6 +40,7 @@ export async function SidebarData() {
       noticeCabinetId={walletUserId}
       readNoticeKeys={readKeys}
       taskCount={taskCount}
+      crmCount={crmCount}
     />
   );
 }

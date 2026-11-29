@@ -2,7 +2,7 @@ export type NavItem = {
   href: string;
   label: string;
   /** Ключ иконки: сопоставляется с lucide-иконкой в сайдбаре. */
-  icon: "dashboard" | "agents" | "sites" | "ads" | "outreach" | "smm" | "chats" | "tasks" | "billing" | "settings";
+  icon: "dashboard" | "agents" | "sites" | "crm" | "ads" | "outreach" | "smm" | "chats" | "tasks" | "billing" | "settings";
   /** Визуальная заглушка будущего раздела: пункт показывается, но никуда не ведёт. */
   soon?: boolean;
   /** Раздел в бета-версии: рядом с названием показывается бейдж «Beta». */
@@ -16,6 +16,7 @@ export const mainNav: readonly NavItem[] = [
   { href: "/leads", label: "Лидогенерация", icon: "outreach" },
   { href: "/ai-tasks", label: "Ассистент Pro", icon: "tasks" },
   { href: "/funnels", label: "Сайты", icon: "sites", beta: true },
+  { href: "/crm", label: "CRM", icon: "crm" },
   { href: "/ads", label: "Ads & Креативы", icon: "ads" },
   { href: "/smm", label: "SMM", icon: "smm", beta: true },
   { href: "/chats", label: "Чаты", icon: "chats" },
@@ -33,6 +34,7 @@ const PORTAL_PREFIXES = [
   "/billing",
   "/agents",
   "/funnels",
+  "/crm",
   "/sites",
   "/ads",
   "/leads",

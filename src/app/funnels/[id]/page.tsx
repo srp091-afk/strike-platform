@@ -14,6 +14,7 @@ export default async function SiteStudioPage({ params, searchParams }: { params:
   const site = await getOwnedSite(id);
   if (!site) notFound();
   if (site.siteType !== "quiz") redirect(`/funnels/builder?id=${site.id}`);
+  if (query.panel === "leads") redirect(`/crm?siteId=${site.id}`);
   const agents = await listAgents();
   return (
     <QuizStudio
@@ -30,7 +31,6 @@ export default async function SiteStudioPage({ params, searchParams }: { params:
         seo: site.seo,
         agentId: site.agentId,
       }}
-      openLeads={query.panel === "leads"}
       agents={agents.filter((agent) => agent.is_active).map((agent) => ({ id: agent.id, name: agent.name }))}
     />
   );

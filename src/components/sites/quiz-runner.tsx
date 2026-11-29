@@ -170,6 +170,8 @@ export function QuizRunner({
         };
       }),
       result: schema.calculator.enabled ? { label: schema.calculator.label, amount: estimate, currency: schema.calculator.currency } : null,
+      bonusTitle: schema.giftsConfig.items.map((item) => item.title.trim()).filter(Boolean).join(", "),
+      pageUrl: window.location.href,
       utm: readUtm(),
       referrer: document.referrer,
       device: window.innerWidth < 768 ? "mobile" : "desktop",
@@ -801,7 +803,7 @@ function Lead(props: {
       {props.estimateText ? <p className="mt-4 text-sm" style={{ color: props.palette.fg }}><span>{props.estimateText}</span></p> : null}
       <div className="mt-4 grid gap-3">
         {lead.askName ? <input style={field} placeholder="Имя" value={props.name} onChange={(event) => props.onName(event.target.value)} /> : null}
-        {lead.askPhone ? <input style={field} placeholder="Телефон" value={props.phone} onChange={(event) => props.onPhone(event.target.value)} /> : null}
+        {lead.askPhone ? <input style={field} placeholder="Телефон с кодом страны" value={props.phone} onChange={(event) => props.onPhone(event.target.value)} /> : null}
         {lead.askEmail ? <input style={field} placeholder="Email" value={props.email} onChange={(event) => props.onEmail(event.target.value)} /> : null}
         {lead.askMessenger ? (
           <div className="flex gap-2">
