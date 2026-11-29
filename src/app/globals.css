@@ -156,7 +156,13 @@
   body {
     @apply min-h-screen bg-black font-sans text-zinc-400;
     background-image: radial-gradient(ellipse 78% 52% at 50% 28%, rgba(113, 113, 122, 0.22), transparent 68%);
-    background-attachment: fixed;
+    background-attachment: scroll;
+  }
+
+  @media (min-width: 640px) {
+    body {
+      background-attachment: fixed;
+    }
   }
 
   h1,
@@ -377,14 +383,23 @@ button[role="switch"] > span[aria-hidden="true"] {
   100% { transform: translateX(280%); }
 }
 
+.cta-shell,
+.cta-face {
+  isolation: isolate;
+  transform: translateZ(0);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
+
 .cta-shell {
   position: relative;
-  isolation: isolate;
   max-width: 100%;
 }
 
-.cta-face {
-  isolation: isolate;
+.cta-shell-sheen .cta-face,
+.cta-shell-beam {
+  -webkit-mask-image: -webkit-radial-gradient(white, black);
+  mask-image: radial-gradient(white, black);
 }
 
 .cta-shell-sheen .cta-face::before {

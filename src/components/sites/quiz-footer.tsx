@@ -89,10 +89,10 @@ export function QuizSiteFooter({
   const footer = schema.footer ?? emptyFooter();
   const badgePreset = framePreset(theme, schema, phase);
   if (!footer.enabled) return <PoweredByStrikeBadge preset={badgePreset} floating embedded={embedded} />;
-  return <ClientFooter footer={footer} theme={theme} />;
+  return <ClientFooter footer={footer} theme={theme} embedded={embedded} />;
 }
 
-function ClientFooter({ footer, theme }: { footer: QuizFooterConfig; theme: ThemeConfig }) {
+function ClientFooter({ footer, theme, embedded }: { footer: QuizFooterConfig; theme: ThemeConfig; embedded: boolean }) {
   const tone = toneOf(theme.preset);
   const [open, setOpen] = useState<QuizFooterLink | null>(null);
   const links = (footer.links ?? []).filter((item) => item.label.trim());
@@ -107,28 +107,30 @@ function ClientFooter({ footer, theme }: { footer: QuizFooterConfig; theme: Them
 
   return (
     <>
-      <footer style={{ background: tone.bg, color: tone.fg, borderTop: `1px solid ${tone.line}` }}>
-        <div className="mx-auto max-w-5xl px-6 py-6">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+      <footer className="static" style={{ background: tone.bg, color: tone.fg, borderTop: `1px solid ${tone.line}` }}>
+        <div className="flex flex-col items-start gap-4 px-5 py-7 pb-[calc(1.75rem+env(safe-area-inset-bottom))] @min-[640px]/quiz:mx-auto @min-[640px]/quiz:max-w-5xl @min-[640px]/quiz:px-6 @min-[640px]/quiz:py-6">
+          <div className="flex w-full flex-col items-start gap-4 @min-[640px]/quiz:flex-row @min-[640px]/quiz:justify-between">
             <div className="min-w-0">
-              {footer.companyName?.trim() ? <p className="text-sm font-medium"><span>{footer.companyName}</span></p> : null}
-              {footer.legalDetails?.trim() ? <p className="text-[12px] opacity-65"><span>{footer.legalDetails}</span></p> : null}
-              {footer.contactInfo?.trim() ? <p className="text-[12px] opacity-65"><span>{footer.contactInfo}</span></p> : null}
+              {footer.companyName?.trim() ? <p className="break-words text-sm font-medium"><span>{footer.companyName}</span></p> : null}
+              {footer.legalDetails?.trim() ? <p className="break-words text-[12px] opacity-65"><span>{footer.legalDetails}</span></p> : null}
+              {footer.contactInfo?.trim() ? <p className="break-words text-[12px] opacity-65"><span>{footer.contactInfo}</span></p> : null}
             </div>
+            {footer.disclaimer?.trim() ? <p className="break-words text-[11px] leading-5 opacity-50 @min-[640px]/quiz:hidden"><span>{footer.disclaimer}</span></p> : null}
             {links.length > 0 ? (
-              <nav className="flex flex-wrap gap-x-4 gap-y-2 sm:max-w-[50%] sm:justify-end" aria-label="Документы">
+              <nav className="flex w-full flex-col items-start @min-[640px]/quiz:max-w-[50%] @min-[640px]/quiz:flex-row @min-[640px]/quiz:flex-wrap @min-[640px]/quiz:justify-end" aria-label="Документы">
                 {links.map((item) => {
                   const href = item.mode === "url" ? safeUrl(item.url ?? "") : "";
+                  const linkClass = "inline-flex min-h-9 items-center text-[12px] opacity-75 transition hover:opacity-100";
                   if (item.mode === "url") {
-                    if (!href) return <span key={item.id} className="text-[12px] opacity-50"><span>{item.label}</span></span>;
+                    if (!href) return <span key={item.id} className="inline-flex min-h-9 items-center text-[12px] opacity-50"><span>{item.label}</span></span>;
                     return (
-                      <a key={item.id} href={href} target="_blank" rel="noopener noreferrer" className="text-[12px] opacity-75 transition hover:opacity-100" style={{ color: tone.fg }}>
+                      <a key={item.id} href={href} target="_blank" rel="noopener noreferrer" className={linkClass} style={{ color: tone.fg }}>
                         <span>{item.label}</span>
                       </a>
                     );
                   }
                   return (
-                    <button key={item.id} type="button" className="text-[12px] opacity-75 transition hover:opacity-100" style={{ color: tone.fg }} onClick={() => setOpen(item)}>
+                    <button key={item.id} type="button" className={linkClass} style={{ color: tone.fg }} onClick={() => setOpen(item)}>
                       <span>{item.label}</span>
                     </button>
                   );
@@ -136,26 +138,29 @@ function ClientFooter({ footer, theme }: { footer: QuizFooterConfig; theme: Them
               </nav>
             ) : null}
           </div>
-          {footer.disclaimer?.trim() ? <p className="mt-3 text-[11px] opacity-50"><span>{footer.disclaimer}</span></p> : null}
-          <div className="mx-auto mt-4 flex justify-center border-t pt-4" style={{ borderColor: tone.line }}>
+          {footer.disclaimer?.trim() ? <p className="hidden break-words text-[11px] leading-5 opacity-50 @min-[640px]/quiz:block"><span>{footer.disclaimer}</span></p> : null}
+          <div className="flex w-full justify-center border-t pt-4" style={{ borderColor: tone.line }}>
             <PoweredByStrikeBadge preset={theme.preset} />
           </div>
         </div>
       </footer>
-      {open ? <DocModal link={open} tone={tone} onClose={() => setOpen(null)} /> : null}
+      {open ? <DocModal link={open} tone={tone} embedded={embedded} onClose={() => setOpen(null)} /> : null}
     </>
   );
 }
 
-function DocModal({ link, tone, onClose }: { link: QuizFooterLink; tone: Tone; onClose: () => void }) {
+function DocModal({ link, tone, embedded, onClose }: { link: QuizFooterLink; tone: Tone; embedded: boolean; onClose: () => void }) {
+  void embedded;
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center px-4" style={{ background: "rgba(0,0,0,0.45)" }} onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={link.label} className="max-h-[min(70vh,560px)] w-full max-w-lg overflow-y-auto rounded-2xl px-6 py-5" style={{ background: tone.bg, color: tone.fg }} onClick={(event) => event.stopPropagation()}>
-        <div className="flex items-start justify-between gap-4">
-          <h2 className="text-base font-medium"><span>{link.label}</span></h2>
-          <button type="button" className="text-[12px] opacity-65 transition hover:opacity-100" onClick={onClose}><span>Закрыть</span></button>
+    <div className="fixed inset-0 z-50 flex items-end p-0 @min-[640px]/quiz:items-center @min-[640px]/quiz:p-4" style={{ background: "rgba(0,0,0,0.45)" }} onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={link.label} className="flex h-[100svh] w-full flex-col overflow-hidden @min-[640px]/quiz:mx-auto @min-[640px]/quiz:h-auto @min-[640px]/quiz:max-h-[min(70vh,560px)] @min-[640px]/quiz:max-w-lg @min-[640px]/quiz:rounded-2xl" style={{ background: tone.bg, color: tone.fg }} onClick={(event) => event.stopPropagation()}>
+        <div className="flex items-start justify-between gap-4 px-5 pb-2 pt-4">
+          <h2 className="break-words pt-2 text-base font-medium"><span>{link.label}</span></h2>
+          <button type="button" aria-label="Закрыть" className="grid h-10 w-10 shrink-0 place-items-center text-xl leading-none opacity-70 transition hover:opacity-100" onClick={onClose}><span>×</span></button>
         </div>
-        <p className="mt-4 whitespace-pre-wrap text-sm leading-6 opacity-80"><span>{link.content?.trim() || "Текст документа пока не добавлен."}</span></p>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
+          <p className="whitespace-pre-wrap text-sm leading-6 opacity-80"><span>{link.content?.trim() || "Текст документа пока не добавлен."}</span></p>
+        </div>
       </div>
     </div>
   );

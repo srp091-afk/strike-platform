@@ -37,14 +37,14 @@ export function QuizCtaButton({
     ? "flex w-full"
     : editorial
       ? "flex w-full @min-[1080px]/stage:w-auto"
-      : "flex w-full sm:w-auto";
+      : "flex w-full @min-[640px]/quiz:w-auto";
   const face = compact
     ? "min-h-[56px] w-full px-8 text-[16px]"
     : fluid
       ? "min-h-[56px] w-full px-8 text-[16px] sm:min-h-[62px] sm:px-10 sm:text-[17px]"
       : editorial
         ? "min-h-[58px] w-full px-8 text-[16px] sm:px-10 sm:text-[17px] @min-[1080px]/stage:min-h-[62px] @min-[1080px]/stage:min-w-[264px]"
-        : "min-h-[58px] w-full max-sm:min-h-[56px] px-8 text-[16px] sm:min-h-[62px] sm:min-w-[240px] sm:px-10 sm:text-[17px] md:min-w-[264px]";
+        : "min-h-[56px] w-full px-8 text-[16px] font-semibold @min-[640px]/quiz:min-h-[62px] @min-[640px]/quiz:min-w-[240px] @min-[640px]/quiz:px-10 @min-[640px]/quiz:text-[17px]";
   return (
     <span
       className={`cta-shell cta-shell-${motion} group/cta inline-flex max-w-full items-stretch ${beam ? "p-[1.5px]" : ""} ${frame} ${className} transition-transform duration-200 hover:-translate-y-[1px] has-[:active]:translate-y-0 has-[:active]:scale-[0.985] has-[:disabled]:hover:translate-y-0`}

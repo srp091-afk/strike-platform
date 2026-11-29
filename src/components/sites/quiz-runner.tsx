@@ -201,21 +201,23 @@ export function QuizRunner({
   const narrow = useConsultantNarrow(compact);
   const resolved = shownPhase === "step" && step ? resolveConsultant(schema.consultant, step, !live) : null;
   const tone = noteTone(theme.preset);
-  const shellClass = `${embedded ? "relative flex min-h-0 min-w-0 flex-1 flex-col" : "relative flex min-h-[100dvh] flex-col"} quiz-canvas`;
+  const shellClass = `${embedded ? "relative flex min-h-full min-w-0 flex-1 flex-col overflow-x-clip" : "relative flex min-h-[100svh] flex-col overflow-x-clip"} quiz-canvas`;
   const canvas = canvasStyle(theme, palette);
   const runningTotal = schema.calculator.enabled && estimate > 0 ? `${schema.calculator.label}: ${formatAmount(schema, estimate)}` : null;
   const foot = <QuizSiteFooter schema={schema} theme={theme} phase={shownPhase} embedded={embedded} />;
   const clearBadge = !(schema.footer?.enabled);
   function stage(screen: ReactNode) {
-    if (!embedded) return <>{screen}{foot}</>;
-    return <div className="relative flex h-full min-h-0 flex-col">{screen}{foot}</div>;
+    if (!embedded) return <div className="@container/quiz overflow-x-clip">{screen}{foot}</div>;
+    return (
+      <div className="@container/quiz relative h-full min-h-0 overflow-x-clip overflow-y-auto">
+        <div className="flex min-h-full flex-col">{screen}{foot}</div>
+      </div>
+    );
   }
   if (shownPhase === "start") {
     return stage(
       <div className={shellClass} style={canvas}>
-        <div className={embedded ? "min-h-0 flex-1" : "h-[100dvh] overflow-hidden"}>
-          <StartScreen schema={schema} theme={theme} siteTitle={siteTitle} compact={compact} pinnedSplit={embedded && !compact} onStart={() => { setPhase("step"); if (live && siteId) void sendEvent(siteId, "quiz_start"); }} />
-        </div>
+        <StartScreen schema={schema} theme={theme} siteTitle={siteTitle} compact={compact} framed={embedded} pinnedSplit={embedded && !compact} onStart={() => { setPhase("step"); if (live && siteId) void sendEvent(siteId, "quiz_start"); }} />
       </div>,
     );
   }
@@ -225,7 +227,7 @@ export function QuizRunner({
       <div className="h-1 w-full" style={{ background: palette.line }}>
         <div className="h-full" style={{ width: `${Math.round(progress * 100)}%`, background: palette.accent }} />
       </div>
-      <div className={`mx-auto flex w-full flex-1 flex-col px-5 pt-8 sm:pt-14 ${clearBadge ? "pb-20" : "pb-8 sm:pb-14"} ${resolved && !narrow ? "max-w-4xl" : "max-w-xl"} ${embedded ? "min-h-0 overflow-y-auto" : ""}`}>
+      <div className={`mx-auto flex w-full flex-1 flex-col px-5 pt-8 @min-[640px]/quiz:pt-14 ${clearBadge ? "pb-[calc(3.5rem+env(safe-area-inset-bottom))] @min-[640px]/quiz:pb-[calc(3rem+env(safe-area-inset-bottom))]" : "pb-8 @min-[640px]/quiz:pb-14"} ${resolved && !narrow ? "max-w-4xl" : "max-w-xl"}`}>
         {theme.logoUrl ? <img src={theme.logoUrl} alt="" className="mb-8 max-h-8 w-auto max-w-full object-contain sm:max-h-9" /> : null}
         {shownPhase === "step" && step ? (
           <Question
@@ -308,23 +310,23 @@ function StepRail({ index, total, bonusTitle, palette, tone }: { index: number; 
   const done = total > 0 ? Math.round(((index + 1) / total) * 100) : 0;
   const Icon = last ? Gift : Lock;
   return (
-    <div className="@container/rail mb-6 flex flex-wrap items-center justify-between gap-3 border-b pb-5 @min-[640px]/rail:mb-7" style={{ borderColor: ink.line }}>
-      <div className="flex min-w-0 items-center gap-3">
+    <div className="mb-6 flex flex-col items-start gap-2 border-b pb-5 @min-[640px]/quiz:mb-7 @min-[640px]/quiz:flex-row @min-[640px]/quiz:items-center @min-[640px]/quiz:justify-between" style={{ borderColor: ink.line }}>
+      <div className="flex min-w-0 flex-wrap items-center gap-3">
         <p className="shrink-0 text-[12px] font-medium tracking-wide" style={{ color: ink.quiet }}><span>{`Шаг ${index + 1} из ${total}`}</span></p>
-        <div className="flex items-center gap-1" aria-hidden="true">
+        <div className="flex max-w-full flex-wrap items-center gap-1" aria-hidden="true">
           {Array.from({ length: total }, (_, mark) => (
             <span key={mark} className="h-1 w-4 rounded-full" style={{ background: palette.accent, opacity: mark <= index ? 1 : 0.12 }} />
           ))}
         </div>
       </div>
       {bonusTitle ? (
-        <div className="inline-flex w-fit max-w-full items-center gap-2.5 rounded-full px-3 py-1.5" style={{ background: ink.chip, border: `1px solid ${ink.chipLine}` }}>
+        <div className="inline-flex w-full max-w-full items-center gap-2.5 rounded-full px-3 py-1.5 @min-[640px]/quiz:w-fit" style={{ background: ink.chip, border: `1px solid ${ink.chipLine}` }}>
           <Icon size={13} strokeWidth={1.75} className="shrink-0" color={palette.accent} style={{ opacity: last ? 1 : 0.8 }} />
-          <p className="min-w-0 truncate text-[12px] leading-4">
+          <p className="min-w-0 break-words text-[12px] leading-4">
             <span style={{ color: ink.quiet }}>{prefix}</span>
             <span className="font-medium" style={{ color: ink.strong }}>{bonusTitle}</span>
           </p>
-          <span className="hidden h-1 w-8 shrink-0 overflow-hidden rounded-full @min-[640px]/rail:block" aria-hidden="true" style={{ background: ink.track }}>
+          <span className="hidden h-1 w-8 shrink-0 overflow-hidden rounded-full @min-[640px]/quiz:block" aria-hidden="true" style={{ background: ink.track }}>
             <span className="block h-full rounded-full" style={{ width: `${done}%`, background: palette.accent }} />
           </span>
         </div>
@@ -372,12 +374,11 @@ function Question(props: {
       <StepRail index={props.index} total={props.total} bonusTitle={props.bonusTitle} palette={palette} tone={props.tone} />
       <div className={aside ? "grid grid-cols-[minmax(0,1fr)_minmax(220px,300px)] items-start gap-x-6" : ""}>
       <div>
-      <h2 className="text-3xl font-semibold tracking-tight"><span>{step.title}</span></h2>
-      {step.subtitle ? <p className="mt-3 leading-6" style={{ color: palette.muted }}><span>{step.subtitle}</span></p> : null}
-      {props.consultant && props.narrow ? <ConsultantHost resolved={props.consultant} palette={palette} compact framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} /> : null}
+      <h2 className="break-words text-[26px] font-semibold tracking-tight @min-[640px]/quiz:text-3xl" style={{ lineHeight: 1.2 }}><span>{step.title}</span></h2>
+      {step.subtitle ? <p className="mt-3 break-words leading-6" style={{ color: palette.muted }}><span>{step.subtitle}</span></p> : null}
       <div className="mt-8">
         {step.type === "text_input" ? (
-          <input value={props.answer?.text ?? ""} placeholder={step.placeholder} onChange={(event) => props.onText(event.target.value)} className="h-12 w-full border bg-transparent px-4 outline-none" style={{ borderColor: palette.line, borderRadius: palette.radius, color: palette.fg }} />
+          <input value={props.answer?.text ?? ""} placeholder={step.placeholder} onChange={(event) => props.onText(event.target.value)} className="h-12 w-full border bg-transparent px-4 text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={{ borderColor: palette.line, borderRadius: palette.radius, color: palette.fg }} />
         ) : null}
         {step.type === "range_slider" ? (
           <label className="grid gap-3">
@@ -395,7 +396,7 @@ function Question(props: {
         ) : null}
         {cards ? (
           <div className="@container/options">
-            <div className={`grid grid-cols-2 gap-3 ${aside || props.compact ? "" : "@min-[680px]/options:grid-cols-3"}`}>
+            <div className={`grid grid-cols-2 gap-2.5 @min-[640px]/quiz:gap-3 ${aside || props.compact ? "" : "@min-[680px]/options:grid-cols-3"}`}>
               {step.options.map((option) => (
                 <OptionCard key={option.id} label={option.label} imageUrl={option.imageUrl} active={selected.has(option.id)} multiple={multiple} palette={palette} onChoose={() => props.onChoose(option.id, !multiple)} />
               ))}
@@ -424,7 +425,7 @@ function Question(props: {
                 <button key={option.id} type="button" onClick={() => props.onChoose(option.id, !multiple)} className="flex items-start gap-3 border px-4 py-4 text-left transition-colors" style={{ borderColor: active ? palette.accent : palette.line, background: active ? palette.card : "transparent", borderRadius: palette.radius }}>
                   <PickMark multiple={multiple} active={active} accent={palette.accent} line={palette.line} />
                   <span className="min-w-0">
-                    <span className="block text-base font-medium">{option.label}</span>
+                    <span className="block break-words text-base font-medium">{option.label}</span>
                     {option.description ? <span className="mt-1 block text-sm" style={{ color: palette.muted }}>{option.description}</span> : null}
                   </span>
                 </button>
@@ -433,10 +434,10 @@ function Question(props: {
           </div>
         ) : null}
       </div>
-      {props.consultant ? null : step.expertTip ? <p className="mt-6 text-sm" style={{ color: palette.muted }}><span>{step.expertTip}</span></p> : null}
-      {props.estimateText ? <p className="mt-6 text-sm" style={{ color: palette.muted }}><span>{props.estimateText}</span></p> : null}
+      {props.consultant ? null : step.expertTip ? <p className="mt-4 text-sm" style={{ color: palette.muted }}><span>{step.expertTip}</span></p> : null}
+      {props.estimateText ? <p className="mt-4 text-sm" style={{ color: palette.muted }}><span>{props.estimateText}</span></p> : null}
       {props.canBack || needsNext || manual ? (
-        <div className={`mt-6 flex items-center gap-3 ${props.canBack && (needsNext || manual) ? "justify-between" : props.canBack ? "justify-start" : "justify-end"}`}>
+        <div className={`mt-4 flex items-center gap-3 ${props.canBack && (needsNext || manual) ? "justify-between" : props.canBack ? "justify-start" : "justify-end"}`}>
           {props.canBack ? <QuietBack color={palette.fg} onClick={props.onBack} /> : null}
           {manual ? (
             skip ? (
@@ -456,6 +457,7 @@ function Question(props: {
           ) : null}
         </div>
       ) : null}
+      {props.consultant && props.narrow ? <ConsultantHost resolved={props.consultant} palette={palette} compact framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} /> : null}
       </div>
       {aside}
       </div>
@@ -660,7 +662,7 @@ function DateField({
         {label ? <span className="text-[11px] font-medium" style={{ color: palette.muted }}>{label}</span> : null}
         <span className={`text-[16px] font-medium ${value ? "" : "opacity-45"}`}>{value ? formatRuDate(value) : "Выберите дату"}</span>
       </span>
-      <input type="date" value={value} min={min} aria-label={label || "Дата"} className="absolute inset-0 cursor-pointer opacity-0" style={{ colorScheme: dark ? "dark" : "light" }} onChange={(event) => onChange(event.target.value)} />
+      <input type="date" value={value} min={min} aria-label={label || "Дата"} className="absolute inset-0 cursor-pointer text-[16px] opacity-0" style={{ colorScheme: dark ? "dark" : "light" }} onChange={(event) => onChange(event.target.value)} />
     </label>
   );
 }
@@ -748,7 +750,7 @@ function OptionCard({
       </span>
       <span className="flex items-start gap-2 px-3 py-3">
         <PickMark multiple={multiple} active={active} accent={palette.accent} line={palette.line} />
-        <span className="min-w-0 text-[14px] font-medium leading-snug">{label}</span>
+        <span className="min-w-0 break-words text-[14px] font-medium leading-snug">{label}</span>
       </span>
     </button>
   );
@@ -802,12 +804,12 @@ function Lead(props: {
     <form className="flex flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); props.onSubmit(); }}>
       {preview ? <ResultPreviewCard result={props.result} theme={props.theme} palette={props.palette} compact={props.compact} onBack={props.onBack} /> : null}
       <div className={preview ? `mt-7 border-t pt-7 ${dark ? "border-white/10" : "border-black/[0.08]"}` : ""}>
-      {preview ? null : <h2 className="text-3xl font-semibold tracking-tight"><span>{lead.headline}</span></h2>}
-      {preview ? <h3 className="text-xl font-semibold tracking-tight"><span>{lead.headline}</span></h3> : null}
+      {preview ? null : <h2 className="break-words text-[26px] font-semibold tracking-tight @min-[640px]/quiz:text-3xl" style={{ lineHeight: 1.2 }}><span>{lead.headline}</span></h2>}
+      {preview ? <h3 className="break-words text-xl font-semibold tracking-tight"><span>{lead.headline}</span></h3> : null}
       {lead.subheadline.trim() ? <p className="mt-3 leading-6" style={{ color: props.palette.muted }}><span>{lead.subheadline}</span></p> : null}
       {bonus ? (
-        <p className="mb-5 mt-1.5 flex items-center gap-1.5 text-[13px] leading-5" style={{ color: props.palette.muted }}>
-          <Gift size={14} color={props.palette.accent} />
+        <p className="mb-5 mt-1.5 text-[13px] leading-5" style={{ color: props.palette.muted }}>
+          <Gift size={14} color={props.palette.accent} className="mr-1.5 inline align-[-2px]" />
           <span>Вместе с расчётом откроется: </span>
           <span className="font-medium" style={{ color: dark ? "#FFFFFF" : "#18181B" }}>{bonus}</span>
         </p>
@@ -815,14 +817,14 @@ function Lead(props: {
       <ExpertSign consultant={props.schema.consultant} palette={props.palette} />
       {props.estimateText ? <p className="mt-4 text-sm" style={{ color: props.palette.fg }}><span>{props.estimateText}</span></p> : null}
       <div className="mt-4 grid gap-3">
-        {lead.askName ? <input style={field} placeholder="Имя" value={props.name} onChange={(event) => props.onName(event.target.value)} /> : null}
-        {lead.askPhone ? <input style={field} placeholder="Телефон с кодом страны" value={props.phone} onChange={(event) => props.onPhone(event.target.value)} /> : null}
-        {lead.askEmail ? <input style={field} placeholder="Email" value={props.email} onChange={(event) => props.onEmail(event.target.value)} /> : null}
+        {lead.askName ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder="Имя" value={props.name} onChange={(event) => props.onName(event.target.value)} /> : null}
+        {lead.askPhone ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder="Телефон с кодом страны" value={props.phone} onChange={(event) => props.onPhone(event.target.value)} /> : null}
+        {lead.askEmail ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder="Email" value={props.email} onChange={(event) => props.onEmail(event.target.value)} /> : null}
         {lead.askMessenger ? (
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-2 gap-2 @min-[420px]/quiz:grid-cols-3">
             {channels.map((item) => (
-              <button key={item.id} type="button" className="h-10 min-w-[30%] flex-1 border px-2 text-sm" style={{ borderColor: props.messenger === item.id ? props.palette.accent : props.palette.line, borderRadius: props.palette.radius }} onClick={() => props.onMessenger(item.id)}>
-                <span>{item.label}</span>
+              <button key={item.id} type="button" className="min-h-11 border px-2 text-[15px]" style={{ borderColor: props.messenger === item.id ? props.palette.accent : props.palette.line, borderRadius: props.palette.radius }} onClick={() => props.onMessenger(item.id)}>
+                <span className="break-words">{item.label}</span>
               </button>
             ))}
           </div>
@@ -863,7 +865,7 @@ function Thanks({ schema, theme, palette, result, compact = false, estimateText 
     <div className="flex flex-1 flex-col">
       {reveal ? <ResultPreviewCard result={result} theme={theme} palette={palette} compact={compact} unlocked /> : null}
       {held ? <p className="text-sm font-medium" style={{ color: palette.fg }}><span>{held}</span></p> : null}
-      <h2 className={`${reveal || schema.resultPreview.enabled ? "mt-6" : ""} text-4xl font-semibold tracking-tight`}><span>{schema.thankYouScreen.headline}</span></h2>
+      <h2 className={`${reveal || schema.resultPreview.enabled ? "mt-6" : ""} break-words text-[28px] font-semibold tracking-tight @min-[640px]/quiz:text-4xl`} style={{ lineHeight: 1.15 }}><span>{schema.thankYouScreen.headline}</span></h2>
       <p className="mt-4 text-lg leading-7" style={{ color: palette.muted }}><span>{schema.thankYouScreen.subheadline}</span></p>
       {schema.thankYouScreen.showSummary && estimateText && !schema.resultPreview.enabled ? <p className="mt-6 text-sm" style={{ color: palette.fg }}><span>{estimateText}</span></p> : null}
       <UnlockedGifts schema={schema} palette={palette} />

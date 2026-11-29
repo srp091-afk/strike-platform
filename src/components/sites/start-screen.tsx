@@ -23,6 +23,7 @@ export function StartScreen({
   theme,
   siteTitle,
   compact = false,
+  framed = false,
   pinnedSplit = false,
   onStart,
 }: {
@@ -30,10 +31,13 @@ export function StartScreen({
   theme: ThemeConfig;
   siteTitle: string;
   compact?: boolean;
+  /** Превью в рамке студии: высота от рамки, а не от окна браузера. */
+  framed?: boolean;
   /** Студия в режиме Desktop: всегда две колонки, без стопки из-за узкого холста. */
   pinnedSplit?: boolean;
   onStart: () => void;
 }) {
+  const fill = framed ? "min-h-full" : "min-h-[100svh]";
   const palette = quizPalette(theme);
   const start = schema.startScreen;
   const frame = heroFrame(theme, start.heroContrastMode);
@@ -67,16 +71,17 @@ export function StartScreen({
   );
 
   if (start.layout === "editorial_split") {
-    if (compact) return <EditorialMobile palette={palette} theme={frame} start={start} siteTitle={siteTitle} content={editorialCopy} />;
-    if (pinnedSplit) return <EditorialDesktop palette={palette} theme={frame} start={start} siteTitle={siteTitle} content={editorialCopy} />;
+    if (compact) return <EditorialMobile palette={palette} theme={frame} start={start} siteTitle={siteTitle} fill={fill} content={editorialCopy} />;
+    if (pinnedSplit) return <EditorialDesktop palette={palette} theme={frame} start={start} siteTitle={siteTitle} fill={fill} framed content={editorialCopy} />;
     return (
-      <div className="@container/stage h-full min-h-0 w-full">
-        <div className="h-full @min-[760px]/stage:hidden">
+      <div className="@container/stage w-full">
+        <div className="@min-[760px]/stage:hidden">
           <EditorialMobile
             palette={palette}
             theme={frame}
             start={start}
             siteTitle={siteTitle}
+            fill={fill}
             content={(
               <Copy
                 schema={schema}
@@ -92,14 +97,14 @@ export function StartScreen({
             )}
           />
         </div>
-        <div className="hidden h-full @min-[760px]/stage:block"><EditorialDesktop palette={palette} theme={frame} start={start} siteTitle={siteTitle} content={editorialCopy} /></div>
+        <div className="hidden @min-[760px]/stage:block"><EditorialDesktop palette={palette} theme={frame} start={start} siteTitle={siteTitle} fill={fill} framed={framed} content={editorialCopy} /></div>
       </div>
     );
   }
   if (start.layout === "spotlight_center") {
     return (
-      <Stage palette={palette} theme={frame} start={start} compact={compact} vignette>
-        <div className={`relative z-10 flex h-full flex-col justify-center ${compact ? "px-5 pb-16 pt-6" : "px-6 pb-16 pt-8"}`}>
+      <Stage palette={palette} theme={frame} start={start} compact={compact} fill={fill} vignette>
+        <div className={`relative z-10 flex flex-1 flex-col justify-center ${compact ? "px-5 pb-16 pt-6" : "px-6 pb-16 pt-8"}`}>
           <div className="mx-auto w-full max-w-2xl">{copy}</div>
         </div>
       </Stage>
@@ -107,7 +112,7 @@ export function StartScreen({
   }
   if (start.layout === "swiss_minimal") {
     return (
-      <div className="relative flex h-full min-h-0 flex-col justify-center overflow-hidden" style={{ background: architectural(frame), color: tone.fg, fontFamily: palette.font }}>
+      <div className={`relative flex ${fill} flex-col justify-center overflow-hidden`} style={{ background: architectural(frame), color: tone.fg, fontFamily: palette.font }}>
         <div className={`mx-auto flex w-full max-w-3xl flex-col ${compact ? "px-5 pb-16 pt-6" : "px-10 pb-16 pt-8"}`}>
           {copy}
         </div>
@@ -115,8 +120,8 @@ export function StartScreen({
     );
   }
   return (
-    <Stage palette={palette} theme={frame} start={start} compact={compact}>
-      <div className={`relative z-10 flex h-full min-h-0 flex-col justify-center ${compact ? "px-5 pb-16 pt-6" : "px-8 pb-16 pt-8 md:px-12"}`}>
+    <Stage palette={palette} theme={frame} start={start} compact={compact} fill={fill}>
+      <div className={`relative z-10 flex flex-1 flex-col justify-center ${compact ? "px-5 pb-16 pt-6" : "px-8 pb-16 pt-8 md:px-12"}`}>
         <div className={compact ? "w-full" : "max-w-3xl"}>{copy}</div>
       </div>
     </Stage>
@@ -128,17 +133,21 @@ function EditorialDesktop({
   theme,
   start,
   siteTitle,
+  fill,
+  framed = false,
   content,
 }: {
   palette: QuizPalette;
   theme: ThemeConfig;
   start: QuizSchema["startScreen"];
   siteTitle: string;
+  fill: string;
+  framed?: boolean;
   content: ReactNode;
 }) {
   return (
-    <div className="@container/stage grid h-full min-h-0 w-full grid-cols-2 overflow-hidden" style={{ background: architectural(theme), color: startInk(theme).fg, fontFamily: palette.font }}>
-      <div className="flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto">
+    <div className={`@container/stage grid ${fill} w-full grid-cols-2 overflow-hidden`} style={{ background: architectural(theme), color: startInk(theme).fg, fontFamily: palette.font }}>
+      <div className={`flex min-w-0 flex-col overflow-x-hidden ${framed ? "min-h-0 overflow-y-auto" : ""}`}>
         <div className="m-auto w-full min-w-0 px-6 pb-16 pt-6 @min-[900px]/stage:px-8 @min-[1200px]/stage:px-10">
           {content}
         </div>
@@ -156,22 +165,24 @@ function EditorialMobile({
   theme,
   start,
   siteTitle,
+  fill,
   content,
 }: {
   palette: QuizPalette;
   theme: ThemeConfig;
   start: QuizSchema["startScreen"];
   siteTitle: string;
+  fill: string;
   content: ReactNode;
 }) {
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden" style={{ background: architectural(theme), color: startInk(theme).fg, fontFamily: palette.font }}>
-      <div className="relative h-[32%] min-h-[120px] max-h-[240px] shrink-0 overflow-hidden">
+    <div className={`relative flex ${fill} w-full flex-col overflow-hidden`} style={{ background: architectural(theme), color: startInk(theme).fg, fontFamily: palette.font }}>
+      <div className="relative h-[168px] shrink-0 overflow-hidden">
         <Media start={start} theme={theme} />
         <BrandMark start={start} theme={theme} siteTitle={siteTitle} className="left-4 top-4" light />
         <div className="absolute inset-x-0 bottom-0 h-16" style={{ background: `linear-gradient(180deg, transparent, ${surfaceBase(theme)})` }} />
       </div>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
+      <div className="flex min-w-0 flex-1 flex-col">
         <div className="m-auto w-full min-w-0 px-5 pb-16 pt-4">{content}</div>
       </div>
     </div>
@@ -183,6 +194,7 @@ function Stage({
   theme,
   start,
   compact,
+  fill,
   vignette,
   children,
 }: {
@@ -190,11 +202,12 @@ function Stage({
   theme: ThemeConfig;
   start: QuizSchema["startScreen"];
   compact: boolean;
+  fill: string;
   vignette?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="relative h-full min-h-0 overflow-hidden" style={{ background: architectural(theme), color: startInk(theme).fg, fontFamily: palette.font }}>
+    <div className={`relative flex ${fill} w-full flex-col overflow-hidden`} style={{ background: architectural(theme), color: startInk(theme).fg, fontFamily: palette.font }}>
       <Media start={start} theme={theme} />
       <Scrim start={start} theme={theme} compact={compact} vignette={vignette} fallback={!start.media.url} />
       {children}
@@ -230,8 +243,8 @@ function Scrim({
   const strength = start.media.overlayOpacity / 100;
   const wash = theme.preset === "dark_premium" ? null : theme.preset === "editorial_warm" ? "246,242,234" : "250,250,250";
   const vertical = wash
-    ? `linear-gradient(180deg, rgba(${wash},${veil(0.06 + strength * 0.22)}) 0%, rgba(${wash},${veil(0.18 + strength * 0.5)}) 48%, rgba(${wash},${veil(0.28 + strength * 0.62)}) 100%)`
-    : `linear-gradient(180deg, rgba(0,0,0,${(strength * 0.2).toFixed(2)}) 0%, rgba(0,0,0,${(strength * 0.55).toFixed(2)}) 42%, rgba(0,0,0,${Math.min(0.9, strength + 0.12).toFixed(2)}) 100%)`;
+    ? `linear-gradient(180deg, rgba(${wash},${veil(0.2 + strength * 0.18)}) 0%, rgba(${wash},${veil(0.58 + strength * 0.28)}) 42%, rgba(${wash},${veil(0.82 + strength * 0.12)}) 100%)`
+    : `linear-gradient(180deg, rgba(0,0,0,${(0.28 + strength * 0.18).toFixed(2)}) 0%, rgba(0,0,0,${(0.58 + strength * 0.22).toFixed(2)}) 40%, rgba(0,0,0,${Math.min(0.94, 0.74 + strength * 0.18).toFixed(2)}) 100%)`;
   const horizontal = wash
     ? `linear-gradient(90deg, rgba(${wash},${veil(0.38 + strength * 0.62)}) 0%, rgba(${wash},${veil(0.08 + strength * 0.38)}) 38%, rgba(${wash},${veil(strength * 0.06)}) 100%)`
     : `linear-gradient(90deg, rgba(0,0,0,${strength.toFixed(2)}) 0%, rgba(0,0,0,${(strength * 0.62).toFixed(2)}) 42%, rgba(0,0,0,${(strength * 0.18).toFixed(2)}) 100%)`;
@@ -277,10 +290,10 @@ function Copy({
   const badgeLead = start.highlightStyle === "badge";
   const headlineLead = badgeLead ? "" : "leading-[1.15]";
   const headlineSize = compact
-    ? "mt-3 text-[1.7rem]"
+    ? "mt-3 text-[28px] leading-[1.15]"
     : editorial
-      ? "mt-3 text-[clamp(1.35rem,3.4cqw,3.5rem)]"
-      : "mt-3 text-[clamp(1.75rem,3.4vw,3.5rem)]";
+      ? "mt-3 text-[clamp(1.35rem,3.4cqw,3.5rem)] leading-[1.15]"
+      : "mt-3 text-[28px] leading-[1.15] @min-[640px]/quiz:text-5xl";
   const trust = trustVisible(start) ? <TrustBadge start={start} theme={theme} /> : null;
   const trustOnTop = start.trustBadgePosition === "top_header";
   const brandInCopy = start.layout !== "editorial_split";
@@ -304,7 +317,7 @@ function Copy({
           <span className="min-w-0 break-words">{start.eyebrow.text}</span>
         </p>
       ) : null}
-      <h1 className={`max-w-full break-words font-semibold tracking-[-0.03em] ${headlineLead} ${headlineSize}`} style={{ color: tone.headline, ...(badgeLead ? { lineHeight: "calc(1.36em + 8px)" } : {}) }}>
+      <h1 className={`max-w-full break-words font-semibold tracking-[-0.03em] ${headlineLead} ${headlineSize}`} style={{ color: tone.headline, lineHeight: badgeLead ? "calc(1.36em + 8px)" : 1.15 }}>
         <Headline text={tightenHeadline(start.headline)} style={start.highlightStyle} accent={palette.accent} ink={ink} />
       </h1>
       {start.subheadline.show && start.subheadline.text ? (

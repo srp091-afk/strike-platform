@@ -165,14 +165,14 @@ function Editorial({ resolved, palette, compact, stepId, tone }: { resolved: Res
     </div>
   );
   const video = resolved.mode === "video" ? (
-    <PortraitVideo src={resolved.videoUrl} poster={resolved.poster} stepId={stepId} className={compact ? "mb-4 aspect-[4/5] w-full max-w-[180px]" : "mb-5 aspect-[4/5] w-full max-w-[220px]"} />
+    <PortraitVideo src={resolved.videoUrl} poster={resolved.poster} stepId={stepId} className={compact ? "aspect-video w-full max-w-[160px]" : "mb-5 aspect-[4/5] w-full max-w-[220px]"} />
   ) : null;
   if (compact) {
     return (
-      <aside className="mt-6 border-t pt-4" style={{ borderColor: ink.line }}>
-        <Byline resolved={resolved} palette={palette} ink={ink} size={32} />
-        {video ? <div className="mt-4">{video}</div> : null}
-        {resolved.placeholder || resolved.text ? <div className="mt-3">{copy}</div> : null}
+      <aside className="mt-4 border-t pt-3" style={{ borderColor: ink.line }}>
+        <Byline resolved={resolved} palette={palette} ink={ink} size={28} />
+        {video ? <div className="mt-3 max-w-[120px]">{video}</div> : null}
+        {resolved.placeholder || resolved.text ? <div className="mt-2">{copy}</div> : null}
       </aside>
     );
   }
