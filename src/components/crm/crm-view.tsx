@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
 
 import type { CrmLead, CrmStatus } from "@/lib/crm/leads";
+import { channelAppearance } from "@/lib/sites/contact-channels";
 import type { LandingListItem } from "@/lib/landing-types";
 import { jsonFetcher } from "@/lib/swr";
 
@@ -271,9 +272,8 @@ function StatusMenu({ status, onChange, compact = false }: { status: CrmStatus; 
 
 function MessengerBadge({ messenger }: { messenger: string }) {
   if (!messenger) return null;
-  const label = messenger === "whatsapp" ? "WhatsApp" : messenger === "telegram" ? "Telegram" : messenger === "phone" ? "Звонок" : messenger;
-  const tone = messenger === "whatsapp" ? "bg-emerald-50 text-emerald-700" : messenger === "telegram" ? "bg-sky-50 text-sky-700" : "bg-zinc-100 text-zinc-600";
-  return <span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${tone}`}>{label}</span>;
+  const channel = channelAppearance(messenger);
+  return <span className={`mt-1 inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${channel.tone}`}>{channel.label}</span>;
 }
 
 function Drawer({ lead, onClose, onSave, onDelete }: { lead: CrmLead; onClose: () => void; onSave: (id: string, patch: Record<string, unknown>, optimistic: (lead: CrmLead) => CrmLead) => Promise<CrmLead | null>; onDelete: (id: string) => Promise<void> }) {
@@ -297,7 +297,8 @@ function Drawer({ lead, onClose, onSave, onDelete }: { lead: CrmLead; onClose: (
   }, [onClose]);
   const digits = lead.phone.replace(/\D/g, "");
   const username = `${lead.name} ${lead.email} ${lead.answers.map((item) => item.answerText).join(" ")}`.match(/@([a-zA-Z0-9_]{4,})/);
-  const telegram = username ? `https://t.me/${username[1]}` : lead.messenger === "telegram" && digits ? `https://t.me/+${digits}` : "";
+  const channelKey = lead.messenger.trim().toLowerCase();
+  const telegram = username ? `https://t.me/${username[1]}` : channelKey === "telegram" && digits ? `https://t.me/+${digits}` : "";
   const utm = Object.entries(lead.utm).filter(([, value]) => value);
   return (
     <div className="fixed inset-0 z-[80] flex justify-end">
@@ -330,7 +331,7 @@ function Drawer({ lead, onClose, onSave, onDelete }: { lead: CrmLead; onClose: (
                 <span>{copied ? "Скопировано ✓" : "Скопировать телефон"}</span>
               </button>
             ) : null}
-            {lead.phone && lead.messenger === "phone" ? <span className="inline-flex h-9 items-center gap-1.5 text-[13px] text-zinc-500"><Phone className="h-3.5 w-3.5" /><span>{lead.phone}</span></span> : null}
+            {lead.phone && (channelKey === "phone" || channelKey === "звонок") ? <span className="inline-flex h-9 items-center gap-1.5 text-[13px] text-zinc-500"><Phone className="h-3.5 w-3.5" /><span>{lead.phone}</span></span> : null}
           </div>
           <section>
             <h3 className="text-[13px] font-semibold text-zinc-950"><span>Ответы квиза</span></h3>
@@ -448,7 +449,7 @@ function downloadCsv(rows: CrmLead[]) {
     const files = lead.answers.filter((item) => item.fileUrl).map((item) => item.fileUrl).join(" ");
     const answers = questions.map((title) => lead.answers.find((item) => (item.questionTitle || "Ответ") === title)?.answerText ?? "");
     const status = STATUSES.find((item) => item.id === lead.status)?.label ?? lead.status;
-    return [new Date(lead.createdAt).toLocaleString("ru-RU"), lead.sourceTitle, status, lead.name, lead.phone, lead.email, messengerLabel(lead.messenger), lead.dealAmount ?? "", lead.notes, ...answers, files];
+    return [new Date(lead.createdAt).toLocaleString("ru-RU"), lead.sourceTitle, status, lead.name, lead.phone, lead.email, channelAppearance(lead.messenger).label, lead.dealAmount ?? "", lead.notes, ...answers, files];
   })];
   const csv = `\uFEFF${lines.map((line) => line.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(";")).join("\n")}`;
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
@@ -460,9 +461,3 @@ function downloadCsv(rows: CrmLead[]) {
   URL.revokeObjectURL(url);
 }
 
-function messengerLabel(value: string) {
-  if (value === "whatsapp") return "WhatsApp";
-  if (value === "telegram") return "Telegram";
-  if (value === "phone") return "Звонок";
-  return value;
-}

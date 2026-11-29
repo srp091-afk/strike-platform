@@ -8,8 +8,6 @@ import { computeQuizResult, type QuizAnswerInput } from "@/lib/sites/quiz-calcul
 import { parseQuizSchema } from "@/lib/sites/quiz-schema";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
-const MESSENGERS = new Set(["whatsapp", "telegram", "phone", "email"]);
-
 export async function POST(request: Request) {
   await connection();
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
@@ -17,7 +15,7 @@ export async function POST(request: Request) {
   const name = text(body?.name).slice(0, 120);
   const phone = text(body?.phone).slice(0, 32);
   const email = text(body?.email).slice(0, 160);
-  const messenger = MESSENGERS.has(text(body?.messenger)) ? text(body?.messenger) : null;
+  const messenger = text(body?.messenger).slice(0, 40) || null;
   const answers = normalizeAnswers(body?.answers);
   if (!siteId) return Response.json({ error: "Сайт не найден." }, { status: 400 });
   if (!name && !phone && !email) return Response.json({ error: "Оставьте контакт." }, { status: 400 });

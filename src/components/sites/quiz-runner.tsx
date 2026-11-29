@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
+import { adaptContactCta, resolveMessengerOptions } from "@/lib/sites/contact-channels";
 import { contrastInk, quizPalette } from "@/lib/sites/theme";
 import { resolveCalculating, stepAllowsMultiple, stepShowsCards, type FileAccept, type QuizSchema, type QuizStep, type ThemeConfig } from "@/lib/sites/quiz-schema";
 import { computeQuizResult } from "@/lib/sites/quiz-calculator";
@@ -47,7 +48,9 @@ export function QuizRunner({
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
-  const [messenger, setMessenger] = useState(schema.leadScreen.messengers[0] ?? "whatsapp");
+  const channels = useMemo(() => resolveMessengerOptions(schema.leadScreen), [schema.leadScreen]);
+  const channelPicked = useRef(false);
+  const [messenger, setMessenger] = useState(channels[0]?.id ?? "");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [calculating, setCalculating] = useState(false);
@@ -66,6 +69,14 @@ export function QuizRunner({
   useEffect(() => {
     if (live && siteId) void sendEvent(siteId, "view");
   }, [live, siteId]);
+
+  useEffect(() => {
+    setMessenger((current) => {
+      const first = channels[0]?.id ?? "";
+      if (!channelPicked.current) return first;
+      return channels.some((item) => item.id === current) ? current : first;
+    });
+  }, [channels]);
 
   useEffect(() => {
     if (!calcPreview) return;
@@ -157,7 +168,7 @@ export function QuizRunner({
       name,
       phone,
       email,
-      messenger,
+      messenger: lead.askMessenger ? channels.find((item) => item.id === messenger)?.label ?? "" : "",
       answers: schema.steps.map((item) => {
         const answer = answers[item.id];
         return {
@@ -270,7 +281,7 @@ export function QuizRunner({
             onName={setName}
             onPhone={setPhone}
             onEmail={setEmail}
-            onMessenger={setMessenger}
+            onMessenger={(value) => { channelPicked.current = true; setMessenger(value); }}
             onBack={() => { setCalculating(false); setPhase("step"); setIndex(Math.max(0, schema.steps.length - 1)); }}
             onSubmit={() => void submit()}
           />
@@ -775,15 +786,17 @@ function Lead(props: {
   onName: (value: string) => void;
   onPhone: (value: string) => void;
   onEmail: (value: string) => void;
-  onMessenger: (value: "whatsapp" | "telegram" | "phone") => void;
+  onMessenger: (value: string) => void;
   onBack: () => void;
   onSubmit: () => void;
 }) {
   const lead = props.schema.leadScreen;
+  const channels = resolveMessengerOptions(lead);
+  const selected = channels.find((item) => item.id === props.messenger) ?? channels[0];
   const preview = props.schema.resultPreview.enabled;
   const dark = props.theme.preset === "dark_premium";
   const bonus = props.schema.giftsConfig.showInProgress ? props.schema.giftsConfig.items.map((item) => item.title).filter(Boolean).join(", ") : "";
-  const cta = lead.askMessenger ? adaptCta(lead.ctaText, props.messenger) : lead.ctaText;
+  const cta = lead.askMessenger ? adaptContactCta(lead.ctaText, selected?.label ?? "", channels) : lead.ctaText;
   const field = { height: 48, border: `1px solid ${props.palette.line}`, borderRadius: props.palette.radius, background: "transparent", color: props.palette.fg, padding: "0 16px", width: "100%" };
   return (
     <form className="flex flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); props.onSubmit(); }}>
@@ -806,10 +819,10 @@ function Lead(props: {
         {lead.askPhone ? <input style={field} placeholder="Телефон с кодом страны" value={props.phone} onChange={(event) => props.onPhone(event.target.value)} /> : null}
         {lead.askEmail ? <input style={field} placeholder="Email" value={props.email} onChange={(event) => props.onEmail(event.target.value)} /> : null}
         {lead.askMessenger ? (
-          <div className="flex gap-2">
-            {lead.messengers.map((item) => (
-              <button key={item} type="button" className="h-10 flex-1 border text-sm" style={{ borderColor: props.messenger === item ? props.palette.accent : props.palette.line, borderRadius: props.palette.radius }} onClick={() => props.onMessenger(item)}>
-                <span>{item === "whatsapp" ? "WhatsApp" : item === "telegram" ? "Telegram" : "Звонок"}</span>
+          <div className="flex flex-wrap gap-2">
+            {channels.map((item) => (
+              <button key={item.id} type="button" className="h-10 min-w-[30%] flex-1 border px-2 text-sm" style={{ borderColor: props.messenger === item.id ? props.palette.accent : props.palette.line, borderRadius: props.palette.radius }} onClick={() => props.onMessenger(item.id)}>
+                <span>{item.label}</span>
               </button>
             ))}
           </div>
@@ -833,13 +846,6 @@ function Lead(props: {
       </div>
     </form>
   );
-}
-
-function adaptCta(cta: string, channel: string) {
-  if (!/whatsapp|telegram|звонк/i.test(cta)) return cta;
-  if (channel === "phone") return cta.replace(/\s+(в|по)\s+(whatsapp|telegram|звонку)/i, " по звонку");
-  const label = channel === "telegram" ? "Telegram" : "WhatsApp";
-  return cta.replace(/\s+по\s+звонку/i, ` в ${label}`).replace(/whatsapp/gi, label).replace(/telegram/gi, label);
 }
 
 function Thanks({ schema, theme, palette, result, compact = false, estimateText }: { schema: QuizSchema; theme: ThemeConfig; palette: ReturnType<typeof quizPalette>; result: ReturnType<typeof computeQuizResult>; compact?: boolean; estimateText: string | null }) {

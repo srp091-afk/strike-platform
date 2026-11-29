@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { CrmAnswer } from "@/lib/crm/leads";
+import { renderTelegramNotice } from "@/lib/sites/contact-channels";
 import type { QuizIntegrations } from "@/lib/sites/quiz-schema";
 import { sendTelegramNotification } from "@/lib/telegram-notify";
 
@@ -20,7 +21,7 @@ export type SiteLeadNotice = {
 export async function deliverSiteLead(integrations: QuizIntegrations | undefined, lead: SiteLeadNotice) {
   const tasks: Promise<void>[] = [];
   if (integrations?.telegram?.enabled && integrations.telegram.chatId.trim()) {
-    tasks.push(sendSiteTelegram(integrations.telegram.chatId, lead).then((result) => {
+    tasks.push(sendSiteTelegram(integrations.telegram.chatId, lead, integrations.telegram.template).then((result) => {
       if (!result.ok) console.error("[site-telegram]", result.error);
     }));
   }
@@ -32,10 +33,10 @@ export async function deliverSiteLead(integrations: QuizIntegrations | undefined
   await Promise.allSettled(tasks);
 }
 
-export async function sendSiteTelegram(chatId: string, lead: SiteLeadNotice) {
+export async function sendSiteTelegram(chatId: string, lead: SiteLeadNotice, template?: string) {
   const target = chatId.trim();
   if (!/^-?\d{5,20}$/.test(target)) return { ok: false as const, error: "Chat ID выглядит неверно. Нужно число с минусом, например -1001234567890." };
-  const sent = await sendTelegramNotification(target, telegramCard(lead));
+  const sent = await sendTelegramNotification(target, telegramCard(lead, template));
   if (sent.ok) return sent;
   return { ok: false as const, error: telegramError(sent.error) };
 }
@@ -62,25 +63,10 @@ export async function sendSiteSheet(webhookUrl: string, lead: SiteLeadNotice) {
   }
 }
 
-function telegramCard(lead: SiteLeadNotice) {
-  const lines = [`🔥 <b>Новая заявка — ${esc(lead.siteTitle || "Сайт")}</b>`];
-  if (lead.test) lines.push("", "<i>Тестовое уведомление из Студии STRIKE.</i>");
-  lines.push("");
-  if (lead.name) lines.push(`👤 <b>Имя:</b> ${esc(lead.name)}`);
-  if (lead.phone) lines.push(`📞 <b>Телефон:</b> ${esc(lead.phone)}`);
-  if (lead.email) lines.push(`✉️ <b>Email:</b> ${esc(lead.email)}`);
-  if (lead.messenger) lines.push(`💬 <b>Мессенджер:</b> ${esc(messengerLabel(lead.messenger))}`);
-  const answers = lead.answers.filter((item) => item.questionTitle || item.answerText || item.fileUrl);
-  if (answers.length > 0) {
-    lines.push("", "📋 <b>Ответы квиза:</b>");
-    for (const item of answers) {
-      if (item.questionTitle || item.answerText) lines.push(`• ${esc(readable(item.questionTitle || "Вопрос"))}: ${esc(readable(item.answerText || "—"))}`);
-      if (item.fileUrl && /^https:\/\//i.test(item.fileUrl)) lines.push(`📎 <b>Файл:</b> <a href="${escAttr(item.fileUrl)}">${esc(item.fileName || "Открыть файл")}</a>`);
-    }
-  }
-  if (lead.bonus) lines.push("", `🎁 <b>Бонус:</b> ${esc(lead.bonus)}`);
-  lines.push("", `🔗 <a href="https://strikeplatform.io/crm?siteId=${escAttr(lead.siteId)}">Открыть заявку в CRM</a>`);
-  return lines.join("\n");
+function telegramCard(lead: SiteLeadNotice, template?: string) {
+  const card = renderTelegramNotice(template ?? "", lead);
+  if (!lead.test) return card;
+  return `<i>Тестовое уведомление из Студии STRIKE.</i>\n\n${card}`;
 }
 
 function sheetRow(lead: SiteLeadNotice) {
@@ -92,7 +78,7 @@ function sheetRow(lead: SiteLeadNotice) {
     name: lead.name,
     phone: lead.phone,
     email: lead.email,
-    messenger: messengerLabel(lead.messenger),
+    messenger: lead.messenger,
     answers: lead.answers.filter((item) => item.questionTitle || item.answerText).map((item) => `${readable(item.questionTitle || "Вопрос")}: ${readable(item.answerText || "—")}`).join("\n"),
     fileUrl: files,
     bonus: lead.bonus,
@@ -134,17 +120,3 @@ function telegramError(error: string) {
   return error;
 }
 
-function messengerLabel(value: string) {
-  if (value === "whatsapp") return "WhatsApp";
-  if (value === "telegram") return "Telegram";
-  if (value === "phone") return "Звонок";
-  return value;
-}
-
-function esc(value: string) {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-function escAttr(value: string) {
-  return esc(value).replace(/"/g, "&quot;");
-}

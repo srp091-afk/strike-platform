@@ -1,3 +1,7 @@
+import type { MessengerOption } from "@/lib/sites/contact-channels";
+
+export type { MessengerOption };
+
 export type ThemePreset = "dark_premium" | "light_minimal" | "editorial_warm";
 
 export type QuizOption = {
@@ -256,7 +260,9 @@ export type QuizSchema = {
     askEmail: boolean;
     emailRequired: boolean;
     askMessenger: boolean;
-    messengers: Array<"whatsapp" | "telegram" | "phone">;
+    messengers: string[];
+    /** Свой набор способов связи. Нет массива — на форме WhatsApp, Telegram и Звонок. */
+    messengerOptions?: MessengerOption[];
     privacyText: string;
   };
   thankYouScreen: {
@@ -274,7 +280,7 @@ export type QuizSchema = {
 };
 
 export type QuizIntegrations = {
-  telegram?: { enabled: boolean; chatId: string };
+  telegram?: { enabled: boolean; chatId: string; template?: string };
   googleSheets?: { enabled: boolean; webhookUrl: string };
 };
 
@@ -470,10 +476,11 @@ function optionalIntegrations(value: unknown): { integrations: QuizIntegrations 
   const sheets = asRecord(record.googleSheets);
   const chatId = text(telegram.chatId, "").replace(/[^\d-]/g, "").slice(0, 24);
   const webhookUrl = text(sheets.webhookUrl, "").slice(0, 300);
-  if (telegram.enabled !== true && sheets.enabled !== true && !chatId && !webhookUrl) return {};
+  const template = text(telegram.template, "").slice(0, 2000);
+  if (telegram.enabled !== true && sheets.enabled !== true && !chatId && !webhookUrl && !template) return {};
   return {
     integrations: {
-      telegram: { enabled: telegram.enabled === true, chatId },
+      telegram: { enabled: telegram.enabled === true, chatId, ...(template ? { template } : {}) },
       googleSheets: { enabled: sheets.enabled === true, webhookUrl },
     },
   };
@@ -789,8 +796,9 @@ function readCalculator(value: unknown): QuizSchema["calculator"] {
 function readLead(value: unknown, fallback: QuizSchema["leadScreen"]): QuizSchema["leadScreen"] {
   const record = asRecord(value);
   const messengers = Array.isArray(record.messengers)
-    ? record.messengers.filter((item): item is "whatsapp" | "telegram" | "phone" => item === "whatsapp" || item === "telegram" || item === "phone")
+    ? record.messengers.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim().slice(0, 40)).slice(0, 6)
     : fallback.messengers;
+  const messengerOptions = readMessengerOptions(record.messengerOptions);
   return {
     headline: text(record.headline, fallback.headline).slice(0, 140),
     subheadline: copyOrDefault(record.subheadline !== undefined ? record.subheadline : record.subtitle, fallback.subheadline, 220),
@@ -804,8 +812,21 @@ function readLead(value: unknown, fallback: QuizSchema["leadScreen"]): QuizSchem
     emailRequired: record.emailRequired === true,
     askMessenger: record.askMessenger !== false,
     messengers: messengers.length > 0 ? messengers : fallback.messengers,
+    ...(messengerOptions ? { messengerOptions } : {}),
     privacyText: copyOrDefault(record.privacyText !== undefined ? record.privacyText : record.consentText, fallback.privacyText, 220),
   };
+}
+
+function readMessengerOptions(value: unknown) {
+  if (!Array.isArray(value)) return undefined;
+  const options = value.flatMap((item) => {
+    const record = asRecord(item);
+    const label = text(record.label, "").slice(0, 32);
+    const id = text(record.id, "").replace(/[^\w-]/g, "").slice(0, 40);
+    if (!id && !label) return [];
+    return [{ id: id || `custom-${label.toLowerCase().replace(/\s+/g, "-").slice(0, 24)}`, label }];
+  }).slice(0, 6);
+  return options.length > 0 ? options : undefined;
 }
 
 function optionalCalculating(value: unknown): { calculatingScreen: QuizCalculatingConfig } | Record<string, never> {

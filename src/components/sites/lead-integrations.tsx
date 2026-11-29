@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Check, Copy, Loader2 } from "lucide-react";
 
 import { IconSwitch } from "@/components/sites/studio-controls";
+import { DEFAULT_TELEGRAM_TEMPLATE } from "@/lib/sites/contact-channels";
 import { copyText } from "@/lib/sites/public-url";
 import { SHEETS_APPS_SCRIPT } from "@/lib/sites/sheets-apps-script";
 import type { QuizIntegrations } from "@/lib/sites/quiz-schema";
@@ -19,12 +20,12 @@ export function LeadIntegrations({
   integrations: QuizIntegrations | undefined;
   onChange: (next: QuizIntegrations | undefined) => void;
 }) {
-  const telegram = integrations?.telegram ?? { enabled: false, chatId: "" };
+  const telegram = integrations?.telegram ?? { enabled: false, chatId: "", template: "" };
   const sheets = integrations?.googleSheets ?? { enabled: false, webhookUrl: "" };
 
   function patch(next: Partial<QuizIntegrations>) {
     const merged: QuizIntegrations = { telegram, googleSheets: sheets, ...integrations, ...next };
-    const telegramOff = !merged.telegram?.enabled && !merged.telegram?.chatId.trim();
+    const telegramOff = !merged.telegram?.enabled && !merged.telegram?.chatId.trim() && !merged.telegram?.template?.trim();
     const sheetsOff = !merged.googleSheets?.enabled && !merged.googleSheets?.webhookUrl.trim();
     onChange(telegramOff && sheetsOff ? undefined : merged);
   }
@@ -49,7 +50,12 @@ export function LeadIntegrations({
               <span className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">Chat ID группы</span>
               <input className={inputClass} value={telegram.chatId} placeholder="-1001234567890" onChange={(event) => patch({ telegram: { ...telegram, chatId: event.target.value } })} />
             </label>
-            <TestButton siteId={siteId} kind="telegram" payload={{ chatId: telegram.chatId }} idle="Отправить тестовое уведомление" done="Отправлено в Telegram ✓" />
+            <TemplateField
+              value={telegram.template || DEFAULT_TELEGRAM_TEMPLATE}
+              onChange={(template) => patch({ telegram: { ...telegram, template: template === DEFAULT_TELEGRAM_TEMPLATE ? "" : template } })}
+              onReset={() => patch({ telegram: { ...telegram, template: "" } })}
+            />
+            <TestButton siteId={siteId} kind="telegram" payload={{ chatId: telegram.chatId, template: telegram.template || DEFAULT_TELEGRAM_TEMPLATE }} idle="Отправить тестовое уведомление" done="Отправлено в Telegram ✓" />
           </div>
         ) : null}
       </section>
@@ -83,6 +89,44 @@ export function LeadIntegrations({
         ) : null}
       </section>
     </div>
+  );
+}
+
+const TEMPLATE_VARS = ["{site}", "{name}", "{phone}", "{email}", "{messenger}", "{answers}", "{bonus}", "{crm_url}"];
+
+function TemplateField({ value, onChange, onReset }: { value: string; onChange: (value: string) => void; onReset: () => void }) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  function insert(token: string) {
+    const area = field.current;
+    if (!area) {
+      onChange(`${value}${token}`);
+      return;
+    }
+    const start = area.selectionStart ?? value.length;
+    const end = area.selectionEnd ?? value.length;
+    const next = `${value.slice(0, start)}${token}${value.slice(end)}`;
+    onChange(next);
+    window.requestAnimationFrame(() => {
+      area.focus();
+      const cursor = start + token.length;
+      area.setSelectionRange(cursor, cursor);
+    });
+  }
+  return (
+    <details className="rounded-lg border border-zinc-200 bg-white px-3 py-2">
+      <summary className="cursor-pointer text-[12.5px] font-medium text-zinc-700"><span>Шаблон уведомления</span></summary>
+      <div className="mt-2 space-y-2">
+        <div className="flex flex-wrap gap-1">
+          {TEMPLATE_VARS.map((token) => (
+            <button key={token} type="button" className="rounded-full border border-zinc-200 px-2 py-0.5 text-[11px] text-zinc-600" onClick={() => insert(token)}>
+              <span>{token}</span>
+            </button>
+          ))}
+        </div>
+        <textarea ref={field} className="h-40 w-full resize-none rounded-lg border border-zinc-200 px-2.5 py-2 text-[12px] leading-5 text-zinc-800 outline-none" value={value} onChange={(event) => onChange(event.target.value.slice(0, 2000))} />
+        <button type="button" className="text-[12px] font-medium text-zinc-500" onClick={onReset}><span>Сбросить по умолчанию</span></button>
+      </div>
+    </details>
   );
 }
 
@@ -121,7 +165,7 @@ function TestButton({
 }: {
   siteId: string;
   kind: "telegram" | "sheets";
-  payload: { chatId?: string; webhookUrl?: string };
+  payload: { chatId?: string; webhookUrl?: string; template?: string };
   idle: string;
   done: string;
 }) {

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { BarChart3, Check, Copy, ExternalLink, Globe, ImagePlus, Loader2, Monitor, PanelLeft, PanelRight, Play, Search, Smartphone, Sparkles, Trash2, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, BarChart3, Check, Copy, ExternalLink, Globe, ImagePlus, Loader2, Monitor, PanelLeft, PanelRight, Play, Search, Smartphone, Sparkles, Trash2, X, Zap } from "lucide-react";
 
 import { AccentField, LogoField } from "@/components/sites/design-fields";
 import { LeadIntegrations } from "@/components/sites/lead-integrations";
@@ -14,6 +14,7 @@ import { ConsultantSettings, HelperInspector } from "@/components/sites/consulta
 import { saveQuiz } from "@/app/funnels/site-actions";
 import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
+import { DEFAULT_MESSENGER_OPTIONS, MESSENGER_PRESETS, resolveMessengerOptions, sameMessengerOptions, type MessengerOption } from "@/lib/sites/contact-channels";
 import { DEFAULT_CALC_STEPS, DEFAULT_CALC_TITLE, emptyFooter, newStep, stepAllowsMultiple, type AnalyticsConfig, type CalcDuration, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
@@ -922,7 +923,15 @@ async function uploadOptionImage(siteId: string, file: File, onBusy: (value: boo
   onChange(payload.url);
 }
 
+function messengerPatch(lead: QuizSchema["leadScreen"], next: MessengerOption[]): Partial<QuizSchema["leadScreen"]> {
+  if (sameMessengerOptions(next, DEFAULT_MESSENGER_OPTIONS)) {
+    return { messengerOptions: undefined, messengers: DEFAULT_MESSENGER_OPTIONS.map((item) => item.id) };
+  }
+  return { messengerOptions: next, messengers: next.map((item) => item.id) };
+}
+
 function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: string; title: string; draft: QuizSchema; onChange: (draft: QuizSchema) => void; onPreview: () => void }) {
+  const [channelFocus, setChannelFocus] = useState("");
   const lead = draft.leadScreen;
   const calc = draft.calculatingScreen;
   const calcOpen = calc?.enabled ? calc : null;
@@ -948,7 +957,8 @@ function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: 
         {lead.askPhone ? <StudioToggle label="Телефон обязательно" checked={lead.phoneRequired} onChange={(phoneRequired) => patch({ phoneRequired })} /> : null}
         <StudioToggle label="Email" checked={lead.askEmail} onChange={(askEmail) => patch({ askEmail })} />
         {lead.askEmail ? <StudioToggle label="Email обязательно" checked={lead.emailRequired} onChange={(emailRequired) => patch({ emailRequired })} /> : null}
-        <StudioToggle label="Выбор мессенджера (WhatsApp / Telegram / Звонок)" checked={lead.askMessenger} onChange={(askMessenger) => patch({ askMessenger })} />
+        <StudioToggle label="Выбор способа связи" checked={lead.askMessenger} onChange={(askMessenger) => patch({ askMessenger })} />
+        {lead.askMessenger ? <ChannelOptions lead={lead} focusId={channelFocus} onFocus={setChannelFocus} onChange={(messengerOptions) => patch(messengerPatch(lead, messengerOptions))} /> : null}
       </div>
       <div className="grid gap-3 rounded-xl border border-[#e4e4e7] p-3">
         <StudioToggle label="Предзагрузка (расчёт)" checked={calc?.enabled === true} onChange={(enabled) => setCalc({
@@ -999,6 +1009,68 @@ function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: 
         ) : null}
       </div>
       <ResultInspector siteId={siteId} title={title} draft={draft} onChange={onChange} />
+    </div>
+  );
+}
+
+function ChannelOptions({ lead, focusId, onFocus, onChange }: { lead: QuizSchema["leadScreen"]; focusId: string; onFocus: (id: string) => void; onChange: (next: MessengerOption[]) => void }) {
+  const options = resolveMessengerOptions(lead);
+  const taken = new Set(options.map((item) => item.label.trim().toLowerCase()));
+  function update(next: MessengerOption[]) {
+    onChange(next.slice(0, 6));
+  }
+  function move(index: number, delta: number) {
+    const target = index + delta;
+    if (target < 0 || target >= options.length) return;
+    const next = [...options];
+    const [item] = next.splice(index, 1);
+    if (!item) return;
+    next.splice(target, 0, item);
+    update(next);
+  }
+  return (
+    <div className="grid gap-2 pt-1">
+      {options.map((item, index) => (
+        <div key={item.id} className="flex items-center gap-1">
+          <input
+            className="h-8 min-w-0 flex-1 rounded-lg border border-[#e4e4e7] bg-[#fff] px-2 text-[12.5px] text-[#09090b] outline-none"
+            aria-label={`Название способа связи ${index + 1}`}
+            value={item.label}
+            autoFocus={focusId === item.id}
+            placeholder="Название"
+            onChange={(event) => update(options.map((entry) => entry.id === item.id ? { ...entry, label: event.target.value.slice(0, 32) } : entry))}
+          />
+          <button type="button" aria-label="Выше" disabled={index === 0} className="grid h-8 w-6 place-items-center text-[#71717a] disabled:opacity-30" onClick={() => move(index, -1)}>
+            <ArrowUp size={13} />
+          </button>
+          <button type="button" aria-label="Ниже" disabled={index === options.length - 1} className="grid h-8 w-6 place-items-center text-[#71717a] disabled:opacity-30" onClick={() => move(index, 1)}>
+            <ArrowDown size={13} />
+          </button>
+          <button type="button" aria-label="Удалить" disabled={options.length === 1} className="grid h-8 w-6 place-items-center text-[#71717a] disabled:opacity-30" onClick={() => update(options.filter((entry) => entry.id !== item.id))}>
+            <X size={13} />
+          </button>
+        </div>
+      ))}
+      {options.length < 6 ? (
+        <div className="flex flex-wrap gap-1">
+          {MESSENGER_PRESETS.filter((preset) => !options.some((item) => item.id === preset.id) && !taken.has(preset.label.toLowerCase())).map((preset) => (
+            <button key={preset.id} type="button" className="rounded-full border border-[#e4e4e7] bg-[#fff] px-2 py-1 text-[11px] text-[#3f3f46]" onClick={() => update([...options, preset])}>
+              <span>+ {preset.label}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            className="rounded-full border border-[#e4e4e7] bg-[#fff] px-2 py-1 text-[11px] font-medium text-[#cf0234]"
+            onClick={() => {
+              const id = `custom-${Math.random().toString(36).slice(2, 7)}`;
+              onFocus(id);
+              update([...options, { id, label: "" }]);
+            }}
+          >
+            <span>+ Свой вариант</span>
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

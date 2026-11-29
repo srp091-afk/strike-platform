@@ -8,13 +8,13 @@ export async function POST(request: Request) {
   await connection();
   try {
     await getEffectiveUserId();
-    const body = (await request.json().catch(() => null)) as { siteId?: string; kind?: string; chatId?: string; webhookUrl?: string } | null;
+    const body = (await request.json().catch(() => null)) as { siteId?: string; kind?: string; chatId?: string; webhookUrl?: string; template?: string } | null;
     const siteId = body?.siteId?.trim() ?? "";
     const site = siteId ? await getOwnedSite(siteId) : null;
     if (!site || site.siteType !== "quiz") return Response.json({ error: "Квиз не найден." }, { status: 404 });
     const lead = sampleLead(site.id, site.title);
     if (body?.kind === "telegram") {
-      const sent = await sendSiteTelegram(body.chatId ?? "", lead);
+      const sent = await sendSiteTelegram(body.chatId ?? "", lead, body.template);
       return sent.ok ? Response.json({ ok: true, message: "Отправлено в Telegram ✓" }) : Response.json({ error: sent.error }, { status: 400 });
     }
     if (body?.kind === "sheets") {
@@ -34,7 +34,7 @@ function sampleLead(siteId: string, siteTitle: string): SiteLeadNotice {
     name: "Алексей",
     phone: "+1 202 555 0147",
     email: "alex@example.com",
-    messenger: "whatsapp",
+    messenger: "Viber",
     answers: [
       { questionId: "budget", questionTitle: "Бюджет", answerText: "до 1,5 млн" },
       { questionId: "body", questionTitle: "Кузов", answerText: "седан" },
