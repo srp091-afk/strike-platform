@@ -63,6 +63,8 @@ export type QuizStep = {
   allowMultiple?: boolean;
   options: QuizOption[];
   sliderConfig: SliderConfig;
+  /** Цвет шкалы. Пусто — берётся акцент темы. */
+  sliderColor?: string;
   placeholder: string;
   expertTip: string;
   helper: StepHelper;
@@ -263,8 +265,8 @@ export function stepAllowsMultiple(step: { type: QuizStepType; allowMultiple?: b
   return step.type === "multi_choice" || step.allowMultiple === true;
 }
 
-export function stepShowsCards(step: { type: QuizStepType; options: Array<{ imageUrl?: string }> }) {
-  return step.type === "image_cards" || step.options.some((option) => Boolean(option.imageUrl?.trim()));
+export function stepShowsCards(step: { type: QuizStepType }) {
+  return step.type === "image_cards";
 }
 
 export function defaultTheme(preset: ThemePreset = "dark_premium"): ThemeConfig {
@@ -613,6 +615,7 @@ function readStep(value: unknown): QuizStep | null {
     ...(allowMultiple ? { allowMultiple: true } : {}),
     options: options.length > 0 ? options : [option(`${id}-1`, "Да"), option(`${id}-2`, "Нет")],
     sliderConfig: readSlider(record.sliderConfig),
+    ...optionalSliderColor(record.sliderColor),
     placeholder: text(record.placeholder, "").slice(0, 80),
     expertTip: text(record.expertTip, "").slice(0, 180),
     helper: readHelper(record.helper, text(record.expertTip, "")),
@@ -624,6 +627,17 @@ function readStep(value: unknown): QuizStep | null {
 function optionalKey(value: string): { variableKey: string } | Record<string, never> {
   const key = value.toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 32);
   return key ? { variableKey: key } : {};
+}
+
+function optionalSliderColor(value: unknown): { sliderColor: string } | Record<string, never> {
+  const raw = text(value, "").trim();
+  const withHash = raw.startsWith("#") ? raw : raw ? `#${raw}` : "";
+  if (/^#[0-9a-fA-F]{6}$/.test(withHash)) return { sliderColor: withHash.toLowerCase() };
+  if (/^#[0-9a-fA-F]{3}$/.test(withHash)) {
+    const [r, g, b] = withHash.slice(1).split("");
+    return { sliderColor: `#${r}${r}${g}${g}${b}${b}`.toLowerCase() };
+  }
+  return {};
 }
 
 function optionalDefault(value: unknown): { defaultNumericValue: number } | Record<string, never> {

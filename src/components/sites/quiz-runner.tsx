@@ -305,7 +305,7 @@ function Question(props: {
   const { step, palette } = props;
   const selected = new Set(props.answer?.optionIds ?? []);
   const multiple = stepAllowsMultiple(step);
-  const cards = step.type !== "text_input" && step.type !== "range_slider" && stepShowsCards(step);
+  const cards = stepShowsCards(step);
   const needsNext = multiple || step.type === "text_input" || step.type === "range_slider";
   const aside = props.consultant && !props.narrow ? <ConsultantHost resolved={props.consultant} palette={palette} compact={false} framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} /> : null;
   return (
@@ -323,7 +323,15 @@ function Question(props: {
         {step.type === "range_slider" ? (
           <label className="grid gap-3">
             <span className="text-2xl font-semibold">{`${props.answer?.value ?? step.sliderConfig.defaultValue} ${step.sliderConfig.unit}`}</span>
-            <input type="range" min={step.sliderConfig.min} max={step.sliderConfig.max} step={step.sliderConfig.step} value={props.answer?.value ?? step.sliderConfig.defaultValue} onChange={(event) => props.onSlide(Number(event.target.value))} />
+            <QuizRange
+              min={step.sliderConfig.min}
+              max={step.sliderConfig.max}
+              step={step.sliderConfig.step}
+              value={props.answer?.value ?? step.sliderConfig.defaultValue}
+              color={step.sliderColor || palette.accent}
+              track={palette.bg.toLowerCase() === "#0a0a0c" ? "rgba(255,255,255,0.15)" : "rgba(24,24,27,0.12)"}
+              onChange={props.onSlide}
+            />
           </label>
         ) : null}
         {cards ? (
@@ -337,7 +345,7 @@ function Question(props: {
         ) : null}
         {!cards && step.type !== "text_input" && step.type !== "range_slider" ? (
           <div className="grid gap-3">
-            {step.options.map((option, optionIndex) => {
+            {step.options.map((option) => {
               const active = selected.has(option.id);
               return (
                 <button key={option.id} type="button" onClick={() => props.onChoose(option.id, !multiple)} className="flex items-start gap-3 border px-4 py-4 text-left transition-colors" style={{ borderColor: active ? palette.accent : palette.line, background: active ? palette.card : "transparent", borderRadius: palette.radius }}>
@@ -346,7 +354,6 @@ function Question(props: {
                     <span className="block text-base font-medium">{option.label}</span>
                     {option.description ? <span className="mt-1 block text-sm" style={{ color: palette.muted }}>{option.description}</span> : null}
                   </span>
-                  <span className="ml-auto text-xs font-semibold" style={{ color: palette.muted }}>{optionIndex + 1}</span>
                 </button>
               );
             })}
@@ -369,6 +376,40 @@ function Question(props: {
       {aside}
       </div>
     </div>
+  );
+}
+
+function QuizRange({
+  min,
+  max,
+  step,
+  value,
+  color,
+  track,
+  onChange,
+}: {
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  color: string;
+  track: string;
+  onChange: (value: number) => void;
+}) {
+  const span = Math.max(max - min, 1);
+  const pct = `${Math.min(100, Math.max(0, ((value - min) / span) * 100))}%`;
+  return (
+    <input
+      type="range"
+      className="quiz-range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      aria-valuetext={`${value}`}
+      style={{ "--quiz-slider": color, "--quiz-slider-track": track, "--quiz-slider-pct": pct } as CSSProperties}
+      onChange={(event) => onChange(Number(event.target.value))}
+    />
   );
 }
 

@@ -311,7 +311,7 @@ export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSi
           {showRight ? (
             <aside className="w-[320px] shrink-0 overflow-y-auto border-l border-[#e4e4e7] bg-[#fff] p-4">
               {screen === "start" ? <StartInspector siteId={site.id} title={title} preset={theme.preset} draft={draft} onChange={setDraft} /> : null}
-              {step ? <StepInspector siteId={site.id} title={title} step={step} steps={draft.steps} consultant={draft.consultant} calculatorOpen={draft.resultPreview.enabled} onChange={updateStep} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} onDelete={() => { setDraft((current) => ({ ...current, steps: current.steps.filter((item) => item.id !== step.id) })); setScreen("start"); }} /> : null}
+              {step ? <StepInspector siteId={site.id} title={title} accentColor={theme.accentColor} step={step} steps={draft.steps} consultant={draft.consultant} calculatorOpen={draft.resultPreview.enabled} onChange={updateStep} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} onDelete={() => { setDraft((current) => ({ ...current, steps: current.steps.filter((item) => item.id !== step.id) })); setScreen("start"); }} /> : null}
               {screen === "lead" ? <LeadInspector siteId={site.id} title={title} draft={draft} onChange={setDraft} /> : null}
               {screen === "thanks" ? <ThanksInspector draft={draft} onChange={setDraft} /> : null}
             </aside>
@@ -529,7 +529,7 @@ function stepFormat(step: QuizSchema["steps"][number]): StepFormat {
   return "list";
 }
 
-function StepInspector({ siteId, title, step, steps, consultant, calculatorOpen, onChange, onConsultant, onDelete }: { siteId: string; title: string; step: QuizSchema["steps"][number]; steps: QuizSchema["steps"]; consultant: QuizSchema["consultant"]; calculatorOpen: boolean; onChange: (step: QuizSchema["steps"][number]) => void; onConsultant: (consultant: QuizSchema["consultant"]) => void; onDelete: () => void }) {
+function StepInspector({ siteId, title, accentColor, step, steps, consultant, calculatorOpen, onChange, onConsultant, onDelete }: { siteId: string; title: string; accentColor: string; step: QuizSchema["steps"][number]; steps: QuizSchema["steps"]; consultant: QuizSchema["consultant"]; calculatorOpen: boolean; onChange: (step: QuizSchema["steps"][number]) => void; onConsultant: (consultant: QuizSchema["consultant"]) => void; onDelete: () => void }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const format = stepFormat(step);
@@ -562,7 +562,7 @@ function StepInspector({ siteId, title, step, steps, consultant, calculatorOpen,
       <div className="grid gap-1.5">
         <p className="text-[11px] font-medium text-[#52525b]"><span>Формат</span></p>
         <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
-          {([["cards", "Карточки"], ["list", "Список"], ["slider", "Ползунок"], ["text", "Текст"]] as const).map(([id, label]) => (
+          {([["list", "Список"], ["cards", "Карточки"], ["slider", "Ползунок"], ["text", "Текст"]] as const).map(([id, label]) => (
             <button key={id} type="button" className={`rounded-md px-1 py-1.5 ${format === id ? "bg-[#fff] font-medium text-[#09090b] shadow-[0_1px_2px_rgba(0,0,0,0.04)]" : "text-[#71717a]"}`} onClick={() => setFormat(id)}>
               <span>{label}</span>
             </button>
@@ -570,6 +570,18 @@ function StepInspector({ siteId, title, step, steps, consultant, calculatorOpen,
         </div>
       </div>
       {choice ? <StudioToggle label="Несколько вариантов" checked={multiple} onChange={setMultiple} /> : null}
+      {format === "slider" ? (
+        <SliderColorField
+          value={step.sliderColor}
+          accent={accentColor}
+          onChange={(sliderColor) => onChange({ ...step, sliderColor })}
+          onReset={() => {
+            const rest = { ...step };
+            delete rest.sliderColor;
+            onChange(rest);
+          }}
+        />
+      ) : null}
       <Text label="Вопрос" value={step.title} onChange={(title) => onChange({ ...step, title })} />
       <Text label="Пояснение" value={step.subtitle} onChange={(subtitle) => onChange({ ...step, subtitle })} />
       {error ? <p className="text-xs text-[#cf0234]"><span>{error}</span></p> : null}
@@ -578,7 +590,7 @@ function StepInspector({ siteId, title, step, steps, consultant, calculatorOpen,
           <input className={field} aria-label="Название варианта" value={option.label} onChange={(event) => {
             patchOptions(step.options.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item));
           }} />
-          {choice ? (
+          {format === "cards" ? (
             <OptionImage
               siteId={siteId}
               option={option}
@@ -634,6 +646,70 @@ function StepInspector({ siteId, title, step, steps, consultant, calculatorOpen,
       </details>
       <HelperInspector siteId={siteId} title={title} step={step} consultant={consultant} onChange={onChange} onConsultant={onConsultant} />
       {steps.length > 1 ? <button type="button" className="text-left text-sm text-[#cf0234]" onClick={onDelete}><span>Удалить вопрос</span></button> : null}
+    </div>
+  );
+}
+
+const SLIDER_SWATCHES = ["#cf0234", "#e11d48", "#2563eb", "#059669", "#0d9488", "#d97706", "#7c3aed", "#18181b"];
+
+function hexColor(raw: string) {
+  const value = raw.trim();
+  const withHash = value.startsWith("#") ? value : value ? `#${value}` : "";
+  if (/^#[0-9a-fA-F]{6}$/.test(withHash)) return withHash.toLowerCase();
+  if (/^#[0-9a-fA-F]{3}$/.test(withHash)) {
+    const [r, g, b] = withHash.slice(1).split("");
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return null;
+}
+
+function SliderColorField({ value, accent, onChange, onReset }: { value?: string; accent: string; onChange: (hex: string) => void; onReset: () => void }) {
+  const accentHex = hexColor(accent) ?? "#cf0234";
+  const custom = hexColor(value ?? "");
+  const parsed = custom ?? accentHex;
+  const [draft, setDraft] = useState(parsed);
+  useEffect(() => setDraft(parsed), [parsed]);
+  const swatches = [accentHex, ...SLIDER_SWATCHES.filter((hex) => hex !== accentHex)];
+  function apply(next: string) {
+    const hex = hexColor(next);
+    if (!hex) return;
+    setDraft(hex);
+    if (hex === accentHex) onReset();
+    else onChange(hex);
+  }
+  return (
+    <div className="studio-ink">
+      <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Цвет шкалы</span>
+      <div className="flex h-9 items-center gap-2.5 rounded-lg border border-zinc-200 bg-white px-2.5">
+        <label className="relative h-6 w-6 shrink-0 cursor-pointer overflow-hidden rounded-md border border-black/10" title="Выбрать цвет">
+          <span className="absolute inset-0" style={{ backgroundColor: parsed }} aria-hidden />
+          <input type="color" value={parsed} aria-label="Палитра шкалы" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" onChange={(event) => apply(event.target.value)} />
+        </label>
+        <input
+          value={draft}
+          spellCheck={false}
+          aria-label="HEX шкалы"
+          className="studio-plain h-full min-w-0 flex-1 bg-transparent font-mono text-[13px] uppercase text-zinc-900 outline-none"
+          onChange={(event) => {
+            setDraft(event.target.value);
+            const hex = hexColor(event.target.value);
+            if (!hex) return;
+            if (hex === accentHex) onReset();
+            else onChange(hex);
+          }}
+          onBlur={() => setDraft(parsed)}
+        />
+      </div>
+      <div className="mt-2 grid grid-cols-8 gap-1.5">
+        {swatches.map((hex) => (
+          <button key={hex} type="button" aria-label={hex} title={hex === accentHex ? "Акцент сайта" : hex} className={`aspect-square w-full rounded-md border border-black/10 ${parsed === hex ? "ring-2 ring-zinc-900 ring-offset-1" : ""}`} style={{ backgroundColor: hex }} onClick={() => apply(hex)} />
+        ))}
+      </div>
+      {custom ? (
+        <button type="button" className="mt-2 text-left text-[12px] font-medium text-zinc-500 hover:text-zinc-900" onClick={onReset}>
+          <span>Как акцент сайта</span>
+        </button>
+      ) : null}
     </div>
   );
 }
