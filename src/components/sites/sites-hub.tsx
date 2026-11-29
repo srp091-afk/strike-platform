@@ -1,13 +1,17 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, ArrowUpRight, Check, Loader2 } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, Copy, CopyPlus, FilePlus2, Inbox, Loader2, Trash2 } from "lucide-react";
 
 import { createManualLanding, createManualQuiz, deleteSite, duplicateSite } from "@/app/funnels/site-actions";
+import { toast } from "@/components/ui/toaster";
 import type { LandingListItem } from "@/lib/landing-types";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
+import { stripMarkers } from "@/lib/sites/quiz-polish";
+import type { SiteCardPreview } from "@/lib/sites/site-preview";
 import type { ThemePreset } from "@/lib/sites/quiz-schema";
+import { contrastInk } from "@/lib/sites/theme";
 
 const SITE_FORMATS = [
   { id: "quiz", label: "Квиз-сайт", available: true },
@@ -44,7 +48,13 @@ const PLACEHOLDER = {
   landing: "Опишите продукт, аудиторию и цель лендинга — соберём структуру, оффер и визуал под ключ…",
 } as const;
 
-export function SitesHub({ sites, loadError }: { sites: LandingListItem[]; loadError: string | null }) {
+const SURFACES = {
+  dark_premium: { bg: "#0B0B0E", fg: "#F4F4F5", muted: "rgba(244,244,245,0.72)", veil: "rgba(11,11,14,0.78)", line: "rgba(255,255,255,0.08)" },
+  light_minimal: { bg: "#FAFAFA", fg: "#18181B", muted: "rgba(24,24,27,0.62)", veil: "rgba(250,250,250,0.88)", line: "rgba(24,24,27,0.06)" },
+  editorial_warm: { bg: "#F5F2EB", fg: "#1C1917", muted: "rgba(28,25,23,0.62)", veil: "rgba(245,242,235,0.88)", line: "rgba(28,25,23,0.08)" },
+} as const;
+
+export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem[]; loadError: string | null; onSites?: (next: LandingListItem[]) => void }) {
   const router = useRouter();
   const field = useRef<HTMLTextAreaElement>(null);
   const [format, setFormat] = useState<(typeof SITE_FORMATS)[number]["id"]>("quiz");
@@ -56,20 +66,47 @@ export function SitesHub({ sites, loadError }: { sites: LandingListItem[]; loadE
   const [filter, setFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [items, setItems] = useState(sites);
+  const incoming = sites.map((site) => site.id).join("\n");
+  const [seen, setSeen] = useState(incoming);
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const [openingKind, setOpeningKind] = useState<"editor" | "leads" | null>(null);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
+  const [target, setTarget] = useState<LandingListItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  if (incoming !== seen) {
+    setSeen(incoming);
+    setItems(sites);
+  }
   const presets = format === "landing" ? LANDING_PRESETS : QUIZ_PRESETS;
   const ready = SITE_FORMATS.filter((item) => item.available);
   const later = SITE_FORMATS.filter((item) => !item.available);
-  const visible = useMemo(() => sites.filter((site) => {
+  const visible = useMemo(() => items.filter((site) => {
     if (filter === "quiz" && site.siteType !== "quiz") return false;
     if (filter === "landing" && site.siteType !== "landing") return false;
     const haystack = `${site.title} ${site.subdomain ?? ""} ${site.slug}`.toLowerCase();
     return haystack.includes(query.trim().toLowerCase());
-  }), [sites, filter, query]);
+  }), [items, filter, query]);
+  const promptReady = prompt.trim().length >= 8;
+
+  function commit(next: LandingListItem[]) {
+    setItems(next);
+    onSites?.(next);
+    router.refresh();
+  }
+
+  function open(site: LandingListItem, kind: "editor" | "leads") {
+    setOpeningId(site.id);
+    setOpeningKind(kind);
+    const quiz = site.siteType === "quiz";
+    router.push(!quiz ? `/funnels/builder?id=${site.id}` : kind === "leads" ? `/funnels/${site.id}?panel=leads` : `/funnels/${site.id}`);
+  }
 
   async function generate() {
     const text = prompt.trim();
     if (text.length < 8 || generating || creatingBlank || (format !== "quiz" && format !== "landing")) return;
     if (format === "landing") {
+      setGenerating(true);
       router.push(`/funnels/builder?prompt=${encodeURIComponent(text)}`);
       return;
     }
@@ -81,8 +118,8 @@ export function SitesHub({ sites, loadError }: { sites: LandingListItem[]; loadE
       body: JSON.stringify({ prompt: text, preset }),
     });
     const body = (await response.json()) as { id?: string; error?: string };
-    setGenerating(false);
     if (!response.ok || !body.id) {
+      setGenerating(false);
       setError(body.error ?? "Не удалось собрать квиз.");
       return;
     }
@@ -104,35 +141,62 @@ export function SitesHub({ sites, loadError }: { sites: LandingListItem[]; loadE
     }
   }
 
+  async function duplicate(site: LandingListItem) {
+    if (duplicatingId) return;
+    setDuplicatingId(site.id);
+    const result = await duplicateSite(site.id);
+    setDuplicatingId(null);
+    if (!result.ok || !result.site) {
+      toast.error(result.error || "Не удалось продублировать сайт.");
+      return;
+    }
+    commit([result.site, ...items.filter((item) => item.id !== result.site.id)]);
+    toast.success("Сайт продублирован");
+  }
+
+  async function confirmDelete() {
+    if (!target || deleting) return;
+    setDeleting(true);
+    const result = await deleteSite(target.id);
+    setDeleting(false);
+    if (!result.ok) {
+      toast.error(result.error || "Не удалось удалить сайт.");
+      return;
+    }
+    commit(items.filter((item) => item.id !== target.id));
+    setTarget(null);
+    toast.success("Сайт удалён");
+  }
+
   return (
-    <div className="mx-auto w-full max-w-4xl px-6 pb-16 pt-10 text-[#09090b]">
-      <h1 className="mb-7 text-[32px] font-semibold leading-tight tracking-[-0.03em] text-[#09090b] sm:text-[36px]"><span>Что запускаем?</span></h1>
-      <div className="mb-6 flex items-end gap-7 overflow-x-auto border-b border-[#e4e4e7]/80 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className="studio-ink mx-auto w-full max-w-6xl px-6 pb-16 pt-10 text-zinc-950">
+      <h1 className="mb-7 text-[32px] font-semibold leading-tight tracking-[-0.03em] text-zinc-950 sm:text-[36px]"><span>Что запускаем?</span></h1>
+      <div className="mb-6 flex items-end gap-7 overflow-x-auto border-b border-zinc-200/80 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {ready.map((item) => {
           const active = format === item.id;
           return (
-            <button key={item.id} type="button" className={`relative -mb-px shrink-0 pb-3 text-[15px] font-medium tracking-[-0.01em] transition-colors ${active ? "text-[#09090b]" : "text-[#71717a] hover:text-[#18181b]"}`} onClick={() => setFormat(item.id)}>
+            <button key={item.id} type="button" className={`relative -mb-px shrink-0 cursor-pointer pb-3 text-[15px] font-medium tracking-[-0.01em] transition-colors ${active ? "text-zinc-950" : "text-zinc-500 hover:text-zinc-950"}`} onClick={() => setFormat(item.id)}>
               <span>{item.label}</span>
-              {active ? <span className="absolute inset-x-0 bottom-0 h-[2px] bg-[#09090b]" /> : null}
+              {active ? <span className="absolute inset-x-0 bottom-0 h-[2px] bg-zinc-950" /> : null}
             </button>
           );
         })}
-        <span className="mb-3.5 h-3.5 w-px shrink-0 bg-[#e4e4e7]" aria-hidden />
+        <span className="mb-3.5 h-3.5 w-px shrink-0 bg-zinc-200" aria-hidden />
         {later.map((item) => (
-          <button key={item.id} type="button" disabled aria-disabled="true" title="Раздел в разработке" className="inline-flex shrink-0 cursor-not-allowed select-none items-center gap-2 pb-3 text-[15px] font-medium tracking-[-0.01em] text-[#a1a1aa]/75 disabled:opacity-100">
+          <button key={item.id} type="button" disabled aria-disabled="true" title="Раздел в разработке" className="inline-flex shrink-0 cursor-not-allowed select-none items-center gap-2 pb-3 text-[15px] font-medium tracking-[-0.01em] text-zinc-400 disabled:opacity-100">
             <span>{item.label}</span>
-            <span className="rounded-md bg-[#f4f4f5]/80 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.04em] text-[#a1a1aa]/80"><span>Скоро</span></span>
+            <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.04em] text-zinc-400"><span>Скоро</span></span>
           </button>
         ))}
       </div>
 
       <form onSubmit={(event) => { event.preventDefault(); void generate(); }}>
-        <div className="rounded-2xl border border-[#e4e4e7]/90 bg-[#fff] shadow-[0_1px_2px_rgba(0,0,0,0.03),0_12px_32px_-16px_rgba(0,0,0,0.08)] transition-all duration-200 focus-within:border-[#a1a1aa] focus-within:shadow-[0_12px_36px_-14px_rgba(0,0,0,0.12)]">
+        <div className="rounded-2xl border border-zinc-200/90 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03),0_12px_32px_-16px_rgba(0,0,0,0.08)] transition-all duration-200 focus-within:border-zinc-400 focus-within:shadow-[0_12px_36px_-14px_rgba(0,0,0,0.12)]">
           <textarea
             ref={field}
             value={prompt}
             placeholder={format === "landing" ? PLACEHOLDER.landing : PLACEHOLDER.quiz}
-            className="min-h-[132px] w-full resize-none border-0 bg-transparent px-6 pb-4 pt-6 text-[16px] leading-relaxed text-[#09090b] outline-none placeholder:text-[#a1a1aa]"
+            className="studio-plain min-h-[132px] w-full resize-none border-0 bg-transparent px-6 pb-4 pt-6 text-[16px] leading-relaxed text-zinc-950 outline-none placeholder:text-zinc-400"
             onChange={(event) => setPrompt(event.target.value)}
             onKeyDown={(event) => {
               if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -141,12 +205,12 @@ export function SitesHub({ sites, loadError }: { sites: LandingListItem[]; loadE
               }
             }}
           />
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#f4f4f5] px-5 py-3.5">
-            <div className="inline-flex items-center rounded-xl border border-[#e4e4e7]/60 bg-[#f4f4f5]/80 p-1" role="radiogroup" aria-label="Тема">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-zinc-100 px-5 py-3.5">
+            <div className="inline-flex items-center rounded-xl border border-zinc-200/60 bg-zinc-100/80 p-1" role="radiogroup" aria-label="Тема">
               {THEMES.map((item) => {
                 const selected = preset === item.id;
                 return (
-                  <button key={item.id} type="button" role="radio" aria-checked={selected} className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors ${selected ? "bg-[#fff] text-[#09090b] shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-[#71717a] hover:text-[#27272a]"}`} onClick={() => setPreset(item.id)}>
+                  <button key={item.id} type="button" role="radio" aria-checked={selected} className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-all duration-150 active:scale-[0.98] ${selected ? "bg-white text-zinc-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950"}`} onClick={() => setPreset(item.id)}>
                     <span className={`h-2.5 w-2.5 rounded-full ${item.swatch}`} />
                     <span>{item.label}</span>
                   </button>
@@ -154,12 +218,18 @@ export function SitesHub({ sites, loadError }: { sites: LandingListItem[]; loadE
               })}
             </div>
             <div className="flex items-center gap-2">
-              <button type="button" className="inline-flex items-center gap-1.5 px-2.5 py-2 text-[13px] font-medium text-[#71717a] transition-colors hover:text-[#09090b] disabled:text-[#a1a1aa]" disabled={generating || creatingBlank} onClick={(event) => { event.preventDefault(); void blank(); }}>
-                {creatingBlank ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              <button type="button" className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 text-[13.5px] font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all duration-150 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950 active:scale-[0.98]" onClick={() => void blank()}>
+                {creatingBlank ? <Loader2 className="h-[15px] w-[15px] animate-spin" /> : <FilePlus2 className="h-[15px] w-[15px] text-zinc-500" />}
                 <span>{creatingBlank ? "Создаём…" : "Пустой шаблон"}</span>
               </button>
-              <button type="submit" disabled={generating || creatingBlank || prompt.trim().length < 8} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#09090b] px-5 text-[14px] font-medium text-[#fff] transition-all hover:bg-[#27272a] disabled:bg-[#e4e4e7] disabled:text-[#a1a1aa]">
-                {generating ? <Loader2 className="h-[15px] w-[15px] animate-spin" /> : <ArrowRight className="h-[15px] w-[15px]" />}
+              <button
+                type="submit"
+                disabled={!promptReady && !generating}
+                aria-busy={generating}
+                title={promptReady || generating ? undefined : "Введите описание ниши или выберите пример ниже"}
+                className={`group inline-flex h-10 items-center gap-2 rounded-xl px-5 text-[14px] font-medium transition-all duration-150 disabled:opacity-100 ${promptReady || generating ? "cursor-pointer bg-[#cf0234] text-white shadow-sm hover:bg-[#b5022d] hover:shadow-[0_4px_14px_rgba(207,2,52,0.32)] active:scale-[0.98]" : "cursor-not-allowed bg-zinc-100 text-zinc-400"}`}
+              >
+                {generating ? <Loader2 className="h-[15px] w-[15px] animate-spin" /> : <ArrowRight className="h-[15px] w-[15px] transition-transform group-hover:translate-x-0.5" />}
                 <span>{generating ? "Собираем…" : format === "landing" ? "Собрать лендинг" : "Собрать квиз"}</span>
               </button>
             </div>
@@ -169,62 +239,85 @@ export function SitesHub({ sites, loadError }: { sites: LandingListItem[]; loadE
       </form>
 
       <div className="mt-3.5 flex flex-wrap items-center gap-2">
-        <span className="mr-1 select-none text-[12px] font-medium text-[#a1a1aa]"><span>Примеры:</span></span>
+        <span className="mr-1 select-none text-[12px] font-medium text-zinc-400"><span>Примеры:</span></span>
         {presets.map((item) => {
           const active = prompt === item.prompt;
           return (
-            <button key={item.label} type="button" className={`group inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12.5px] font-medium transition-all duration-150 ${active ? "border-[#d4d4d8] bg-[#f4f4f5]/90 text-[#09090b]" : "border-[#e4e4e7]/75 bg-transparent text-[#52525b] hover:border-[#a1a1aa]/80 hover:bg-[#fff] hover:text-[#09090b]"}`} onClick={() => { setPrompt(item.prompt); field.current?.focus(); }}>
+            <button key={item.label} type="button" className={`group inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12.5px] font-medium transition-all duration-150 active:scale-[0.98] ${active ? "border-zinc-300 bg-zinc-50 text-zinc-950" : "border-zinc-200 bg-transparent text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"}`} onClick={() => { setPrompt(item.prompt); field.current?.focus(); }}>
               <span>{item.label}</span>
-              <ArrowUpRight className={`h-3 w-3 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 ${active ? "text-[#3f3f46]" : "text-[#a1a1aa] group-hover:text-[#3f3f46]"}`} />
+              <ArrowUpRight className="h-3 w-3 text-zinc-400 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-zinc-700" />
             </button>
           );
         })}
       </div>
 
-      <section className="mt-12 border-t border-[#e4e4e7]/70 pt-10">
+      <section className="mt-12 border-t border-zinc-200/70 pt-10">
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <h2 className="text-2xl font-semibold"><span>Мои сайты</span></h2>
-          <input value={query} placeholder="Поиск" className="h-10 rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-sm outline-none" onChange={(event) => setQuery(event.target.value)} />
+          <h2 className="text-2xl font-semibold tracking-tight"><span>Мои сайты</span></h2>
+          <input value={query} placeholder="Поиск" className="h-10 rounded-xl border border-zinc-200 bg-white px-3.5 text-[13.5px] text-zinc-900 outline-none placeholder:text-zinc-400" onChange={(event) => setQuery(event.target.value)} />
         </div>
         <div className="mt-4 flex gap-2 text-sm">
           {[["all", "Все"], ["quiz", "Квизы"], ["landing", "Лендинги"]].map(([id, label]) => (
-            <button key={id} type="button" className={`rounded-full px-3 py-1 ${filter === id ? "bg-[#09090b] text-[#fff]" : "bg-[#fff] text-[#52525b]"}`} onClick={() => setFilter(id)}>
+            <button key={id} type="button" className={`cursor-pointer rounded-full px-3 py-1 text-[13px] font-medium transition-all duration-150 active:scale-[0.98] ${filter === id ? "bg-zinc-900 text-white" : "border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"}`} onClick={() => setFilter(id)}>
               <span>{label}</span>
             </button>
           ))}
         </div>
         {loadError ? <p className="mt-4 text-sm text-[#cf0234]"><span>{loadError}</span></p> : null}
-        {visible.length === 0 ? <p className="mt-6 rounded-2xl border border-dashed border-[#e4e4e7] px-6 py-12 text-center text-sm text-[#71717a]"><span>Сайтов пока нет.</span></p> : (
-          <ul className="mt-6 grid gap-4 sm:grid-cols-2">
+        {visible.length === 0 ? <p className="mt-6 rounded-2xl border border-dashed border-zinc-200 px-6 py-12 text-center text-sm text-zinc-500"><span>Сайтов пока нет.</span></p> : (
+          <ul className="mt-6 grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
             {visible.map((site) => {
               const address = site.subdomain ? getPublicSiteDisplayUrl(site.subdomain) : "";
               const publicUrl = site.subdomain ? getPublicSiteUrl(site.subdomain) : "";
               const conversion = site.views > 0 ? Math.round((site.leads / site.views) * 1000) / 10 : 0;
+              const openingEditor = openingId === site.id && openingKind === "editor";
+              const openingLeads = openingId === site.id && openingKind === "leads";
               return (
-                <li key={site.id} className="rounded-2xl border border-[#e4e4e7] bg-[#fff] p-5">
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="rounded-full bg-[#f4f4f5] px-2 py-1"><span>{site.siteType === "quiz" ? "Квиз" : "Лендинг"}</span></span>
-                    <span className="text-[#52525b]"><span>{site.status === "published" ? "Опубликован" : site.status === "paused" ? "Пауза" : "Черновик"}</span></span>
-                  </div>
-                  <button type="button" className="mt-4 text-left text-xl font-semibold" onClick={() => router.push(site.siteType === "quiz" ? `/funnels/${site.id}` : `/funnels/builder?id=${site.id}`)}>
-                    <span>{site.title}</span>
+                <li key={site.id} className="group overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+                  <button type="button" className="relative block w-full cursor-pointer text-left" onClick={() => open(site, "editor")}>
+                    <SiteCover site={site} />
+                    {openingEditor ? <span className="absolute inset-0 grid place-items-center bg-black/25"><Loader2 className="h-5 w-5 animate-spin text-white" /></span> : null}
                   </button>
-                  <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-[#52525b]">
-                    {address ? <a href={publicUrl} target="_blank" rel="noopener noreferrer"><span>{address}</span></a> : <span>Адрес появится после публикации</span>}
-                    {site.subdomain ? (
-                      <button type="button" className="inline-flex items-center gap-1 text-[#cf0234]" onClick={() => void copyText(publicUrl).then((ok) => { if (!ok) return; setCopiedId(site.id); window.setTimeout(() => setCopiedId((current) => current === site.id ? null : current), 2000); })}>
-                        {copiedId === site.id ? <Check className="h-3.5 w-3.5" /> : null}
-                        <span>{copiedId === site.id ? "Скопировано ✓" : "Скопировать ссылку"}</span>
-                      </button>
-                    ) : null}
-                  </p>
-                  <p className="mt-4 text-sm text-[#71717a]"><span>{`${site.views} просмотров · ${site.leads} лидов · ${conversion}%`}</span></p>
-                  <p className="mt-2 text-sm"><span>{site.agentName ?? "Агент не выбран"}</span></p>
-                  <div className="mt-4 flex flex-wrap gap-3 text-sm">
-                    <button type="button" onClick={() => router.push(site.siteType === "quiz" ? `/funnels/${site.id}` : `/funnels/builder?id=${site.id}`)}><span>Открыть редактор</span></button>
-                    {site.siteType === "quiz" ? <button type="button" onClick={() => router.push(`/funnels/${site.id}`)}><span>Заявки</span></button> : null}
-                    {site.siteType === "quiz" ? <button type="button" onClick={() => void duplicateSite(site.id).then((result) => { if (result.id) router.push(`/funnels/${result.id}`); })}><span>Дублировать</span></button> : null}
-                    <button type="button" onClick={() => void deleteSite(site.id).then(() => router.refresh())}><span>Удалить</span></button>
+                  <div className="px-4 pb-4 pt-3.5">
+                    <button type="button" className="block w-full cursor-pointer truncate text-left text-[15.5px] font-semibold text-zinc-950 transition-colors group-hover:text-black" onClick={() => open(site, "editor")}>
+                      <span>{site.title}</span>
+                    </button>
+                    <div className="mt-1.5 flex items-center gap-1.5 text-[12.5px] text-zinc-500">
+                      {address ? (
+                        <a href={publicUrl} target="_blank" rel="noopener noreferrer" className="min-w-0 truncate transition-colors hover:text-zinc-900"><span>{address}</span></a>
+                      ) : <span className="truncate">Адрес появится после публикации</span>}
+                      {site.subdomain ? (
+                        <button type="button" title="Скопировать ссылку" className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full px-1.5 text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900" onClick={() => void copyText(publicUrl).then((ok) => { if (!ok) return; setCopiedId(site.id); window.setTimeout(() => setCopiedId((current) => current === site.id ? null : current), 2000); })}>
+                          {copiedId === site.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                          {copiedId === site.id ? <span>Скопировано ✓</span> : null}
+                        </button>
+                      ) : null}
+                    </div>
+                    <p className="mt-2.5 text-[12.5px] text-zinc-500"><span>{`${site.views} просмотров · ${site.leads} лидов · ${conversion}% · ${site.agentName ?? "Агент не выбран"}`}</span></p>
+                    <div className="mt-4 flex items-center justify-between gap-2 border-t border-zinc-100 pt-3.5">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <button type="button" className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-[12.5px] font-medium text-white transition-all hover:bg-zinc-800 active:scale-[0.98]" onClick={() => open(site, "editor")}>
+                          {openingEditor ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                          <span>{openingEditor ? "Открываем…" : "Открыть редактор"}</span>
+                        </button>
+                        {site.siteType === "quiz" ? (
+                          <button type="button" className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12.5px] font-medium text-zinc-700 transition-all hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950 active:scale-[0.98]" onClick={() => open(site, "leads")}>
+                            {openingLeads ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Inbox className="h-3.5 w-3.5" />}
+                            <span>{openingLeads ? "Открываем…" : "Заявки"}</span>
+                          </button>
+                        ) : null}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {site.siteType === "quiz" ? (
+                          <button type="button" title="Дублировать" aria-label="Дублировать" className="inline-flex h-8 cursor-pointer items-center rounded-lg px-2.5 text-zinc-500 transition-all hover:bg-zinc-100 hover:text-zinc-900 active:scale-95" onClick={() => void duplicate(site)}>
+                            {duplicatingId === site.id ? <Loader2 className="h-[15px] w-[15px] animate-spin" /> : <CopyPlus className="h-[15px] w-[15px]" />}
+                          </button>
+                        ) : null}
+                        <button type="button" title="Удалить сайт" aria-label="Удалить сайт" className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-zinc-400 transition-all hover:bg-red-50 hover:text-red-600 active:scale-95" onClick={() => setTarget(site)}>
+                          <Trash2 className="h-[15px] w-[15px]" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </li>
               );
@@ -232,6 +325,90 @@ export function SitesHub({ sites, loadError }: { sites: LandingListItem[]; loadE
           </ul>
         )}
       </section>
+      {target ? <DeleteSiteDialog site={target} busy={deleting} onCancel={() => { if (!deleting) setTarget(null); }} onConfirm={() => void confirmDelete()} /> : null}
+    </div>
+  );
+}
+
+function SiteCover({ site }: { site: LandingListItem }) {
+  const preview = coverOf(site);
+  const frame = preview.backgroundImageUrl
+    ? preview.heroContrastMode === "dark"
+      ? "dark_premium"
+      : preview.heroContrastMode === "light"
+        ? preview.preset === "editorial_warm" ? "editorial_warm" : "light_minimal"
+        : preview.preset
+    : preview.preset;
+  const surface = SURFACES[frame];
+  const headline = stripMarkers(preview.headline || site.title);
+  const brand = stripMarkers(preview.brandName);
+  const published = site.status === "published";
+  return (
+    <div className="relative h-[168px] overflow-hidden" style={{ background: surface.bg, color: surface.fg }}>
+      {preview.backgroundImageUrl ? (
+        <img src={preview.backgroundImageUrl} alt="" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
+      ) : (
+        <div
+          className="absolute inset-0"
+          style={{
+            backgroundColor: surface.bg,
+            backgroundImage: `linear-gradient(${surface.line} 1px, transparent 1px), linear-gradient(90deg, ${surface.line} 1px, transparent 1px), radial-gradient(circle at 80% 0%, ${preview.accentColor}33, transparent 42%)`,
+            backgroundSize: "22px 22px, 22px 22px, auto",
+          }}
+        />
+      )}
+      <div className="absolute inset-0" style={{ background: `linear-gradient(180deg, transparent 20%, ${surface.veil} 100%)` }} />
+      <div className="absolute left-3 top-3 flex items-center gap-1.5">
+        <span className="rounded-full bg-white/80 px-2 py-1 text-[11px] font-medium text-zinc-800 backdrop-blur-md"><span>{site.siteType === "quiz" ? "Квиз" : "Лендинг"}</span></span>
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-2 py-1 text-[11px] font-medium text-zinc-800 backdrop-blur-md">
+          <span className={`h-1.5 w-1.5 rounded-full ${published ? "bg-emerald-500" : "bg-zinc-400"}`} />
+          <span>{published ? "Опубликован" : site.status === "paused" ? "Пауза" : "Черновик"}</span>
+        </span>
+      </div>
+      <div className="absolute inset-x-3 bottom-3">
+        {brand && brand !== headline ? <p className="mb-1 truncate text-[10px] font-medium uppercase tracking-[0.14em]" style={{ color: surface.muted }}><span>{brand}</span></p> : null}
+        <p className="line-clamp-2 text-[15px] font-semibold leading-5 tracking-tight" style={{ color: surface.fg }}><span>{headline}</span></p>
+        <span className="mt-2 inline-flex h-6 items-center rounded-full px-2.5 text-[10px] font-semibold" style={{ background: preview.accentColor, color: contrastInk(preview.accentColor) }}><span>Начать</span></span>
+      </div>
+    </div>
+  );
+}
+
+function coverOf(site: LandingListItem): SiteCardPreview {
+  return site.preview ?? {
+    preset: "dark_premium",
+    accentColor: "#cf0234",
+    backgroundImageUrl: null,
+    headline: site.title,
+    brandName: "",
+    heroContrastMode: "theme",
+  };
+}
+
+function DeleteSiteDialog({ site, busy, onCancel, onConfirm }: { site: LandingListItem; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape" && !busy) onCancel();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onCancel]);
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 px-4 backdrop-blur-[2px]" onClick={onCancel}>
+      <div role="dialog" aria-modal="true" aria-labelledby="delete-site-title" className="w-full max-w-md rounded-2xl bg-white p-6 shadow-[0_24px_64px_-24px_rgba(0,0,0,0.45)]" onClick={(event) => event.stopPropagation()}>
+        <span className="grid h-10 w-10 place-items-center rounded-full bg-red-50 text-red-600">
+          <Trash2 className="h-4 w-4" />
+        </span>
+        <h2 id="delete-site-title" className="mt-4 text-[17px] font-semibold tracking-tight text-zinc-950"><span>{`Удалить сайт «${site.title}»?`}</span></h2>
+        <p className="mt-1.5 text-[13.5px] leading-5 text-zinc-500"><span>Сайт, его сценарий и настройки будут удалены без возможности восстановления.</span></p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-zinc-200 bg-white px-3 text-[13px] font-medium text-zinc-700 transition hover:bg-zinc-50" disabled={busy} onClick={onCancel}><span>Отмена</span></button>
+          <button type="button" className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-red-600 px-3 text-[13px] font-medium text-white transition hover:bg-red-700 disabled:opacity-70" disabled={busy} onClick={onConfirm}>
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            <span>{busy ? "Удаляем…" : "Удалить"}</span>
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

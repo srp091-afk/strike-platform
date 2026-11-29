@@ -13,6 +13,7 @@ import {
   type LandingSection,
   type LandingSectionType,
 } from "@/lib/landing-types";
+import { readCardPreview } from "@/lib/sites/site-preview";
 
 export type { LandingListItem };
 
@@ -66,17 +67,27 @@ export function slugifyLanding(value: string) {
   return slug || "landing";
 }
 
-/** List preview without heavy `bullets` JSON documents. */
+/** List cards with a light start-screen preview. Full schemas stay on the server. */
 export async function listLandingsPreview(): Promise<LandingListItem[]> {
   const supabase = createSupabaseAdminClient();
   const userId = await getEffectiveUserId();
+  const previewColumns = "id, slug, title, subtitle, created_at, site_type, subdomain, status, views_count, leads_count, theme_config, draft_schema, published_schema, bullets, agents(name)";
   const withSites = await supabase
     .from("landings")
-    .select("id, slug, title, subtitle, created_at, site_type, subdomain, status, views_count, leads_count, agents(name)")
+    .select(`${previewColumns}, image_url`)
     .eq("user_id", userId)
     .order("created_at", { ascending: false });
   if (!withSites.error) {
     return (withSites.data ?? []).map((row) => mapLandingPreview(row as Record<string, unknown>));
+  }
+
+  const withoutImage = await supabase
+    .from("landings")
+    .select(previewColumns)
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false });
+  if (!withoutImage.error) {
+    return (withoutImage.data ?? []).map((row) => mapLandingPreview(row as Record<string, unknown>));
   }
 
   const withStatus = await supabase
@@ -129,6 +140,7 @@ function mapLandingPreview(row: Record<string, unknown>): LandingListItem {
     slug: typeof row.slug === "string" ? row.slug : "",
     views: Number(row.views_count ?? 0) || 0,
     leads: Number(row.leads_count ?? 0) || 0,
+    preview: readCardPreview(row, String(row.title ?? ""), siteType),
   };
 }
 

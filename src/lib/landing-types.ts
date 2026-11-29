@@ -1,3 +1,5 @@
+import type { SiteCardPreview } from "@/lib/sites/site-preview";
+
 export const LANDING_SECTION_TYPES = [
   "hero",
   "benefits",
@@ -74,6 +76,7 @@ export type LandingListItem = {
   slug: string;
   views: number;
   leads: number;
+  preview?: SiteCardPreview;
 };
 
 export const EMPTY_CONTENT: LandingSectionContent = {

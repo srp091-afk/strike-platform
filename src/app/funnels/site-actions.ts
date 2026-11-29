@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 
 import { getEffectiveUserId } from "@/lib/account-context";
 import type { AnalyticsConfig, QuizSchema, SeoConfig, ThemeConfig, ThemePreset } from "@/lib/sites/quiz-schema";
+import type { LandingListItem } from "@/lib/landing-types";
+import { previewFromQuiz } from "@/lib/sites/site-preview";
 import { createBlankLanding, createBlankQuiz, createQuizSite, getOwnedSite, publishQuiz, saveQuizDraft } from "@/lib/sites/store";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -58,9 +60,9 @@ export async function publishQuizSite(id: string) {
   }
 }
 
-export async function duplicateSite(id: string) {
+export async function duplicateSite(id: string): Promise<{ ok: true; error: null; site: LandingListItem } | { ok: false; error: string; site: null }> {
   const site = await getOwnedSite(id);
-  if (!site) return { ok: false as const, error: "Сайт не найден.", id: null };
+  if (!site || site.siteType !== "quiz") return { ok: false, error: "Сайт не найден.", site: null };
   const copy = await createQuizSite({
     title: `${site.title} копия`.slice(0, 160),
     subtitle: site.subtitle,
@@ -69,8 +71,28 @@ export async function duplicateSite(id: string) {
     preset: site.theme.preset,
     agentId: site.agentId,
   });
+  const admin = createSupabaseAdminClient();
+  const saved = await admin.from("landings").update({ theme_config: site.theme }).eq("id", copy.id).eq("user_id", copy.userId);
+  const theme = saved.error ? copy.theme : site.theme;
   revalidatePath("/funnels");
-  return { ok: true as const, error: null, id: copy.id };
+  return {
+    ok: true,
+    error: null,
+    site: {
+      id: copy.id,
+      title: copy.title,
+      subtitle: copy.subtitle,
+      createdAt: copy.createdAt,
+      agentName: copy.agentName ?? site.agentName,
+      status: "draft",
+      siteType: "quiz",
+      subdomain: copy.subdomain,
+      slug: copy.slug,
+      views: 0,
+      leads: 0,
+      preview: previewFromQuiz(theme, copy.draft, copy.title),
+    },
+  };
 }
 
 export async function deleteSite(id: string) {

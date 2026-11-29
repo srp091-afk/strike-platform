@@ -39,7 +39,7 @@ const field = "h-11 w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 tex
 const LEFT_KEY = "strike_studio_left_panel";
 const RIGHT_KEY = "strike_studio_right_panel";
 
-export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: string; name: string }[] }) {
+export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSite; agents: { id: string; name: string }[]; openLeads?: boolean }) {
   const [title, setTitle] = useState(stripMarkers(site.title));
   const [draft, setDraft] = useState(site.draft);
   const [theme, setTheme] = useState(site.theme);
@@ -55,7 +55,7 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [walk, setWalk] = useState(false);
-  const [leadsOpen, setLeadsOpen] = useState(false);
+  const [leadsOpen, setLeadsOpen] = useState(openLeads);
   const [saved, setSaved] = useState(true);
   const [status, setStatus] = useState(site.status);
   const [publishing, setPublishing] = useState(false);
@@ -75,6 +75,11 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
     chain.current = run.then(() => undefined, () => undefined);
     return run;
   }
+
+  useEffect(() => {
+    if (!openLeads) return;
+    void listSubmissions(site.id).then(setLeads);
+  }, [openLeads, site.id]);
 
   useEffect(() => {
     if (window.localStorage.getItem(LEFT_KEY) === "false") setLeftOpen(false);
