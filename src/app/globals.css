@@ -526,12 +526,32 @@ button[role="switch"] > span[aria-hidden="true"] {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 
+.quiz-reveal {
+  animation: quiz-reveal 420ms ease;
+}
+
+@keyframes quiz-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.quiz-calc-dot {
+  animation: quiz-calc-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes quiz-calc-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.7); opacity: 0.4; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .strike-badge::after,
   .cta-shell-sheen .cta-face::before,
   .cta-shell-glow .cta-face,
   .cta-shell-pulse::after,
-  .cta-shell-beam::before {
+  .cta-shell-beam::before,
+  .quiz-reveal,
+  .quiz-calc-dot {
     animation: none;
   }
 }

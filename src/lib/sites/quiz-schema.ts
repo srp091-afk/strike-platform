@@ -214,11 +214,36 @@ export type ResultPreview = {
   sampleDefaults?: Record<string, number>;
 };
 
+export type CalcDuration = 1500 | 2500 | 4000;
+
+export type QuizCalculatingConfig = {
+  enabled: boolean;
+  title?: string;
+  steps?: string[];
+  durationMs?: CalcDuration;
+};
+
+export const DEFAULT_CALC_TITLE = "Готовим ваш персональный расчёт…";
+export const DEFAULT_CALC_STEPS = ["Анализируем ваши ответы", "Подбираем подходящие варианты", "Формируем расчёт и бонус"];
+
+export function resolveCalculating(config?: QuizCalculatingConfig) {
+  const steps = (config?.steps ?? []).map((item) => item.trim()).filter(Boolean).slice(0, 4);
+  const duration: CalcDuration = config?.durationMs === 1500 || config?.durationMs === 4000 ? config.durationMs : 2500;
+  return {
+    enabled: config?.enabled === true,
+    title: config?.title?.trim() || DEFAULT_CALC_TITLE,
+    steps: steps.length > 0 ? steps : [...DEFAULT_CALC_STEPS],
+    durationMs: duration,
+  };
+}
+
 export type QuizSchema = {
   startScreen: StartScreen;
   giftsConfig: GiftsConfig;
   steps: QuizStep[];
   calculator: { enabled: boolean; basePrice: number; currency: string; label: string };
+  /** Экран перед контактом. Нет объекта — старые квизы ведут себя как раньше. */
+  calculatingScreen?: QuizCalculatingConfig;
   leadScreen: {
     headline: string;
     subheadline: string;
@@ -421,6 +446,7 @@ export function parseQuizSchema(value: unknown): QuizSchema {
     giftsConfig: readGifts(record.giftsConfig, legacyBonus(record.startScreen)),
     steps: (steps.length > 0 ? steps : fallback.steps).slice(0, 12).map((item, index) => ({ ...item, order: index })),
     calculator: readCalculator(record.calculator),
+    ...optionalCalculating(record.calculatingScreen),
     leadScreen: readLead(record.leadScreen, fallback.leadScreen),
     thankYouScreen: readThanks(record.thankYouScreen, fallback.thankYouScreen),
     resultPreview: readResult(record.resultPreview),
@@ -744,7 +770,7 @@ function readLead(value: unknown, fallback: QuizSchema["leadScreen"]): QuizSchem
     : fallback.messengers;
   return {
     headline: text(record.headline, fallback.headline).slice(0, 140),
-    subheadline: text(record.subheadline, fallback.subheadline).slice(0, 220),
+    subheadline: copyOrDefault(record.subheadline !== undefined ? record.subheadline : record.subtitle, fallback.subheadline, 220),
     bonusText: text(record.bonusText, "").slice(0, 140),
     ctaText: text(record.ctaText, fallback.ctaText).slice(0, 40),
     askName: record.askName !== false,
@@ -755,8 +781,31 @@ function readLead(value: unknown, fallback: QuizSchema["leadScreen"]): QuizSchem
     emailRequired: record.emailRequired === true,
     askMessenger: record.askMessenger !== false,
     messengers: messengers.length > 0 ? messengers : fallback.messengers,
-    privacyText: text(record.privacyText, fallback.privacyText).slice(0, 220),
+    privacyText: copyOrDefault(record.privacyText !== undefined ? record.privacyText : record.consentText, fallback.privacyText, 220),
   };
+}
+
+function optionalCalculating(value: unknown): { calculatingScreen: QuizCalculatingConfig } | Record<string, never> {
+  const record = asRecord(value);
+  if (record.enabled !== true && record.enabled !== false) return {};
+  const steps = Array.isArray(record.steps)
+    ? record.steps.filter((item): item is string => typeof item === "string").map((item) => item.trim().slice(0, 80)).slice(0, 4)
+    : undefined;
+  const duration: CalcDuration = record.durationMs === 1500 || record.durationMs === 4000 ? record.durationMs : 2500;
+  const title = typeof record.title === "string" ? record.title.trim().slice(0, 140) : undefined;
+  return {
+    calculatingScreen: {
+      enabled: record.enabled === true,
+      ...(title !== undefined ? { title } : {}),
+      ...(steps ? { steps } : {}),
+      durationMs: duration,
+    },
+  };
+}
+
+function copyOrDefault(value: unknown, fallback: string, max: number) {
+  if (typeof value !== "string") return fallback.slice(0, max);
+  return value.trim().slice(0, max);
 }
 
 function readThanks(value: unknown, fallback: QuizSchema["thankYouScreen"]): QuizSchema["thankYouScreen"] {

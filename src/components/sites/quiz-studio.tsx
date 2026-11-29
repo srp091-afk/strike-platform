@@ -13,7 +13,7 @@ import { ConsultantSettings, HelperInspector } from "@/components/sites/consulta
 import { listSubmissions, saveQuiz } from "@/app/funnels/site-actions";
 import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
-import { emptyFooter, newStep, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
+import { DEFAULT_CALC_STEPS, DEFAULT_CALC_TITLE, emptyFooter, newStep, stepAllowsMultiple, type AnalyticsConfig, type CalcDuration, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 import { IconSwitch, StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { THEME_LABEL } from "@/lib/sites/theme";
@@ -65,6 +65,7 @@ export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSi
   const [leads, setLeads] = useState<Awaited<ReturnType<typeof listSubmissions>>>([]);
   const [testOpen, setTestOpen] = useState(false);
   const [testVars, setTestVars] = useState<Record<string, number>>({});
+  const [calcPreview, setCalcPreview] = useState(0);
   const snapshot = useMemo(() => JSON.stringify({ title, draft, theme, analytics, seo, agentId, subdomain, customDomain }), [title, draft, theme, analytics, seo, agentId, subdomain, customDomain]);
   const [baseline, setBaseline] = useState(snapshot);
   const chain = useRef(Promise.resolve());
@@ -303,7 +304,7 @@ export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSi
             <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4">
               <div className={`mx-auto flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl border border-[#e4e4e7]/80 bg-[#fff] shadow-sm ${device === "mobile" ? "max-w-[390px]" : ""}`}>
                 <div className="min-h-0 flex-1">
-                  <QuizRunner schema={draft} theme={theme} siteId={site.id} siteTitle={title} live={false} screen={walk ? undefined : screen} compact={device === "mobile"} embedded previewOverrides={testVars} />
+                  <QuizRunner schema={draft} theme={theme} siteId={site.id} siteTitle={title} live={false} screen={walk ? undefined : screen} compact={device === "mobile"} embedded previewOverrides={testVars} calcPreview={screen === "lead" && !walk ? calcPreview : 0} />
                 </div>
               </div>
             </main>
@@ -312,7 +313,7 @@ export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSi
             <aside className="w-[320px] shrink-0 overflow-y-auto border-l border-[#e4e4e7] bg-[#fff] p-4">
               {screen === "start" ? <StartInspector siteId={site.id} title={title} preset={theme.preset} draft={draft} onChange={setDraft} /> : null}
               {step ? <StepInspector siteId={site.id} title={title} preset={theme.preset} nicheHint={stripMarkers(draft.startScreen.headline)} accentColor={theme.accentColor} step={step} steps={draft.steps} consultant={draft.consultant} calculatorOpen={draft.resultPreview.enabled} onChange={updateStep} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} onDelete={() => { setDraft((current) => ({ ...current, steps: current.steps.filter((item) => item.id !== step.id) })); setScreen("start"); }} /> : null}
-              {screen === "lead" ? <LeadInspector siteId={site.id} title={title} draft={draft} onChange={setDraft} /> : null}
+              {screen === "lead" ? <LeadInspector siteId={site.id} title={title} draft={draft} onChange={setDraft} onPreview={() => setCalcPreview((value) => value + 1)} /> : null}
               {screen === "thanks" ? <ThanksInspector draft={draft} onChange={setDraft} /> : null}
             </aside>
           ) : null}
@@ -927,16 +928,24 @@ async function uploadOptionImage(siteId: string, file: File, onBusy: (value: boo
   onChange(payload.url);
 }
 
-function LeadInspector({ siteId, title, draft, onChange }: { siteId: string; title: string; draft: QuizSchema; onChange: (draft: QuizSchema) => void }) {
+function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: string; title: string; draft: QuizSchema; onChange: (draft: QuizSchema) => void; onPreview: () => void }) {
   const lead = draft.leadScreen;
+  const calc = draft.calculatingScreen;
+  const calcOpen = calc?.enabled ? calc : null;
+  const calcSteps = calc?.steps?.length ? calc.steps : [...DEFAULT_CALC_STEPS];
   function patch(next: Partial<QuizSchema["leadScreen"]>) {
     onChange({ ...draft, leadScreen: { ...lead, ...next } });
+  }
+  function setCalc(next: NonNullable<QuizSchema["calculatingScreen"]>) {
+    onChange({ ...draft, calculatingScreen: next });
   }
   return (
     <div className="grid gap-3">
       <p className="text-sm font-semibold"><span>Контакт</span></p>
       <Text label="Заголовок" value={lead.headline} onChange={(headline) => patch({ headline })} />
+      <Area label="Подзаголовок" value={lead.subheadline} placeholder="Например: Менеджер напишет с конкретным следующим шагом." onChange={(subheadline) => patch({ subheadline })} />
       <Text label="Кнопка" value={lead.ctaText} onChange={(ctaText) => patch({ ctaText })} />
+      <Area label="Текст согласия (под кнопкой)" value={lead.privacyText} placeholder="Нажимая кнопку, вы соглашаетесь на обработку контакта." hint="Оставьте пустым, чтобы скрыть" onChange={(privacyText) => patch({ privacyText })} />
       <div className="grid gap-2 rounded-xl border border-[#e4e4e7] p-3">
         <p className="text-xs font-medium text-[#52525b]"><span>Поля формы контакта</span></p>
         <StudioToggle label="Имя" checked={lead.askName} onChange={(askName) => patch({ askName })} />
@@ -946,6 +955,54 @@ function LeadInspector({ siteId, title, draft, onChange }: { siteId: string; tit
         <StudioToggle label="Email" checked={lead.askEmail} onChange={(askEmail) => patch({ askEmail })} />
         {lead.askEmail ? <StudioToggle label="Email обязательно" checked={lead.emailRequired} onChange={(emailRequired) => patch({ emailRequired })} /> : null}
         <StudioToggle label="Выбор мессенджера (WhatsApp / Telegram / Звонок)" checked={lead.askMessenger} onChange={(askMessenger) => patch({ askMessenger })} />
+      </div>
+      <div className="grid gap-3 rounded-xl border border-[#e4e4e7] p-3">
+        <StudioToggle label="Предзагрузка (расчёт)" checked={calc?.enabled === true} onChange={(enabled) => setCalc({
+          enabled,
+          title: calc?.title?.trim() ? calc.title : DEFAULT_CALC_TITLE,
+          steps: calcSteps,
+          durationMs: calc?.durationMs === 1500 || calc?.durationMs === 4000 ? calc.durationMs : 2500,
+        })} />
+        {calcOpen ? (
+          <>
+            <Text label="Заголовок" value={calcOpen.title ?? DEFAULT_CALC_TITLE} onChange={(nextTitle) => setCalc({ enabled: true, title: nextTitle, steps: calcSteps, durationMs: calcOpen.durationMs ?? 2500 })} />
+            <div className="grid gap-2">
+              <p className="text-xs text-[#52525b]"><span>Этапы расчёта</span></p>
+              {calcSteps.map((step, index) => (
+                <div key={index} className="flex items-center gap-2">
+                  <input className={field} value={step} aria-label={`Этап ${index + 1}`} onChange={(event) => {
+                    const steps = calcSteps.map((item, itemIndex) => itemIndex === index ? event.target.value : item);
+                    setCalc({ enabled: true, title: calcOpen.title, steps, durationMs: calcOpen.durationMs ?? 2500 });
+                  }} />
+                  {calcSteps.length > 2 ? (
+                    <button type="button" aria-label="Удалить этап" className="text-[#71717a]" onClick={() => setCalc({ enabled: true, title: calcOpen.title, steps: calcSteps.filter((_, itemIndex) => itemIndex !== index), durationMs: calcOpen.durationMs ?? 2500 })}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+              {calcSteps.length < 4 ? (
+                <button type="button" className="text-left text-xs text-[#cf0234]" onClick={() => setCalc({ enabled: true, title: calcOpen.title, steps: [...calcSteps, ""], durationMs: calcOpen.durationMs ?? 2500 })}>
+                  <span>+ Добавить этап</span>
+                </button>
+              ) : null}
+            </div>
+            <div className="grid gap-1.5">
+              <p className="text-[11px] font-medium text-[#52525b]"><span>Длительность</span></p>
+              <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
+                {([[1500, "1.5 сек"], [2500, "2.5 сек"], [4000, "4 сек"]] as const).map(([ms, label]) => (
+                  <button key={ms} type="button" className={`rounded-md px-1 py-1.5 ${(calcOpen.durationMs ?? 2500) === ms ? "bg-[#fff] font-medium text-[#09090b] shadow-[0_1px_2px_rgba(0,0,0,0.04)]" : "text-[#71717a]"}`} onClick={() => setCalc({ enabled: true, title: calcOpen.title, steps: calcSteps, durationMs: ms })}>
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button type="button" className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#e4e4e7] bg-[#fafafa] text-[13px] font-medium text-[#09090b]" onClick={onPreview}>
+              <Play size={13} />
+              <span>Просмотреть анимацию</span>
+            </button>
+          </>
+        ) : null}
       </div>
       <ResultInspector siteId={siteId} title={title} draft={draft} onChange={onChange} />
     </div>
@@ -961,6 +1018,16 @@ function ThanksInspector({ draft, onChange }: { draft: QuizSchema; onChange: (dr
       <Text label="Текст" value={thanks.subheadline} onChange={(subheadline) => onChange({ ...draft, thankYouScreen: { ...thanks, subheadline } })} />
       <DeliveryFields gifts={draft.giftsConfig} onChange={(next) => onChange({ ...draft, giftsConfig: { ...draft.giftsConfig, ...next } })} />
     </div>
+  );
+}
+
+function Area({ label, value, placeholder, hint, onChange }: { label: string; value: string; placeholder?: string; hint?: string; onChange: (value: string) => void }) {
+  return (
+    <label className="grid gap-1 text-xs text-[#52525b]">
+      <span>{label}</span>
+      <textarea rows={2} className="w-full resize-none rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 py-2 text-sm text-[#09090b] outline-none placeholder:text-[#a1a1aa]" placeholder={placeholder} value={value} onChange={(event) => onChange(event.target.value)} />
+      {hint ? <span className="text-[11px] text-[#71717a]">{hint}</span> : null}
+    </label>
   );
 }
 

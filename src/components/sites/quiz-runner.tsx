@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 
 import { contrastInk, quizPalette } from "@/lib/sites/theme";
-import { stepAllowsMultiple, stepShowsCards, type FileAccept, type QuizSchema, type QuizStep, type ThemeConfig } from "@/lib/sites/quiz-schema";
+import { resolveCalculating, stepAllowsMultiple, stepShowsCards, type FileAccept, type QuizSchema, type QuizStep, type ThemeConfig } from "@/lib/sites/quiz-schema";
 import { computeQuizResult } from "@/lib/sites/quiz-calculator";
 import { CalculationLoader, ResultPreviewCard } from "@/components/sites/result-preview";
 import { ConsultantHost, ExpertSign, noteTone, resolveConsultant, useConsultantNarrow } from "@/components/sites/step-consultant";
@@ -27,6 +27,7 @@ export function QuizRunner({
   compact = false,
   embedded = false,
   previewOverrides,
+  calcPreview = 0,
 }: {
   schema: QuizSchema;
   theme: ThemeConfig;
@@ -37,6 +38,7 @@ export function QuizRunner({
   compact?: boolean;
   embedded?: boolean;
   previewOverrides?: Record<string, number>;
+  calcPreview?: number;
 }) {
   const palette = quizPalette(theme);
   const [phase, setPhase] = useState<"start" | "step" | "lead" | "thanks">(schema.startScreen.enabled ? "start" : "step");
@@ -64,6 +66,15 @@ export function QuizRunner({
   useEffect(() => {
     if (live && siteId) void sendEvent(siteId, "view");
   }, [live, siteId]);
+
+  useEffect(() => {
+    if (!calcPreview) return;
+    setCalculating(true);
+    const timer = window.setTimeout(() => setCalculating(false), resolveCalculating(schema.calculatingScreen).durationMs);
+    return () => window.clearTimeout(timer);
+    // Проигрывание запускает только кнопка в инспекторе, не правка текста.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calcPreview]);
 
   useEffect(() => {
     if (screen) return;
@@ -111,9 +122,12 @@ export function QuizRunner({
     if (live && siteId) void sendEvent(siteId, "step_complete", step.id);
     if (next >= schema.steps.length) {
       setPhase("lead");
-      if (!forced && schema.resultPreview.enabled && schema.resultPreview.loader.enabled) {
+      const custom = schema.calculatingScreen?.enabled === true;
+      const legacy = !custom && schema.resultPreview.enabled && schema.resultPreview.loader.enabled;
+      if (!forced && (custom || legacy)) {
         setCalculating(true);
-        window.setTimeout(() => setCalculating(false), schema.resultPreview.loader.durationMs);
+        const wait = custom ? resolveCalculating(schema.calculatingScreen).durationMs : schema.resultPreview.loader.durationMs;
+        window.setTimeout(() => setCalculating(false), wait);
       }
     } else setIndex(next);
   }
@@ -227,8 +241,17 @@ export function QuizRunner({
             compact={compact}
           />
         ) : null}
-        {shownPhase === "lead" && calculating ? <CalculationLoader steps={schema.resultPreview.loader.steps} palette={palette} /> : null}
+        {shownPhase === "lead" && calculating ? (
+          schema.calculatingScreen?.enabled ? (
+            <div className="quiz-reveal flex min-h-0 flex-1 flex-col">
+              <CalculatingScreen config={schema.calculatingScreen} palette={palette} />
+            </div>
+          ) : (
+            <CalculationLoader steps={schema.resultPreview.loader.steps} palette={palette} />
+          )
+        ) : null}
         {shownPhase === "lead" && !calculating ? (
+          <div className="quiz-reveal flex min-h-0 flex-1 flex-col">
           <Lead
             schema={schema}
             theme={theme}
@@ -249,6 +272,7 @@ export function QuizRunner({
             onBack={() => { setCalculating(false); setPhase("step"); setIndex(Math.max(0, schema.steps.length - 1)); }}
             onSubmit={() => void submit()}
           />
+          </div>
         ) : null}
         {shownPhase === "thanks" ? <Thanks schema={schema} theme={theme} palette={palette} result={computed} compact={compact} estimateText={runningTotal} /> : null}
       </div>
@@ -635,6 +659,51 @@ function formatBytes(size: number) {
   return `${mb.toFixed(mb >= 10 ? 0 : 1).replace(".0", "")} МБ`;
 }
 
+function CalculatingScreen({ config, palette }: { config: QuizSchema["calculatingScreen"]; palette: ReturnType<typeof quizPalette> }) {
+  const screen = resolveCalculating(config);
+  const [progress, setProgress] = useState(0);
+  useEffect(() => {
+    const start = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      const next = Math.min(1, (now - start) / screen.durationMs);
+      setProgress(next);
+      if (next < 1) frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [screen.durationMs, screen.title, screen.steps.join("|")]);
+  const percent = Math.round(progress * 100);
+  const active = progress >= 1 ? screen.steps.length : Math.floor(progress * screen.steps.length);
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center px-6 py-16">
+      <div className="w-full max-w-[440px]">
+        <div className="flex items-center gap-3">
+          <div className="h-[3px] min-w-0 flex-1 overflow-hidden rounded-full" style={{ background: palette.line }}>
+            <div className="h-full rounded-full" style={{ width: `${percent}%`, background: palette.accent }} />
+          </div>
+          <span className="w-11 text-right text-[13px] font-medium tabular-nums" style={{ color: palette.fg }}>{percent}%</span>
+        </div>
+        <h2 className="mt-6 text-[22px] font-semibold tracking-tight sm:text-[26px]"><span>{screen.title}</span></h2>
+        <ul className="mt-6 grid gap-3">
+          {screen.steps.map((step, index) => {
+            const done = index < active;
+            const current = index === active;
+            return (
+              <li key={`${step}-${index}`} className="flex items-center gap-3 text-[14px] leading-5" style={{ opacity: done || current ? 1 : 0.35 }}>
+                <span className="grid h-4 w-4 shrink-0 place-items-center">
+                  {done ? <Check className="h-3.5 w-3.5" color={palette.accent} strokeWidth={2.4} /> : <span className={`block h-1.5 w-1.5 rounded-full ${current ? "quiz-calc-dot" : ""}`} style={{ background: palette.accent }} />}
+                </span>
+                <span>{step}</span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
 function QuietBack({ color, onClick }: { color: string; onClick: () => void }) {
   return (
     <button type="button" className="inline-flex cursor-pointer items-center gap-1.5 px-1 py-1.5 text-[13px] font-medium opacity-55 transition-opacity hover:opacity-95" style={{ color }} onClick={onClick}>
@@ -720,6 +789,7 @@ function Lead(props: {
       <div className={preview ? `mt-7 border-t pt-7 ${dark ? "border-white/10" : "border-black/[0.08]"}` : ""}>
       {preview ? null : <h2 className="text-3xl font-semibold tracking-tight"><span>{lead.headline}</span></h2>}
       {preview ? <h3 className="text-xl font-semibold tracking-tight"><span>{lead.headline}</span></h3> : null}
+      {lead.subheadline.trim() ? <p className="mt-3 leading-6" style={{ color: props.palette.muted }}><span>{lead.subheadline}</span></p> : null}
       {bonus ? (
         <p className="mb-5 mt-1.5 flex items-center gap-1.5 text-[13px] leading-5" style={{ color: props.palette.muted }}>
           <Gift size={14} color={props.palette.accent} />
@@ -727,7 +797,6 @@ function Lead(props: {
           <span className="font-medium" style={{ color: dark ? "#FFFFFF" : "#18181B" }}>{bonus}</span>
         </p>
       ) : null}
-      {!preview && lead.subheadline ? <p className="mt-3 leading-6" style={{ color: props.palette.muted }}><span>{lead.subheadline}</span></p> : null}
       <ExpertSign consultant={props.schema.consultant} palette={props.palette} />
       {props.estimateText ? <p className="mt-4 text-sm" style={{ color: props.palette.fg }}><span>{props.estimateText}</span></p> : null}
       <div className="mt-4 grid gap-3">
@@ -758,7 +827,7 @@ function Lead(props: {
           className="min-w-0 flex-1"
         />
       </div>
-      <p className="mt-3 text-[12px] leading-relaxed" style={{ color: props.palette.muted }}><span>{lead.privacyText}</span></p>
+      {lead.privacyText.trim() ? <p className="mt-3 text-[12px] leading-relaxed" style={{ color: props.palette.muted }}><span>{lead.privacyText}</span></p> : null}
       </div>
     </form>
   );
