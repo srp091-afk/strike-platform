@@ -7,7 +7,7 @@ import { contrastInk, quizPalette } from "@/lib/sites/theme";
 import { resolveCalculating, stepAllowsMultiple, stepShowsCards, type FileAccept, type QuizSchema, type QuizStep, type ThemeConfig } from "@/lib/sites/quiz-schema";
 import { computeQuizResult } from "@/lib/sites/quiz-calculator";
 import { CalculationLoader, ResultPreviewCard } from "@/components/sites/result-preview";
-import { ConsultantHost, ExpertSign, noteTone, resolveConsultant, useConsultantNarrow } from "@/components/sites/step-consultant";
+import { ConsultantHost, ExpertSign, noteTone, resolveConsultant } from "@/components/sites/step-consultant";
 import { answerAcceptAttribute, answerFileSpec, answerFormatLine, ANSWER_FILE_LIMIT } from "@/lib/sites/answer-files";
 import { ArrowLeft, Calendar, Check, FileText, Gift, Loader2, Lock, UploadCloud, X } from "lucide-react";
 
@@ -198,7 +198,6 @@ export function QuizRunner({
     setPhase("thanks");
   }
 
-  const narrow = useConsultantNarrow(compact);
   const resolved = shownPhase === "step" && step ? resolveConsultant(schema.consultant, step, !live) : null;
   const tone = noteTone(theme.preset);
   const shellClass = `${embedded ? "relative flex min-h-full min-w-0 flex-1 flex-col overflow-x-clip" : "relative flex min-h-[100svh] flex-col overflow-x-clip"} quiz-canvas`;
@@ -227,7 +226,7 @@ export function QuizRunner({
       <div className="h-1 w-full" style={{ background: palette.line }}>
         <div className="h-full" style={{ width: `${Math.round(progress * 100)}%`, background: palette.accent }} />
       </div>
-      <div className={`mx-auto flex w-full flex-1 flex-col px-5 pt-8 @min-[640px]/quiz:pt-14 ${clearBadge ? "pb-[calc(3.5rem+env(safe-area-inset-bottom))] @min-[640px]/quiz:pb-[calc(3rem+env(safe-area-inset-bottom))]" : "pb-8 @min-[640px]/quiz:pb-14"} ${resolved && !narrow ? "max-w-4xl" : "max-w-xl"}`}>
+      <div className={`mx-auto flex w-full flex-1 flex-col px-5 pt-8 @min-[640px]/quiz:pt-14 ${clearBadge ? "pb-[calc(3.5rem+env(safe-area-inset-bottom))] @min-[640px]/quiz:pb-[calc(3rem+env(safe-area-inset-bottom))]" : "pb-8 @min-[640px]/quiz:pb-14"} ${resolved ? "max-w-xl lg:max-w-4xl" : "max-w-xl"}`}>
         {theme.logoUrl ? <img src={theme.logoUrl} alt="" className="mb-8 max-h-8 w-auto max-w-full object-contain sm:max-h-9" /> : null}
         {shownPhase === "step" && step ? (
           <Question
@@ -248,7 +247,6 @@ export function QuizRunner({
             onBack={() => { if (index === 0 && schema.startScreen.enabled) setPhase("start"); else setIndex(Math.max(0, index - 1)); }}
             onNext={(optionId) => goNext(optionId)}
             canBack={!forced && (index > 0 || schema.startScreen.enabled)}
-            narrow={narrow}
             consultant={resolved}
             framed={embedded}
             stepId={step.id}
@@ -353,7 +351,6 @@ function Question(props: {
   onBack: () => void;
   onNext: (optionId?: string) => void;
   canBack: boolean;
-  narrow: boolean;
   consultant: ReturnType<typeof resolveConsultant>;
   framed: boolean;
   stepId: string;
@@ -368,15 +365,21 @@ function Question(props: {
   const needsNext = multiple || step.type === "text_input" || step.type === "range_slider";
   const filled = step.type === "file" ? Boolean(props.answer?.file?.url) : step.type === "date" ? dateComplete(step, props.answer) : false;
   const skip = manual && !step.required && !filled;
-  const aside = props.consultant && !props.narrow ? <ConsultantHost resolved={props.consultant} palette={palette} compact={false} framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} /> : null;
+  const note = props.consultant ? (
+    <ConsultantHost resolved={props.consultant} palette={palette} compact={props.compact} framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} />
+  ) : null;
+  const wide = Boolean(note) && !props.compact;
   return (
-    <div className="flex flex-1 flex-col">
+    <div className="flex min-w-0 flex-1 flex-col">
       <StepRail index={props.index} total={props.total} bonusTitle={props.bonusTitle} palette={palette} tone={props.tone} />
-      <div className={aside ? "grid grid-cols-[minmax(0,1fr)_minmax(220px,300px)] items-start gap-x-6" : ""}>
-      <div>
+      <div className={wide ? "flex min-w-0 flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(220px,300px)] lg:items-start lg:gap-x-6" : "flex min-w-0 flex-col"}>
+      <div className={wide ? "min-w-0 lg:col-start-1 lg:row-start-1" : "min-w-0"}>
       <h2 className="break-words text-[26px] font-semibold tracking-tight @min-[640px]/quiz:text-3xl" style={{ lineHeight: 1.2 }}><span>{step.title}</span></h2>
       {step.subtitle ? <p className="mt-3 break-words leading-6" style={{ color: palette.muted }}><span>{step.subtitle}</span></p> : null}
-      <div className="mt-8">
+      </div>
+      {note ? <div className={wide ? "mt-5 min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0" : "mt-5 min-w-0"}>{note}</div> : null}
+      <div className={wide ? "min-w-0 lg:col-start-1 lg:row-start-2" : "min-w-0"}>
+      <div className={note && !wide ? "mt-6" : "mt-8"}>
         {step.type === "text_input" ? (
           <input value={props.answer?.text ?? ""} placeholder={step.placeholder} onChange={(event) => props.onText(event.target.value)} className="h-12 w-full border bg-transparent px-4 text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={{ borderColor: palette.line, borderRadius: palette.radius, color: palette.fg }} />
         ) : null}
@@ -396,7 +399,7 @@ function Question(props: {
         ) : null}
         {cards ? (
           <div className="@container/options">
-            <div className={`grid grid-cols-2 gap-2.5 @min-[640px]/quiz:gap-3 ${aside || props.compact ? "" : "@min-[680px]/options:grid-cols-3"}`}>
+            <div className={`grid grid-cols-2 gap-2.5 @min-[640px]/quiz:gap-3 ${props.consultant || props.compact ? "" : "@min-[680px]/options:grid-cols-3"}`}>
               {step.options.map((option) => (
                 <OptionCard key={option.id} label={option.label} imageUrl={option.imageUrl} active={selected.has(option.id)} multiple={multiple} palette={palette} onChoose={() => props.onChoose(option.id, !multiple)} />
               ))}
@@ -457,9 +460,7 @@ function Question(props: {
           ) : null}
         </div>
       ) : null}
-      {props.consultant && props.narrow ? <ConsultantHost resolved={props.consultant} palette={palette} compact framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} /> : null}
       </div>
-      {aside}
       </div>
     </div>
   );

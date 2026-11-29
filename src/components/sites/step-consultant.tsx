@@ -81,22 +81,6 @@ export function resolveConsultant(consultant: QuizConsultant, step: QuizStep, pr
   return { ...base, mode: "text", videoUrl: "", poster: null, placeholder: false };
 }
 
-export function useConsultantNarrow(compact: boolean) {
-  const [narrow, setNarrow] = useState(compact);
-  useEffect(() => {
-    if (compact) {
-      setNarrow(true);
-      return;
-    }
-    const query = window.matchMedia("(max-width: 1023px)");
-    const apply = () => setNarrow(query.matches);
-    apply();
-    query.addEventListener("change", apply);
-    return () => query.removeEventListener("change", apply);
-  }, [compact]);
-  return narrow;
-}
-
 export function ConsultantHost({
   resolved,
   palette,
@@ -156,41 +140,34 @@ export function ExpertSign({ consultant, palette }: { consultant: QuizConsultant
 function Editorial({ resolved, palette, compact, stepId, tone }: { resolved: ResolvedConsultant; palette: QuizPalette; compact: boolean; stepId: string; tone: NoteTone }) {
   const ink = NOTES[tone];
   const copy = (
-    <div key={stepId} style={{ animation: "quiz-note-in 220ms ease-out" }}>
+    <div key={stepId} className={compact ? "mt-2" : "mt-2 lg:mt-0"} style={{ animation: "quiz-note-in 220ms ease-out" }}>
       {resolved.placeholder ? (
-        <p className="text-[14px] italic leading-[1.65]" style={{ color: ink.placeholder }}><span>Добавьте комментарий эксперта в панели справа…</span></p>
+        <p className="break-words text-[14px] italic leading-[1.65]" style={{ color: ink.placeholder }}><span>Добавьте комментарий эксперта в панели справа…</span></p>
       ) : resolved.text ? (
-        <p className="text-[14px] leading-[1.65]"><Rich text={resolved.text} body={ink.body} strong={ink.strong} /></p>
+        <p className="break-words text-[14px] leading-[1.65]"><Rich text={resolved.text} body={ink.body} strong={ink.strong} /></p>
       ) : null}
     </div>
   );
   const video = resolved.mode === "video" ? (
-    <PortraitVideo src={resolved.videoUrl} poster={resolved.poster} stepId={stepId} className={compact ? "aspect-video w-full max-w-[160px]" : "mb-5 aspect-[4/5] w-full max-w-[220px]"} />
+    <PortraitVideo src={resolved.videoUrl} poster={resolved.poster} stepId={stepId} className={compact ? "mt-3 aspect-video w-full max-w-[160px]" : "mt-3 aspect-video w-full max-w-[160px] lg:mb-5 lg:mt-0 lg:aspect-[4/5] lg:max-w-[220px]"} />
   ) : null;
-  if (compact) {
-    return (
-      <aside className="mt-4 border-t pt-3" style={{ borderColor: ink.line }}>
-        <Byline resolved={resolved} palette={palette} ink={ink} size={28} />
-        {video ? <div className="mt-3 max-w-[120px]">{video}</div> : null}
-        {resolved.placeholder || resolved.text ? <div className="mt-2">{copy}</div> : null}
-      </aside>
-    );
-  }
   return (
-    <aside className="border-l py-1 pl-7 lg:pl-8" style={{ borderColor: ink.line }}>
-      <p className="mb-3 text-[10.5px] font-medium uppercase tracking-[0.14em]" style={{ color: ink.label }}><span>Комментарий эксперта</span></p>
+    <aside className={`flex min-w-0 flex-col ${compact ? "" : "lg:border-l lg:py-1 lg:pl-7"}`} style={compact ? undefined : { borderColor: ink.line }}>
+      <p className={`mb-3 text-[10.5px] font-medium uppercase tracking-[0.14em] ${compact ? "hidden" : "hidden lg:block"}`} style={{ color: ink.label }}><span>Комментарий эксперта</span></p>
       {video}
-      {copy}
-      <Byline resolved={resolved} palette={palette} ink={ink} size={40} />
+      {resolved.placeholder || resolved.text ? copy : null}
+      <div className={compact ? "order-first" : "order-first lg:order-none"}>
+        <Byline resolved={resolved} palette={palette} ink={ink} compact={compact} />
+      </div>
     </aside>
   );
 }
 
-function Byline({ resolved, palette, ink, size }: { resolved: ResolvedConsultant; palette: QuizPalette; ink: (typeof NOTES)["dark"]; size: number }) {
+function Byline({ resolved, palette, ink, compact }: { resolved: ResolvedConsultant; palette: QuizPalette; ink: (typeof NOTES)["dark"]; compact: boolean }) {
   return (
-    <div className={size > 32 ? "mt-5 flex items-center gap-3" : "flex items-center gap-2.5"}>
-      <span className="relative shrink-0">
-        <Face name={resolved.name} src={resolved.portrait} size={size} palette={palette} ring={ink.ring} />
+    <div className={compact ? "flex items-center gap-2.5" : "flex items-center gap-2.5 lg:mt-5 lg:gap-3"}>
+      <span className={`relative block shrink-0 ${compact ? "h-7 w-7" : "h-7 w-7 lg:h-10 lg:w-10"}`}>
+        <Face name={resolved.name} src={resolved.portrait} size={28} palette={palette} ring={ink.ring} fill />
         <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500" style={{ boxShadow: `0 0 0 2px ${palette.bg}` }} />
       </span>
       <p className="min-w-0">
@@ -352,12 +329,13 @@ function PortraitVideo({
   );
 }
 
-function Face({ name, src, size, palette, ring }: { name: string; src: string | null; size: number; palette: QuizPalette; ring?: string }) {
+function Face({ name, src, size, palette, ring, fill = false }: { name: string; src: string | null; size: number; palette: QuizPalette; ring?: string; fill?: boolean }) {
   const frame = ring ? { boxShadow: `0 0 0 1px ${ring}` } : undefined;
-  if (src) return <img src={src} alt="" className="shrink-0 rounded-full object-cover" style={{ width: size, height: size, ...frame }} />;
+  const box = fill ? { width: "100%", height: "100%", ...frame } : { width: size, height: size, ...frame };
+  if (src) return <img src={src} alt="" className="shrink-0 rounded-full object-cover" style={box} />;
   const letters = name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "A";
   return (
-    <span className="grid shrink-0 place-items-center rounded-full text-[11px] font-medium" style={{ width: size, height: size, background: palette.card, color: palette.fg, boxShadow: ring ? `0 0 0 1px ${ring}` : undefined, border: ring ? undefined : `1px solid ${palette.line}` }}>
+    <span className="grid shrink-0 place-items-center rounded-full text-[11px] font-medium" style={{ ...box, background: palette.card, color: palette.fg, boxShadow: ring ? `0 0 0 1px ${ring}` : undefined, border: ring ? undefined : `1px solid ${palette.line}` }}>
       <span>{letters}</span>
     </span>
   );
