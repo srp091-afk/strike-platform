@@ -269,6 +269,13 @@ export type QuizSchema = {
   consultant: QuizConsultant;
   hideBranding: boolean;
   footer: QuizFooterConfig;
+  /** Уведомления о заявке. Нет объекта — старые квизы просто сохраняют лид в CRM. */
+  integrations?: QuizIntegrations;
+};
+
+export type QuizIntegrations = {
+  telegram?: { enabled: boolean; chatId: string };
+  googleSheets?: { enabled: boolean; webhookUrl: string };
 };
 
 export type ThemeConfig = {
@@ -453,6 +460,22 @@ export function parseQuizSchema(value: unknown): QuizSchema {
     consultant: readConsultant(record.consultant),
     hideBranding: record.hideBranding === true,
     footer: readFooter(record.footer),
+    ...optionalIntegrations(record.integrations),
+  };
+}
+
+function optionalIntegrations(value: unknown): { integrations: QuizIntegrations } | Record<string, never> {
+  const record = asRecord(value);
+  const telegram = asRecord(record.telegram);
+  const sheets = asRecord(record.googleSheets);
+  const chatId = text(telegram.chatId, "").replace(/[^\d-]/g, "").slice(0, 24);
+  const webhookUrl = text(sheets.webhookUrl, "").slice(0, 300);
+  if (telegram.enabled !== true && sheets.enabled !== true && !chatId && !webhookUrl) return {};
+  return {
+    integrations: {
+      telegram: { enabled: telegram.enabled === true, chatId },
+      googleSheets: { enabled: sheets.enabled === true, webhookUrl },
+    },
   };
 }
 

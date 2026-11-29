@@ -5,6 +5,7 @@ import Link from "next/link";
 import { BarChart3, Check, Copy, ExternalLink, Globe, ImagePlus, Loader2, Monitor, PanelLeft, PanelRight, Play, Search, Smartphone, Sparkles, Trash2, Zap } from "lucide-react";
 
 import { AccentField, LogoField } from "@/components/sites/design-fields";
+import { LeadIntegrations } from "@/components/sites/lead-integrations";
 import { FooterSettings } from "@/components/sites/quiz-footer";
 import { QuizRunner } from "@/components/sites/quiz-runner";
 import { DeliveryFields, StartInspector } from "@/components/sites/start-inspector";
@@ -181,6 +182,15 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
       onCopy={(slug) => void copyLink(slug)}
       footer={draft.footer ?? emptyFooter()}
       onFooter={(footer) => setDraft((current) => ({ ...current, footer }))}
+      integrations={draft.integrations}
+      onIntegrations={(integrations) => setDraft((current) => {
+        if (!integrations) {
+          const next = { ...current };
+          delete next.integrations;
+          return next;
+        }
+        return { ...current, integrations };
+      })}
     />
   );
 
@@ -363,6 +373,8 @@ function Settings(props: {
   domainNote: string;
   footer: QuizSchema["footer"];
   onFooter: (footer: QuizSchema["footer"]) => void;
+  integrations: QuizSchema["integrations"];
+  onIntegrations: (integrations: QuizSchema["integrations"]) => void;
   onSubdomain: (value: string) => void;
   onDomain: (value: string) => void;
   onAgent: (value: string) => void;
@@ -430,11 +442,7 @@ function Settings(props: {
           <p className="text-[13.5px] font-medium text-zinc-900"><span>Все заявки с сайта автоматически сохраняются в раздел CRM</span></p>
           <Link href={`/crm?siteId=${props.siteId}`} className="mt-1 inline-flex text-[12.5px] font-medium text-[#cf0234]"><span>Открыть CRM →</span></Link>
         </div>
-        <label className="mt-4 block">
-          <span className={labelClass}>WhatsApp</span>
-          <input className={inputClass} value={props.analytics.whatsapp} placeholder="+1 234 567 8900" onChange={(event) => props.onAnalytics({ ...props.analytics, whatsapp: event.target.value })} />
-          <p className="mt-1.5 text-[11px] leading-snug text-zinc-400"><span>Номер в международном формате с кодом страны</span></p>
-        </label>
+        <LeadIntegrations siteId={props.siteId} integrations={props.integrations} onChange={props.onIntegrations} />
       </SettingsCard>
 
       <SettingsCard icon={BarChart3} title="Аналитика и пиксели" hint="Счётчики на опубликованной странице">

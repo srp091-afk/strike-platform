@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 
-import { connection } from "next/server";
+import { after, connection } from "next/server";
 
 import { normalizeAnswers } from "@/lib/crm/leads";
+import { deliverSiteLead } from "@/lib/sites/lead-delivery";
 import { computeQuizResult, type QuizAnswerInput } from "@/lib/sites/quiz-calculator";
 import { parseQuizSchema } from "@/lib/sites/quiz-schema";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -22,7 +23,7 @@ export async function POST(request: Request) {
   if (!name && !phone && !email) return Response.json({ error: "Оставьте контакт." }, { status: 400 });
 
   const admin = createSupabaseAdminClient();
-  const site = await admin.from("landings").select("id, user_id, title, site_type, agent_id, analytics_config, status, published_schema").eq("id", siteId).maybeSingle();
+  const site = await admin.from("landings").select("id, user_id, title, site_type, agent_id, analytics_config, status, draft_schema, published_schema").eq("id", siteId).maybeSingle();
   if (site.error || !site.data || site.data.status !== "published") {
     return Response.json({ error: "Сайт не принимает заявки." }, { status: 404 });
   }
@@ -61,6 +62,27 @@ export async function POST(request: Request) {
 
   await admin.from("landings").update({ leads_count: Number(await countLeads(admin, siteId)) }).eq("id", siteId);
   await admin.from("site_events").insert({ site_id: siteId, event_type: "lead_submit", session_id: text(body?.sessionId).slice(0, 80) });
+
+  const integrations = parseQuizSchema(site.data.draft_schema).integrations ?? schema.integrations;
+  const utm = object(body?.utm);
+  const notice = {
+    siteId,
+    siteTitle: String(site.data.title ?? "Сайт"),
+    name,
+    phone,
+    email,
+    messenger: messenger ?? "",
+    answers,
+    bonus: text(body?.bonusTitle).slice(0, 240),
+    utm: {
+      utm_source: text(utm.utm_source),
+      utm_medium: text(utm.utm_medium),
+      utm_campaign: text(utm.utm_campaign),
+      utm_content: text(utm.utm_content),
+      utm_term: text(utm.utm_term),
+    },
+  };
+  after(() => deliverSiteLead(integrations, notice).catch((error) => console.error("[site-lead]", error instanceof Error ? error.message : error)));
 
   return Response.json({ ok: true });
 }
