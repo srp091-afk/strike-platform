@@ -69,7 +69,7 @@ export async function POST(request: Request) {
             "ctaText: глагол результата. ctaAnimation: всегда sheen. ctaMicroText: { show: true, text: «N вопросов · займёт 45 сек» }.",
             "media: { type: none, url: null, overlayOpacity: 60, focalPoint: center }. highlightStyle: badge.",
             "giftsConfig: showOnStart, showInProgress и showOnThankYou true, sectionLabel «Бонус после прохождения», один item type file без fileUrl. title — конкретный PDF или чек-лист под нишу.",
-            "step.type: single_choice | multi_choice | image_cards | range_slider | text_input.",
+            "step.type: single_choice | multi_choice | image_cards | range_slider | text_input | file | date.",
             "У single_choice и image_cards поле options: { id, label, description, imageUrl, nextStepId, priceImpact, numericValue }.",
             "Для бюджета, площади, срока и масштаба задай step.variableKey латиницей (budget, area, ad_spend) и numericValue или defaultNumericValue в валюте ниши.",
             "resultPreview.enabled true. template: financial_forecast для инвестиций, недвижимости и маркетинга; estimate_breakdown для ремонта, стройки и клиник; curated_match для подбора авто и жилья; diagnostic_audit для B2B-аудита и консалтинга.",

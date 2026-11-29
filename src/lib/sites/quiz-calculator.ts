@@ -231,7 +231,9 @@ export function extractQuizVariables(
     if (!key) continue;
     const answer = answers[step.id];
     const chosen = step.options.filter((item) => answer?.optionIds?.includes(item.id));
-    if (step.type === "range_slider" || step.type === "text_input") {
+    if (step.type === "file" || step.type === "date") {
+      variables[key] = step.defaultNumericValue ?? 0;
+    } else if (step.type === "range_slider" || step.type === "text_input") {
       const direct = answer ? Number(step.type === "range_slider" ? answer.value : firstNumber(answer.text ?? "")) : NaN;
       variables[key] = Number.isFinite(direct) ? direct : options?.useSampleFallback ? (step.defaultNumericValue ?? midpoint(step)) : 0;
       if (answer?.text) labels[key] = answer.text;

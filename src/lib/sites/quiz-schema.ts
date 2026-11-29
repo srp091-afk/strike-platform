@@ -18,7 +18,10 @@ export type SliderConfig = {
   defaultValue: number;
 };
 
-export type QuizStepType = "single_choice" | "multi_choice" | "image_cards" | "range_slider" | "text_input";
+export type QuizStepType = "single_choice" | "multi_choice" | "image_cards" | "range_slider" | "text_input" | "file" | "date";
+
+export type FileAccept = "any" | "images" | "documents";
+export type DateMode = "single" | "range";
 
 export type ConsultantMode = "text" | "ai_avatar" | "custom_video";
 export type HelperMode = "inherit" | ConsultantMode;
@@ -65,6 +68,14 @@ export type QuizStep = {
   sliderConfig: SliderConfig;
   /** Цвет шкалы. Пусто — берётся акцент темы. */
   sliderColor?: string;
+  /** Подпись в зоне загрузки файла. Пусто — стандартная подсказка. */
+  fileHint?: string;
+  /** Какие файлы принимает шаг. Пусто — документы и фото. */
+  fileAccept?: FileAccept;
+  /** Одна дата или период. Пусто — одна дата. */
+  dateMode?: DateMode;
+  /** Запрет прошедших дат. Пусто — только будущие. */
+  dateMinToday?: boolean;
   placeholder: string;
   expertTip: string;
   helper: StepHelper;
@@ -603,19 +614,25 @@ function readStep(value: unknown): QuizStep | null {
   if (!title) return null;
   const type = readStepType(record.type);
   const options = Array.isArray(record.options) ? record.options.map(readOption).filter((item): item is QuizOption => item !== null).slice(0, 8) : [];
-  const allowMultiple = record.allowMultiple === true && type !== "multi_choice" && type !== "range_slider" && type !== "text_input";
+  const plain = type === "multi_choice" || type === "range_slider" || type === "text_input" || type === "file" || type === "date";
+  const allowMultiple = record.allowMultiple === true && !plain;
   const id = text(record.id, "") || `q-${Math.random().toString(36).slice(2, 8)}`;
+  const dated = type === "file" || type === "date";
   return {
     id: id.slice(0, 40),
     order: number(record.order, 0),
     title: title.slice(0, 180),
     subtitle: text(record.subtitle, "").slice(0, 240),
-    required: record.required !== false,
+    required: typeof record.required === "boolean" ? record.required : !dated,
     type,
     ...(allowMultiple ? { allowMultiple: true } : {}),
     options: options.length > 0 ? options : [option(`${id}-1`, "Да"), option(`${id}-2`, "Нет")],
     sliderConfig: readSlider(record.sliderConfig),
     ...optionalSliderColor(record.sliderColor),
+    ...optionalFileHint(record.fileHint),
+    ...optionalFileAccept(record.fileAccept),
+    ...optionalDateMode(record.dateMode),
+    ...optionalDateMinToday(record.dateMinToday),
     placeholder: text(record.placeholder, "").slice(0, 80),
     expertTip: text(record.expertTip, "").slice(0, 180),
     helper: readHelper(record.helper, text(record.expertTip, "")),
@@ -640,6 +657,24 @@ function optionalSliderColor(value: unknown): { sliderColor: string } | Record<s
   return {};
 }
 
+function optionalFileHint(value: unknown): { fileHint: string } | Record<string, never> {
+  const hint = text(value, "").slice(0, 180);
+  return hint ? { fileHint: hint } : {};
+}
+
+function optionalFileAccept(value: unknown): { fileAccept: FileAccept } | Record<string, never> {
+  if (value === "images" || value === "documents") return { fileAccept: value };
+  return {};
+}
+
+function optionalDateMode(value: unknown): { dateMode: DateMode } | Record<string, never> {
+  return value === "range" ? { dateMode: "range" } : {};
+}
+
+function optionalDateMinToday(value: unknown): { dateMinToday: false } | Record<string, never> {
+  return value === false ? { dateMinToday: false } : {};
+}
+
 function optionalDefault(value: unknown): { defaultNumericValue: number } | Record<string, never> {
   const parsed = optionalNumber(value);
   return parsed === undefined ? {} : { defaultNumericValue: parsed };
@@ -657,6 +692,8 @@ function readStepType(value: unknown): QuizStepType {
   if (value === "cards" || value === "card" || value === "image_cards") return "image_cards";
   if (value === "slider" || value === "range_slider") return "range_slider";
   if (value === "text" || value === "text_input") return "text_input";
+  if (value === "file" || value === "file_upload") return "file";
+  if (value === "date" || value === "date_picker") return "date";
   return "single_choice";
 }
 

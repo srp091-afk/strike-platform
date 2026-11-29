@@ -3,17 +3,19 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 
 import { contrastInk, quizPalette } from "@/lib/sites/theme";
-import { stepAllowsMultiple, stepShowsCards, type QuizSchema, type QuizStep, type ThemeConfig } from "@/lib/sites/quiz-schema";
+import { stepAllowsMultiple, stepShowsCards, type FileAccept, type QuizSchema, type QuizStep, type ThemeConfig } from "@/lib/sites/quiz-schema";
 import { computeQuizResult } from "@/lib/sites/quiz-calculator";
 import { CalculationLoader, ResultPreviewCard } from "@/components/sites/result-preview";
 import { ConsultantHost, ExpertSign, noteTone, resolveConsultant, useConsultantNarrow } from "@/components/sites/step-consultant";
-import { ArrowLeft, Check, Gift, Lock } from "lucide-react";
+import { answerAcceptAttribute, answerFileSpec, answerFormatLine, ANSWER_FILE_LIMIT } from "@/lib/sites/answer-files";
+import { ArrowLeft, Calendar, Check, FileText, Gift, Loader2, Lock, UploadCloud, X } from "lucide-react";
 
 import { QuizCtaButton } from "@/components/sites/cta-button";
 import { QuizSiteFooter } from "@/components/sites/quiz-footer";
 import { StartScreen, UnlockedGifts, stepsLeftLabel } from "@/components/sites/start-screen";
 
-type Answer = { optionIds: string[]; text: string; value: number };
+type AnswerFile = { url: string; name: string; size: number; mimeType: string };
+type Answer = { optionIds: string[]; text: string; value: number; file?: AnswerFile };
 
 export function QuizRunner({
   schema,
@@ -70,9 +72,14 @@ export function QuizRunner({
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
       if (!step || shownPhase !== "step") return;
       if (event.key === "Enter") {
+        if (step.type === "file" || step.type === "date") {
+          if (stepCanContinue(step, answers[step.id])) goNext(step.type === "file" ? step.options[0]?.id : undefined);
+          return;
+        }
         goNext(answers[step.id]?.optionIds[0]);
         return;
       }
+      if (step.type === "file" || step.type === "date" || step.type === "text_input" || step.type === "range_slider") return;
       const digit = Number(event.key);
       const option = step.options[digit - 1];
       if (digit >= 1 && digit <= 9 && option) choose(option.id, !stepAllowsMultiple(step));
@@ -137,13 +144,17 @@ export function QuizRunner({
       phone,
       email,
       messenger,
-      answers: schema.steps.map((item) => ({
-        stepId: item.id,
-        question: item.title,
-        answer: answerLabel(item, answers[item.id]),
-        value: answers[item.id]?.value ?? null,
-        optionIds: answers[item.id]?.optionIds ?? [],
-      })),
+      answers: schema.steps.map((item) => {
+        const answer = answers[item.id];
+        return {
+          stepId: item.id,
+          question: item.title,
+          answer: answerLabel(item, answer),
+          value: answer?.value ?? null,
+          optionIds: answer?.optionIds ?? [],
+          ...(answer?.file ? { fileUrl: answer.file.url, fileName: answer.file.name, fileSize: answer.file.size, mimeType: answer.file.mimeType } : {}),
+        };
+      }),
       result: schema.calculator.enabled ? { label: schema.calculator.label, amount: estimate, currency: schema.calculator.currency } : null,
       utm: readUtm(),
       referrer: document.referrer,
@@ -199,10 +210,14 @@ export function QuizRunner({
             estimateText={runningTotal}
             bonusTitle={schema.giftsConfig.showInProgress ? schema.giftsConfig.items.map((item) => item.title.trim()).find(Boolean) ?? null : null}
             onChoose={choose}
+            siteId={siteId}
+            dark={theme.preset === "dark_premium"}
             onText={(value) => setAnswers((current) => ({ ...current, [step.id]: { optionIds: [], text: value, value: 0 } }))}
             onSlide={(value) => setAnswers((current) => ({ ...current, [step.id]: { optionIds: [], text: "", value } }))}
+            onFile={(file) => setAnswers((current) => ({ ...current, [step.id]: { optionIds: [], text: file.name, value: 0, file } }))}
+            onClearFile={() => setAnswers((current) => ({ ...current, [step.id]: { optionIds: [], text: "", value: 0 } }))}
             onBack={() => { if (index === 0 && schema.startScreen.enabled) setPhase("start"); else setIndex(Math.max(0, index - 1)); }}
-            onNext={() => goNext(answers[step.id]?.optionIds[0])}
+            onNext={(optionId) => goNext(optionId)}
             canBack={!forced && (index > 0 || schema.startScreen.enabled)}
             narrow={narrow}
             consultant={resolved}
@@ -289,11 +304,15 @@ function Question(props: {
   palette: ReturnType<typeof quizPalette>;
   estimateText: string | null;
   bonusTitle: string | null;
+  siteId?: string;
+  dark: boolean;
   onChoose: (id: string, advance: boolean) => void;
   onText: (value: string) => void;
   onSlide: (value: number) => void;
+  onFile: (file: AnswerFile) => void;
+  onClearFile: () => void;
   onBack: () => void;
-  onNext: () => void;
+  onNext: (optionId?: string) => void;
   canBack: boolean;
   narrow: boolean;
   consultant: ReturnType<typeof resolveConsultant>;
@@ -306,7 +325,10 @@ function Question(props: {
   const selected = new Set(props.answer?.optionIds ?? []);
   const multiple = stepAllowsMultiple(step);
   const cards = stepShowsCards(step);
+  const manual = step.type === "file" || step.type === "date";
   const needsNext = multiple || step.type === "text_input" || step.type === "range_slider";
+  const filled = step.type === "file" ? Boolean(props.answer?.file?.url) : step.type === "date" ? dateComplete(step, props.answer) : false;
+  const skip = manual && !step.required && !filled;
   const aside = props.consultant && !props.narrow ? <ConsultantHost resolved={props.consultant} palette={palette} compact={false} framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} /> : null;
   return (
     <div className="flex flex-1 flex-col">
@@ -343,7 +365,21 @@ function Question(props: {
             </div>
           </div>
         ) : null}
-        {!cards && step.type !== "text_input" && step.type !== "range_slider" ? (
+        {step.type === "file" ? (
+          <FileDrop
+            step={step}
+            file={props.answer?.file}
+            siteId={props.siteId}
+            palette={palette}
+            dark={props.dark}
+            onFile={props.onFile}
+            onClear={props.onClearFile}
+          />
+        ) : null}
+        {step.type === "date" ? (
+          <DateStep step={step} value={props.answer?.text ?? ""} palette={palette} dark={props.dark} onChange={props.onText} />
+        ) : null}
+        {!cards && step.type !== "text_input" && step.type !== "range_slider" && step.type !== "file" && step.type !== "date" ? (
           <div className="grid gap-3">
             {step.options.map((option) => {
               const active = selected.has(option.id);
@@ -362,11 +398,22 @@ function Question(props: {
       </div>
       {props.consultant ? null : step.expertTip ? <p className="mt-6 text-sm" style={{ color: palette.muted }}><span>{step.expertTip}</span></p> : null}
       {props.estimateText ? <p className="mt-6 text-sm" style={{ color: palette.muted }}><span>{props.estimateText}</span></p> : null}
-      {props.canBack || needsNext ? (
-        <div className={`mt-6 flex items-center gap-3 ${props.canBack && needsNext ? "justify-between" : props.canBack ? "justify-start" : "justify-end"}`}>
+      {props.canBack || needsNext || manual ? (
+        <div className={`mt-6 flex items-center gap-3 ${props.canBack && (needsNext || manual) ? "justify-between" : props.canBack ? "justify-start" : "justify-end"}`}>
           {props.canBack ? <QuietBack color={palette.fg} onClick={props.onBack} /> : null}
+          {manual ? (
+            skip ? (
+              <button type="button" className="inline-flex min-h-[48px] items-center px-2 text-[15px] font-medium opacity-60 transition-opacity hover:opacity-100" style={{ color: palette.fg }} onClick={() => props.onNext(step.type === "file" ? step.options[0]?.id : undefined)}>
+                <span>Пропустить</span>
+              </button>
+            ) : (
+              <button type="button" disabled={!filled && step.required} className="inline-flex min-h-[48px] items-center justify-center px-8 text-[15px] font-semibold disabled:opacity-40" style={{ background: palette.accent, color: contrastInk(palette.accent), borderRadius: palette.radius }} onClick={() => props.onNext(step.type === "file" ? step.options[0]?.id : undefined)}>
+                <span>Далее</span>
+              </button>
+            )
+          ) : null}
           {needsNext ? (
-            <button type="button" className="inline-flex min-h-[48px] items-center justify-center px-8 text-[15px] font-semibold" style={{ background: palette.accent, color: contrastInk(palette.accent), borderRadius: palette.radius }} onClick={props.onNext}>
+            <button type="button" className="inline-flex min-h-[48px] items-center justify-center px-8 text-[15px] font-semibold" style={{ background: palette.accent, color: contrastInk(palette.accent), borderRadius: palette.radius }} onClick={() => props.onNext(props.answer?.optionIds[0])}>
               <span>Далее</span>
             </button>
           ) : null}
@@ -411,6 +458,181 @@ function QuizRange({
       onChange={(event) => onChange(Number(event.target.value))}
     />
   );
+}
+
+function FileDrop({
+  step,
+  file,
+  siteId,
+  palette,
+  dark,
+  onFile,
+  onClear,
+}: {
+  step: QuizStep;
+  file?: AnswerFile;
+  siteId?: string;
+  palette: ReturnType<typeof quizPalette>;
+  dark: boolean;
+  onFile: (file: AnswerFile) => void;
+  onClear: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [drag, setDrag] = useState(false);
+  const [error, setError] = useState("");
+  const accept = step.fileAccept ?? "any";
+  const hint = step.fileHint?.trim() || "Перетащите файл сюда или нажмите для выбора";
+  const image = file && /^image\/(jpeg|png|webp)$/.test(file.mimeType);
+
+  async function take(next: File | undefined) {
+    if (!next || busy) return;
+    const spec = answerFileSpec(next.name, accept);
+    if (!spec) {
+      setError("Этот формат не подходит.");
+      return;
+    }
+    if (next.size > ANSWER_FILE_LIMIT) {
+      setError("Файл больше 10 МБ.");
+      return;
+    }
+    if (!siteId) {
+      setError("Загрузка откроется на опубликованной странице.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    const body = new FormData();
+    body.set("file", next);
+    body.set("siteId", siteId);
+    body.set("accept", accept);
+    const response = await fetch("/api/public/sites/upload-answer-file", { method: "POST", body });
+    const payload = (await response.json().catch(() => null)) as { url?: string; name?: string; size?: number; mimeType?: string; error?: string } | null;
+    setBusy(false);
+    if (!response.ok || !payload?.url) {
+      setError(payload?.error || "Не удалось загрузить файл.");
+      return;
+    }
+    onFile({ url: payload.url, name: payload.name || next.name, size: payload.size || next.size, mimeType: payload.mimeType || spec.mime });
+  }
+
+  if (file) {
+    return (
+      <div className="flex items-center gap-3 rounded-2xl border px-4 py-3" style={{ borderColor: palette.line, background: palette.card }}>
+        {image ? <img src={file.url} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover" /> : <FileText className="h-5 w-5 shrink-0" style={{ color: palette.muted }} />}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium">{file.name}</span>
+          <span className="mt-0.5 block text-xs" style={{ color: palette.muted }}>{formatBytes(file.size)}</span>
+        </span>
+        <button type="button" aria-label="Удалить файл" className="grid h-8 w-8 shrink-0 place-items-center rounded-full opacity-60 transition-opacity hover:opacity-100" style={{ color: palette.fg }} onClick={onClear}>
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <label
+        className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed px-6 py-10 text-center transition-colors"
+        style={{
+          borderColor: drag ? palette.accent : dark ? "rgba(255,255,255,0.22)" : "rgba(24,24,27,0.18)",
+          background: drag ? (dark ? "rgba(255,255,255,0.04)" : "rgba(24,24,27,0.03)") : "transparent",
+        }}
+        onDragOver={(event) => { event.preventDefault(); setDrag(true); }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(event) => { event.preventDefault(); setDrag(false); void take(event.dataTransfer.files[0]); }}
+      >
+        {busy ? <Loader2 className="h-6 w-6 animate-spin" style={{ color: palette.muted }} /> : <UploadCloud className="h-6 w-6" style={{ color: palette.muted }} />}
+        <span className="mt-3 max-w-sm text-sm font-medium leading-5">{busy ? "Загружаем файл…" : hint}</span>
+        <span className="mt-1.5 text-xs" style={{ color: palette.muted }}>{answerFormatLine(accept)}</span>
+        <input className="hidden" type="file" accept={answerAcceptAttribute(accept as FileAccept)} disabled={busy} onChange={(event) => { const picked = event.target.files?.[0]; event.target.value = ""; void take(picked); }} />
+      </label>
+      {error ? <p className="mt-3 text-sm" style={{ color: palette.accent }}><span>{error}</span></p> : null}
+    </div>
+  );
+}
+
+function DateStep({
+  step,
+  value,
+  palette,
+  dark,
+  onChange,
+}: {
+  step: QuizStep;
+  value: string;
+  palette: ReturnType<typeof quizPalette>;
+  dark: boolean;
+  onChange: (value: string) => void;
+}) {
+  const range = (step.dateMode ?? "single") === "range";
+  const future = step.dateMinToday !== false;
+  const min = future ? todayIso() : undefined;
+  const { start, end } = dateParts(value);
+  function commit(nextStart: string, nextEnd: string) {
+    const safeStart = !nextStart || (min && nextStart < min) ? "" : nextStart;
+    let safeEnd = !nextEnd || (min && nextEnd < min) ? "" : nextEnd;
+    if (safeStart && safeEnd && safeEnd < safeStart) safeEnd = safeStart;
+    onChange(safeStart || safeEnd ? `${safeStart}|${safeEnd}` : "");
+  }
+  const chips = future && !range
+    ? [
+        { label: "Завтра", iso: shiftIso(todayIso(), 1) },
+        { label: "Через неделю", iso: shiftIso(todayIso(), 7) },
+        { label: "В этом месяце", iso: monthEndIso(todayIso()) },
+      ]
+    : [];
+  return (
+    <div>
+      <div className={range ? "grid gap-3 sm:grid-cols-2" : ""}>
+        <DateField label={range ? "С" : ""} value={start} min={min} dark={dark} palette={palette} onChange={(next) => commit(next, end)} />
+        {range ? <DateField label="По" value={end} min={start || min} dark={dark} palette={palette} onChange={(next) => commit(start, next)} /> : null}
+      </div>
+      {chips.length > 0 ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {chips.map((chip) => (
+            <button key={chip.label} type="button" className="rounded-full border px-3 py-1.5 text-[13px] font-medium" style={{ borderColor: start === chip.iso ? palette.accent : palette.line, color: palette.fg }} onClick={() => commit(chip.iso, "")}>
+              <span>{chip.label}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function DateField({
+  label,
+  value,
+  min,
+  dark,
+  palette,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  min?: string;
+  dark: boolean;
+  palette: ReturnType<typeof quizPalette>;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="relative flex min-h-[56px] cursor-pointer items-center gap-3 border px-4" style={{ borderColor: palette.line, borderRadius: palette.radius, color: palette.fg, colorScheme: dark ? "dark" : "light" }}>
+      <Calendar className="h-4 w-4 shrink-0" style={{ color: palette.muted }} />
+      <span className="grid min-w-0">
+        {label ? <span className="text-[11px] font-medium" style={{ color: palette.muted }}>{label}</span> : null}
+        <span className={`text-[16px] font-medium ${value ? "" : "opacity-45"}`}>{value ? formatRuDate(value) : "Выберите дату"}</span>
+      </span>
+      <input type="date" value={value} min={min} aria-label={label || "Дата"} className="absolute inset-0 cursor-pointer opacity-0" style={{ colorScheme: dark ? "dark" : "light" }} onChange={(event) => onChange(event.target.value)} />
+    </label>
+  );
+}
+
+function formatBytes(size: number) {
+  if (size < 1024) return `${size} Б`;
+  if (size < 1024 * 1024) return `${Math.max(1, Math.round(size / 1024))} КБ`;
+  const mb = size / (1024 * 1024);
+  return `${mb.toFixed(mb >= 10 ? 0 : 1).replace(".0", "")} МБ`;
 }
 
 function QuietBack({ color, onClick }: { color: string; onClick: () => void }) {
@@ -605,9 +827,68 @@ function priceOf(schema: QuizSchema, answers: Record<string, Answer>) {
 
 function answerLabel(step: QuizStep, answer?: Answer) {
   if (!answer) return "";
+  if (step.type === "file") return answer.file?.name ?? "";
+  if (step.type === "date") return dateLabel(step, answer.text);
   if (step.type === "text_input") return answer.text;
   if (step.type === "range_slider") return `${answer.value || step.sliderConfig.defaultValue} ${step.sliderConfig.unit}`;
   return step.options.filter((option) => answer.optionIds.includes(option.id)).map((option) => option.label).join(", ");
+}
+
+function stepCanContinue(step: QuizStep, answer?: Answer) {
+  if (step.type === "file") return Boolean(answer?.file?.url) || step.required === false;
+  if (step.type === "date") return dateComplete(step, answer) || step.required === false;
+  return true;
+}
+
+function dateComplete(step: QuizStep, answer?: Answer) {
+  const { start, end } = dateParts(answer?.text ?? "");
+  if ((step.dateMode ?? "single") === "range") return Boolean(start && end);
+  return Boolean(start);
+}
+
+function dateLabel(step: QuizStep, value: string) {
+  const { start, end } = dateParts(value);
+  if ((step.dateMode ?? "single") === "range") {
+    if (!start || !end) return "";
+    return `${formatRuDate(start)} — ${formatRuDate(end)}`;
+  }
+  return start ? formatRuDate(start) : "";
+}
+
+function dateParts(value: string) {
+  const [start = "", end = ""] = value.split("|");
+  return { start: isoDate(start), end: isoDate(end) };
+}
+
+function isoDate(value: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
+}
+
+function formatRuDate(iso: string) {
+  const [year, month, day] = iso.split("-");
+  return `${day}.${month}.${year}`;
+}
+
+function todayIso() {
+  const now = new Date();
+  return toIso(now.getFullYear(), now.getMonth() + 1, now.getDate());
+}
+
+function shiftIso(iso: string, days: number) {
+  const [year, month, day] = iso.split("-").map(Number);
+  const date = new Date(year!, (month ?? 1) - 1, day);
+  date.setDate(date.getDate() + days);
+  return toIso(date.getFullYear(), date.getMonth() + 1, date.getDate());
+}
+
+function monthEndIso(iso: string) {
+  const [year, month] = iso.split("-").map(Number);
+  const date = new Date(year!, month ?? 1, 0);
+  return toIso(date.getFullYear(), date.getMonth() + 1, date.getDate());
+}
+
+function toIso(year: number, month: number, day: number) {
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
 function readUtm() {

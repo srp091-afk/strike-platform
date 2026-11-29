@@ -61,7 +61,8 @@ export async function POST(request: Request) {
     const answerSummary = answers
       .map((item) => {
         const row = object(item);
-        return `${text(row.question)}: ${text(row.answer)}`;
+        const fileUrl = text(row.fileUrl);
+        return `${text(row.question)}: ${text(row.answer)}${fileUrl ? ` (${fileUrl})` : ""}`;
       })
       .filter((line) => line !== ": ")
       .join("\n");

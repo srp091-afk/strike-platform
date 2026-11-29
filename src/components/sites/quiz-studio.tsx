@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { BarChart3, Check, Copy, ExternalLink, Globe, ImagePlus, Loader2, Monitor, PanelLeft, PanelRight, Play, Search, Smartphone, Trash2, Zap } from "lucide-react";
+import { BarChart3, Check, Copy, ExternalLink, Globe, ImagePlus, Loader2, Monitor, PanelLeft, PanelRight, Play, Search, Smartphone, Sparkles, Trash2, Zap } from "lucide-react";
 
 import { AccentField, LogoField } from "@/components/sites/design-fields";
 import { FooterSettings } from "@/components/sites/quiz-footer";
@@ -13,7 +13,7 @@ import { ConsultantSettings, HelperInspector } from "@/components/sites/consulta
 import { listSubmissions, saveQuiz } from "@/app/funnels/site-actions";
 import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
-import { emptyFooter, newStep, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig } from "@/lib/sites/quiz-schema";
+import { emptyFooter, newStep, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 import { IconSwitch, StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { THEME_LABEL } from "@/lib/sites/theme";
@@ -303,7 +303,7 @@ export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSi
             <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4">
               <div className={`mx-auto flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl border border-[#e4e4e7]/80 bg-[#fff] shadow-sm ${device === "mobile" ? "max-w-[390px]" : ""}`}>
                 <div className="min-h-0 flex-1">
-                  <QuizRunner schema={draft} theme={theme} siteTitle={title} live={false} screen={walk ? undefined : screen} compact={device === "mobile"} embedded previewOverrides={testVars} />
+                  <QuizRunner schema={draft} theme={theme} siteId={site.id} siteTitle={title} live={false} screen={walk ? undefined : screen} compact={device === "mobile"} embedded previewOverrides={testVars} />
                 </div>
               </div>
             </main>
@@ -311,7 +311,7 @@ export function QuizStudio({ site, agents, openLeads = false }: { site: StudioSi
           {showRight ? (
             <aside className="w-[320px] shrink-0 overflow-y-auto border-l border-[#e4e4e7] bg-[#fff] p-4">
               {screen === "start" ? <StartInspector siteId={site.id} title={title} preset={theme.preset} draft={draft} onChange={setDraft} /> : null}
-              {step ? <StepInspector siteId={site.id} title={title} accentColor={theme.accentColor} step={step} steps={draft.steps} consultant={draft.consultant} calculatorOpen={draft.resultPreview.enabled} onChange={updateStep} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} onDelete={() => { setDraft((current) => ({ ...current, steps: current.steps.filter((item) => item.id !== step.id) })); setScreen("start"); }} /> : null}
+              {step ? <StepInspector siteId={site.id} title={title} preset={theme.preset} nicheHint={stripMarkers(draft.startScreen.headline)} accentColor={theme.accentColor} step={step} steps={draft.steps} consultant={draft.consultant} calculatorOpen={draft.resultPreview.enabled} onChange={updateStep} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} onDelete={() => { setDraft((current) => ({ ...current, steps: current.steps.filter((item) => item.id !== step.id) })); setScreen("start"); }} /> : null}
               {screen === "lead" ? <LeadInspector siteId={site.id} title={title} draft={draft} onChange={setDraft} /> : null}
               {screen === "thanks" ? <ThanksInspector draft={draft} onChange={setDraft} /> : null}
             </aside>
@@ -520,26 +520,80 @@ function SettingsCard({
   );
 }
 
-type StepFormat = "cards" | "list" | "slider" | "text";
+type StepFormat = "list" | "cards" | "slider" | "text" | "file" | "date";
 
 function stepFormat(step: QuizSchema["steps"][number]): StepFormat {
   if (step.type === "image_cards") return "cards";
   if (step.type === "range_slider") return "slider";
   if (step.type === "text_input") return "text";
+  if (step.type === "file") return "file";
+  if (step.type === "date") return "date";
   return "list";
 }
 
-function StepInspector({ siteId, title, accentColor, step, steps, consultant, calculatorOpen, onChange, onConsultant, onDelete }: { siteId: string; title: string; accentColor: string; step: QuizSchema["steps"][number]; steps: QuizSchema["steps"]; consultant: QuizSchema["consultant"]; calculatorOpen: boolean; onChange: (step: QuizSchema["steps"][number]) => void; onConsultant: (consultant: QuizSchema["consultant"]) => void; onDelete: () => void }) {
+function StepInspector({ siteId, title, preset, nicheHint, accentColor, step, steps, consultant, calculatorOpen, onChange, onConsultant, onDelete }: { siteId: string; title: string; preset: ThemePreset; nicheHint: string; accentColor: string; step: QuizSchema["steps"][number]; steps: QuizSchema["steps"]; consultant: QuizSchema["consultant"]; calculatorOpen: boolean; onChange: (step: QuizSchema["steps"][number]) => void; onConsultant: (consultant: QuizSchema["consultant"]) => void; onDelete: () => void }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [batch, setBatch] = useState<{ done: number; total: number } | null>(null);
+  const stepRef = useRef(step);
+  stepRef.current = step;
   const format = stepFormat(step);
   const multiple = stepAllowsMultiple(step);
   const choice = format === "cards" || format === "list";
+  const missingPhotos = step.options.filter((option) => !option.imageUrl.trim());
   function setFormat(next: StepFormat) {
-    const rest: QuizSchema["steps"][number] = { ...step, type: next === "cards" ? "image_cards" : next === "list" ? (multiple ? "multi_choice" : "single_choice") : next === "slider" ? "range_slider" : "text_input" };
+    const type: QuizSchema["steps"][number]["type"] = next === "list"
+      ? (multiple ? "multi_choice" : "single_choice")
+      : next === "cards" ? "image_cards"
+      : next === "slider" ? "range_slider"
+      : next === "text" ? "text_input"
+      : next === "file" ? "file"
+      : "date";
+    const rest: QuizSchema["steps"][number] = { ...step, type };
     if (rest.type === "image_cards" && multiple) rest.allowMultiple = true;
     else delete rest.allowMultiple;
+    const wasAttachment = step.type === "file" || step.type === "date";
+    const nowAttachment = type === "file" || type === "date";
+    if (!wasAttachment && nowAttachment) rest.required = false;
+    if (wasAttachment && !nowAttachment) rest.required = true;
     onChange(rest);
+  }
+  async function generatePhoto(option: QuizSchema["steps"][number]["options"][number], index: number) {
+    if (!option.label.trim() || batch) return;
+    setBusy(`ai:${option.id}`);
+    setError("");
+    try {
+      const url = await requestOptionImage({ siteId, siteTitle: title, nicheHint, questionTitle: step.title, optionLabel: option.label, theme: preset });
+      const current = stepRef.current;
+      onChange({ ...current, options: current.options.map((item, itemIndex) => itemIndex === index ? { ...item, imageUrl: url } : item) });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Не удалось сгенерировать фото.");
+    } finally {
+      setBusy("");
+    }
+  }
+  async function generateEmpty() {
+    const current = stepRef.current;
+    const queue = current.options.map((option, index) => ({ option, index })).filter((item) => !item.option.imageUrl.trim() && item.option.label.trim());
+    if (queue.length === 0) {
+      setError("Сначала введите название варианта");
+      return;
+    }
+    setError("");
+    let options = current.options;
+    for (let index = 0; index < queue.length; index += 1) {
+      const item = queue[index]!;
+      setBatch({ done: index + 1, total: queue.length });
+      try {
+        const url = await requestOptionImage({ siteId, siteTitle: title, nicheHint, questionTitle: stepRef.current.title, optionLabel: item.option.label, theme: preset });
+        options = options.map((option, optionIndex) => optionIndex === item.index ? { ...option, imageUrl: url } : option);
+        onChange({ ...stepRef.current, options });
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : "Не удалось сгенерировать фото.");
+        break;
+      }
+    }
+    setBatch(null);
   }
   function setMultiple(value: boolean) {
     if (step.type === "image_cards") {
@@ -561,8 +615,8 @@ function StepInspector({ siteId, title, accentColor, step, steps, consultant, ca
       <p className="text-sm font-semibold"><span>Вопрос</span></p>
       <div className="grid gap-1.5">
         <p className="text-[11px] font-medium text-[#52525b]"><span>Формат</span></p>
-        <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
-          {([["list", "Список"], ["cards", "Карточки"], ["slider", "Ползунок"], ["text", "Текст"]] as const).map(([id, label]) => (
+        <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
+          {([["list", "Список"], ["cards", "Карточки"], ["slider", "Ползунок"], ["text", "Текст"], ["file", "Файл"], ["date", "Дата"]] as const).map(([id, label]) => (
             <button key={id} type="button" className={`rounded-md px-1 py-1.5 ${format === id ? "bg-[#fff] font-medium text-[#09090b] shadow-[0_1px_2px_rgba(0,0,0,0.04)]" : "text-[#71717a]"}`} onClick={() => setFormat(id)}>
               <span>{label}</span>
             </button>
@@ -582,10 +636,78 @@ function StepInspector({ siteId, title, accentColor, step, steps, consultant, ca
           }}
         />
       ) : null}
+      {format === "file" ? (
+        <>
+          <Text label="Подпись в зоне загрузки" value={step.fileHint ?? ""} placeholder="Например: Прикрепите план помещения, смету или фото" onChange={(fileHint) => {
+            if (!fileHint.trim()) {
+              const rest = { ...step };
+              delete rest.fileHint;
+              onChange(rest);
+              return;
+            }
+            onChange({ ...step, fileHint });
+          }} />
+          <div className="grid gap-1 text-xs text-[#52525b]">
+            <span>Разрешённые файлы</span>
+            <StudioSelect ariaLabel="Разрешённые файлы" value={step.fileAccept ?? "any"} onChange={(next) => {
+              if (next === "images" || next === "documents") onChange({ ...step, fileAccept: next });
+              else {
+                const rest = { ...step };
+                delete rest.fileAccept;
+                onChange(rest);
+              }
+            }} options={[{ value: "any", label: "Любые документы и фото" }, { value: "images", label: "Только фото" }, { value: "documents", label: "Только PDF и документы" }]} />
+          </div>
+          <StudioToggle label="Обязательный шаг" checked={step.required} onChange={(required) => onChange({ ...step, required })} />
+          <div className="grid gap-1 text-xs text-[#52525b]">
+            <span>Дальше</span>
+            <StudioSelect ariaLabel="Следующий шаг" value={step.options[0]?.nextStepId ?? ""} onChange={(next) => {
+              onChange({ ...step, options: step.options.map((item, index) => index === 0 ? { ...item, nextStepId: next || null } : item) });
+            }} options={[{ value: "", label: "Дальше по порядку" }, ...steps.filter((item) => item.id !== step.id).map((item) => ({ value: item.id, label: item.title }))]} />
+          </div>
+        </>
+      ) : null}
+      {format === "date" ? (
+        <>
+          <div className="grid gap-1.5">
+            <p className="text-[11px] font-medium text-[#52525b]"><span>Режим</span></p>
+            <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
+              {([["single", "Одна дата"], ["range", "Период"]] as const).map(([id, label]) => (
+                <button key={id} type="button" className={`rounded-md px-1 py-1.5 ${(step.dateMode ?? "single") === id ? "bg-[#fff] font-medium text-[#09090b] shadow-[0_1px_2px_rgba(0,0,0,0.04)]" : "text-[#71717a]"}`} onClick={() => {
+                  if (id === "range") onChange({ ...step, dateMode: "range" });
+                  else {
+                    const rest = { ...step };
+                    delete rest.dateMode;
+                    onChange(rest);
+                  }
+                }}>
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <StudioToggle label="Только будущие даты" checked={step.dateMinToday !== false} onChange={(dateMinToday) => {
+            if (dateMinToday) {
+              const rest = { ...step };
+              delete rest.dateMinToday;
+              onChange(rest);
+              return;
+            }
+            onChange({ ...step, dateMinToday: false });
+          }} />
+          <StudioToggle label="Обязательный шаг" checked={step.required} onChange={(required) => onChange({ ...step, required })} />
+        </>
+      ) : null}
       <Text label="Вопрос" value={step.title} onChange={(title) => onChange({ ...step, title })} />
       <Text label="Пояснение" value={step.subtitle} onChange={(subtitle) => onChange({ ...step, subtitle })} />
       {error ? <p className="text-xs text-[#cf0234]"><span>{error}</span></p> : null}
-      {step.options.map((option, index) => (
+      {format === "cards" ? (
+        <button type="button" disabled={missingPhotos.length === 0 || batch !== null} className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#e4e4e7] bg-[#fafafa] text-[13px] font-medium text-[#09090b] disabled:cursor-default disabled:opacity-40" onClick={() => void generateEmpty()}>
+          {batch ? <Loader2 className="animate-spin" size={13} /> : <Sparkles size={13} />}
+          <span>{batch ? `Генерируем ${batch.done} из ${batch.total}…` : "Сгенерировать все фото"}</span>
+        </button>
+      ) : null}
+      {choice ? step.options.map((option, index) => (
         <div key={option.id} className="grid gap-2 rounded-xl border border-[#e4e4e7] p-3">
           <input className={field} aria-label="Название варианта" value={option.label} onChange={(event) => {
             patchOptions(step.options.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item));
@@ -595,7 +717,10 @@ function StepInspector({ siteId, title, accentColor, step, steps, consultant, ca
               siteId={siteId}
               option={option}
               busy={busy === option.id}
+              generating={busy === `ai:${option.id}`}
+              locked={batch !== null}
               onBusy={(value) => setBusy(value ? option.id : "")}
+              onGenerate={() => void generatePhoto(option, index)}
               onError={setError}
               onChange={(imageUrl) => patchOptions(step.options.map((item, itemIndex) => itemIndex === index ? { ...item, imageUrl } : item))}
             />
@@ -622,7 +747,7 @@ function StepInspector({ siteId, title, accentColor, step, steps, consultant, ca
             patchOptions(step.options.map((item, itemIndex) => itemIndex === index ? { ...item, nextStepId: next || null } : item));
           }} options={[{ value: "", label: "Дальше по порядку" }, ...steps.filter((item) => item.id !== step.id).map((item) => ({ value: item.id, label: item.title }))]} />
         </div>
-      ))}
+      )) : null}
       <details key={`${step.id}-${calculatorOpen ? "on" : "off"}`} className="rounded-xl border border-[#e4e4e7] p-3" open={calculatorOpen || undefined}>
         <summary className="cursor-pointer text-sm"><span>Для калькулятора</span></summary>
         <div className="mt-3 grid gap-2">
@@ -718,18 +843,26 @@ function OptionImage({
   siteId,
   option,
   busy,
+  generating,
+  locked,
   onBusy,
+  onGenerate,
   onError,
   onChange,
 }: {
   siteId: string;
   option: QuizSchema["steps"][number]["options"][number];
   busy: boolean;
+  generating: boolean;
+  locked: boolean;
   onBusy: (value: boolean) => void;
+  onGenerate: () => void;
   onError: (value: string) => void;
   onChange: (imageUrl: string) => void;
 }) {
   const image = option.imageUrl.trim();
+  const named = option.label.trim().length > 0;
+  const pending = busy || generating || locked;
   return (
     <div className="grid gap-2">
       {image ? <img src={image} alt="" className="h-16 w-full rounded-lg object-cover" /> : null}
@@ -737,13 +870,23 @@ function OptionImage({
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#e4e4e7] bg-[#fafafa] px-2.5 py-1.5 text-xs text-[#09090b]">
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}
           <span>{busy ? "Загрузка" : image ? "Заменить" : "Загрузить"}</span>
-          <input className="hidden" type="file" accept="image/*" disabled={busy} onChange={(event) => {
+          <input className="hidden" type="file" accept="image/*" disabled={pending} onChange={(event) => {
             const file = event.target.files?.[0];
             event.target.value = "";
             if (!file) return;
             void uploadOptionImage(siteId, file, onBusy, onError, onChange);
           }} />
         </label>
+        <button
+          type="button"
+          disabled={pending || !named}
+          title={named ? (image ? "Перегенерировать ИИ" : "Сгенерировать фото") : "Сначала введите название варианта"}
+          className="inline-flex items-center gap-1 rounded-lg border border-[#e4e4e7] bg-[#fafafa] px-2.5 py-1.5 text-xs text-[#09090b] disabled:cursor-default disabled:opacity-40"
+          onClick={onGenerate}
+        >
+          {generating ? <Loader2 className="animate-spin" size={13} /> : <Sparkles size={13} />}
+          <span>ИИ</span>
+        </button>
         {image ? (
           <button type="button" className="inline-flex items-center gap-1 text-xs text-[#71717a]" onClick={() => onChange("")}>
             <Trash2 className="h-3.5 w-3.5" />
@@ -754,6 +897,17 @@ function OptionImage({
       <input className={field} aria-label="URL картинки" placeholder="URL картинки" value={option.imageUrl} onChange={(event) => onChange(event.target.value)} />
     </div>
   );
+}
+
+async function requestOptionImage(input: { siteId: string; siteTitle: string; nicheHint: string; questionTitle: string; optionLabel: string; theme: ThemePreset }) {
+  const response = await fetch("/api/sites/generate-option-image", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const payload = (await response.json().catch(() => null)) as { url?: string; error?: string } | null;
+  if (!response.ok || !payload?.url) throw new Error(payload?.error || "Не удалось сгенерировать фото.");
+  return payload.url;
 }
 
 async function uploadOptionImage(siteId: string, file: File, onBusy: (value: boolean) => void, onError: (value: string) => void, onChange: (imageUrl: string) => void) {
@@ -810,11 +964,11 @@ function ThanksInspector({ draft, onChange }: { draft: QuizSchema; onChange: (dr
   );
 }
 
-function Text({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+function Text({ label, value, placeholder, onChange }: { label: string; value: string; placeholder?: string; onChange: (value: string) => void }) {
   return (
     <label className="grid gap-1 text-xs text-[#52525b]">
       <span>{label}</span>
-      <input className={field} value={value} onChange={(event) => onChange(event.target.value)} />
+      <input className={field} placeholder={placeholder} value={value} onChange={(event) => onChange(event.target.value)} />
     </label>
   );
 }
@@ -837,7 +991,7 @@ function Leads({ rows, onClose }: { rows: Awaited<ReturnType<typeof listSubmissi
               <td className="py-3"><span>{String(row.contact_name ?? "")}</span></td>
               <td><span>{String(row.contact_phone ?? "")}</span></td>
               <td className="max-w-md">
-                <span>{summarize(row.answers)}</span>
+                <AnswerSummary value={row.answers} />
                 <CalculatedResult value={row.calculated_result} />
               </td>
               <td><span>{String(row.created_at ?? "").slice(0, 16).replace("T", " ")}</span></td>
@@ -854,8 +1008,30 @@ function summarize(value: unknown) {
   if (!Array.isArray(value)) return "";
   return value.map((item) => {
     const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
-    return `${String(row.question ?? "")}: ${String(row.answer ?? "")}`;
+    const url = typeof row.fileUrl === "string" ? row.fileUrl : "";
+    const answer = String(row.answer ?? "");
+    return `${String(row.question ?? "")}: ${answer}${url && !answer.includes(url) ? ` ${url}` : ""}`;
   }).join(" · ");
+}
+
+function AnswerSummary({ value }: { value: unknown }) {
+  if (!Array.isArray(value)) return null;
+  return (
+    <span>
+      {value.map((item, index) => {
+        const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+        const url = typeof row.fileUrl === "string" && /^https:\/\//.test(row.fileUrl) ? row.fileUrl : "";
+        const name = typeof row.fileName === "string" && row.fileName.trim() ? row.fileName : String(row.answer ?? "Файл");
+        return (
+          <span key={index}>
+            {index > 0 ? " · " : ""}
+            <span>{`${String(row.question ?? "")}: `}</span>
+            {url ? <a className="underline" href={url} target="_blank" rel="noreferrer">{name}</a> : <span>{String(row.answer ?? "")}</span>}
+          </span>
+        );
+      })}
+    </span>
+  );
 }
 
 function CalculatedResult({ value }: { value: unknown }) {
