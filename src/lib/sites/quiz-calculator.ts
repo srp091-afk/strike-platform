@@ -235,7 +235,7 @@ export function extractQuizVariables(
       const direct = answer ? Number(step.type === "range_slider" ? answer.value : firstNumber(answer.text ?? "")) : NaN;
       variables[key] = Number.isFinite(direct) ? direct : options?.useSampleFallback ? (step.defaultNumericValue ?? midpoint(step)) : 0;
       if (answer?.text) labels[key] = answer.text;
-    } else if (step.type === "multi_choice") {
+    } else if (step.type === "multi_choice" || step.allowMultiple === true) {
       const selected = chosen.length > 0 ? chosen : options?.useSampleFallback ? step.options.slice(0, 1) : [];
       variables[key] = selected.reduce((sum, item) => sum + optionNumber(item, step.defaultNumericValue), 0);
       labels[key] = (chosen.length > 0 ? chosen : selected).map((item) => item.label).join(", ");

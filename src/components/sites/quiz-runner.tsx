@@ -2,12 +2,12 @@
 
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 
-import { quizPalette } from "@/lib/sites/theme";
-import type { QuizSchema, QuizStep, ThemeConfig } from "@/lib/sites/quiz-schema";
+import { contrastInk, quizPalette } from "@/lib/sites/theme";
+import { stepAllowsMultiple, stepShowsCards, type QuizSchema, type QuizStep, type ThemeConfig } from "@/lib/sites/quiz-schema";
 import { computeQuizResult } from "@/lib/sites/quiz-calculator";
 import { CalculationLoader, ResultPreviewCard } from "@/components/sites/result-preview";
 import { ConsultantHost, ExpertSign, noteTone, resolveConsultant, useConsultantNarrow } from "@/components/sites/step-consultant";
-import { Gift, Lock } from "lucide-react";
+import { ArrowLeft, Check, Gift, Lock } from "lucide-react";
 
 import { QuizCtaButton } from "@/components/sites/cta-button";
 import { QuizSiteFooter } from "@/components/sites/quiz-footer";
@@ -75,7 +75,7 @@ export function QuizRunner({
       }
       const digit = Number(event.key);
       const option = step.options[digit - 1];
-      if (digit >= 1 && digit <= 9 && option) choose(option.id, step.type !== "multi_choice");
+      if (digit >= 1 && digit <= 9 && option) choose(option.id, !stepAllowsMultiple(step));
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -83,17 +83,17 @@ export function QuizRunner({
 
   function choose(optionId: string, advance: boolean) {
     if (!step) return;
+    const multiple = stepAllowsMultiple(step);
     setAnswers((current) => {
       const previous = current[step.id] ?? { optionIds: [], text: "", value: step.sliderConfig.defaultValue };
-      const optionIds =
-        step.type === "multi_choice"
-          ? previous.optionIds.includes(optionId)
-            ? previous.optionIds.filter((id) => id !== optionId)
-            : [...previous.optionIds, optionId]
-          : [optionId];
+      const optionIds = multiple
+        ? previous.optionIds.includes(optionId)
+          ? previous.optionIds.filter((id) => id !== optionId)
+          : [...previous.optionIds, optionId]
+        : [optionId];
       return { ...current, [step.id]: { ...previous, optionIds } };
     });
-    if (advance && !forced) window.setTimeout(() => goNext(optionId), 160);
+    if (advance && !multiple && !forced) window.setTimeout(() => goNext(optionId), 220);
   }
 
   function goNext(optionId?: string) {
@@ -209,7 +209,7 @@ export function QuizRunner({
             framed={embedded}
             stepId={step.id}
             tone={tone}
-            lift={clearBadge}
+            compact={compact}
           />
         ) : null}
         {shownPhase === "lead" && calculating ? <CalculationLoader steps={schema.resultPreview.loader.steps} palette={palette} /> : null}
@@ -300,10 +300,13 @@ function Question(props: {
   framed: boolean;
   stepId: string;
   tone: ReturnType<typeof noteTone>;
-  lift: boolean;
+  compact: boolean;
 }) {
   const { step, palette } = props;
   const selected = new Set(props.answer?.optionIds ?? []);
+  const multiple = stepAllowsMultiple(step);
+  const cards = step.type !== "text_input" && step.type !== "range_slider" && stepShowsCards(step);
+  const needsNext = multiple || step.type === "text_input" || step.type === "range_slider";
   const aside = props.consultant && !props.narrow ? <ConsultantHost resolved={props.consultant} palette={palette} compact={false} framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} /> : null;
   return (
     <div className="flex flex-1 flex-col">
@@ -313,9 +316,9 @@ function Question(props: {
       <h2 className="text-3xl font-semibold tracking-tight"><span>{step.title}</span></h2>
       {step.subtitle ? <p className="mt-3 leading-6" style={{ color: palette.muted }}><span>{step.subtitle}</span></p> : null}
       {props.consultant && props.narrow ? <ConsultantHost resolved={props.consultant} palette={palette} compact framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} /> : null}
-      <div className="mt-8 grid gap-3">
+      <div className="mt-8">
         {step.type === "text_input" ? (
-          <input value={props.answer?.text ?? ""} placeholder={step.placeholder} onChange={(event) => props.onText(event.target.value)} className="h-12 border bg-transparent px-4 outline-none" style={{ borderColor: palette.line, borderRadius: palette.radius, color: palette.fg }} />
+          <input value={props.answer?.text ?? ""} placeholder={step.placeholder} onChange={(event) => props.onText(event.target.value)} className="h-12 w-full border bg-transparent px-4 outline-none" style={{ borderColor: palette.line, borderRadius: palette.radius, color: palette.fg }} />
         ) : null}
         {step.type === "range_slider" ? (
           <label className="grid gap-3">
@@ -323,33 +326,102 @@ function Question(props: {
             <input type="range" min={step.sliderConfig.min} max={step.sliderConfig.max} step={step.sliderConfig.step} value={props.answer?.value ?? step.sliderConfig.defaultValue} onChange={(event) => props.onSlide(Number(event.target.value))} />
           </label>
         ) : null}
-        {step.type !== "text_input" && step.type !== "range_slider"
-          ? step.options.map((option, optionIndex) => {
+        {cards ? (
+          <div className="@container/options">
+            <div className={`grid grid-cols-2 gap-3 ${aside || props.compact ? "" : "@min-[680px]/options:grid-cols-3"}`}>
+              {step.options.map((option) => (
+                <OptionCard key={option.id} label={option.label} imageUrl={option.imageUrl} active={selected.has(option.id)} multiple={multiple} palette={palette} onChoose={() => props.onChoose(option.id, !multiple)} />
+              ))}
+            </div>
+          </div>
+        ) : null}
+        {!cards && step.type !== "text_input" && step.type !== "range_slider" ? (
+          <div className="grid gap-3">
+            {step.options.map((option, optionIndex) => {
               const active = selected.has(option.id);
               return (
-                <button key={option.id} type="button" onClick={() => props.onChoose(option.id, step.type !== "multi_choice")} className="flex items-start gap-3 border px-4 py-4 text-left" style={{ borderColor: active ? palette.accent : palette.line, background: active ? palette.card : "transparent", borderRadius: palette.radius }}>
-                  <span className="text-xs font-semibold" style={{ color: palette.muted }}>{optionIndex + 1}</span>
-                  <span>
+                <button key={option.id} type="button" onClick={() => props.onChoose(option.id, !multiple)} className="flex items-start gap-3 border px-4 py-4 text-left transition-colors" style={{ borderColor: active ? palette.accent : palette.line, background: active ? palette.card : "transparent", borderRadius: palette.radius }}>
+                  <PickMark multiple={multiple} active={active} accent={palette.accent} line={palette.line} />
+                  <span className="min-w-0">
                     <span className="block text-base font-medium">{option.label}</span>
                     {option.description ? <span className="mt-1 block text-sm" style={{ color: palette.muted }}>{option.description}</span> : null}
                   </span>
+                  <span className="ml-auto text-xs font-semibold" style={{ color: palette.muted }}>{optionIndex + 1}</span>
                 </button>
               );
-            })
-          : null}
+            })}
+          </div>
+        ) : null}
       </div>
       {props.consultant ? null : step.expertTip ? <p className="mt-6 text-sm" style={{ color: palette.muted }}><span>{step.expertTip}</span></p> : null}
       {props.estimateText ? <p className="mt-6 text-sm" style={{ color: palette.muted }}><span>{props.estimateText}</span></p> : null}
-      <div className={`sticky mt-auto flex gap-3 pt-8 ${props.lift ? "bottom-14" : "bottom-0"}`}>
-        {props.canBack ? <button type="button" className="h-12 flex-1 border text-sm" style={{ borderColor: palette.line, borderRadius: palette.radius }} onClick={props.onBack}><span>Назад</span></button> : null}
-        {step.type === "multi_choice" || step.type === "text_input" || step.type === "range_slider" ? (
-          <button type="button" className="h-12 flex-1 text-sm font-semibold text-[#fff]" style={{ background: palette.accent, borderRadius: palette.radius }} onClick={props.onNext}><span>Далее</span></button>
-        ) : null}
-      </div>
+      {props.canBack || needsNext ? (
+        <div className={`mt-6 flex items-center gap-3 ${props.canBack && needsNext ? "justify-between" : props.canBack ? "justify-start" : "justify-end"}`}>
+          {props.canBack ? <QuietBack color={palette.fg} onClick={props.onBack} /> : null}
+          {needsNext ? (
+            <button type="button" className="inline-flex min-h-[48px] items-center justify-center px-8 text-[15px] font-semibold" style={{ background: palette.accent, color: contrastInk(palette.accent), borderRadius: palette.radius }} onClick={props.onNext}>
+              <span>Далее</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       </div>
       {aside}
       </div>
     </div>
+  );
+}
+
+function QuietBack({ color, onClick }: { color: string; onClick: () => void }) {
+  return (
+    <button type="button" className="inline-flex cursor-pointer items-center gap-1.5 px-1 py-1.5 text-[13px] font-medium opacity-55 transition-opacity hover:opacity-95" style={{ color }} onClick={onClick}>
+      <ArrowLeft className="h-3.5 w-3.5" />
+      <span>Назад</span>
+    </button>
+  );
+}
+
+function OptionCard({
+  label,
+  imageUrl,
+  active,
+  multiple,
+  palette,
+  onChoose,
+}: {
+  label: string;
+  imageUrl: string;
+  active: boolean;
+  multiple: boolean;
+  palette: ReturnType<typeof quizPalette>;
+  onChoose: () => void;
+}) {
+  return (
+    <button type="button" onClick={onChoose} className="group overflow-hidden text-left transition-colors" style={{ background: palette.card, borderRadius: palette.radius, border: `1.5px solid ${active ? palette.accent : palette.line}`, boxShadow: active ? `0 0 0 3px color-mix(in srgb, ${palette.accent} 18%, transparent)` : undefined }}>
+      <span className="relative block aspect-[4/3] w-full overflow-hidden" style={{ background: palette.line }}>
+        {imageUrl.trim() ? <img src={imageUrl} alt="" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" /> : null}
+      </span>
+      <span className="flex items-start gap-2 px-3 py-3">
+        <PickMark multiple={multiple} active={active} accent={palette.accent} line={palette.line} />
+        <span className="min-w-0 text-[14px] font-medium leading-snug">{label}</span>
+      </span>
+    </button>
+  );
+}
+
+function PickMark({ multiple, active, accent, line }: { multiple: boolean; active: boolean; accent: string; line: string }) {
+  const ink = contrastInk(accent);
+  if (multiple) {
+    return (
+      <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-[4px] border" style={{ borderColor: active ? accent : line, background: active ? accent : "transparent" }}>
+        {active ? <Check className="h-3 w-3" color={ink} strokeWidth={2.5} /> : null}
+      </span>
+    );
+  }
+  return (
+    <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border" style={{ borderColor: active ? accent : line }}>
+      {active ? <span className="h-2 w-2 rounded-full" style={{ background: accent }} /> : null}
+    </span>
   );
 }
 
@@ -410,8 +482,8 @@ function Lead(props: {
         ) : null}
       </div>
       {props.error ? <p className="mt-3 text-sm" style={{ color: props.palette.accent }}><span>{props.error}</span></p> : null}
-      <div className="mt-auto flex flex-col items-stretch gap-3 pt-8 sm:flex-row sm:items-center">
-        {preview ? null : <button type="button" className="order-2 h-12 w-full shrink-0 border text-sm sm:order-1 sm:w-auto sm:px-6" style={{ borderColor: props.palette.line, borderRadius: props.palette.radius }} onClick={props.onBack}><span>Назад</span></button>}
+      <div className="mt-auto flex items-center gap-4 pt-8">
+        {preview ? null : <QuietBack color={props.palette.fg} onClick={props.onBack} />}
         <QuizCtaButton
           type="submit"
           fluid
@@ -420,7 +492,7 @@ function Lead(props: {
           accent={props.palette.accent}
           radius={props.palette.radius}
           animation={props.schema.startScreen.ctaAnimation}
-          className="order-1 sm:order-2 sm:w-auto sm:min-w-[264px] sm:flex-1"
+          className="min-w-0 flex-1"
         />
       </div>
       <p className="mt-3 text-[12px] leading-relaxed" style={{ color: props.palette.muted }}><span>{lead.privacyText}</span></p>

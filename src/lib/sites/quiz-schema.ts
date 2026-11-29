@@ -59,6 +59,8 @@ export type QuizStep = {
   subtitle: string;
   required: boolean;
   type: QuizStepType;
+  /** Несколько ответов у карточек. Для списка это выражено типом `multi_choice`. */
+  allowMultiple?: boolean;
   options: QuizOption[];
   sliderConfig: SliderConfig;
   placeholder: string;
@@ -257,7 +259,13 @@ export type SeoConfig = {
   faviconUrl: string;
 };
 
-const STEP_TYPES: QuizStepType[] = ["single_choice", "multi_choice", "image_cards", "range_slider", "text_input"];
+export function stepAllowsMultiple(step: { type: QuizStepType; allowMultiple?: boolean }) {
+  return step.type === "multi_choice" || step.allowMultiple === true;
+}
+
+export function stepShowsCards(step: { type: QuizStepType; options: Array<{ imageUrl?: string }> }) {
+  return step.type === "image_cards" || step.options.some((option) => Boolean(option.imageUrl?.trim()));
+}
 
 export function defaultTheme(preset: ThemePreset = "dark_premium"): ThemeConfig {
   return { preset, accentColor: "#cf0234", fontFamily: "Inter", borderRadius: 16, logoUrl: "" };
@@ -591,8 +599,9 @@ function readStep(value: unknown): QuizStep | null {
   const record = asRecord(value);
   const title = text(record.title, text(record.question, ""));
   if (!title) return null;
-  const type = STEP_TYPES.find((item) => item === record.type) ?? "single_choice";
+  const type = readStepType(record.type);
   const options = Array.isArray(record.options) ? record.options.map(readOption).filter((item): item is QuizOption => item !== null).slice(0, 8) : [];
+  const allowMultiple = record.allowMultiple === true && type !== "multi_choice" && type !== "range_slider" && type !== "text_input";
   const id = text(record.id, "") || `q-${Math.random().toString(36).slice(2, 8)}`;
   return {
     id: id.slice(0, 40),
@@ -601,6 +610,7 @@ function readStep(value: unknown): QuizStep | null {
     subtitle: text(record.subtitle, "").slice(0, 240),
     required: record.required !== false,
     type,
+    ...(allowMultiple ? { allowMultiple: true } : {}),
     options: options.length > 0 ? options : [option(`${id}-1`, "Да"), option(`${id}-2`, "Нет")],
     sliderConfig: readSlider(record.sliderConfig),
     placeholder: text(record.placeholder, "").slice(0, 80),
@@ -625,6 +635,15 @@ function optionalNumber(value: unknown) {
   if (value === undefined || value === null || value === "") return undefined;
   const parsed = typeof value === "number" ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function readStepType(value: unknown): QuizStepType {
+  if (value === "single" || value === "single_choice") return "single_choice";
+  if (value === "multiple" || value === "multi" || value === "multi_choice") return "multi_choice";
+  if (value === "cards" || value === "card" || value === "image_cards") return "image_cards";
+  if (value === "slider" || value === "range_slider") return "range_slider";
+  if (value === "text" || value === "text_input") return "text_input";
+  return "single_choice";
 }
 
 function readOption(value: unknown): QuizOption | null {

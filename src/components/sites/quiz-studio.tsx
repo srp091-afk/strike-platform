@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { BarChart3, Check, Copy, ExternalLink, Globe, Loader2, Monitor, PanelLeft, PanelRight, Play, Search, Smartphone, Zap } from "lucide-react";
+import { BarChart3, Check, Copy, ExternalLink, Globe, ImagePlus, Loader2, Monitor, PanelLeft, PanelRight, Play, Search, Smartphone, Trash2, Zap } from "lucide-react";
 
 import { AccentField, LogoField } from "@/components/sites/design-fields";
 import { FooterSettings } from "@/components/sites/quiz-footer";
@@ -13,7 +13,7 @@ import { ConsultantSettings, HelperInspector } from "@/components/sites/consulta
 import { listSubmissions, saveQuiz } from "@/app/funnels/site-actions";
 import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
-import { emptyFooter, newStep, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig } from "@/lib/sites/quiz-schema";
+import { emptyFooter, newStep, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig } from "@/lib/sites/quiz-schema";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 import { IconSwitch, StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { THEME_LABEL } from "@/lib/sites/theme";
@@ -520,33 +520,81 @@ function SettingsCard({
   );
 }
 
+type StepFormat = "cards" | "list" | "slider" | "text";
+
+function stepFormat(step: QuizSchema["steps"][number]): StepFormat {
+  if (step.type === "image_cards") return "cards";
+  if (step.type === "range_slider") return "slider";
+  if (step.type === "text_input") return "text";
+  return "list";
+}
+
 function StepInspector({ siteId, title, step, steps, consultant, calculatorOpen, onChange, onConsultant, onDelete }: { siteId: string; title: string; step: QuizSchema["steps"][number]; steps: QuizSchema["steps"]; consultant: QuizSchema["consultant"]; calculatorOpen: boolean; onChange: (step: QuizSchema["steps"][number]) => void; onConsultant: (consultant: QuizSchema["consultant"]) => void; onDelete: () => void }) {
-  const choice = step.type === "single_choice" || step.type === "multi_choice" || step.type === "image_cards";
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const format = stepFormat(step);
+  const multiple = stepAllowsMultiple(step);
+  const choice = format === "cards" || format === "list";
+  function setFormat(next: StepFormat) {
+    const rest: QuizSchema["steps"][number] = { ...step, type: next === "cards" ? "image_cards" : next === "list" ? (multiple ? "multi_choice" : "single_choice") : next === "slider" ? "range_slider" : "text_input" };
+    if (rest.type === "image_cards" && multiple) rest.allowMultiple = true;
+    else delete rest.allowMultiple;
+    onChange(rest);
+  }
+  function setMultiple(value: boolean) {
+    if (step.type === "image_cards") {
+      const rest: QuizSchema["steps"][number] = { ...step };
+      if (value) rest.allowMultiple = true;
+      else delete rest.allowMultiple;
+      onChange(rest);
+      return;
+    }
+    const rest: QuizSchema["steps"][number] = { ...step, type: value ? "multi_choice" : "single_choice" };
+    delete rest.allowMultiple;
+    onChange(rest);
+  }
+  function patchOptions(options: QuizSchema["steps"][number]["options"]) {
+    onChange({ ...step, options });
+  }
   return (
     <div className="grid gap-3">
       <p className="text-sm font-semibold"><span>Вопрос</span></p>
-      <StudioSelect ariaLabel="Тип вопроса" value={step.type} onChange={(type) => onChange({ ...step, type: type as QuizSchema["steps"][number]["type"] })} options={[
-        { value: "single_choice", label: "Один вариант" },
-        { value: "multi_choice", label: "Несколько" },
-        { value: "image_cards", label: "Карточки" },
-        { value: "range_slider", label: "Ползунок" },
-        { value: "text_input", label: "Текст" },
-      ]} />
+      <div className="grid gap-1.5">
+        <p className="text-[11px] font-medium text-[#52525b]"><span>Формат</span></p>
+        <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
+          {([["cards", "Карточки"], ["list", "Список"], ["slider", "Ползунок"], ["text", "Текст"]] as const).map(([id, label]) => (
+            <button key={id} type="button" className={`rounded-md px-1 py-1.5 ${format === id ? "bg-[#fff] font-medium text-[#09090b] shadow-[0_1px_2px_rgba(0,0,0,0.04)]" : "text-[#71717a]"}`} onClick={() => setFormat(id)}>
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {choice ? <StudioToggle label="Несколько вариантов" checked={multiple} onChange={setMultiple} /> : null}
       <Text label="Вопрос" value={step.title} onChange={(title) => onChange({ ...step, title })} />
       <Text label="Пояснение" value={step.subtitle} onChange={(subtitle) => onChange({ ...step, subtitle })} />
+      {error ? <p className="text-xs text-[#cf0234]"><span>{error}</span></p> : null}
       {step.options.map((option, index) => (
         <div key={option.id} className="grid gap-2 rounded-xl border border-[#e4e4e7] p-3">
-          <input className={field} value={option.label} onChange={(event) => {
-            const options = step.options.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item);
-            onChange({ ...step, options });
+          <input className={field} aria-label="Название варианта" value={option.label} onChange={(event) => {
+            patchOptions(step.options.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item));
           }} />
+          {choice ? (
+            <OptionImage
+              siteId={siteId}
+              option={option}
+              busy={busy === option.id}
+              onBusy={(value) => setBusy(value ? option.id : "")}
+              onError={setError}
+              onChange={(imageUrl) => patchOptions(step.options.map((item, itemIndex) => itemIndex === index ? { ...item, imageUrl } : item))}
+            />
+          ) : null}
           {choice ? (
             <label className="grid gap-1 text-xs text-[#52525b]">
               <span>Значение / вес</span>
               <input className={field} inputMode="decimal" value={option.numericValue ?? ""} placeholder="6000000" onChange={(event) => {
                 const raw = event.target.value.trim();
                 const numericValue = raw === "" ? undefined : Number(raw.replace(",", "."));
-                const options = step.options.map((item, itemIndex) => {
+                patchOptions(step.options.map((item, itemIndex) => {
                   if (itemIndex !== index) return item;
                   if (numericValue === undefined || !Number.isFinite(numericValue)) {
                     const rest = { ...item };
@@ -554,14 +602,12 @@ function StepInspector({ siteId, title, step, steps, consultant, calculatorOpen,
                     return rest;
                   }
                   return { ...item, numericValue };
-                });
-                onChange({ ...step, options });
+                }));
               }} />
             </label>
           ) : null}
           <StudioSelect ariaLabel="Следующий шаг" value={option.nextStepId ?? ""} onChange={(next) => {
-            const options = step.options.map((item, itemIndex) => itemIndex === index ? { ...item, nextStepId: next || null } : item);
-            onChange({ ...step, options });
+            patchOptions(step.options.map((item, itemIndex) => itemIndex === index ? { ...item, nextStepId: next || null } : item));
           }} options={[{ value: "", label: "Дальше по порядку" }, ...steps.filter((item) => item.id !== step.id).map((item) => ({ value: item.id, label: item.title }))]} />
         </div>
       ))}
@@ -590,6 +636,65 @@ function StepInspector({ siteId, title, step, steps, consultant, calculatorOpen,
       {steps.length > 1 ? <button type="button" className="text-left text-sm text-[#cf0234]" onClick={onDelete}><span>Удалить вопрос</span></button> : null}
     </div>
   );
+}
+
+function OptionImage({
+  siteId,
+  option,
+  busy,
+  onBusy,
+  onError,
+  onChange,
+}: {
+  siteId: string;
+  option: QuizSchema["steps"][number]["options"][number];
+  busy: boolean;
+  onBusy: (value: boolean) => void;
+  onError: (value: string) => void;
+  onChange: (imageUrl: string) => void;
+}) {
+  const image = option.imageUrl.trim();
+  return (
+    <div className="grid gap-2">
+      {image ? <img src={image} alt="" className="h-16 w-full rounded-lg object-cover" /> : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#e4e4e7] bg-[#fafafa] px-2.5 py-1.5 text-xs text-[#09090b]">
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}
+          <span>{busy ? "Загрузка" : image ? "Заменить" : "Загрузить"}</span>
+          <input className="hidden" type="file" accept="image/*" disabled={busy} onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (!file) return;
+            void uploadOptionImage(siteId, file, onBusy, onError, onChange);
+          }} />
+        </label>
+        {image ? (
+          <button type="button" className="inline-flex items-center gap-1 text-xs text-[#71717a]" onClick={() => onChange("")}>
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>Убрать</span>
+          </button>
+        ) : null}
+      </div>
+      <input className={field} aria-label="URL картинки" placeholder="URL картинки" value={option.imageUrl} onChange={(event) => onChange(event.target.value)} />
+    </div>
+  );
+}
+
+async function uploadOptionImage(siteId: string, file: File, onBusy: (value: boolean) => void, onError: (value: string) => void, onChange: (imageUrl: string) => void) {
+  onBusy(true);
+  onError("");
+  const body = new FormData();
+  body.set("file", file);
+  body.set("siteId", siteId);
+  body.set("kind", "option_image");
+  const response = await fetch("/api/sites/upload-asset", { method: "POST", body });
+  const payload = (await response.json()) as { url?: string; error?: string };
+  onBusy(false);
+  if (!response.ok || !payload.url) {
+    onError(payload.error || "Не удалось загрузить картинку.");
+    return;
+  }
+  onChange(payload.url);
 }
 
 function LeadInspector({ siteId, title, draft, onChange }: { siteId: string; title: string; draft: QuizSchema; onChange: (draft: QuizSchema) => void }) {
