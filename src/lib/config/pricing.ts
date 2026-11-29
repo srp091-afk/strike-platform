@@ -1,6 +1,6 @@
-/** Лимиты модулей. SMM, Ads и Сайты закрыты на всех тарифах, их открывает только is_admin. */
+/** Лимиты модулей. SMM, Ads, Сайты и CRM закрыты на всех тарифах, их открывает только is_admin. */
 export type AgentTier = "trial" | "start" | "pro" | "agency";
-export type AccessModule = "agents" | "smm" | "ads" | "sites";
+export type AccessModule = "agents" | "smm" | "ads" | "sites" | "crm";
 
 export type ProfileAccess = {
   tier_agents: AgentTier;
@@ -18,9 +18,10 @@ export const MODULE_HREFS: Record<Exclude<AccessModule, "agents">, string> = {
   smm: "/smm",
   ads: "/ads",
   sites: "/funnels",
+  crm: "/crm",
 };
 
-const ADMIN_MODULES: AccessModule[] = ["agents", "smm", "ads", "sites"];
+const ADMIN_MODULES: AccessModule[] = ["agents", "smm", "ads", "sites", "crm"];
 
 export function normalizeAgentTier(value: unknown): AgentTier {
   return value === "start" || value === "pro" || value === "agency" || value === "trial" ? value : "trial";

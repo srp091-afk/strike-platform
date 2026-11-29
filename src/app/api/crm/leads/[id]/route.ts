@@ -1,12 +1,13 @@
 import { connection } from "next/server";
 
-import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { deniedStatus } from "@/lib/account-context";
+import { requireCrmUser } from "@/lib/crm/guard";
 import { CRM_STATUSES, deleteCrmLead, updateCrmLead, type CrmStatus } from "@/lib/crm/leads";
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   await connection();
   try {
-    const userId = await getEffectiveUserId();
+    const userId = await requireCrmUser();
     const { id } = await context.params;
     if (!/^[0-9a-f-]{36}$/i.test(id)) return Response.json({ error: "Заявка не найдена." }, { status: 404 });
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
@@ -28,7 +29,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
   await connection();
   try {
-    const userId = await getEffectiveUserId();
+    const userId = await requireCrmUser();
     const { id } = await context.params;
     if (!/^[0-9a-f-]{36}$/i.test(id)) return Response.json({ error: "Заявка не найдена." }, { status: 404 });
     const removed = await deleteCrmLead(userId, id);

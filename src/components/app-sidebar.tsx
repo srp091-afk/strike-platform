@@ -22,6 +22,7 @@ import {
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import useSWR from "swr";
 
 import { AccountMenu } from "@/components/account-menu";
 import { NoticeBell } from "@/components/notice-bell";
@@ -33,7 +34,8 @@ import type { CabinetNotice } from "@/lib/cabinet-notices";
 import type { AgentTier } from "@/lib/config/pricing";
 import { Logo } from "@/components/ui/Logo";
 import { bottomNav, isNavActive, mainNav, type NavItem } from "@/lib/navigation";
-import { preloadNavData } from "@/lib/swr";
+import { CRM_LEADS_SEEN_EVENT, countUnseenCrmLeads, readCrmLastSeen } from "@/lib/crm/seen";
+import { jsonFetcher, preloadNavData } from "@/lib/swr";
 import { cn } from "@/lib/utils";
 
 const ICONS: Record<NavItem["icon"], LucideIcon> = {
@@ -68,6 +70,7 @@ function NavLink({
   onNavigate?: () => void;
 }) {
   const Icon = ICONS[item.icon];
+  const count = locked ? 0 : badge;
   const active = !item.soon && !locked && isNavActive(pathname, item.href);
   const className = cn(
     "relative flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors",
@@ -81,7 +84,7 @@ function NavLink({
       {active ? <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-strike" /> : null}
       <Icon className="size-[18px] shrink-0" strokeWidth={1.75} />
       {item.beta && collapsed && !locked ? <span aria-hidden className="absolute right-2 top-2 size-1.5 rounded-full bg-strike" /> : null}
-      {badge > 0 && collapsed ? <span aria-hidden className={`absolute right-1.5 top-1.5 size-2 rounded-full ${item.href === "/crm" ? "bg-[#cf0234]" : "bg-strike"}`} /> : null}
+      {count > 0 && collapsed ? <span aria-hidden className={`absolute right-1.5 top-1.5 size-2 rounded-full ${item.href === "/crm" ? "bg-[#cf0234]" : "bg-strike"}`} /> : null}
       {locked && collapsed ? <Lock aria-hidden className="absolute right-1.5 top-1.5 size-3" strokeWidth={2.25} /> : null}
       {collapsed ? null : <span className="min-w-0 flex-1 truncate">{item.label}</span>}
       {item.beta && !collapsed && !locked ? (
@@ -90,9 +93,9 @@ function NavLink({
         </span>
       ) : null}
       {locked && !collapsed ? <Lock aria-hidden className="size-3.5 shrink-0" strokeWidth={2} /> : null}
-      {badge > 0 && !collapsed ? (
+      {count > 0 && !collapsed ? (
         <span className={`shrink-0 rounded-full px-1.5 text-[10px] font-semibold leading-4 text-[#fff] ${item.href === "/crm" ? "bg-[#cf0234]" : "bg-strike"}`}>
-          <span>{badge > 99 ? "99+" : badge}</span>
+          <span>{count > 99 ? "99+" : count}</span>
         </span>
       ) : null}
       {item.soon && !collapsed ? (
@@ -263,7 +266,8 @@ export function AppSidebar({
   noticeCabinetId = "",
   readNoticeKeys = [],
   taskCount = 0,
-  crmCount = 0,
+  crmUserId = "",
+  crmCreatedAt = [],
 }: {
   account: AccountProfile | null;
   clients?: ClientAccount[];
@@ -274,11 +278,35 @@ export function AppSidebar({
   noticeCabinetId?: string;
   readNoticeKeys?: readonly string[];
   taskCount?: number;
-  crmCount?: number;
+  crmUserId?: string;
+  crmCreatedAt?: readonly string[];
 }) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [seenAt, setSeenAt] = useState<string | null>(null);
+  const crmOpen = Boolean(crmUserId) && !lockedHrefs.includes("/crm");
+  const times = useSWR<{ createdAt: string[] }>(crmOpen ? "/api/crm/leads?view=times" : null, jsonFetcher, {
+    fallbackData: { createdAt: [...crmCreatedAt] },
+    refreshInterval: crmOpen ? 10000 : 0,
+    revalidateOnFocus: true,
+  });
+  const onCrm = pathname === "/crm" || pathname.startsWith("/crm/");
+  const crmCount = !crmOpen || onCrm || seenAt === null ? 0 : countUnseenCrmLeads(times.data?.createdAt ?? crmCreatedAt, seenAt);
+
+  useEffect(() => {
+    function sync() {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSeenAt(readCrmLastSeen(crmUserId));
+    }
+    sync();
+    window.addEventListener(CRM_LEADS_SEEN_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(CRM_LEADS_SEEN_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, [crmUserId]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect

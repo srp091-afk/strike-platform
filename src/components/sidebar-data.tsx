@@ -2,14 +2,14 @@ import { io } from "next/cache";
 
 import { AppSidebar } from "@/components/app-sidebar";
 import { readAccountSwitcher } from "@/lib/account-context";
-import { readAccess } from "@/lib/access";
+import { canUseModule, readAccess } from "@/lib/access";
 import { getAccountProfile } from "@/lib/auth-user";
 import { ASSISTANT_PRO_HREF, canUseAssistantPro } from "@/lib/assistant-pro";
 import { lockedModuleHrefs } from "@/lib/config/pricing";
 import { noticeReadKey } from "@/lib/cabinet-notices";
 import { readNotificationReads } from "@/lib/notification-reads";
 import { readCabinetNotices } from "@/lib/read-cabinet-notices";
-import { countNewCrmLeads } from "@/lib/crm/leads";
+import { listNewCrmCreatedAt } from "@/lib/crm/leads";
 import { countPendingApprovals } from "@/lib/proactive/load";
 import { readStrikeWallet } from "@/lib/strike-credits";
 
@@ -26,7 +26,8 @@ export async function SidebarData() {
     : [];
   const assistantOpen = await canUseAssistantPro();
   const taskCount = assistantOpen && walletUserId ? await countPendingApprovals(walletUserId) : 0;
-  const crmCount = walletUserId ? await countNewCrmLeads(walletUserId).catch(() => 0) : 0;
+  const crmOpen = Boolean(gate && canUseModule(gate, "crm"));
+  const crmCreatedAt = crmOpen && walletUserId ? await listNewCrmCreatedAt(walletUserId).catch(() => []) : [];
   const lockedHrefs = gate ? [...lockedModuleHrefs(gate.allowedModules)] : [];
   if (!assistantOpen && !lockedHrefs.includes(ASSISTANT_PRO_HREF)) lockedHrefs.push(ASSISTANT_PRO_HREF);
   return (
@@ -40,7 +41,8 @@ export async function SidebarData() {
       noticeCabinetId={walletUserId}
       readNoticeKeys={readKeys}
       taskCount={taskCount}
-      crmCount={crmCount}
+      crmUserId={walletUserId}
+      crmCreatedAt={crmCreatedAt}
     />
   );
 }

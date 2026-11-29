@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
 
 import type { CrmLead, CrmStatus } from "@/lib/crm/leads";
+import { markCrmLeadsSeen } from "@/lib/crm/seen";
 import { channelAppearance } from "@/lib/sites/contact-channels";
 import type { LandingListItem } from "@/lib/landing-types";
 import { jsonFetcher } from "@/lib/swr";
@@ -26,7 +27,7 @@ const PERIODS = [
   { id: "30d", label: "30 дней" },
 ];
 
-export function CrmView() {
+export function CrmView({ viewerId }: { viewerId: string }) {
   const params = useSearchParams();
   const router = useRouter();
   const siteId = params.get("siteId") ?? "";
@@ -44,6 +45,11 @@ export function CrmView() {
   useEffect(() => {
     if (leadsQuery.data) setLeads(leadsQuery.data.leads);
   }, [leadsQuery.data]);
+  useEffect(() => {
+    if (!viewerId) return;
+    const newest = (leadsQuery.data?.leads ?? []).reduce((max, lead) => Math.max(max, Date.parse(lead.createdAt) || 0), 0);
+    markCrmLeadsSeen(viewerId, new Date(Math.max(Date.now(), newest)).toISOString());
+  }, [viewerId, leadsQuery.data]);
   const sites = sitesQuery.data?.landings ?? [];
   const needle = query.trim().toLowerCase();
   const matched = leads.filter((lead) => {

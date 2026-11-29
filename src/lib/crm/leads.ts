@@ -37,11 +37,18 @@ export type CrmLead = {
 
 const SELECT = "id, site_id, source_type, source_title, contact_name, contact_phone, contact_email, preferred_messenger, answers, calculated_result, utm_params, bonus_title, page_url, status, deal_amount, notes, created_at, updated_at";
 
-export async function countNewCrmLeads(userId: string) {
+/** Время создания заявок со статусом «Новая». Сайдбар сам отсекает уже просмотренные. */
+export async function listNewCrmCreatedAt(userId: string) {
   const admin = createSupabaseAdminClient();
-  const { count, error } = await admin.from("site_submissions").select("id", { count: "exact", head: true }).eq("user_id", userId).eq("status", "new");
-  if (error) return 0;
-  return count ?? 0;
+  const { data, error } = await admin
+    .from("site_submissions")
+    .select("created_at")
+    .eq("user_id", userId)
+    .eq("status", "new")
+    .order("created_at", { ascending: false })
+    .limit(500);
+  if (error) return [];
+  return (data ?? []).map((row) => (typeof row.created_at === "string" ? row.created_at : "")).filter(Boolean);
 }
 
 export async function listCrmLeads(userId: string, filters: { siteId?: string; from?: string }) {
