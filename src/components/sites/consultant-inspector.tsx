@@ -123,7 +123,11 @@ export function HelperInspector({
               <span>{busy === "text" ? "Пишем…" : "✨ Сгенерировать с ИИ"}</span>
             </button>
           </div>
-          <textarea className={`${field} h-24 py-2`} value={helper.text} maxLength={220} onChange={(event) => patch({ ...helper, text: event.target.value, aiAvatar: { ...helper.aiAvatar, script: helper.aiAvatar.script || event.target.value } })} />
+          <textarea className={`${field} h-24 py-2`} value={helper.text} maxLength={180} onChange={(event) => {
+            const value = event.target.value.slice(0, 180);
+            const follows = !helper.aiAvatar.script.trim() || helper.aiAvatar.script === helper.text || helper.aiAvatar.script.trim() === helper.text.trim();
+            patch({ ...helper, text: value, aiAvatar: { ...helper.aiAvatar, script: follows ? value : helper.aiAvatar.script } });
+          }} />
           <span className="text-[11px] text-[#71717a]"><span>{`${helper.text.length}/180 · **цифра** выделяется`}</span></span>
         </div>
       ) : null}
@@ -191,6 +195,8 @@ export function HelperInspector({
         question: step.title,
         subtitle: step.subtitle,
         options: step.options.map((option) => option.label),
+        role: consultant.role,
+        name: consultant.name,
       }),
     });
     const payload = (await response.json()) as { text?: string; error?: string };
@@ -214,6 +220,8 @@ export function HelperInspector({
         question: step.title,
         subtitle: step.subtitle,
         options: step.options.map((option) => option.label),
+        role: consultant.role,
+        name: consultant.name,
       }),
     });
     const payload = (await response.json()) as { text?: string; error?: string };

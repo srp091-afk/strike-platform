@@ -736,7 +736,7 @@ function readConsultant(value: unknown): QuizConsultant {
 function readHelper(value: unknown, expertTip: string): StepHelper {
   const record = asRecord(value);
   const missing = Object.keys(record).length === 0;
-  const tip = text(record.text, expertTip).slice(0, 220);
+  const tip = (typeof record.text === "string" ? record.text : expertTip).trim().slice(0, 180);
   const avatar = asRecord(record.aiAvatar);
   const style: VoiceStyle = avatar.voiceStyle === "calm" || avatar.voiceStyle === "friendly" ? avatar.voiceStyle : "confident";
   const status: AvatarJobStatus = avatar.status === "queued" || avatar.status === "ready" || avatar.status === "provider_pending" ? avatar.status : "idle";
@@ -751,7 +751,7 @@ function readHelper(value: unknown, expertTip: string): StepHelper {
     customVideoPosterUrl: text(record.customVideoPosterUrl, "") || null,
     aiAvatar: {
       avatarId: text(avatar.avatarId, "") || null,
-      script: text(avatar.script, tip).slice(0, 500),
+      script: (typeof avatar.script === "string" ? avatar.script : tip).trim().slice(0, 500),
       voiceStyle: style,
       status,
       videoUrl: generated,

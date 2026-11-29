@@ -322,6 +322,17 @@ body:has(.portal) .theme-dark {
   --color-strike-soft: #ff5c80;
 }
 
+@keyframes quiz-note-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* Заголовки квиза не наследуют перевёрнутый text-white портала. */
 .quiz-canvas h1,
 .quiz-canvas h2,

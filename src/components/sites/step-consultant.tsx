@@ -3,9 +3,50 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Pause, Play, Volume2, VolumeX, X } from "lucide-react";
 
-import { consultantPortrait, findAvatar } from "@/lib/sites/ai-avatars";
-import type { ConsultantMode, QuizConsultant, QuizStep, StepHelper } from "@/lib/sites/quiz-schema";
+import { AI_AVATARS, consultantPortrait, findAvatar } from "@/lib/sites/ai-avatars";
+import type { ConsultantMode, QuizConsultant, QuizStep, StepHelper, ThemePreset } from "@/lib/sites/quiz-schema";
 import type { QuizPalette } from "@/lib/sites/theme";
+
+export type NoteTone = "dark" | "light" | "warm";
+
+const NOTES: Record<NoteTone, { line: string; body: string; strong: string; name: string; role: string; label: string; ring: string; placeholder: string }> = {
+  dark: {
+    line: "rgba(255,255,255,0.08)",
+    body: "rgba(255,255,255,0.70)",
+    strong: "#FFFFFF",
+    name: "rgba(255,255,255,0.90)",
+    role: "rgba(255,255,255,0.48)",
+    label: "rgba(255,255,255,0.40)",
+    ring: "rgba(255,255,255,0.15)",
+    placeholder: "rgba(255,255,255,0.35)",
+  },
+  light: {
+    line: "rgba(9,9,11,0.08)",
+    body: "#52525B",
+    strong: "#09090B",
+    name: "rgba(9,9,11,0.90)",
+    role: "rgba(9,9,11,0.48)",
+    label: "rgba(9,9,11,0.40)",
+    ring: "rgba(0,0,0,0.10)",
+    placeholder: "rgba(9,9,11,0.35)",
+  },
+  warm: {
+    line: "rgba(28,25,23,0.10)",
+    body: "#57534E",
+    strong: "#0C0A09",
+    name: "rgba(28,25,23,0.90)",
+    role: "rgba(28,25,23,0.48)",
+    label: "rgba(28,25,23,0.40)",
+    ring: "rgba(0,0,0,0.10)",
+    placeholder: "rgba(28,25,23,0.35)",
+  },
+};
+
+export function noteTone(preset: ThemePreset): NoteTone {
+  if (preset === "light_minimal") return "light";
+  if (preset === "editorial_warm") return "warm";
+  return "dark";
+}
 
 export type ResolvedConsultant = {
   mode: "text" | "video";
@@ -18,38 +59,26 @@ export type ResolvedConsultant = {
   placeholder: boolean;
 };
 
-export function resolveConsultant(consultant: QuizConsultant, step: QuizStep): ResolvedConsultant | null {
+export function resolveConsultant(consultant: QuizConsultant, step: QuizStep, preview = false): ResolvedConsultant | null {
   if (!consultant.enabled || !step.helper.enabled) return null;
   const mode = stepMode(step.helper);
-  const portrait = consultantPortrait(consultant) || (mode === "ai_avatar" ? findAvatar(step.helper.aiAvatar.avatarId)?.previewImageUrl ?? null : null);
-  const script = step.helper.aiAvatar.script.trim() || step.helper.text.trim();
-  const text = (mode === "ai_avatar" ? script : step.helper.text.trim()) || script;
+  const named = AI_AVATARS.find((item) => consultant.name.trim().startsWith(item.name.split(" ")[0] ?? ""));
+  const portrait = consultantPortrait(consultant) || (mode === "ai_avatar" ? findAvatar(step.helper.aiAvatar.avatarId)?.previewImageUrl ?? null : null) || named?.previewImageUrl || null;
+  const written = step.helper.text.trim();
+  const spoken = step.helper.aiAvatar.script.trim();
+  const text = mode === "ai_avatar" ? spoken || written : written;
   const generated = step.helper.aiAvatar.videoUrl;
   const own = step.helper.customVideoUrl;
   const playable = mode === "custom_video" ? own : mode === "ai_avatar" ? generated : null;
+  const base = { name: consultant.name, role: consultant.role, portrait, text };
   if (mode !== "text" && playable) {
-    return {
-      mode: "video",
-      name: consultant.name,
-      role: consultant.role,
-      portrait,
-      text,
-      videoUrl: playable,
-      poster: step.helper.customVideoPosterUrl,
-      placeholder: false,
-    };
+    return { ...base, mode: "video", videoUrl: playable, poster: step.helper.customVideoPosterUrl, placeholder: false };
   }
-  if (!text) return null;
-  return {
-    mode: "text",
-    name: consultant.name,
-    role: consultant.role,
-    portrait,
-    text,
-    videoUrl: "",
-    poster: null,
-    placeholder: false,
-  };
+  if (!text) {
+    if (!preview || mode !== "text") return null;
+    return { ...base, mode: "text", text: "", videoUrl: "", poster: null, placeholder: true };
+  }
+  return { ...base, mode: "text", videoUrl: "", poster: null, placeholder: false };
 }
 
 export function useConsultantNarrow(compact: boolean) {
@@ -75,6 +104,7 @@ export function ConsultantHost({
   framed,
   stepId,
   variant,
+  tone,
 }: {
   resolved: ResolvedConsultant;
   palette: QuizPalette;
@@ -82,13 +112,13 @@ export function ConsultantHost({
   framed: boolean;
   stepId: string;
   variant: "card" | "bubble";
+  tone: NoteTone;
 }) {
   if (variant === "bubble") {
     if (resolved.mode !== "video") return null;
     return <VideoBubble resolved={resolved} palette={palette} framed={framed} stepId={stepId} />;
   }
-  if (resolved.mode === "video" && compact) return null;
-  return <StepConsultantWidget resolved={resolved} palette={palette} compact={compact} framed={framed} stepId={stepId} />;
+  return <StepConsultantWidget resolved={resolved} palette={palette} compact={compact} framed={framed} stepId={stepId} tone={tone} />;
 }
 
 export function StepConsultantWidget({
@@ -97,25 +127,17 @@ export function StepConsultantWidget({
   compact,
   framed,
   stepId,
+  tone,
 }: {
   resolved: ResolvedConsultant;
   palette: QuizPalette;
   compact: boolean;
   framed: boolean;
   stepId: string;
+  tone: NoteTone;
 }) {
-  if (resolved.mode === "video" && compact) {
-    return <VideoBubble resolved={resolved} palette={palette} framed={framed} stepId={stepId} />;
-  }
-  if (resolved.mode === "video") {
-    return (
-      <aside className="grid gap-3">
-        <PortraitVideo src={resolved.videoUrl} poster={resolved.poster} stepId={stepId} className="aspect-[4/5] w-full" />
-        {resolved.text ? <Caption text={resolved.text} palette={palette} /> : null}
-      </aside>
-    );
-  }
-  return <TextCard resolved={resolved} palette={palette} compact={compact} />;
+  void framed;
+  return <Editorial resolved={resolved} palette={palette} compact={compact} stepId={stepId} tone={tone} />;
 }
 
 export function ExpertSign({ consultant, palette }: { consultant: QuizConsultant; palette: QuizPalette }) {
@@ -131,36 +153,58 @@ export function ExpertSign({ consultant, palette }: { consultant: QuizConsultant
   );
 }
 
-function TextCard({ resolved, palette, compact }: { resolved: ResolvedConsultant; palette: QuizPalette; compact: boolean }) {
-  const [open, setOpen] = useState(false);
-  const long = resolved.text.length > 90;
+function Editorial({ resolved, palette, compact, stepId, tone }: { resolved: ResolvedConsultant; palette: QuizPalette; compact: boolean; stepId: string; tone: NoteTone }) {
+  const ink = NOTES[tone];
+  const copy = (
+    <div key={stepId} style={{ animation: "quiz-note-in 220ms ease-out" }}>
+      {resolved.placeholder ? (
+        <p className="text-[14px] italic leading-[1.65]" style={{ color: ink.placeholder }}><span>Добавьте комментарий эксперта в панели справа…</span></p>
+      ) : resolved.text ? (
+        <p className="text-[14px] leading-[1.65]"><Rich text={resolved.text} body={ink.body} strong={ink.strong} /></p>
+      ) : null}
+    </div>
+  );
+  const video = resolved.mode === "video" ? (
+    <PortraitVideo src={resolved.videoUrl} poster={resolved.poster} stepId={stepId} className={compact ? "mb-4 aspect-[4/5] w-full max-w-[180px]" : "mb-5 aspect-[4/5] w-full max-w-[220px]"} />
+  ) : null;
+  if (compact) {
+    return (
+      <aside className="mt-6 border-t pt-4" style={{ borderColor: ink.line }}>
+        <Byline resolved={resolved} palette={palette} ink={ink} size={32} />
+        {video ? <div className="mt-4">{video}</div> : null}
+        {resolved.placeholder || resolved.text ? <div className="mt-3">{copy}</div> : null}
+      </aside>
+    );
+  }
   return (
-    <aside className={compact ? "rounded-2xl px-3.5 py-3" : "rounded-2xl px-5 py-5"} style={{ border: `1px solid ${palette.line}`, background: palette.card }}>
-      <div className="flex items-center gap-3">
-        <Face name={resolved.name} src={resolved.portrait} size={compact ? 36 : 48} palette={palette} />
-        <p className="min-w-0">
-          <span className="block text-[13px] font-medium leading-4 tracking-tight">{resolved.name}</span>
-          <span className="mt-1 block text-[11px] leading-4" style={{ color: palette.muted }}>{resolved.role}</span>
-        </p>
-      </div>
-      {resolved.text ? (
-        <p className={`text-[14px] leading-6 ${compact ? "mt-3" : "mt-4"} ${compact && long && !open ? "line-clamp-2" : ""}`} style={{ color: palette.fg }}>
-          <Rich text={resolved.text} />
-        </p>
-      ) : null}
-      {compact && long ? (
-        <button type="button" className="mt-1 text-[11px]" style={{ color: palette.muted }} onClick={() => setOpen((value) => !value)}>
-          <span>{open ? "Скрыть" : "Ещё"}</span>
-        </button>
-      ) : null}
+    <aside className="border-l py-1 pl-7 lg:pl-8" style={{ borderColor: ink.line }}>
+      <p className="mb-3 text-[10.5px] font-medium uppercase tracking-[0.14em]" style={{ color: ink.label }}><span>Комментарий эксперта</span></p>
+      {video}
+      {copy}
+      <Byline resolved={resolved} palette={palette} ink={ink} size={40} />
     </aside>
+  );
+}
+
+function Byline({ resolved, palette, ink, size }: { resolved: ResolvedConsultant; palette: QuizPalette; ink: (typeof NOTES)["dark"]; size: number }) {
+  return (
+    <div className={size > 32 ? "mt-5 flex items-center gap-3" : "flex items-center gap-2.5"}>
+      <span className="relative shrink-0">
+        <Face name={resolved.name} src={resolved.portrait} size={size} palette={palette} ring={ink.ring} />
+        <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500" style={{ boxShadow: `0 0 0 2px ${palette.bg}` }} />
+      </span>
+      <p className="min-w-0">
+        <span className="block truncate text-[13px] font-medium leading-4" style={{ color: ink.name }}>{resolved.name}</span>
+        <span className="mt-0.5 block truncate text-[11.5px] leading-4" style={{ color: ink.role }}>{resolved.role}</span>
+      </p>
+    </div>
   );
 }
 
 function Caption({ text, palette }: { text: string; palette: QuizPalette }) {
   return (
     <p className="text-sm leading-relaxed" style={{ color: palette.muted }}>
-      <Rich text={text} />
+      <Rich text={text} body={palette.muted} strong={palette.fg} />
     </p>
   );
 }
@@ -308,23 +352,24 @@ function PortraitVideo({
   );
 }
 
-function Face({ name, src, size, palette }: { name: string; src: string | null; size: number; palette: QuizPalette }) {
-  if (src) return <img src={src} alt="" className="shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />;
+function Face({ name, src, size, palette, ring }: { name: string; src: string | null; size: number; palette: QuizPalette; ring?: string }) {
+  const frame = ring ? { boxShadow: `0 0 0 1px ${ring}` } : undefined;
+  if (src) return <img src={src} alt="" className="shrink-0 rounded-full object-cover" style={{ width: size, height: size, ...frame }} />;
   const letters = name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "A";
   return (
-    <span className="grid shrink-0 place-items-center rounded-full text-[11px] font-medium" style={{ width: size, height: size, background: palette.card, color: palette.fg, border: `1px solid ${palette.line}` }}>
+    <span className="grid shrink-0 place-items-center rounded-full text-[11px] font-medium" style={{ width: size, height: size, background: palette.card, color: palette.fg, boxShadow: ring ? `0 0 0 1px ${ring}` : undefined, border: ring ? undefined : `1px solid ${palette.line}` }}>
       <span>{letters}</span>
     </span>
   );
 }
 
-function Rich({ text }: { text: string }) {
+function Rich({ text, body, strong }: { text: string; body: string; strong: string }) {
   const parts = text.split(/(\*\*[^*]+\*\*)/g);
   return (
     <>
       {parts.map((part, index) => part.startsWith("**") && part.endsWith("**")
-        ? <strong key={index} className="font-semibold"><span>{part.slice(2, -2)}</span></strong>
-        : <span key={index}>{part}</span>)}
+        ? <strong key={index} className="font-medium" style={{ color: strong }}><span>{part.slice(2, -2)}</span></strong>
+        : <span key={index} style={{ color: body }}>{part}</span>)}
     </>
   );
 }

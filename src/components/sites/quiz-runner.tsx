@@ -6,7 +6,7 @@ import { quizPalette } from "@/lib/sites/theme";
 import type { QuizSchema, QuizStep, ThemeConfig } from "@/lib/sites/quiz-schema";
 import { computeQuizResult } from "@/lib/sites/quiz-calculator";
 import { CalculationLoader, ResultPreviewCard } from "@/components/sites/result-preview";
-import { ConsultantHost, ExpertSign, resolveConsultant, useConsultantNarrow } from "@/components/sites/step-consultant";
+import { ConsultantHost, ExpertSign, noteTone, resolveConsultant, useConsultantNarrow } from "@/components/sites/step-consultant";
 import { Gift } from "lucide-react";
 
 import { QuizSiteFooter } from "@/components/sites/quiz-footer";
@@ -160,7 +160,8 @@ export function QuizRunner({
   }
 
   const narrow = useConsultantNarrow(compact);
-  const resolved = shownPhase === "step" && step ? resolveConsultant(schema.consultant, step) : null;
+  const resolved = shownPhase === "step" && step ? resolveConsultant(schema.consultant, step, !live) : null;
+  const tone = noteTone(theme.preset);
   const shellClass = `${embedded ? "relative flex min-h-0 min-w-0 flex-1 flex-col" : "relative flex min-h-[100dvh] flex-col"} quiz-canvas`;
   const canvas = canvasStyle(theme, palette);
   const runningTotal = schema.calculator.enabled && estimate > 0 ? `${schema.calculator.label}: ${formatAmount(schema, estimate)}` : null;
@@ -205,6 +206,7 @@ export function QuizRunner({
             consultant={resolved}
             framed={embedded}
             stepId={step.id}
+            tone={tone}
           />
         ) : null}
         {shownPhase === "lead" && calculating ? <CalculationLoader steps={schema.resultPreview.loader.steps} palette={palette} /> : null}
@@ -232,7 +234,6 @@ export function QuizRunner({
         ) : null}
         {shownPhase === "thanks" ? <Thanks schema={schema} theme={theme} palette={palette} result={computed} compact={compact} estimateText={runningTotal} /> : null}
       </div>
-      {resolved && narrow && step ? <ConsultantHost resolved={resolved} palette={palette} compact framed={embedded} stepId={step.id} variant="bubble" /> : null}
     </div>
   );
   return stage(shell);
@@ -256,19 +257,20 @@ function Question(props: {
   consultant: ReturnType<typeof resolveConsultant>;
   framed: boolean;
   stepId: string;
+  tone: ReturnType<typeof noteTone>;
 }) {
   const { step, palette } = props;
   const selected = new Set(props.answer?.optionIds ?? []);
-  const aside = props.consultant && !props.narrow ? <ConsultantHost resolved={props.consultant} palette={palette} compact={false} framed={props.framed} stepId={props.stepId} variant="card" /> : null;
+  const aside = props.consultant && !props.narrow ? <ConsultantHost resolved={props.consultant} palette={palette} compact={false} framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} /> : null;
   return (
     <div className="flex flex-1 flex-col">
       <p className="text-xs font-medium" style={{ color: props.palette.muted }}><span>{`Шаг ${props.index + 1} из ${props.total}`}</span></p>
       {props.gift}
-      <div className={aside ? "mt-3 grid grid-cols-[minmax(0,1fr)_280px] items-start gap-10" : "mt-3"}>
+      <div className={aside ? "mt-3 grid grid-cols-[minmax(0,1fr)_minmax(220px,300px)] items-start gap-x-6" : "mt-3"}>
       <div>
       <h2 className="text-3xl font-semibold tracking-tight"><span>{step.title}</span></h2>
       {step.subtitle ? <p className="mt-3 leading-6" style={{ color: palette.muted }}><span>{step.subtitle}</span></p> : null}
-      {props.consultant && props.narrow && props.consultant.mode === "text" ? <div className="mt-4"><ConsultantHost resolved={props.consultant} palette={palette} compact framed={props.framed} stepId={props.stepId} variant="card" /></div> : null}
+      {props.consultant && props.narrow ? <ConsultantHost resolved={props.consultant} palette={palette} compact framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} /> : null}
       <div className="mt-8 grid gap-3">
         {step.type === "text_input" ? (
           <input value={props.answer?.text ?? ""} placeholder={step.placeholder} onChange={(event) => props.onText(event.target.value)} className="h-12 border bg-transparent px-4 outline-none" style={{ borderColor: palette.line, borderRadius: palette.radius, color: palette.fg }} />

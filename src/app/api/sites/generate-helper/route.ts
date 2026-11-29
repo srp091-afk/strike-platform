@@ -15,6 +15,8 @@ export async function POST(request: Request) {
       question?: string;
       subtitle?: string;
       options?: string[];
+      role?: string;
+      name?: string;
     };
     if (body.action !== "generate_step_helper") return Response.json({ error: "Неизвестное действие." }, { status: 400 });
     const question = body.question?.trim() ?? "";
@@ -27,9 +29,11 @@ export async function POST(request: Request) {
         {
           role: "system",
           content: [
-            "Напиши одну экспертную подсказку к вопросу квиза. 110–180 символов, русский, прямой язык.",
-            "Запрещены штампы: «чтобы мы подобрали лучшее», «это поможет нам понять вас», «уникальное предложение».",
-            "Объясни, почему ответ важен, через цифру или факт, либо сними конкретное возражение. Ключевую цифру оберни в **двойные звёздочки**.",
+            "Напиши реплику эксперта к вопросу квиза. Говори от первого лица, от имени указанной должности, как специалист спокойно подсказывает клиенту за столом.",
+            "Ровно 1–2 живых практических предложения, 100–155 символов, строго не больше 180. Русский язык.",
+            "Практическая польза или снятие конкретного страха. Одну ключевую цифру или суть оберни в **двойные звёздочки**.",
+            "Запрещены канцеляризмы и определения из справочника: «важно для планирования», «выбор данного параметра влияет», «количество единиц важно», «чтобы мы подобрали лучшее», «это поможет нам понять вас».",
+            "Пример тона: «Даже если нет нескольких зубов подряд, часто хватает **2–4 имплантов** как опоры под мост — это заметно экономит бюджет.»",
             "Верни JSON { \"text\": \"...\" }.",
           ].join("\n"),
         },
@@ -37,6 +41,8 @@ export async function POST(request: Request) {
           role: "user",
           content: JSON.stringify({
             niche: body.title?.trim() || "",
+            role: body.role?.trim() || "эксперт",
+            name: body.name?.trim() || "",
             question,
             subtitle: body.subtitle?.trim() || "",
             options,
@@ -48,7 +54,7 @@ export async function POST(request: Request) {
     const raw = completion.choices[0]?.message?.content;
     if (!raw) return Response.json({ error: "Модель ничего не вернула." }, { status: 502 });
     const parsed = JSON.parse(raw) as { text?: string };
-    const text = (parsed.text ?? "").replace(/\s+/g, " ").trim().slice(0, 220);
+    const text = (parsed.text ?? "").replace(/\s+/g, " ").trim().slice(0, 180);
     if (text.length < 20) return Response.json({ error: "Подсказка вышла пустой." }, { status: 502 });
     return Response.json({ text });
   } catch (error) {
