@@ -1,0 +1,72 @@
+"use client";
+
+import { ArrowRight } from "lucide-react";
+
+import { resolveCtaAnimation, type CtaAnimation } from "@/lib/sites/quiz-schema";
+import { contrastInk } from "@/lib/sites/theme";
+
+export function QuizCtaButton({
+  label,
+  accent,
+  radius,
+  animation,
+  onClick,
+  type = "button",
+  disabled = false,
+  fluid = false,
+  compact = false,
+  editorial = false,
+  className = "",
+}: {
+  label: string;
+  accent: string;
+  radius: number;
+  animation?: CtaAnimation;
+  onClick?: () => void;
+  type?: "button" | "submit";
+  disabled?: boolean;
+  /** На всю ширину колонки: экран «Контакт» и узкие стопки. */
+  fluid?: boolean;
+  compact?: boolean;
+  editorial?: boolean;
+  className?: string;
+}) {
+  const motion = resolveCtaAnimation(animation);
+  const beam = motion === "beam";
+  const frame = compact || fluid
+    ? "flex w-full"
+    : editorial
+      ? "flex w-full @min-[1080px]/stage:w-auto"
+      : "flex w-full sm:w-auto";
+  const face = compact
+    ? "min-h-[56px] w-full px-8 text-[16px]"
+    : fluid
+      ? "min-h-[56px] w-full px-8 text-[16px] sm:min-h-[62px] sm:px-10 sm:text-[17px]"
+      : editorial
+        ? "min-h-[58px] w-full px-8 text-[16px] sm:px-10 sm:text-[17px] @min-[1080px]/stage:min-h-[62px] @min-[1080px]/stage:min-w-[264px]"
+        : "min-h-[58px] w-full max-sm:min-h-[56px] px-8 text-[16px] sm:min-h-[62px] sm:min-w-[240px] sm:px-10 sm:text-[17px] md:min-w-[264px]";
+  return (
+    <span
+      className={`cta-shell cta-shell-${motion} group/cta inline-flex max-w-full items-stretch ${beam ? "p-[1.5px]" : ""} ${frame} ${className} transition-transform duration-200 hover:-translate-y-[1px] has-[:active]:translate-y-0 has-[:active]:scale-[0.985] has-[:disabled]:hover:translate-y-0`}
+      style={{ ["--cta-accent" as string]: accent, borderRadius: radius }}
+    >
+      <button
+        type={type}
+        disabled={disabled}
+        onClick={onClick}
+        className={`cta-face relative inline-flex items-center justify-center gap-2.5 overflow-hidden font-semibold tracking-[-0.01em] transition-[filter] duration-200 group-hover/cta:brightness-105 disabled:cursor-default disabled:opacity-70 ${face}`}
+        style={{
+          background: accent,
+          color: contrastInk(accent),
+          borderRadius: beam ? Math.max(8, radius - 2) : radius,
+          boxShadow: "inset 0 1px 0 rgba(255,255,255,0.22), 0 12px 28px -10px color-mix(in srgb, var(--cta-accent) 45%, transparent)",
+        }}
+      >
+        <span className="relative z-[1] inline-flex items-center justify-center gap-2.5">
+          <span>{label}</span>
+          <ArrowRight className="h-[18px] w-[18px] shrink-0 transition-transform duration-200 group-hover/cta:translate-x-1" />
+        </span>
+      </button>
+    </span>
+  );
+}

@@ -66,7 +66,7 @@ export async function POST(request: Request) {
             "В ==двойные равенства== оборачивай строго 1–3 коротких слова, не длиннее 24 символов, чтобы акцент встал в одну строку. Весь заголовок целиком оборачивать запрещено.",
             "title: короткое имя проекта, 2–4 слова, без == и без **. startScreen.brand.name: название студии из 2–3 слов, не копия заголовка.",
             "subheadline.text: 1–2 прямых предложения без фразы «ответьте на несколько вопросов». bullets.items: ровно 4 коротких пункта, цифры оберни в **двойные звёздочки**, bullets.show true, layout auto.",
-            "ctaText: глагол результата. ctaMicroText: { show: true, text: «N вопросов · займёт 45 сек» }.",
+            "ctaText: глагол результата. ctaAnimation: всегда sheen. ctaMicroText: { show: true, text: «N вопросов · займёт 45 сек» }.",
             "media: { type: none, url: null, overlayOpacity: 60, focalPoint: center }. highlightStyle: badge.",
             "giftsConfig: showOnStart, showInProgress и showOnThankYou true, sectionLabel «Бонус после прохождения», один item type file без fileUrl. title — конкретный PDF или чек-лист под нишу.",
             "step.type: single_choice | multi_choice | image_cards | range_slider | text_input.",
@@ -103,6 +103,7 @@ export async function POST(request: Request) {
     const generated = payload;
     const parsed = parseQuizSchema(payload);
     const polished = polishGeneratedQuiz(repairGeneratedPreview(withConsultant(parsed), prompt), prompt, generated.title ?? "");
+    polished.schema.startScreen.ctaAnimation = "sheen";
     if (polished.replacedSteps) {
       console.error("generate-quiz: шаги модели не подошли, собран нишевый сценарий", { prompt: prompt.slice(0, 180), rawSteps: Array.isArray(generated.steps) ? generated.steps.length : 0 });
     }

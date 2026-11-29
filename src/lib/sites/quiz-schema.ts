@@ -103,6 +103,12 @@ export type GiftsConfig = {
 export type TrustBadgeVariant = "avatars" | "brands" | "rating" | "dot";
 export type TrustBadgePosition = "below_cta" | "top_header";
 export type HeroContrastMode = "theme" | "dark" | "light";
+export type CtaAnimation = "sheen" | "glow" | "pulse" | "beam" | "none";
+
+export function resolveCtaAnimation(value: unknown): CtaAnimation {
+  if (value === "sheen" || value === "glow" || value === "pulse" || value === "beam" || value === "none") return value;
+  return "sheen";
+}
 
 export type QuizFooterLink = {
   id: string;
@@ -137,6 +143,8 @@ export type StartScreen = {
   subheadline: { show: boolean; text: string };
   bullets: { show: boolean; iconStyle: BulletIconStyle; layout: BulletLayout; items: StartBullet[] };
   ctaText: string;
+  /** Отсутствует у старых квизов: на экране это «Блик», пока пользователь явно не выберет «Выкл». */
+  ctaAnimation?: CtaAnimation;
   ctaMicroText: { show: boolean; text: string };
   media: {
     type: "none" | "image" | "video";
@@ -300,6 +308,7 @@ export function blankQuiz(title = "Новый квиз"): QuizSchema {
         ],
       },
       ctaText: "Начать",
+      ctaAnimation: "sheen",
       ctaMicroText: { show: true, text: "3 вопроса · займёт 45 сек" },
       media: { type: "none", url: null, overlayOpacity: 60, focalPoint: "center" },
     },
@@ -431,6 +440,7 @@ function readStart(value: unknown, fallback: StartScreen): StartScreen {
     subheadline: readToggleText(record.subheadline, fallback.subheadline.text),
     bullets: readBullets(record.bullets),
     ctaText: text(record.ctaText, fallback.ctaText).slice(0, 40),
+    ctaAnimation: resolveCtaAnimation(record.ctaAnimation),
     ctaMicroText: readMicro(record.ctaMicroText),
     media: readMedia(record.media, legacyImage),
   };

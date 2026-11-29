@@ -3,6 +3,7 @@
 import { ArrowUpRight, Check, CheckCircle2, Clock, Download, Home, Lock, Mail, MapPin, Shield, Star, Unlock, Wallet } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 
+import { QuizCtaButton } from "@/components/sites/cta-button";
 import { TRUST_PORTRAITS } from "@/lib/sites/ai-avatars";
 import type { DeliveryChannel, HeroContrastMode, QuizGift, QuizSchema, StartBullet, ThemeConfig, ThemePreset } from "@/lib/sites/quiz-schema";
 import { questionPhrase, stripMarkers, tightenHeadline } from "@/lib/sites/quiz-polish";
@@ -98,7 +99,7 @@ export function StartScreen({
   if (start.layout === "spotlight_center") {
     return (
       <Stage palette={palette} theme={frame} start={start} compact={compact} vignette>
-        <div className={`relative z-10 flex h-full flex-col justify-center ${compact ? "px-5 py-6" : "px-6 py-8"}`}>
+        <div className={`relative z-10 flex h-full flex-col justify-center ${compact ? "px-5 pb-16 pt-6" : "px-6 pb-16 pt-8"}`}>
           <div className="mx-auto w-full max-w-2xl">{copy}</div>
         </div>
       </Stage>
@@ -107,7 +108,7 @@ export function StartScreen({
   if (start.layout === "swiss_minimal") {
     return (
       <div className="relative flex h-full min-h-0 flex-col justify-center overflow-hidden" style={{ background: architectural(frame), color: tone.fg, fontFamily: palette.font }}>
-        <div className={`mx-auto flex w-full max-w-3xl flex-col ${compact ? "px-5 py-6" : "px-10 py-8"}`}>
+        <div className={`mx-auto flex w-full max-w-3xl flex-col ${compact ? "px-5 pb-16 pt-6" : "px-10 pb-16 pt-8"}`}>
           {copy}
         </div>
       </div>
@@ -115,7 +116,7 @@ export function StartScreen({
   }
   return (
     <Stage palette={palette} theme={frame} start={start} compact={compact}>
-      <div className={`relative z-10 flex h-full min-h-0 flex-col justify-center ${compact ? "px-5 py-6" : "px-8 py-8 md:px-12"}`}>
+      <div className={`relative z-10 flex h-full min-h-0 flex-col justify-center ${compact ? "px-5 pb-16 pt-6" : "px-8 pb-16 pt-8 md:px-12"}`}>
         <div className={compact ? "w-full" : "max-w-3xl"}>{copy}</div>
       </div>
     </Stage>
@@ -138,7 +139,7 @@ function EditorialDesktop({
   return (
     <div className="@container/stage grid h-full min-h-0 w-full grid-cols-2 overflow-hidden" style={{ background: architectural(theme), color: startInk(theme).fg, fontFamily: palette.font }}>
       <div className="flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto">
-        <div className="m-auto w-full min-w-0 px-6 py-6 @min-[900px]/stage:px-8 @min-[1200px]/stage:px-10">
+        <div className="m-auto w-full min-w-0 px-6 pb-16 pt-6 @min-[900px]/stage:px-8 @min-[1200px]/stage:px-10">
           {content}
         </div>
       </div>
@@ -171,7 +172,7 @@ function EditorialMobile({
         <div className="absolute inset-x-0 bottom-0 h-16" style={{ background: `linear-gradient(180deg, transparent, ${surfaceBase(theme)})` }} />
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto">
-        <div className="m-auto w-full min-w-0 px-5 py-4">{content}</div>
+        <div className="m-auto w-full min-w-0 px-5 pb-16 pt-4">{content}</div>
       </div>
     </div>
   );
@@ -321,10 +322,16 @@ function Copy({
           ))}
         </ul>
       ) : null}
-      <div className={sideBySide ? (editorial ? "mt-5 grid min-w-0 gap-3 @min-[1080px]/stage:flex @min-[1080px]/stage:flex-wrap @min-[1080px]/stage:items-center" : "mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center") : "mt-5 grid gap-3"}>
-        <button type="button" className={`${compact ? "min-h-[54px] w-full" : editorial ? "min-h-[48px] w-full @min-[1080px]/stage:w-fit @min-[1080px]/stage:px-6" : "min-h-[54px] w-full sm:min-h-[48px] sm:w-fit sm:px-6"} text-sm font-semibold`} style={{ background: palette.accent, color: ink, borderRadius: palette.radius }} onClick={onStart}>
-          <span>{start.ctaText || "Начать"}</span>
-        </button>
+      <div className={ctaRow(sideBySide, centered, compact, editorial)}>
+        <QuizCtaButton
+          label={start.ctaText || "Начать"}
+          accent={palette.accent}
+          radius={palette.radius}
+          animation={start.ctaAnimation}
+          compact={compact}
+          editorial={editorial && !compact}
+          onClick={onStart}
+        />
         {gifts.length === 1 && !centered ? (
           <GiftCard gift={gifts[0]!} dark={tone.dark} locked label={schema.giftsConfig.sectionLabel} width={compact ? "full" : "aside"} />
         ) : null}
@@ -587,6 +594,14 @@ function Marks({ text }: { text: string }) {
       {parts.map((part, index) => part.startsWith("**") && part.endsWith("**") ? <strong key={index} className="font-semibold">{part.slice(2, -2)}</strong> : <span key={index}>{part}</span>)}
     </>
   );
+}
+
+function ctaRow(sideBySide: boolean, centered: boolean, compact: boolean, editorial: boolean) {
+  if (compact) return "mt-5 flex min-w-0 flex-col items-stretch gap-3";
+  if (sideBySide && editorial) return "mt-5 flex min-w-0 flex-col items-stretch gap-3 @min-[1080px]/stage:flex-row @min-[1080px]/stage:flex-wrap @min-[1080px]/stage:items-center";
+  if (sideBySide) return "mt-5 flex min-w-0 flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center";
+  if (centered) return "mt-5 flex min-w-0 flex-col items-stretch gap-3 sm:items-center";
+  return "mt-5 flex min-w-0 flex-col items-stretch gap-3 sm:items-start";
 }
 
 function bulletGrid(bullets: QuizSchema["startScreen"]["bullets"], compact: boolean) {

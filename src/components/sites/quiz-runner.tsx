@@ -9,6 +9,7 @@ import { CalculationLoader, ResultPreviewCard } from "@/components/sites/result-
 import { ConsultantHost, ExpertSign, noteTone, resolveConsultant, useConsultantNarrow } from "@/components/sites/step-consultant";
 import { Gift, Lock } from "lucide-react";
 
+import { QuizCtaButton } from "@/components/sites/cta-button";
 import { QuizSiteFooter } from "@/components/sites/quiz-footer";
 import { StartScreen, UnlockedGifts, stepsLeftLabel } from "@/components/sites/start-screen";
 
@@ -166,6 +167,7 @@ export function QuizRunner({
   const canvas = canvasStyle(theme, palette);
   const runningTotal = schema.calculator.enabled && estimate > 0 ? `${schema.calculator.label}: ${formatAmount(schema, estimate)}` : null;
   const foot = <QuizSiteFooter schema={schema} theme={theme} phase={shownPhase} embedded={embedded} />;
+  const clearBadge = !(schema.footer?.enabled);
   function stage(screen: ReactNode) {
     if (!embedded) return <>{screen}{foot}</>;
     return <div className="relative flex h-full min-h-0 flex-col">{screen}{foot}</div>;
@@ -185,7 +187,7 @@ export function QuizRunner({
       <div className="h-1 w-full" style={{ background: palette.line }}>
         <div className="h-full" style={{ width: `${Math.round(progress * 100)}%`, background: palette.accent }} />
       </div>
-      <div className={`mx-auto flex w-full flex-1 flex-col px-5 py-8 sm:py-14 ${resolved && !narrow ? "max-w-4xl" : "max-w-xl"} ${embedded ? "min-h-0 overflow-y-auto" : ""}`}>
+      <div className={`mx-auto flex w-full flex-1 flex-col px-5 pt-8 sm:pt-14 ${clearBadge ? "pb-20" : "pb-8 sm:pb-14"} ${resolved && !narrow ? "max-w-4xl" : "max-w-xl"} ${embedded ? "min-h-0 overflow-y-auto" : ""}`}>
         {theme.logoUrl ? <img src={theme.logoUrl} alt="" className="mb-8 max-h-8 w-auto max-w-full object-contain sm:max-h-9" /> : null}
         {shownPhase === "step" && step ? (
           <Question
@@ -207,6 +209,7 @@ export function QuizRunner({
             framed={embedded}
             stepId={step.id}
             tone={tone}
+            lift={clearBadge}
           />
         ) : null}
         {shownPhase === "lead" && calculating ? <CalculationLoader steps={schema.resultPreview.loader.steps} palette={palette} /> : null}
@@ -297,6 +300,7 @@ function Question(props: {
   framed: boolean;
   stepId: string;
   tone: ReturnType<typeof noteTone>;
+  lift: boolean;
 }) {
   const { step, palette } = props;
   const selected = new Set(props.answer?.optionIds ?? []);
@@ -336,7 +340,7 @@ function Question(props: {
       </div>
       {props.consultant ? null : step.expertTip ? <p className="mt-6 text-sm" style={{ color: palette.muted }}><span>{step.expertTip}</span></p> : null}
       {props.estimateText ? <p className="mt-6 text-sm" style={{ color: palette.muted }}><span>{props.estimateText}</span></p> : null}
-      <div className="sticky bottom-0 mt-auto flex gap-3 pt-8">
+      <div className={`sticky mt-auto flex gap-3 pt-8 ${props.lift ? "bottom-14" : "bottom-0"}`}>
         {props.canBack ? <button type="button" className="h-12 flex-1 border text-sm" style={{ borderColor: palette.line, borderRadius: palette.radius }} onClick={props.onBack}><span>Назад</span></button> : null}
         {step.type === "multi_choice" || step.type === "text_input" || step.type === "range_slider" ? (
           <button type="button" className="h-12 flex-1 text-sm font-semibold text-[#fff]" style={{ background: palette.accent, borderRadius: palette.radius }} onClick={props.onNext}><span>Далее</span></button>
@@ -406,11 +410,18 @@ function Lead(props: {
         ) : null}
       </div>
       {props.error ? <p className="mt-3 text-sm" style={{ color: props.palette.accent }}><span>{props.error}</span></p> : null}
-      <div className={`mt-auto flex gap-3 pt-8 ${preview ? "" : ""}`}>
-        {preview ? null : <button type="button" className="h-12 flex-1 border text-sm" style={{ borderColor: props.palette.line, borderRadius: props.palette.radius }} onClick={props.onBack}><span>Назад</span></button>}
-        <button type="submit" disabled={props.sending} className={`h-12 text-sm font-semibold text-[#fff] ${preview ? "w-full" : "flex-1"}`} style={{ background: props.palette.accent, borderRadius: props.palette.radius }}>
-          <span>{props.sending ? "Отправка" : cta}</span>
-        </button>
+      <div className="mt-auto flex flex-col items-stretch gap-3 pt-8 sm:flex-row sm:items-center">
+        {preview ? null : <button type="button" className="order-2 h-12 w-full shrink-0 border text-sm sm:order-1 sm:w-auto sm:px-6" style={{ borderColor: props.palette.line, borderRadius: props.palette.radius }} onClick={props.onBack}><span>Назад</span></button>}
+        <QuizCtaButton
+          type="submit"
+          fluid
+          disabled={props.sending}
+          label={props.sending ? "Отправка" : cta}
+          accent={props.palette.accent}
+          radius={props.palette.radius}
+          animation={props.schema.startScreen.ctaAnimation}
+          className="order-1 sm:order-2 sm:w-auto sm:min-w-[264px] sm:flex-1"
+        />
       </div>
       <p className="mt-3 text-[12px] leading-relaxed" style={{ color: props.palette.muted }}><span>{lead.privacyText}</span></p>
       </div>

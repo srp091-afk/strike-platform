@@ -51,17 +51,27 @@ export function PoweredByStrikeBadge({
   embedded?: boolean;
 }) {
   const tone = toneOf(preset);
-  const place = floating ? (embedded ? "absolute bottom-2 right-3 z-30 sm:bottom-3 sm:right-4" : "fixed bottom-2 right-3 z-30 sm:bottom-3 sm:right-4") : "";
-  return (
+  const dark = preset === "dark_premium";
+  const link = (
     <a
       href={STRIKE_URL}
       target="_blank"
       rel="noopener noreferrer"
-      className={`${place} inline-flex items-center rounded-full px-2.5 py-1 text-[11px] backdrop-blur-md opacity-65 transition hover:opacity-100`}
-      style={floating ? { background: tone.veil, color: tone.fg, border: `1px solid ${tone.veilLine}` } : { color: tone.fg }}
+      data-tone={dark ? "dark" : "light"}
+      className={`strike-badge pointer-events-auto relative inline-flex max-w-full items-center overflow-hidden whitespace-nowrap rounded-full border border-solid px-2.5 py-1 text-[11px] backdrop-blur-md opacity-80 transition-all hover:opacity-100 ${dark ? "border-white/15 hover:border-white/25" : "border-black/10 hover:border-black/15"}`}
+      style={{ background: tone.veil, color: tone.fg }}
     >
-      <span>Powered by <span className="font-semibold tracking-tight">STRIKE</span></span>
+      <span className="relative z-[1]">Powered by <span className="font-semibold tracking-tight">STRIKE</span></span>
     </a>
+  );
+  if (!floating) return link;
+  const dock = embedded
+    ? "pointer-events-none absolute inset-x-0 bottom-3.5 z-30 overflow-x-clip px-4"
+    : "pointer-events-none fixed inset-x-0 z-30 overflow-x-clip px-4 bottom-[max(0.875rem,env(safe-area-inset-bottom))]";
+  return (
+    <div className={dock}>
+      <div className="relative left-1/2 w-max max-w-full -translate-x-1/2">{link}</div>
+    </div>
   );
 }
 
@@ -127,7 +137,7 @@ function ClientFooter({ footer, theme }: { footer: QuizFooterConfig; theme: Them
             ) : null}
           </div>
           {footer.disclaimer?.trim() ? <p className="mt-3 text-[11px] opacity-50"><span>{footer.disclaimer}</span></p> : null}
-          <div className="mt-4 flex justify-end border-t pt-4" style={{ borderColor: tone.line }}>
+          <div className="mx-auto mt-4 flex justify-center border-t pt-4" style={{ borderColor: tone.line }}>
             <PoweredByStrikeBadge preset={theme.preset} />
           </div>
         </div>

@@ -6,7 +6,7 @@ import { FileUp, ImagePlus, Loader2, RotateCcw, Sparkles, Trash2, Upload } from 
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 
-import type { DeliveryChannel, GiftType, HeroContrastMode, QuizGift, QuizSchema, StartLayout, ThemePreset, TrustBadgePosition, TrustBadgeVariant } from "@/lib/sites/quiz-schema";
+import { resolveCtaAnimation, type CtaAnimation, type DeliveryChannel, type GiftType, type HeroContrastMode, type QuizGift, type QuizSchema, type StartLayout, type ThemePreset, type TrustBadgePosition, type TrustBadgeVariant } from "@/lib/sites/quiz-schema";
 
 const field = "h-10 w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-sm text-[#09090b] outline-none";
 
@@ -36,6 +36,14 @@ const HERO_CONTRAST: { id: HeroContrastMode; label: string }[] = [
   { id: "theme", label: "По теме" },
   { id: "dark", label: "Тёмный кадр" },
   { id: "light", label: "Светлый кадр" },
+];
+
+const CTA_MOTION: { id: CtaAnimation; label: string }[] = [
+  { id: "sheen", label: "Блик" },
+  { id: "glow", label: "Свечение" },
+  { id: "pulse", label: "Импульс" },
+  { id: "beam", label: "Контур" },
+  { id: "none", label: "Выкл" },
 ];
 
 const LAYOUTS: { id: StartLayout; label: string }[] = [
@@ -90,6 +98,7 @@ export function StartInspector({
         startScreen: {
           ...start,
           ...body.startScreen,
+          ctaAnimation: resolveCtaAnimation(start.ctaAnimation),
           media: start.media,
           brand: start.brand,
           layout: start.layout,
@@ -307,6 +316,7 @@ export function StartInspector({
       <Section title="Кнопка">
         <input className={field} value={start.ctaText} onChange={(event) => patch({ ctaText: event.target.value })} />
         <ToggleText label="Подпись под кнопкой" value={start.ctaMicroText} onChange={(ctaMicroText) => patch({ ctaMicroText })} />
+        <CtaMotionPicker value={resolveCtaAnimation(start.ctaAnimation)} onChange={(ctaAnimation) => patch({ ctaAnimation })} />
       </Section>
 
       <Section title="Бонусы и подарки" open={focus === "gifts"}>
@@ -372,6 +382,26 @@ function GiftsEditor({
           <span>+ Добавить бонус</span>
         </button>
       ) : null}
+    </div>
+  );
+}
+
+function CtaMotionPicker({ value, onChange }: { value: CtaAnimation; onChange: (value: CtaAnimation) => void }) {
+  return (
+    <div className="grid gap-1.5">
+      <p className="text-[11px] font-medium text-[#52525b]"><span>Анимация кнопки</span></p>
+      <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
+        {CTA_MOTION.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`rounded-md px-1 py-1.5 ${value === item.id ? "bg-[#fff] font-medium text-[#09090b] shadow-[0_1px_2px_rgba(0,0,0,0.04)]" : "text-[#71717a]"}`}
+            onClick={() => onChange(item.id)}
+          >
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
