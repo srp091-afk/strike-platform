@@ -7,6 +7,8 @@ import { builtinFollowupBlocked } from "@/lib/proactive/followup-guard";
 import { readFollowupInterval, readFollowupMaxCount } from "@/lib/agent-models";
 import { sendEmailReply, type EmailConfig } from "@/lib/email-channel";
 import { isEvolutionInstance, sendConnectedWhatsApp } from "@/lib/evolution-api";
+import { loadAgentHumanize } from "@/lib/agents/humanize";
+import { humanizePrompt, humanizeText } from "@/lib/agents/humanize-text";
 import { getOpenAI } from "@/lib/openai";
 import { assertCanSpendAgentReply, CreditsExhaustedError, readUsageTokens, spendAgentReply } from "@/lib/strike-credits";
 import { sleep, stripMarkdown } from "@/lib/reply";
@@ -233,8 +235,14 @@ async function processConversation(
       if (error instanceof CreditsExhaustedError) return "skipped";
       throw error;
     }
-    const decision = await decide(history, agent);
+    const humanize = await loadAgentHumanize(supabase, String(agent.id));
+    const decision = await decide(history, agent, humanize);
     if (decision.action === "stop" || !decision.message) {
+      await setWaiting(supabase, conversation.id, false);
+      return "stopped";
+    }
+    const message = humanizeText(stripMarkdown(decision.message), humanize).trim();
+    if (!message) {
       await setWaiting(supabase, conversation.id, false);
       return "stopped";
     }
@@ -245,8 +253,8 @@ async function processConversation(
     await sleep(Math.max(0, Math.min(jitter, deadline - Date.now())));
 
     const evolutionWa = provider === "whatsapp" && isEvolutionInstance(String(agent.wa_instance_id ?? ""));
-    if (evolutionWa) await storePush(supabase, conversation, decision.message, null);
-    const delivered = await deliver(supabase, agent, provider, conversation, decision.message);
+    if (evolutionWa) await storePush(supabase, conversation, message, null);
+    const delivered = await deliver(supabase, agent, provider, conversation, message);
     const pushCount = (conversation.push_count ?? 0) + 1;
     const now = new Date().toISOString();
 
@@ -258,7 +266,7 @@ async function processConversation(
           .delete()
           .eq("conversation_id", conversation.id)
           .eq("role", "assistant")
-          .eq("content", decision.message)
+          .eq("content", message)
           .is("external_message_id", null);
       }
       // Считаем попытку, чтобы сломанный канал не молотил LLM каждый час бесконечно.
@@ -273,18 +281,18 @@ async function processConversation(
           .update({ external_message_id: delivered.externalId })
           .eq("conversation_id", conversation.id)
           .eq("role", "assistant")
-          .eq("content", decision.message)
+          .eq("content", message)
           .is("external_message_id", null);
       }
     } else {
-      await storePush(supabase, conversation, decision.message, delivered.externalId);
+      await storePush(supabase, conversation, message, delivered.externalId);
     }
     const { error } = await supabase
       .from("conversations")
       .update({
         last_agent_message_at: now,
         push_count: pushCount,
-        last_message_preview: decision.message.slice(0, 140),
+        last_message_preview: message.slice(0, 140),
         last_message_at: now,
       })
       .eq("id", conversation.id);
@@ -313,13 +321,18 @@ async function loadHistory(supabase: AdminClient, conversationId: string): Promi
 
 type Decision = { action: "push" | "stop"; message: string | null; tokens: number };
 
-async function decide(history: HistoryMessage[], agent: FollowupAgent): Promise<Decision> {
+async function decide(
+  history: HistoryMessage[],
+  agent: FollowupAgent,
+  humanize: Awaited<ReturnType<typeof loadAgentHumanize>>,
+): Promise<Decision> {
   const template = agent.followup_template?.trim() ?? "";
   // Шаблон обычно написан на языке владельца (RU) и тянет модель на свой язык — явно просим его переводить.
   const templateText = template
     ? `«${template}» (шаблон может быть на другом языке — передай только смысл и напиши на языке клиента)`
     : "не передан";
-  const system = GATEKEEPER_PROMPT.replace(TEMPLATE_PLACEHOLDER, templateText);
+  const voice = humanizePrompt(humanize);
+  const system = `${GATEKEEPER_PROMPT.replace(TEMPLATE_PLACEHOLDER, templateText)}${voice ? `\n\n${voice}` : ""}`;
   const transcript = history
     .map((item) => `${item.role === "assistant" ? "Agent" : "Client"}: ${item.content}`)
     .join("\n");

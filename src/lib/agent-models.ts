@@ -1,3 +1,5 @@
+import type { HumanizeSettings } from "@/lib/agents/humanize-text";
+
 export const AGENT_MODELS = [
   { value: "gpt-4o-mini", label: "Базовая" },
   { value: "gpt-4o", label: "Продвинутая" },
@@ -166,6 +168,7 @@ export type AgentRecord = {
   followup_interval_hours: number;
   followup_max_count: number;
   followup_template: string | null;
+  humanize: HumanizeSettings;
   waInstanceId: string | null;
   waApiToken: string | null;
   waPhoneNumber: string | null;

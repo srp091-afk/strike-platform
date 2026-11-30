@@ -1,4 +1,5 @@
 import { readSplitMessages } from "@/lib/agent-models";
+import { humanizePrompt, humanizeText, readHumanize } from "@/lib/agents/humanize-text";
 
 const SPLIT_TAG = "[SPLIT]";
 
@@ -8,10 +9,11 @@ const SPLIT_RULE =
 const PLAIN_TEXT_RULE =
   "Никогда не используй markdown-форматирование (звездочки * или ** для жирного шрифта, решетки). Пиши только простым текстом, как обычный человек в мессенджере.";
 
-export function systemPromptWithSplit(prompt: string, splitMessages: unknown) {
+export function systemPromptWithSplit(prompt: string, splitMessages: unknown, humanize?: unknown) {
   const base = `${prompt.trim()}\n\n${PLAIN_TEXT_RULE}`;
-  if (!readSplitMessages(splitMessages)) return base;
-  return `${base}\n\n${SPLIT_RULE}`;
+  const withSplit = readSplitMessages(splitMessages) ? `${base}\n\n${SPLIT_RULE}` : base;
+  const voice = humanizePrompt(readHumanize(humanize));
+  return voice ? `${withSplit}\n\n${voice}` : withSplit;
 }
 
 /** Страховка на случай, если модель проигнорировала промпт: вырезает * и ** и решетки заголовков. */
@@ -26,15 +28,20 @@ export function stripMarkdown(text: string) {
  * Части ответа для всех каналов. Флаг выключен — одно сообщение с целым текстом. Включён — сначала теги [SPLIT],
  * а если модель их не поставила, режем по абзацам: иначе настройка «Дробить текст» ничего бы не меняла.
  */
-export function replyChunks(rawText: string, splitMessages: unknown) {
+export function replyChunks(rawText: string, splitMessages: unknown, humanize?: unknown) {
   const text = stripMarkdown(rawText);
-  if (!readSplitMessages(splitMessages)) {
-    const whole = stripSplitTag(text).trim();
-    return whole ? [whole] : [];
-  }
-
-  const chunks = splitReply(text);
-  return chunks.length === 1 ? paragraphChunks(chunks[0]!) : chunks;
+  const chunks = !readSplitMessages(splitMessages)
+    ? (() => {
+        const whole = stripSplitTag(text).trim();
+        return whole ? [whole] : [];
+      })()
+    : (() => {
+        const parts = splitReply(text);
+        return parts.length === 1 ? paragraphChunks(parts[0]!) : parts;
+      })();
+  const settings = readHumanize(humanize);
+  if (!settings.enabled) return chunks;
+  return chunks.map((chunk) => humanizeText(chunk, settings)).filter((chunk) => chunk.length > 0);
 }
 
 /** Пауза «на печать» между отдельными сообщениями: 2–4 с, чтобы не выглядеть как бот и не ловить бан (WhatsApp). */

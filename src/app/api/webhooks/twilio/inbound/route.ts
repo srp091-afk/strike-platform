@@ -6,6 +6,8 @@ import { normalizeAgentModel } from "@/lib/agent-models";
 import { withKnowledge } from "@/lib/knowledge";
 import { completeWithCalendar } from "@/lib/notify-manager";
 import { interpolatePrompt, nameFromRecord, phoneFromHandle } from "@/lib/utils/prompt-parser";
+import { loadAgentHumanize } from "@/lib/agents/humanize";
+import { humanizeText } from "@/lib/agents/humanize-text";
 import { stripMarkdown, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { canonicalWhatsappNumber, twilioAccountForNumber } from "@/lib/twilio-account";
@@ -131,6 +133,7 @@ export async function POST(request: NextRequest) {
   const model = normalizeAgentModel(agent.model);
   const context = leadContext(data.lead_data);
   const leadName = nameFromRecord(data.lead_data);
+  const humanize = await loadAgentHumanize(supabase, String(data.agent_id));
   const prompt = systemPromptWithSplit(
     interpolatePrompt(typeof agent.system_prompt === "string" ? agent.system_prompt : "", {
       source: "whatsapp",
@@ -138,6 +141,7 @@ export async function POST(request: NextRequest) {
       ...(phoneFromHandle(digits) ? { client_phone: phoneFromHandle(digits) } : {}),
     }),
     false,
+    humanize,
   );
 
   after(async () => {
@@ -153,7 +157,7 @@ export async function POST(request: NextRequest) {
           { role: "user", content: text },
         ],
       });
-      const reply = stripMarkdown(completion.text).trim();
+      const reply = humanizeText(stripMarkdown(completion.text), humanize).trim();
       if (!reply) {
         console.error("[twilio inbound] empty reply");
         return;

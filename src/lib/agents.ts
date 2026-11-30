@@ -18,6 +18,7 @@ import {
 import { getEffectiveUserId } from "@/lib/account-context";
 import { readPublicAnalytics } from "@/lib/widget-analytics";
 import type { ChatAgentOption } from "@/lib/chat-types";
+import { readHumanize } from "@/lib/agents/humanize-text";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 const WORKSPACE_EMAIL = "owner@strike.local";
@@ -190,6 +191,10 @@ export async function listAgents(): Promise<AgentRecord[]> {
     .from("agents")
     .select("id, notify_email_enabled, notify_email_address")
     .eq("user_id", userId);
+  const humanizeRows = await supabase.from("agents").select("id, humanize").eq("user_id", userId);
+  const humanizeById = new Map<string, unknown>(
+    humanizeRows.error ? [] : (humanizeRows.data ?? []).map((row) => [String(row.id), row.humanize] as const),
+  );
   const emails = new Map<string, { enabled: boolean; address: string | null }>(
     emailRows.error
       ? []
@@ -438,6 +443,7 @@ export async function listAgents(): Promise<AgentRecord[]> {
     followup_interval_hours: readFollowupInterval("followup_interval_hours" in row ? row.followup_interval_hours : undefined),
     followup_max_count: readFollowupMaxCount("followup_max_count" in row ? row.followup_max_count : undefined),
     followup_template: "followup_template" in row && row.followup_template ? String(row.followup_template) : null,
+    humanize: readHumanize(humanizeById.get(String(row.id)) ?? null),
     waInstanceId: "wa_instance_id" in row && row.wa_instance_id ? String(row.wa_instance_id) : null,
     waApiToken: "wa_api_token" in row && row.wa_api_token ? String(row.wa_api_token) : null,
     waPhoneNumber: "wa_phone_number" in row && row.wa_phone_number ? String(row.wa_phone_number) : null,

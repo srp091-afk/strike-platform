@@ -4,6 +4,7 @@ import { normalizeAgentModel, readChannelDelays, WIDGET_DELAY_CAP_SECONDS, type 
 import { withKnowledge } from "@/lib/knowledge";
 import { completeWithCalendar } from "@/lib/notify-manager";
 import { interpolatePrompt } from "@/lib/utils/prompt-parser";
+import { loadAgentHumanize } from "@/lib/agents/humanize";
 import { replyChunks, sleep, splitPauseMs, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -63,6 +64,7 @@ export async function POST(request: NextRequest) {
 
       try {
         const model = normalizeAgentModel(agent.model);
+        const humanize = await loadAgentHumanize(supabase, agentId);
         const completion = await completeWithCalendar({
           model,
           temperature: model.includes("gpt-6") ? 1 : clampTemperature(agent.temperature),
@@ -77,6 +79,7 @@ export async function POST(request: NextRequest) {
                     source: channel === "web_widget" ? "web" : channel,
                   }),
                   agent.split_messages,
+                  humanize,
                 ),
                 agentId,
                 text,
@@ -88,7 +91,7 @@ export async function POST(request: NextRequest) {
         });
 
         const reply = completion.text;
-        const chunks = replyChunks(reply, agent.split_messages);
+        const chunks = replyChunks(reply, agent.split_messages, humanize);
         // Задержка выбранного канала, потолок 30 с: симулятор отвечает в рамках одного запроса.
         const configuredDelay = manualDelay ?? readChannelDelays(agent.channel_delays)[channel];
         const responseDelayMs = Math.min(WIDGET_DELAY_CAP_SECONDS, Math.max(0, Math.round(configuredDelay))) * 1000;

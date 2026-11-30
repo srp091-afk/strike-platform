@@ -5,6 +5,7 @@ import { withKnowledge } from "@/lib/knowledge";
 import { completeWithCalendar } from "@/lib/notify-manager";
 import { CreditsExhaustedError } from "@/lib/strike-credits";
 import { interpolatePrompt } from "@/lib/utils/prompt-parser";
+import { loadAgentHumanize } from "@/lib/agents/humanize";
 import { replyChunks, sleep, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { appendWidgetReply, openWidgetThread, readVisitorId, type WidgetThread } from "@/lib/widget-inbox";
@@ -95,6 +96,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const model = normalizeAgentModel(agent.model);
+    const humanize = await loadAgentHumanize(supabase, agentId);
     const completion = await completeWithCalendar({
       model,
       temperature: model.includes("gpt-6") ? 1 : clampTemperature(agent.temperature),
@@ -111,6 +113,7 @@ export async function POST(request: NextRequest) {
                 { source: "web" },
               ),
               agent.split_messages,
+              humanize,
             ),
             agentId,
             userText,
@@ -120,7 +123,7 @@ export async function POST(request: NextRequest) {
       ],
     });
 
-    const replies = replyChunks(completion.text, agent.split_messages);
+    const replies = replyChunks(completion.text, agent.split_messages, humanize);
     if (replies.length === 0) {
       return Response.json({ error: "Модель вернула пустой ответ." }, { status: 502 });
     }

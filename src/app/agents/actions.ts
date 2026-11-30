@@ -25,6 +25,7 @@ import { assertCanCreateAgent } from "@/lib/access";
 import { EVOLUTION_TOKEN, isEvolutionInstance } from "@/lib/evolution-api";
 import { ensureGreenIncomingWebhook, getGreenPhone } from "@/lib/green-api";
 import { leadEmailSettingsSchema } from "@/lib/lead-notify";
+import { readHumanize, type HumanizeSettings } from "@/lib/agents/humanize-text";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export type SaveState = {
@@ -51,6 +52,7 @@ function readAgentFields(formData: FormData) {
   const followupInterval = readPositiveInt(formData.get("followup_interval_hours"), 24, 1, 24 * 30);
   const followupMaxCount = readPositiveInt(formData.get("followup_max_count"), 2, 0, 20);
   const followupTemplate = String(formData.get("followup_template") ?? "").trim().slice(0, 2000);
+  const humanize = readHumanizeField(formData.get("humanize"));
   const id = String(formData.get("id") ?? "").trim();
   const activeChannels = readChannels(formData.get("active_channels"));
   const waInstanceId = String(formData.get("wa_instance_id") ?? "").trim();
@@ -350,6 +352,7 @@ function readAgentFields(formData: FormData) {
     mailSmtpPort: mailSmtpPort ?? 465,
     messengerProvided,
     messengerEnabled,
+    humanize,
   };
 }
 
@@ -397,6 +400,15 @@ function readDelays(value: FormDataEntryValue | null) {
   if (typeof value !== "string" || !value.trim()) return null;
   try {
     return readChannelDelays(JSON.parse(value));
+  } catch {
+    return null;
+  }
+}
+
+function readHumanizeField(value: FormDataEntryValue | null): HumanizeSettings | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    return readHumanize(JSON.parse(value));
   } catch {
     return null;
   }
@@ -456,6 +468,7 @@ async function persistAgent(formData: FormData): Promise<SaveState> {
       followup_interval_hours: fields.followupInterval,
       followup_max_count: fields.followupMaxCount,
       followup_template: fields.followupTemplate || null,
+      ...(fields.humanize ? { humanize: fields.humanize } : {}),
       telegram_chat_id: fields.telegramChatId || null,
       notify_email_enabled: fields.notifyEmailEnabled,
       notify_email_address: fields.notifyEmailAddress || null,
@@ -665,7 +678,13 @@ function dropUnavailableColumns<T extends Record<string, unknown>>(
     messengerRequested: boolean;
   },
 ) {
+  if (missingHumanizeColumn(message)) {
+    const stored = payload.humanize;
+    const enabled = Boolean(stored && typeof stored === "object" && (stored as { enabled?: unknown }).enabled === true);
+    if (enabled) return null;
+  }
   const known =
+    missingHumanizeColumn(message) ||
     missingEmailColumn(message) ||
     missingWebhookColumn(message) ||
     missingAmoColumn(message) ||
@@ -682,6 +701,10 @@ function dropUnavailableColumns<T extends Record<string, unknown>>(
   if (!known) return null;
   const next: Record<string, unknown> = { ...payload };
   let changed = false;
+  if (missingHumanizeColumn(message)) {
+    delete next.humanize;
+    changed = true;
+  }
   if (!requested.emailRequested) {
     delete next.notify_email_enabled;
     delete next.notify_email_address;
@@ -843,7 +866,12 @@ function missingDikidiColumn(message: string) {
   return message.includes("dikidi_booking_url");
 }
 
+function missingHumanizeColumn(message: string) {
+  return message.includes("humanize") && (message.includes("does not exist") || message.includes("schema cache") || message.includes("Could not find"));
+}
+
 function columnError(message: string) {
+  if (missingHumanizeColumn(message)) return "Чтобы сохранить «Живое общение», выполните миграцию 20261130_agent_humanize.sql.";
   if (missingMessengerColumn(message)) return "Чтобы подключить Facebook Messenger, выполните миграцию 20261122_agent_messenger.sql.";
   if (missingViberColumn(message) || missingMailChannelColumn(message)) {
     return "Чтобы подключить Viber или почту, выполните миграцию 20261122_agent_viber_email.sql.";

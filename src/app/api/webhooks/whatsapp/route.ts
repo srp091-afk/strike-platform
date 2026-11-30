@@ -11,6 +11,7 @@ import { getGreenChatHistory, sendGreenMessage, type GreenCredentials } from "@/
 import { withKnowledge } from "@/lib/knowledge";
 import { interpolatePrompt, phoneFromHandle } from "@/lib/utils/prompt-parser";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
+import { loadAgentHumanize } from "@/lib/agents/humanize";
 import { replyChunks, sleep, splitPauseMs, systemPromptWithSplit } from "@/lib/reply";
 import { readGreenMedia, resolveEvolutionMedia, resolveWhatsAppMedia, visionModel, type VisionImage, type WhatsAppMedia } from "@/lib/whatsapp-media";
 
@@ -281,6 +282,7 @@ async function processIncomingAi(job: IncomingJob) {
 
     const configuredModel = normalizeAgentModel(agent.model);
     const model = image ? visionModel(configuredModel) : configuredModel;
+    const humanize = await loadAgentHumanize(supabase, String(agent.id));
     const completion = await completeWithNotifyManager({
       model,
       temperature: model.includes("gpt-6") ? 1 : clampTemperature(agent.temperature),
@@ -295,6 +297,7 @@ async function processIncomingAi(job: IncomingJob) {
                 ...(phoneFromHandle(job.from) ? { client_phone: phoneFromHandle(job.from) } : {}),
               }),
               agent.split_messages,
+              humanize,
             ),
             String(agent.id),
             latest.content,
@@ -318,7 +321,7 @@ async function processIncomingAi(job: IncomingJob) {
 
     // Задержка канала — одна пауза перед отправкой ответа (дальше только пауза «на печать» между частями).
     const responseDelay = readChannelDelays(agent.channel_delays).whatsapp;
-    const chunks = replyChunks(reply, agent.split_messages);
+    const chunks = replyChunks(reply, agent.split_messages, humanize);
     if (chunks.length === 0) throw new Error("Модель вернула пустой ответ.");
 
     let preview = chunks[0]!;

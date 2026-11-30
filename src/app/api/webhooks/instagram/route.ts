@@ -8,6 +8,7 @@ import { processMessengerWebhook } from "@/lib/messenger-inbound";
 import { withKnowledge } from "@/lib/knowledge";
 import { interpolatePrompt } from "@/lib/utils/prompt-parser";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
+import { loadAgentHumanize } from "@/lib/agents/humanize";
 import { replyChunks, sleep, splitPauseMs, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -180,6 +181,7 @@ async function handleMessage(message: IncomingEvent) {
 
   const question = [...dialogue].reverse().find((item) => item.role === "user")?.content ?? message.text;
   const model = normalizeAgentModel(agent.model);
+  const humanize = await loadAgentHumanize(supabase, String(agent.id));
   const completion = await completeWithNotifyManager({
     model,
     temperature: model.includes("gpt-6") ? 1 : clampTemperature(agent.temperature),
@@ -193,6 +195,7 @@ async function handleMessage(message: IncomingEvent) {
               ...(conversation.contactName ? { client_name: conversation.contactName } : {}),
             }),
             agent.split_messages,
+            humanize,
           ),
           String(agent.id),
           question,
@@ -214,7 +217,7 @@ async function handleMessage(message: IncomingEvent) {
   if (!reply) return;
 
   const responseDelay = readChannelDelays(agent.channel_delays).instagram;
-  const chunks = replyChunks(reply, agent.split_messages).flatMap(splitLong);
+  const chunks = replyChunks(reply, agent.split_messages, humanize).flatMap(splitLong);
   let preview = chunks[0] ?? reply;
 
   for (const [index, chunk] of chunks.entries()) {

@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizeAgentModel } from "@/lib/agent-models";
 import { withKnowledge } from "@/lib/knowledge";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
+import { loadAgentHumanize } from "@/lib/agents/humanize";
 import { stripMarkdown, systemPromptWithSplit } from "@/lib/reply";
 import { interpolatePrompt } from "@/lib/utils/prompt-parser";
 
@@ -34,6 +35,7 @@ export async function completeChannelReply(input: {
 
   const model = normalizeAgentModel(input.agent.model);
   const clientName = input.clientName?.trim() || input.chatId;
+  const humanize = await loadAgentHumanize(input.supabase, String(input.agent.id));
   const completion = await completeWithNotifyManager({
     model,
     temperature: model.includes("gpt-6") ? 1 : clampTemperature(input.agent.temperature),
@@ -48,6 +50,7 @@ export async function completeChannelReply(input: {
               ...(input.channel === "email" ? { client_email: input.chatId } : {}),
             }),
             input.agent.split_messages,
+            humanize,
           ),
           String(input.agent.id),
           input.question,
@@ -70,7 +73,7 @@ export async function completeChannelReply(input: {
     },
   });
 
-  return { text: stripMarkdown(completion.text).trim(), paused: completion.pausedByTool };
+  return { text: stripMarkdown(completion.text).trim(), paused: completion.pausedByTool, humanize };
 }
 
 function clampTemperature(value: unknown) {

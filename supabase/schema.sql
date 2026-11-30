@@ -76,6 +76,7 @@ create table if not exists public.agents (
   followup_interval_hours integer not null default 24,
   followup_max_count integer not null default 2,
   followup_template text,
+  humanize jsonb,
   wa_instance_id text,
   wa_api_token text,
   wa_phone_number text,

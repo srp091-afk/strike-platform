@@ -7,6 +7,7 @@ import { pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
 import { withKnowledge } from "@/lib/knowledge";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
+import { loadAgentHumanize } from "@/lib/agents/humanize";
 import { replyChunks, sleep, splitPauseMs, stripMarkdown, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { sendTwilioSms } from "@/lib/twilio-sms";
@@ -160,6 +161,7 @@ async function replyBySms(input: {
     .map((item) => ({ role: item.role as "user" | "assistant", content: String(item.content ?? "") }));
 
   const model = normalizeAgentModel(agent.model);
+  const humanize = await loadAgentHumanize(supabase, String(agent.id));
   const completion = await completeWithNotifyManager({
     model,
     temperature: model.includes("gpt-6") ? 1 : clampTemperature(agent.temperature),
@@ -174,6 +176,7 @@ async function replyBySms(input: {
               client_phone: input.from,
             }),
             agent.split_messages,
+            humanize,
           ),
           String(agent.id),
           input.body,
@@ -199,7 +202,7 @@ async function replyBySms(input: {
   const reply = stripMarkdown(completion.text).trim();
   if (!reply || completion.pausedByTool) return;
 
-  const chunks = replyChunks(reply, agent.split_messages);
+  const chunks = replyChunks(reply, agent.split_messages, humanize);
   let preview = chunks[0] ?? reply;
   let repliedOk = false;
   for (const [index, chunk] of chunks.entries()) {

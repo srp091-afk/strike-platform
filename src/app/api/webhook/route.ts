@@ -6,6 +6,7 @@ import { deliverChunk } from "@/lib/deliver";
 import { withKnowledge } from "@/lib/knowledge";
 import { interpolatePrompt, phoneFromHandle } from "@/lib/utils/prompt-parser";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
+import { loadAgentHumanize } from "@/lib/agents/humanize";
 import { replyChunks, sleep, splitPauseMs, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -134,6 +135,7 @@ export async function POST(request: NextRequest) {
     }));
 
   let reply = "";
+  const humanize = await loadAgentHumanize(supabase, String(agent.id));
   try {
     const model = normalizeAgentModel(agent.model);
     const completion = await completeWithNotifyManager({
@@ -150,6 +152,7 @@ export async function POST(request: NextRequest) {
                 ...(phoneFromHandle(incoming.externalChatId) ? { client_phone: phoneFromHandle(incoming.externalChatId) } : {}),
               }),
               agent.split_messages,
+              humanize,
             ),
             String(agent.id),
             incoming.text,
@@ -187,7 +190,7 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Модель вернула пустой ответ." }, { status: 502 });
   }
 
-  const chunks = replyChunks(reply, agent.split_messages);
+  const chunks = replyChunks(reply, agent.split_messages, humanize);
   const chunkGroupId = crypto.randomUUID();
   const { data: secrets } = await supabase
     .from("integration_secrets")

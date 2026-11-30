@@ -238,7 +238,7 @@ async function handleMail(
   });
   if (!completion.text || completion.paused) return;
 
-  const chunks = replyChunks(completion.text, agent.split_messages);
+  const chunks = replyChunks(completion.text, agent.split_messages, completion.humanize);
   let preview = chunks[0] ?? completion.text;
   let replied = false;
   for (const [index, chunk] of chunks.entries()) {

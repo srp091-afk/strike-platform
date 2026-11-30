@@ -6,6 +6,7 @@ import { markAgentReplied, markClientReplied } from "@/lib/followup";
 import { withKnowledge } from "@/lib/knowledge";
 import { interpolatePrompt } from "@/lib/utils/prompt-parser";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
+import { loadAgentHumanize } from "@/lib/agents/humanize";
 import { replyChunks, sleep, splitPauseMs, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { markdownToTelegramHtml } from "@/lib/telegram-format";
@@ -143,6 +144,7 @@ async function handleUpdate(token: string, body: unknown) {
   }
 
   const model = normalizeAgentModel(agent.model);
+  const humanize = await loadAgentHumanize(supabase, String(agent.id));
   const completion = await completeWithNotifyManager({
     model,
     temperature: model.includes("gpt-6") ? 1 : clampTemperature(agent.temperature),
@@ -156,6 +158,7 @@ async function handleUpdate(token: string, body: unknown) {
               client_name: message.firstName,
             }),
             agent.split_messages,
+            humanize,
           ),
           String(agent.id),
           question,
@@ -178,7 +181,7 @@ async function handleUpdate(token: string, body: unknown) {
 
   // Задержка канала: одна пауза перед отправкой ответа; между частями — только пауза «на печать».
   const responseDelay = readChannelDelays(agent.channel_delays).telegram;
-  const chunks = replyChunks(reply, agent.split_messages);
+  const chunks = replyChunks(reply, agent.split_messages, humanize);
   let preview = chunks[0] ?? reply;
   let repliedOk = false;
 

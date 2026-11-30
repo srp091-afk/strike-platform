@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, GripVertical, Info, Loader2, Maximize, Pause, Play, Shield, Sparkles, TextQuote, Timer, Trash } from "lucide-react";
+import { Bell, GripVertical, Info, Loader2, Maximize, MessageSquareHeart, Pause, Play, Shield, Sparkles, TextQuote, Timer, Trash } from "lucide-react";
 import {
   DndContext,
   KeyboardSensor,
@@ -29,6 +29,13 @@ import { deleteAgent, reorderAgents, saveAgent, saveAgentDirect, type SaveState 
 import { disconnectInstagram, disconnectTelegram, disconnectWhatsApp, saveWhatsAppPhone } from "@/app/agents/channels";
 import { TelegramConnectModal } from "@/components/TelegramConnectModal";
 import { WidgetConnectModal } from "@/components/WidgetConnectModal";
+import {
+  DEFAULT_HUMANIZE,
+  HUMANIZE_PREVIEW_BEFORE,
+  humanizePreview,
+  type HumanizeSettings,
+  type HumanizeTone,
+} from "@/lib/agents/humanize-text";
 import { BehaviorAccordion, BehaviorIcon } from "@/components/behavior-accordion";
 import { ChannelAccordionCard } from "@/components/channel-accordion-card";
 import { ChannelIcon } from "@/components/channel-icons";
@@ -2297,6 +2304,7 @@ function AgentDialog({
     data.set("followup_interval_hours", current.followup_interval_hours);
     data.set("followup_max_count", current.followup_max_count);
     data.set("followup_template", current.followup_template);
+    data.set("humanize", JSON.stringify(current.humanize));
     data.set("wa_instance_id", current.wa_instance_id);
     data.set("wa_api_token", current.wa_api_token);
     data.set("wa_phone_number", current.wa_phone_number);
@@ -2616,6 +2624,7 @@ function AgentDialog({
                       enabled={draft.split_messages}
                       onChange={(split_messages) => patchDraft({ split_messages })}
                     />
+                    <HumanizeField value={draft.humanize} onChange={(humanize) => patchDraft({ humanize })} />
                     <FollowupField
                       enabled={draft.followup_enabled}
                       intervalHours={draft.followup_interval_hours}
@@ -2776,6 +2785,7 @@ type AgentDraft = {
   followup_interval_hours: string;
   followup_max_count: string;
   followup_template: string;
+  humanize: HumanizeSettings;
   wa_instance_id: string;
   wa_api_token: string;
   wa_phone_number: string;
@@ -2846,6 +2856,7 @@ function draftFromAgent(agent: AgentRecord | null): AgentDraft {
     followup_interval_hours: String(agent?.followup_interval_hours ?? 24),
     followup_max_count: String(agent?.followup_max_count ?? 2),
     followup_template: agent?.followup_template ?? "",
+    humanize: agent?.humanize ?? { ...DEFAULT_HUMANIZE },
     wa_instance_id: agent?.waInstanceId ?? "",
     wa_api_token: agent?.waApiToken ?? "",
     wa_phone_number: agent?.waPhoneNumber ?? "",
@@ -2909,6 +2920,7 @@ function sameDraft(left: AgentDraft, right: AgentDraft) {
     left.split_messages === right.split_messages &&
     left.followup_enabled === right.followup_enabled &&
     left.followup_template.trim() === right.followup_template.trim() &&
+    sameHumanize(left.humanize, right.humanize) &&
     sameNumber(left.followup_interval_hours, right.followup_interval_hours) &&
     sameNumber(left.followup_max_count, right.followup_max_count) &&
     sameNumber(left.temperature, right.temperature) &&
@@ -4867,6 +4879,129 @@ function SplitMessagesField({ enabled, onChange }: { enabled: boolean; onChange:
         Если включено, абзацы будут отправляться отдельными сообщениями (пузырями) с учетом задержки между ними
       </p>
     </BehaviorAccordion>
+  );
+}
+
+const HUMANIZE_TONES: { value: HumanizeTone; label: string }[] = [
+  { value: "calm_business", label: "Спокойный живой" },
+  { value: "casual_messenger", label: "Неформальный мессенджер" },
+  { value: "very_informal", label: "Максимально свой" },
+];
+
+function sameHumanize(left: HumanizeSettings, right: HumanizeSettings) {
+  return (
+    left.enabled === right.enabled &&
+    left.tone === right.tone &&
+    left.cleanTypography === right.cleanTypography &&
+    left.useBrackets === right.useBrackets &&
+    left.banAiCliches === right.banAiCliches &&
+    left.dropTrailingDots === right.dropTrailingDots &&
+    left.lowercaseStart === right.lowercaseStart
+  );
+}
+
+function HumanizeField({ value, onChange }: { value: HumanizeSettings; onChange: (value: HumanizeSettings) => void }) {
+  function patch(next: Partial<HumanizeSettings>) {
+    onChange({ ...value, ...next });
+  }
+
+  return (
+    <BehaviorAccordion
+      title="Живое общение (Анти-ИИ)"
+      description="Неформальный стиль мессенджера, скобочки ) и очистка от ИИ-шаблонов."
+      status={value.enabled ? "Включено" : "Выключено"}
+      active={value.enabled}
+      icon={
+        <BehaviorIcon tone="bg-[#E11D48]/10">
+          <MessageSquareHeart className="size-4 text-[#E11D48]" strokeWidth={2} aria-hidden />
+        </BehaviorIcon>
+      }
+    >
+      <input type="hidden" name="humanize" value={JSON.stringify(value)} />
+      <label className="flex items-center justify-between gap-3 py-1">
+        <span className="text-sm font-medium text-zinc-200">Включить живое общение</span>
+        <Switch
+          checked={value.enabled}
+          onCheckedChange={(enabled) => patch({ enabled })}
+          aria-label="Включить живое общение"
+        />
+      </label>
+      <div role="radiogroup" aria-label="Стиль живого общения" className="grid grid-cols-3 gap-1 rounded-xl bg-[#f4f4f5] p-1">
+        {HUMANIZE_TONES.map((tone) => {
+          const active = value.tone === tone.value;
+          return (
+            <button
+              key={tone.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => patch({ tone: tone.value })}
+              className={`rounded-lg px-2 py-2 text-center text-[11px] leading-4 ${active ? "bg-[#fff] font-semibold text-[#09090b] shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-[#71717a]"}`}
+            >
+              {tone.label}
+            </button>
+          );
+        })}
+      </div>
+      <HumanizeToggle
+        label="Убирать ИИ-типографику"
+        hint="Заменяет длинные тире «—», кавычки-ёлочки и **жирный текст** на обычную клавиатурную запись"
+        checked={value.cleanTypography}
+        onChange={(cleanTypography) => patch({ cleanTypography })}
+      />
+      <HumanizeToggle
+        label="Скобочки как смайлы )"
+        hint="Редко и к месту добавляет ) в русскоязычных диалогах — не чаще раза в 2–3 сообщения"
+        checked={value.useBrackets}
+        onChange={(useBrackets) => patch({ useBrackets })}
+      />
+      <HumanizeToggle
+        label="Убирать точки в конце коротких сообщений"
+        hint="В мессенджерах точка в конце короткой фразы выглядит сухо и «роботно»"
+        checked={value.dropTrailingDots}
+        onChange={(dropTrailingDots) => patch({ dropTrailingDots })}
+      />
+      <HumanizeToggle
+        label="Запретить ИИ-штампы и канцелярит"
+        hint="Блокирует «Справедливый вопрос», «Отличный вопрос», «Спасибо за обратную связь» и извинения"
+        checked={value.banAiCliches}
+        onChange={(banAiCliches) => patch({ banAiCliches })}
+      />
+      <HumanizeToggle
+        label="Писать короткие реплики с маленькой буквы"
+        hint="Для коротких бытовых фраз вроде «понял, гляну». По умолчанию выключено"
+        checked={value.lowercaseStart}
+        onChange={(lowercaseStart) => patch({ lowercaseStart })}
+      />
+      <p className="rounded-xl border border-[#e4e4e7] bg-[#fafafa] px-3 py-2.5 text-xs leading-5 text-[#3f3f46]">
+        <span className="text-[#a1a1aa]">Было: </span>
+        {HUMANIZE_PREVIEW_BEFORE}
+        <span className="text-[#a1a1aa]"> → Станет: </span>
+        {humanizePreview(value)}
+      </p>
+    </BehaviorAccordion>
+  );
+}
+
+function HumanizeToggle({
+  label,
+  hint,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="grid gap-1">
+      <label className="flex items-center justify-between gap-3 py-1">
+        <span className="text-sm font-medium text-zinc-200">{label}</span>
+        <Switch checked={checked} onCheckedChange={onChange} aria-label={label} />
+      </label>
+      <p className="text-sm leading-6 text-zinc-400">{hint}</p>
+    </div>
   );
 }
 
