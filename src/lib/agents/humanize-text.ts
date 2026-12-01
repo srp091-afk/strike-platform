@@ -59,13 +59,13 @@ export function humanizePrompt(settings: HumanizeSettings) {
   if (!settings.enabled) return "";
   const tone =
     settings.tone === "calm_business"
-      ? "Тон: спокойный и деловой, но простыми словами. Без канцелярита, официоза и шаблонной вежливости."
+      ? "Тон свободных реплик: спокойный и деловой, но простыми словами. Без канцелярита, официоза и шаблонной вежливости."
       : settings.tone === "very_informal"
-        ? "Тон: максимально свой. Кратко и разговорно, как в личке с коллегой."
-        : "Тон: неформальный мессенджер. Живые короткие фразы и естественный ритм переписки.";
+        ? "Тон свободных реплик: максимально свой, разговорно, как в личке с коллегой."
+        : "Тон свободных реплик: неформальный мессенджер, живые фразы и естественный ритм переписки.";
   const lines = [
-    "ПРИОРИТЕТ ВЫШЕ РОЛИ: форму ответа подчини этому блоку. Роль, факты и запреты владельца не отменяй.",
-    "Пиши так, как живой человек печатает пальцами в WhatsApp или Telegram. Ответ — 1–3 коротких естественных фразы, без структуры «вступление → 3 аргумента → формальный вопрос в конце». Не повторяй вопрос собеседника и не поддакивай шаблонно.",
+    "ВАЖНО: Правила ниже касаются ТОЛЬКО стиля, тона и типографики. Они НИКОГДА не отменяют и не сокращают сценарий, этапы воронки, обязательные блоки, дословные сообщения, списки и теги [SPLIT], которые явно заданы в основной инструкции #ROLE. Если #ROLE требует отправить несколько сообщений через [SPLIT] или конкретный текст/список слово в слово — обязательно выполни это полностью, не пропуская ни одного блока.",
+    "Пиши так, как живой человек печатает пальцами в WhatsApp или Telegram. В обычных свободных репликах пиши коротко (1–3 фразы), без структуры «вступление → 3 аргумента → формальный вопрос в конце». Если в #ROLE задан обязательный блок или несколько сообщений через [SPLIT] — сохраняй их полностью. Не повторяй вопрос собеседника и не поддакивай шаблонно.",
     tone,
   ];
   if (settings.banAiCliches) {
@@ -74,7 +74,9 @@ export function humanizePrompt(settings: HumanizeSettings) {
     );
   }
   if (settings.cleanTypography) {
-    lines.push("Никогда не используй длинное тире, кавычки-ёлочки, нумерованные или маркированные списки без явной просьбы и Markdown (** , ###).");
+    lines.push(
+      "Не используй длинное тире, кавычки-ёлочки и Markdown (** , ###). Нумерованные и маркированные списки не придумывай сам. Если список дословно задан в #ROLE, отправь его целиком: пункты нельзя удалять и переписывать.",
+    );
   }
   if (settings.useBrackets) {
     lines.push(
@@ -106,9 +108,16 @@ export function humanizeText(text: string, settings: HumanizeSettings, random: (
 }
 
 function stripCliches(text: string) {
+  return text
+    .split("\n")
+    .map((line) => (/^[ \t]*- /.test(line) || line.includes("[SPLIT]") ? line : stripClicheLine(line)))
+    .join("\n");
+}
+
+function stripClicheLine(text: string) {
   let out = text;
   for (const source of CLICHES) {
-    out = out.replace(new RegExp(`${source}(?:\\s*[,.!?])?(?:\\s*[—–]\\s*|\\s+-\\s+)?`, "gi"), " ");
+    out = out.replace(new RegExp(`${source}(?:[ \t]*[,.!?])?(?:[ \t]*[—–][ \t]*|[ \t]+-[ \t]+)?`, "gi"), " ");
   }
   return out.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+([.!?])/g, "$1").trim();
 }
@@ -123,6 +132,7 @@ function cleanTypography(text: string) {
 }
 
 function dropTrailingDot(text: string) {
+  if (/^[ \t]*- /m.test(text)) return text;
   const trimmed = text.trimEnd();
   if (trimmed.length === 0 || trimmed.length >= 140 || !trimmed.endsWith(".")) return text;
   if (trimmed.endsWith("...") || trimmed.endsWith("…")) return text;

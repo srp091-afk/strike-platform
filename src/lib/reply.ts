@@ -27,6 +27,7 @@ export function stripMarkdown(text: string) {
 /**
  * Части ответа для всех каналов. Флаг выключен — одно сообщение с целым текстом. Включён — сначала теги [SPLIT],
  * а если модель их не поставила, режем по абзацам: иначе настройка «Дробить текст» ничего бы не меняла.
+ * Живое общение применяется уже к готовым фрагментам и не склеивает их обратно.
  */
 export function replyChunks(rawText: string, splitMessages: unknown, humanize?: unknown) {
   const text = stripMarkdown(rawText);
