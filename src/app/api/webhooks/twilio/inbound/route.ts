@@ -14,7 +14,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { canonicalWhatsappNumber, twilioAccountForNumber } from "@/lib/twilio-account";
 import { sendTextMessage } from "@/lib/twilio-content";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
 

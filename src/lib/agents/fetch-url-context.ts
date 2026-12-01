@@ -7,15 +7,21 @@ import * as cheerio from "cheerio";
 
 import { fetchSiteMarkdown } from "@/lib/jina-reader";
 
-const FETCH_TIMEOUT_MS = 10_000;
-const JINA_TIMEOUT_MS = 6_000;
+const FETCH_BUDGET_MS = 20_000;
+const JINA_TIMEOUT_MS = 14_000;
+const MIN_FALLBACK_MS = 6_000;
 const MAX_TEXT = 9_000;
 const MIN_USEFUL = 120;
 const MAX_URLS = 2;
 const MAX_REDIRECTS = 3;
 const MAX_BYTES = 1_500_000;
 
-const URL_PATTERN = /(?:https?:\/\/|www\.)[^\s<>"'`]+/gi;
+const EXPLICIT_URL = /(?:https?:\/\/|www\.)[^\s<>"'`]+/gi;
+const BARE_DOMAIN =
+  /(?<![\p{L}\p{N}@./_-])(?:[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\.)+(?:[a-z]{2,24})(?:\/[^\s<>"'`]*)?/giu;
+const BARE_RF = /(?<![\p{L}\p{N}@./_-])(?:[\p{L}0-9](?:[\p{L}0-9-]{0,62}[\p{L}0-9])?\.)+рф(?:\/[^\s<>"'`]*)?/giu;
+const TRAILING_PUNCTUATION = /[.,!?;:)\]}"'»]+$/;
+const FILE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "gif", "pdf", "doc", "docx", "xls", "xlsx", "zip", "mp4", "mp3"]);
 
 export type LinkMemory = {
   url: string;
@@ -25,22 +31,57 @@ export type LinkMemory = {
 };
 
 export function extractChatUrls(text: string) {
-  const found: string[] = [];
-  for (const match of text.matchAll(URL_PATTERN)) {
-    let raw = match[0].replace(/[.,!?;:)\]}"'»]+$/g, "");
-    if (/^www\./i.test(raw)) raw = `https://${raw}`;
-    try {
-      const url = new URL(raw);
-      if (url.protocol !== "http:" && url.protocol !== "https:") continue;
-      if (url.username || url.password) continue;
-      const normalized = url.toString();
-      if (!found.includes(normalized)) found.push(normalized);
-    } catch {
-      continue;
+  const hits: { index: number; raw: string; explicit: boolean }[] = [];
+  for (const match of text.matchAll(EXPLICIT_URL)) {
+    hits.push({ index: match.index ?? 0, raw: match[0], explicit: true });
+  }
+  const occupied = hits.map((hit) => [hit.index, hit.index + hit.raw.length] as const);
+  for (const pattern of [BARE_DOMAIN, BARE_RF]) {
+    for (const match of text.matchAll(pattern)) {
+      const index = match.index ?? 0;
+      const overlaps = occupied.some(([start, end]) => index >= start && index < end);
+      if (overlaps) continue;
+      hits.push({ index, raw: match[0], explicit: false });
     }
+  }
+  hits.sort((left, right) => left.index - right.index);
+
+  const found: string[] = [];
+  for (const hit of hits) {
+    const token = (text.slice(hit.index).match(/^[^\s<>"'`]+/)?.[0] ?? hit.raw).replace(TRAILING_PUNCTUATION, "");
+    if (!hit.explicit && isBareFilename(token)) continue;
+    const normalized = normalizeChatUrl(hit.explicit ? hit.raw : token, hit.explicit);
+    if (!normalized || found.includes(normalized)) continue;
+    found.push(normalized);
     if (found.length >= MAX_URLS) break;
   }
   return found;
+}
+
+function normalizeChatUrl(candidate: string, explicit: boolean) {
+  let raw = candidate.replace(TRAILING_PUNCTUATION, "");
+  if (!raw) return null;
+  if (!explicit && isBareFilename(raw)) return null;
+  if (/^www\./i.test(raw)) raw = `https://${raw}`;
+  else if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (url.username || url.password) return null;
+    const href = url.toString();
+    if (url.pathname === "/" && !url.search && !url.hash && !raw.endsWith("/")) return href.replace(/\/$/, "");
+    return href;
+  } catch {
+    return null;
+  }
+}
+
+/** Голое имя файла (`price.pdf`) — не сайт. Ссылка с протоколом или путём сюда не попадает. */
+function isBareFilename(raw: string) {
+  const path = raw.split(/[?#]/)[0] ?? raw;
+  if (path.includes("/")) return false;
+  const extension = path.split(".").pop()?.toLowerCase() ?? "";
+  return FILE_EXTENSIONS.has(extension);
 }
 
 export function formatLinkBlock(memory: LinkMemory) {
@@ -67,26 +108,25 @@ export async function resolveLinkMemory(userText: string, stored: LinkMemory | n
 }
 
 export async function readPageForChat(rawUrl: string): Promise<{ ok: true; url: string; text: string } | { ok: false; url: string; reason: string }> {
-  let url: URL;
-  try {
-    url = await assertPublicUrl(rawUrl);
-  } catch {
-    return { ok: false, url: rawUrl, reason: "Ссылка ведёт на закрытый адрес" };
-  }
-
   const started = Date.now();
-  const jina = await fetchSiteMarkdown(url.toString(), JINA_TIMEOUT_MS);
-  const jinaText = jina.ok ? usefulText(jina.markdown) : "";
-  if (jinaText.length >= MIN_USEFUL && !looksBlocked(jinaText)) {
-    return { ok: true, url: url.toString(), text: jinaText.slice(0, MAX_TEXT) };
-  }
+  try {
+    const url = await assertPublicUrl(rawUrl);
+    const jinaBudget = Math.min(JINA_TIMEOUT_MS, Math.max(1_000, FETCH_BUDGET_MS - (Date.now() - started) - MIN_FALLBACK_MS));
+    const jina = await fetchSiteMarkdown(url.toString(), jinaBudget);
+    const jinaText = jina.ok ? usefulText(jina.markdown) : "";
+    if (jinaText.length >= MIN_USEFUL && !looksBlocked(jinaText)) {
+      return { ok: true, url: url.toString(), text: jinaText.slice(0, MAX_TEXT) };
+    }
 
-  const left = Math.min(4_000, FETCH_TIMEOUT_MS - (Date.now() - started));
-  const html = left >= 800 ? await fetchHtmlText(url, left) : null;
-  if (html && html.length >= MIN_USEFUL && !looksBlocked(html)) {
-    return { ok: true, url: url.toString(), text: html.slice(0, MAX_TEXT) };
+    const left = FETCH_BUDGET_MS - (Date.now() - started);
+    const html = left >= MIN_FALLBACK_MS ? await fetchHtmlText(url, left) : null;
+    if (html && html.length >= MIN_USEFUL && !looksBlocked(html)) {
+      return { ok: true, url: url.toString(), text: html.slice(0, MAX_TEXT) };
+    }
+    return { ok: false, url: url.toString(), reason: jina.ok ? "Страница не отдала полезный текст" : jina.error };
+  } catch {
+    return { ok: false, url: rawUrl, reason: "Не удалось загрузить сайт" };
   }
-  return { ok: false, url: url.toString(), reason: jina.ok ? "Страница не отдала полезный текст" : jina.error };
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number) {
