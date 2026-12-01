@@ -501,6 +501,11 @@ export function OutreachSettings({
             <TimeZoneField value={timezone} disabled={locked} onChange={setPickedTimeZone} />
           </div>
         </div>
+        {workStart > workEnd ? (
+          <p className="mt-3 text-xs leading-5 text-zinc-400">
+            {`Окно переходит через полночь: отправка будет идти с ${workStart} до ${workEnd}.`}
+          </p>
+        ) : null}
       </section>
 
       <div className="flex items-center justify-end gap-3">

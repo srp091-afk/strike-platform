@@ -161,7 +161,7 @@ export async function saveCampaignSettings(id: string, input: CampaignSettingsIn
   const workStart = readWorkTime(input.work_time_start, "");
   const workEnd = readWorkTime(input.work_time_end, "");
   if (!workStart || !workEnd) return fail("Укажите время начала и окончания.");
-  if (workStart >= workEnd) return fail("Время окончания должно быть позже времени начала.");
+  if (workStart === workEnd) return fail("Время начала и окончания не должны совпадать.");
   const timezone = readTimeZone(input.timezone);
   if (input.timezone.trim() && timezone !== input.timezone.trim()) return fail("Неизвестный часовой пояс.");
 
@@ -216,7 +216,10 @@ export async function saveCampaignSettings(id: string, input: CampaignSettingsIn
   if (error && /timezone_is_default/.test(error.message)) {
     ({ error } = await supabase.from("outreach_campaigns").update(payload).eq("id", id).eq("user_id", userId));
   }
-  if (error) return fail(/work_time_start|timezone/.test(error.message) ? "Примените миграцию 20261111_outreach_work_schedule.sql." : error.message);
+  if (error) {
+    if (/outreach_work_window/.test(error.message)) return fail("Примените миграцию 20261201_outreach_overnight_window.sql.");
+    return fail(/work_time_start|timezone/.test(error.message) ? "Примените миграцию 20261111_outreach_work_schedule.sql." : error.message);
+  }
 
   revalidatePath("/leads");
   return { ok: true };

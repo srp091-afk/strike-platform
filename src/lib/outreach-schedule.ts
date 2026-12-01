@@ -38,7 +38,7 @@ export function isAutomaticTimeZone(value: unknown) {
   return AUTOMATIC_TIME_ZONES.has(value.trim());
 }
 
-/** Пустые значения не сужают уже идущие кампании: окно на весь день в UTC. */
+/** Пустые или совпадающие границы не сужают уже идущие кампании: окно на весь день. Ночь через полночь (21:00–02:00) остаётся как есть. */
 export function normalizeSchedule(input: {
   workTimeStart?: unknown;
   workTimeEnd?: unknown;
@@ -46,7 +46,7 @@ export function normalizeSchedule(input: {
 }): WorkSchedule {
   const start = readWorkTime(input.workTimeStart, "00:00");
   const end = readWorkTime(input.workTimeEnd, "23:59");
-  if (start >= end) return { workTimeStart: "00:00", workTimeEnd: "23:59", timezone: readTimeZone(input.timezone) };
+  if (start === end) return { workTimeStart: "00:00", workTimeEnd: "23:59", timezone: readTimeZone(input.timezone) };
   return { workTimeStart: start, workTimeEnd: end, timezone: readTimeZone(input.timezone) };
 }
 
@@ -125,7 +125,11 @@ export function zonedClockMinutes(now: Date, timeZone: string) {
 
 export function isWithinWorkWindow(now: Date, schedule: WorkSchedule) {
   const minutes = zonedClockMinutes(now, schedule.timezone);
-  return minutes >= parseMinutes(schedule.workTimeStart) && minutes <= parseMinutes(schedule.workTimeEnd);
+  const start = parseMinutes(schedule.workTimeStart);
+  const end = parseMinutes(schedule.workTimeEnd);
+  // Конец включён, как и у дневного окна. Ночное окно (начало позже конца) активно вечером и после полуночи.
+  if (start <= end) return minutes >= start && minutes <= end;
+  return minutes >= start || minutes <= end;
 }
 
 /** Полночь текущих суток в часовом поясе кампании. */
@@ -145,8 +149,9 @@ export function nextWindowStart(now: Date, schedule: WorkSchedule, limitReached:
   const [startHour, startMinute] = schedule.workTimeStart.split(":").map(Number);
   const minutes = parts.hour * 60 + parts.minute;
   const startToday = zonedTimeToUtc(parts.year, parts.month, parts.day, startHour, startMinute, schedule.timezone);
-  if (!limitReached && minutes < parseMinutes(schedule.workTimeStart)) return startToday;
+  // Сначала «уже внутри»: у ночного окна час после полуночи меньше начала, но окно ещё открыто.
   if (!limitReached && isWithinWorkWindow(now, schedule)) return now;
+  if (!limitReached && minutes < parseMinutes(schedule.workTimeStart)) return startToday;
   const next = addLocalDays(parts.year, parts.month, parts.day, 1, schedule.timezone);
   return zonedTimeToUtc(next.year, next.month, next.day, startHour, startMinute, schedule.timezone);
 }
