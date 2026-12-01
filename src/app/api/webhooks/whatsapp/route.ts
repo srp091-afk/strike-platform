@@ -12,6 +12,7 @@ import { withKnowledge } from "@/lib/knowledge";
 import { interpolatePrompt, phoneFromHandle } from "@/lib/utils/prompt-parser";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
 import { loadAgentHumanize } from "@/lib/agents/humanize";
+import { attachSiteContext } from "@/lib/agents/link-chat";
 import { replyChunks, sleep, splitPauseMs, systemPromptWithSplit } from "@/lib/reply";
 import { readGreenMedia, resolveEvolutionMedia, resolveWhatsAppMedia, visionModel, type VisionImage, type WhatsAppMedia } from "@/lib/whatsapp-media";
 
@@ -283,25 +284,31 @@ async function processIncomingAi(job: IncomingJob) {
     const configuredModel = normalizeAgentModel(agent.model);
     const model = image ? visionModel(configuredModel) : configuredModel;
     const humanize = await loadAgentHumanize(supabase, String(agent.id));
+    const linked = await attachSiteContext(supabase, {
+      agentId: String(agent.id),
+      conversationId: job.conversationId,
+      userText: latest.content,
+      system: await withKnowledge(
+        systemPromptWithSplit(
+          interpolatePrompt((agent.system_prompt as string) || "You are a STRIKE agent.", {
+            source: "whatsapp",
+            ...(job.contactName ? { client_name: job.contactName } : {}),
+            ...(phoneFromHandle(job.from) ? { client_phone: phoneFromHandle(job.from) } : {}),
+          }),
+          agent.split_messages,
+          humanize,
+        ),
+        String(agent.id),
+        latest.content,
+      ),
+    });
     const completion = await completeWithNotifyManager({
       model,
       temperature: model.includes("gpt-6") ? 1 : clampTemperature(agent.temperature),
       messages: [
         {
           role: "system",
-          content: await withKnowledge(
-            systemPromptWithSplit(
-              interpolatePrompt((agent.system_prompt as string) || "You are a STRIKE agent.", {
-                source: "whatsapp",
-                ...(job.contactName ? { client_name: job.contactName } : {}),
-                ...(phoneFromHandle(job.from) ? { client_phone: phoneFromHandle(job.from) } : {}),
-              }),
-              agent.split_messages,
-              humanize,
-            ),
-            String(agent.id),
-            latest.content,
-          ),
+          content: linked.system,
         },
         ...completionMessages(dialogue, image),
       ],

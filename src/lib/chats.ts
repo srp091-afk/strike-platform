@@ -108,7 +108,10 @@ export async function deleteConversation(conversationId: string) {
     .eq("id", conversationId)
     .eq("user_id", userId);
 
-  if (!clearError) return { ok: true as const };
+  if (!clearError) {
+    await supabase.from("conversations").update({ link_context: null }).eq("id", conversationId).eq("user_id", userId);
+    return { ok: true as const };
+  }
   if (!clearError.message.includes("context_cleared_at")) {
     return { ok: false as const, error: clearError.message };
   }

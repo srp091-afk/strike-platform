@@ -5,6 +5,7 @@ import { withKnowledge } from "@/lib/knowledge";
 import { completeWithCalendar } from "@/lib/notify-manager";
 import { interpolatePrompt } from "@/lib/utils/prompt-parser";
 import { loadAgentHumanize } from "@/lib/agents/humanize";
+import { attachSiteContext, readLinkMemory } from "@/lib/agents/link-chat";
 import { replyChunks, sleep, splitPauseMs, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -65,6 +66,22 @@ export async function POST(request: NextRequest) {
       try {
         const model = normalizeAgentModel(agent.model);
         const humanize = await loadAgentHumanize(supabase, agentId);
+        const linked = await attachSiteContext(supabase, {
+          agentId,
+          userText: text,
+          stored: readLinkMemory(record.link_context),
+          system: await withKnowledge(
+            systemPromptWithSplit(
+              interpolatePrompt((agent.system_prompt as string) || "You are a STRIKE agent.", {
+                source: channel === "web_widget" ? "web" : channel,
+              }),
+              agent.split_messages,
+              humanize,
+            ),
+            agentId,
+            text,
+          ),
+        });
         const completion = await completeWithCalendar({
           model,
           temperature: model.includes("gpt-6") ? 1 : clampTemperature(agent.temperature),
@@ -73,17 +90,7 @@ export async function POST(request: NextRequest) {
           messages: [
             {
               role: "system",
-              content: await withKnowledge(
-                systemPromptWithSplit(
-                  interpolatePrompt((agent.system_prompt as string) || "You are a STRIKE agent.", {
-                    source: channel === "web_widget" ? "web" : channel,
-                  }),
-                  agent.split_messages,
-                  humanize,
-                ),
-                agentId,
-                text,
-              ),
+              content: linked.system,
             },
             ...history,
             { role: "user", content: text },
@@ -107,7 +114,7 @@ export async function POST(request: NextRequest) {
           else if (responseDelayMs > 0) await sleep(responseDelayMs);
           send({ type: "chunk", index, content });
         }
-        send({ type: "done" });
+        send({ type: "done", link_context: linked.memory });
       } catch (failure) {
         send({
           type: "error",

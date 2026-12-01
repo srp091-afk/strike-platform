@@ -195,6 +195,10 @@ export async function listAgents(): Promise<AgentRecord[]> {
   const humanizeById = new Map<string, unknown>(
     humanizeRows.error ? [] : (humanizeRows.data ?? []).map((row) => [String(row.id), row.humanize] as const),
   );
+  const linkRows = await supabase.from("agents").select("id, read_links_in_chat").eq("user_id", userId);
+  const readLinksById = new Map<string, boolean>(
+    linkRows.error ? [] : (linkRows.data ?? []).map((row) => [String(row.id), row.read_links_in_chat === true] as const),
+  );
   const emails = new Map<string, { enabled: boolean; address: string | null }>(
     emailRows.error
       ? []
@@ -444,6 +448,7 @@ export async function listAgents(): Promise<AgentRecord[]> {
     followup_max_count: readFollowupMaxCount("followup_max_count" in row ? row.followup_max_count : undefined),
     followup_template: "followup_template" in row && row.followup_template ? String(row.followup_template) : null,
     humanize: readHumanize(humanizeById.get(String(row.id)) ?? null),
+    read_links_in_chat: readLinksById.get(String(row.id)) ?? false,
     waInstanceId: "wa_instance_id" in row && row.wa_instance_id ? String(row.wa_instance_id) : null,
     waApiToken: "wa_api_token" in row && row.wa_api_token ? String(row.wa_api_token) : null,
     waPhoneNumber: "wa_phone_number" in row && row.wa_phone_number ? String(row.wa_phone_number) : null,

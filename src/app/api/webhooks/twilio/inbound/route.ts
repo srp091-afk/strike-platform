@@ -7,6 +7,7 @@ import { withKnowledge } from "@/lib/knowledge";
 import { completeWithCalendar } from "@/lib/notify-manager";
 import { interpolatePrompt, nameFromRecord, phoneFromHandle } from "@/lib/utils/prompt-parser";
 import { loadAgentHumanize } from "@/lib/agents/humanize";
+import { attachSiteContext, readLinkMemory } from "@/lib/agents/link-chat";
 import { humanizeText } from "@/lib/agents/humanize-text";
 import { stripMarkdown, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -146,14 +147,31 @@ export async function POST(request: NextRequest) {
 
   after(async () => {
     try {
-      const system = await withKnowledge(context ? `${prompt}\n\n${context}` : prompt, String(data.agent_id), text);
+      const leadData = asRecord(data.lead_data);
+      const linked = await attachSiteContext(supabase, {
+        agentId: String(data.agent_id),
+        userText: text,
+        stored: readLinkMemory(leadData.link_context),
+        system: await withKnowledge(context ? `${prompt}\n\n${context}` : prompt, String(data.agent_id), text),
+      });
+      if (linked.memory) {
+        const previous = readLinkMemory(leadData.link_context);
+        const changed = !previous || previous.url !== linked.memory.url || previous.text !== linked.memory.text || previous.ok !== linked.memory.ok;
+        if (changed) {
+          const { error: memoryError } = await supabase
+            .from("lead_sessions")
+            .update({ lead_data: { ...leadData, link_context: linked.memory }, updated_at: new Date().toISOString() })
+            .eq("id", data.id);
+          if (memoryError) console.error("[twilio inbound] link", memoryError.message);
+        }
+      }
       const completion = await completeWithCalendar({
         model,
         temperature: model.includes("gpt-6") ? 1 : clampTemperature(agent.temperature),
         agentId: String(data.agent_id),
         delivery: { channel: "twilio", chatId: String(data.id), client: { phone: `+${digits}` } },
         messages: [
-          { role: "system", content: system },
+          { role: "system", content: linked.system },
           { role: "user", content: text },
         ],
       });

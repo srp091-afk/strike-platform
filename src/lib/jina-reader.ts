@@ -16,7 +16,10 @@ export function normalizeSiteUrl(raw: string): string | null {
 }
 
 /** Jina Reader: сайт -> чистый Markdown (без HTML-мусора, экономит токены). */
-export async function fetchSiteMarkdown(rawUrl: string): Promise<{ ok: true; markdown: string; url: string } | { ok: false; error: string }> {
+export async function fetchSiteMarkdown(
+  rawUrl: string,
+  timeoutMs = 25_000,
+): Promise<{ ok: true; markdown: string; url: string } | { ok: false; error: string }> {
   const url = normalizeSiteUrl(rawUrl);
   if (!url) return { ok: false, error: "Некорректный адрес сайта" };
 
@@ -24,7 +27,11 @@ export async function fetchSiteMarkdown(rawUrl: string): Promise<{ ok: true; mar
   if (process.env.JINA_API_KEY) headers.Authorization = `Bearer ${process.env.JINA_API_KEY}`;
 
   try {
-    const response = await fetch(`${JINA_BASE}${url}`, { headers, signal: AbortSignal.timeout(25_000), cache: "no-store" });
+    const response = await fetch(`${JINA_BASE}${url}`, {
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+      cache: "no-store",
+    });
     if (!response.ok) return { ok: false, error: `Сайт недоступен (Jina ${response.status})` };
     const text = (await response.text()).trim();
     if (text.length < 40) return { ok: false, error: "Сайт не вернул читаемого контента" };

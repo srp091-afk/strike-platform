@@ -26,6 +26,22 @@ type TranscriptItem = {
 
 const STORAGE_KEY = "strike-playground-v1";
 
+type LinkMemory = { url: string; ok: boolean; text: string; reason: string };
+type SiteMemory = { agentId: string; context: number; memory: LinkMemory };
+
+function readClientLinkMemory(value: unknown): LinkMemory | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  const url = typeof row.url === "string" ? row.url.trim() : "";
+  if (!url) return null;
+  return {
+    url,
+    ok: row.ok === true,
+    text: typeof row.text === "string" ? row.text.slice(0, 9_000) : "",
+    reason: typeof row.reason === "string" ? row.reason.slice(0, 300) : "",
+  };
+}
+
 export function PlaygroundChat({
   agents,
   initialAgentId,
@@ -48,6 +64,7 @@ export function PlaygroundChat({
   const [ready, setReady] = useState(false);
   // Ручной выбор задержки живёт только в состоянии симулятора и в БД не пишется.
   const [manualDelays, setManualDelays] = useState<Record<string, number>>({});
+  const [siteMemory, setSiteMemory] = useState<SiteMemory | null>(null);
   const defaultDelay = Math.min(30, agents.find((agent) => agent.id === agentId)?.defaultDelay ?? 0);
   const delay = manualDelays[agentId] ?? defaultDelay;
   const delayOptions = [...new Set([...DELAY_PRESETS, defaultDelay])].sort((a, b) => a - b);
@@ -60,11 +77,15 @@ export function PlaygroundChat({
       const stored = window.sessionStorage.getItem(STORAGE_KEY);
       if (stored) {
         try {
-          const parsed = JSON.parse(stored) as { items?: TranscriptItem[]; context?: number };
+          const parsed = JSON.parse(stored) as { items?: TranscriptItem[]; context?: number; siteMemory?: SiteMemory };
           if (Array.isArray(parsed.items)) {
             setItems(parsed.items.filter((item) => item.kind === "reset" || item.kind === "error" || normalizeChunk(item.content)));
           }
           if (typeof parsed.context === "number" && parsed.context > 0) setContext(parsed.context);
+          const memory = readClientLinkMemory(parsed.siteMemory?.memory);
+          if (memory && typeof parsed.siteMemory?.agentId === "string" && typeof parsed.siteMemory.context === "number") {
+            setSiteMemory({ agentId: parsed.siteMemory.agentId, context: parsed.siteMemory.context, memory });
+          }
         } catch {
           window.sessionStorage.removeItem(STORAGE_KEY);
         }
@@ -76,8 +97,8 @@ export function PlaygroundChat({
 
   useEffect(() => {
     if (!ready) return;
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ items, context }));
-  }, [items, context, ready]);
+    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ items, context, siteMemory }));
+  }, [items, context, ready, siteMemory]);
 
   useEffect(() => {
     if (!initialAgentId || !agents.some((agent) => agent.id === initialAgentId)) return;
@@ -104,12 +125,14 @@ export function PlaygroundChat({
     stopRequest();
     setItems([]);
     setContext(1);
+    setSiteMemory(null);
   }
 
   function resetContext() {
     stopRequest();
     const next = context + 1;
     setContext(next);
+    setSiteMemory(null);
     setItems((prev) => [
       ...prev,
       { id: crypto.randomUUID(), kind: "reset", content: "", context: next },
@@ -118,6 +141,7 @@ export function PlaygroundChat({
 
   function selectAgent(id: string) {
     setAgentId(id);
+    setSiteMemory(null);
     if (embedded) return;
     router.replace(id ? `/playground?agent=${id}` : "/playground", { scroll: false });
   }
@@ -144,7 +168,13 @@ export function PlaygroundChat({
       const response = await fetch("/api/playground", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ agent_id: agentId, text, history, delay_seconds: delay }),
+        body: JSON.stringify({
+          agent_id: agentId,
+          text,
+          history,
+          delay_seconds: delay,
+          link_context: siteMemory && siteMemory.agentId === agentId && siteMemory.context === context ? siteMemory.memory : null,
+        }),
         signal: controller.signal,
       });
 
@@ -161,6 +191,11 @@ export function PlaygroundChat({
       for await (const event of readEvents(response.body, controller.signal)) {
         if (event.type === "error") {
           throw new Error(typeof event.message === "string" ? event.message : "Ошибка модели.");
+        }
+
+        if (event.type === "done") {
+          const memory = readClientLinkMemory(event.link_context);
+          setSiteMemory(memory ? { agentId, context, memory } : null);
         }
 
         if (event.type === "chunk" && typeof event.content === "string") {
@@ -382,7 +417,7 @@ async function* readEvents(body: ReadableStream<Uint8Array>, signal: AbortSignal
           .map((entry) => entry.slice(5).trim())
           .join("");
         if (!line) continue;
-        yield JSON.parse(line) as { type?: string; content?: string; message?: string };
+        yield JSON.parse(line) as { type?: string; content?: string; message?: string; link_context?: unknown };
       }
 
       if (done) break;

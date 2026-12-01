@@ -8,6 +8,7 @@ import { markAgentReplied, markClientReplied } from "@/lib/followup";
 import { withKnowledge } from "@/lib/knowledge";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
 import { loadAgentHumanize } from "@/lib/agents/humanize";
+import { attachSiteContext } from "@/lib/agents/link-chat";
 import { replyChunks, sleep, splitPauseMs, stripMarkdown, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { sendTwilioSms } from "@/lib/twilio-sms";
@@ -162,25 +163,31 @@ async function replyBySms(input: {
 
   const model = normalizeAgentModel(agent.model);
   const humanize = await loadAgentHumanize(supabase, String(agent.id));
+  const linked = await attachSiteContext(supabase, {
+    agentId: String(agent.id),
+    conversationId: input.conversationId,
+    userText: input.body,
+    system: await withKnowledge(
+      systemPromptWithSplit(
+        interpolatePrompt((agent.system_prompt as string) || "You are a STRIKE agent.", {
+          source: "sms",
+          client_name: input.from,
+          client_phone: input.from,
+        }),
+        agent.split_messages,
+        humanize,
+      ),
+      String(agent.id),
+      input.body,
+    ),
+  });
   const completion = await completeWithNotifyManager({
     model,
     temperature: model.includes("gpt-6") ? 1 : clampTemperature(agent.temperature),
     messages: [
       {
         role: "system",
-        content: await withKnowledge(
-          systemPromptWithSplit(
-            interpolatePrompt((agent.system_prompt as string) || "You are a STRIKE agent.", {
-              source: "sms",
-              client_name: input.from,
-              client_phone: input.from,
-            }),
-            agent.split_messages,
-            humanize,
-          ),
-          String(agent.id),
-          input.body,
-        ),
+        content: linked.system,
       },
       ...dialogue,
     ],

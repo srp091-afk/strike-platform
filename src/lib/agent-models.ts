@@ -169,6 +169,7 @@ export type AgentRecord = {
   followup_max_count: number;
   followup_template: string | null;
   humanize: HumanizeSettings;
+  read_links_in_chat: boolean;
   waInstanceId: string | null;
   waApiToken: string | null;
   waPhoneNumber: string | null;

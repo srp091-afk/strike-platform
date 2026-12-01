@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, GripVertical, Info, Loader2, Maximize, MessageSquareHeart, Pause, Play, Shield, Sparkles, TextQuote, Timer, Trash } from "lucide-react";
+import { Bell, GripVertical, Info, Link2, Loader2, Maximize, MessageSquareHeart, Pause, Play, Shield, Sparkles, TextQuote, Timer, Trash } from "lucide-react";
 import {
   DndContext,
   KeyboardSensor,
@@ -2305,6 +2305,7 @@ function AgentDialog({
     data.set("followup_max_count", current.followup_max_count);
     data.set("followup_template", current.followup_template);
     data.set("humanize", JSON.stringify(current.humanize));
+    data.set("read_links_in_chat", current.read_links_in_chat ? "true" : "false");
     data.set("wa_instance_id", current.wa_instance_id);
     data.set("wa_api_token", current.wa_api_token);
     data.set("wa_phone_number", current.wa_phone_number);
@@ -2625,6 +2626,10 @@ function AgentDialog({
                       onChange={(split_messages) => patchDraft({ split_messages })}
                     />
                     <HumanizeField value={draft.humanize} onChange={(humanize) => patchDraft({ humanize })} />
+                    <ReadLinksField
+                      enabled={draft.read_links_in_chat}
+                      onChange={(read_links_in_chat) => patchDraft({ read_links_in_chat })}
+                    />
                     <FollowupField
                       enabled={draft.followup_enabled}
                       intervalHours={draft.followup_interval_hours}
@@ -2786,6 +2791,7 @@ type AgentDraft = {
   followup_max_count: string;
   followup_template: string;
   humanize: HumanizeSettings;
+  read_links_in_chat: boolean;
   wa_instance_id: string;
   wa_api_token: string;
   wa_phone_number: string;
@@ -2857,6 +2863,7 @@ function draftFromAgent(agent: AgentRecord | null): AgentDraft {
     followup_max_count: String(agent?.followup_max_count ?? 2),
     followup_template: agent?.followup_template ?? "",
     humanize: agent?.humanize ?? { ...DEFAULT_HUMANIZE },
+    read_links_in_chat: agent?.read_links_in_chat ?? false,
     wa_instance_id: agent?.waInstanceId ?? "",
     wa_api_token: agent?.waApiToken ?? "",
     wa_phone_number: agent?.waPhoneNumber ?? "",
@@ -2921,6 +2928,7 @@ function sameDraft(left: AgentDraft, right: AgentDraft) {
     left.followup_enabled === right.followup_enabled &&
     left.followup_template.trim() === right.followup_template.trim() &&
     sameHumanize(left.humanize, right.humanize) &&
+    left.read_links_in_chat === right.read_links_in_chat &&
     sameNumber(left.followup_interval_hours, right.followup_interval_hours) &&
     sameNumber(left.followup_max_count, right.followup_max_count) &&
     sameNumber(left.temperature, right.temperature) &&
@@ -4897,6 +4905,31 @@ function sameHumanize(left: HumanizeSettings, right: HumanizeSettings) {
     left.banAiCliches === right.banAiCliches &&
     left.dropTrailingDots === right.dropTrailingDots &&
     left.lowercaseStart === right.lowercaseStart
+  );
+}
+
+function ReadLinksField({ enabled, onChange }: { enabled: boolean; onChange: (enabled: boolean) => void }) {
+  return (
+    <BehaviorAccordion
+      title="Чтение ссылок из чата"
+      description="Если собеседник прислал ссылку на сайт, бот сам скачает страницу и использует её в диалоге."
+      status={enabled ? "Включено" : "Выключено"}
+      active={enabled}
+      icon={
+        <BehaviorIcon tone="bg-[#0369A1]/10">
+          <Link2 className="size-4 text-[#0369A1]" strokeWidth={2} aria-hidden />
+        </BehaviorIcon>
+      }
+    >
+      <input type="hidden" name="read_links_in_chat" value={enabled ? "true" : "false"} />
+      <label className="flex items-center justify-between gap-3 py-1">
+        <span className="text-sm font-medium text-zinc-200">Читать ссылки из сообщений</span>
+        <Switch checked={enabled} onCheckedChange={onChange} aria-label="Читать ссылки из сообщений" />
+      </label>
+      <p className="text-sm leading-6 text-zinc-400">
+        Первая ссылка в сообщении скачивается до ответа. Текст страницы остаётся в этом диалоге, пока не пришлют другой сайт или пока контекст не сбросят.
+      </p>
+    </BehaviorAccordion>
   );
 }
 

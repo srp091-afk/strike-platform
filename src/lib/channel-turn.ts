@@ -6,6 +6,7 @@ import { normalizeAgentModel } from "@/lib/agent-models";
 import { withKnowledge } from "@/lib/knowledge";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
 import { loadAgentHumanize } from "@/lib/agents/humanize";
+import { attachSiteContext } from "@/lib/agents/link-chat";
 import { stripMarkdown, systemPromptWithSplit } from "@/lib/reply";
 import { interpolatePrompt } from "@/lib/utils/prompt-parser";
 
@@ -36,25 +37,31 @@ export async function completeChannelReply(input: {
   const model = normalizeAgentModel(input.agent.model);
   const clientName = input.clientName?.trim() || input.chatId;
   const humanize = await loadAgentHumanize(input.supabase, String(input.agent.id));
+  const linked = await attachSiteContext(input.supabase, {
+    agentId: String(input.agent.id),
+    conversationId: input.conversationId,
+    userText: input.question,
+    system: await withKnowledge(
+      systemPromptWithSplit(
+        interpolatePrompt(input.agent.system_prompt || "You are a STRIKE agent.", {
+          source: input.channel,
+          client_name: clientName,
+          ...(input.channel === "email" ? { client_email: input.chatId } : {}),
+        }),
+        input.agent.split_messages,
+        humanize,
+      ),
+      String(input.agent.id),
+      input.question,
+    ),
+  });
   const completion = await completeWithNotifyManager({
     model,
     temperature: model.includes("gpt-6") ? 1 : clampTemperature(input.agent.temperature),
     messages: [
       {
         role: "system",
-        content: await withKnowledge(
-          systemPromptWithSplit(
-            interpolatePrompt(input.agent.system_prompt || "You are a STRIKE agent.", {
-              source: input.channel,
-              client_name: clientName,
-              ...(input.channel === "email" ? { client_email: input.chatId } : {}),
-            }),
-            input.agent.split_messages,
-            humanize,
-          ),
-          String(input.agent.id),
-          input.question,
-        ),
+        content: linked.system,
       },
       ...dialogue,
     ],

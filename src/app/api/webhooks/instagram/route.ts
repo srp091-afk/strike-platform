@@ -9,6 +9,7 @@ import { withKnowledge } from "@/lib/knowledge";
 import { interpolatePrompt } from "@/lib/utils/prompt-parser";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
 import { loadAgentHumanize } from "@/lib/agents/humanize";
+import { attachSiteContext } from "@/lib/agents/link-chat";
 import { replyChunks, sleep, splitPauseMs, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -182,24 +183,30 @@ async function handleMessage(message: IncomingEvent) {
   const question = [...dialogue].reverse().find((item) => item.role === "user")?.content ?? message.text;
   const model = normalizeAgentModel(agent.model);
   const humanize = await loadAgentHumanize(supabase, String(agent.id));
+  const linked = await attachSiteContext(supabase, {
+    agentId: String(agent.id),
+    conversationId: conversation.id,
+    userText: question,
+    system: await withKnowledge(
+      systemPromptWithSplit(
+        interpolatePrompt((agent.system_prompt as string) || "You are a STRIKE agent.", {
+          source: "instagram",
+          ...(conversation.contactName ? { client_name: conversation.contactName } : {}),
+        }),
+        agent.split_messages,
+        humanize,
+      ),
+      String(agent.id),
+      question,
+    ),
+  });
   const completion = await completeWithNotifyManager({
     model,
     temperature: model.includes("gpt-6") ? 1 : clampTemperature(agent.temperature),
     messages: [
       {
         role: "system",
-        content: await withKnowledge(
-          systemPromptWithSplit(
-            interpolatePrompt((agent.system_prompt as string) || "You are a STRIKE agent.", {
-              source: "instagram",
-              ...(conversation.contactName ? { client_name: conversation.contactName } : {}),
-            }),
-            agent.split_messages,
-            humanize,
-          ),
-          String(agent.id),
-          question,
-        ),
+        content: linked.system,
       },
       ...dialogue,
     ],

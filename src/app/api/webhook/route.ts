@@ -7,6 +7,7 @@ import { withKnowledge } from "@/lib/knowledge";
 import { interpolatePrompt, phoneFromHandle } from "@/lib/utils/prompt-parser";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
 import { loadAgentHumanize } from "@/lib/agents/humanize";
+import { attachSiteContext } from "@/lib/agents/link-chat";
 import { replyChunks, sleep, splitPauseMs, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -136,6 +137,24 @@ export async function POST(request: NextRequest) {
 
   let reply = "";
   const humanize = await loadAgentHumanize(supabase, String(agent.id));
+  const linked = await attachSiteContext(supabase, {
+    agentId: String(agent.id),
+    conversationId,
+    userText: incoming.text,
+    system: await withKnowledge(
+      systemPromptWithSplit(
+        interpolatePrompt((agent.system_prompt as string) || "You are a STRIKE agent.", {
+          source: sourceOf(integration.provider),
+          ...(incoming.contactName ? { client_name: incoming.contactName } : {}),
+          ...(phoneFromHandle(incoming.externalChatId) ? { client_phone: phoneFromHandle(incoming.externalChatId) } : {}),
+        }),
+        agent.split_messages,
+        humanize,
+      ),
+      String(agent.id),
+      incoming.text,
+    ),
+  });
   try {
     const model = normalizeAgentModel(agent.model);
     const completion = await completeWithNotifyManager({
@@ -144,19 +163,7 @@ export async function POST(request: NextRequest) {
       messages: [
         {
           role: "system",
-          content: await withKnowledge(
-            systemPromptWithSplit(
-              interpolatePrompt((agent.system_prompt as string) || "You are a STRIKE agent.", {
-                source: sourceOf(integration.provider),
-                ...(incoming.contactName ? { client_name: incoming.contactName } : {}),
-                ...(phoneFromHandle(incoming.externalChatId) ? { client_phone: phoneFromHandle(incoming.externalChatId) } : {}),
-              }),
-              agent.split_messages,
-              humanize,
-            ),
-            String(agent.id),
-            incoming.text,
-          ),
+          content: linked.system,
         },
         ...dialogue,
       ],

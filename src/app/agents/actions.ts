@@ -53,6 +53,7 @@ function readAgentFields(formData: FormData) {
   const followupMaxCount = readPositiveInt(formData.get("followup_max_count"), 2, 0, 20);
   const followupTemplate = String(formData.get("followup_template") ?? "").trim().slice(0, 2000);
   const humanize = readHumanizeField(formData.get("humanize"));
+  const readLinks = formData.has("read_links_in_chat") ? formData.get("read_links_in_chat") === "true" : null;
   const id = String(formData.get("id") ?? "").trim();
   const activeChannels = readChannels(formData.get("active_channels"));
   const waInstanceId = String(formData.get("wa_instance_id") ?? "").trim();
@@ -353,6 +354,7 @@ function readAgentFields(formData: FormData) {
     messengerProvided,
     messengerEnabled,
     humanize,
+    readLinks,
   };
 }
 
@@ -469,6 +471,7 @@ async function persistAgent(formData: FormData): Promise<SaveState> {
       followup_max_count: fields.followupMaxCount,
       followup_template: fields.followupTemplate || null,
       ...(fields.humanize ? { humanize: fields.humanize } : {}),
+      ...(fields.readLinks !== null ? { read_links_in_chat: fields.readLinks } : {}),
       telegram_chat_id: fields.telegramChatId || null,
       notify_email_enabled: fields.notifyEmailEnabled,
       notify_email_address: fields.notifyEmailAddress || null,
@@ -683,7 +686,9 @@ function dropUnavailableColumns<T extends Record<string, unknown>>(
     const enabled = Boolean(stored && typeof stored === "object" && (stored as { enabled?: unknown }).enabled === true);
     if (enabled) return null;
   }
+  if (missingReadLinksColumn(message) && payload.read_links_in_chat === true) return null;
   const known =
+    missingReadLinksColumn(message) ||
     missingHumanizeColumn(message) ||
     missingEmailColumn(message) ||
     missingWebhookColumn(message) ||
@@ -703,6 +708,10 @@ function dropUnavailableColumns<T extends Record<string, unknown>>(
   let changed = false;
   if (missingHumanizeColumn(message)) {
     delete next.humanize;
+    changed = true;
+  }
+  if (missingReadLinksColumn(message)) {
+    delete next.read_links_in_chat;
     changed = true;
   }
   if (!requested.emailRequested) {
@@ -866,11 +875,16 @@ function missingDikidiColumn(message: string) {
   return message.includes("dikidi_booking_url");
 }
 
+function missingReadLinksColumn(message: string) {
+  return message.includes("read_links_in_chat") && (message.includes("does not exist") || message.includes("schema cache") || message.includes("Could not find"));
+}
+
 function missingHumanizeColumn(message: string) {
   return message.includes("humanize") && (message.includes("does not exist") || message.includes("schema cache") || message.includes("Could not find"));
 }
 
 function columnError(message: string) {
+  if (missingReadLinksColumn(message)) return "Чтобы сохранить «Чтение ссылок из чата», выполните миграцию 20261201_chat_link_context.sql.";
   if (missingHumanizeColumn(message)) return "Чтобы сохранить «Живое общение», выполните миграцию 20261130_agent_humanize.sql.";
   if (missingMessengerColumn(message)) return "Чтобы подключить Facebook Messenger, выполните миграцию 20261122_agent_messenger.sql.";
   if (missingViberColumn(message) || missingMailChannelColumn(message)) {

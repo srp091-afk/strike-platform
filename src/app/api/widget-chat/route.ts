@@ -6,6 +6,7 @@ import { completeWithCalendar } from "@/lib/notify-manager";
 import { CreditsExhaustedError } from "@/lib/strike-credits";
 import { interpolatePrompt } from "@/lib/utils/prompt-parser";
 import { loadAgentHumanize } from "@/lib/agents/humanize";
+import { attachSiteContext } from "@/lib/agents/link-chat";
 import { replyChunks, sleep, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { appendWidgetReply, openWidgetThread, readVisitorId, type WidgetThread } from "@/lib/widget-inbox";
@@ -97,6 +98,23 @@ export async function POST(request: NextRequest) {
   try {
     const model = normalizeAgentModel(agent.model);
     const humanize = await loadAgentHumanize(supabase, agentId);
+    const linked = await attachSiteContext(supabase, {
+      agentId,
+      conversationId: thread?.conversationId,
+      userText,
+      system: await withKnowledge(
+        systemPromptWithSplit(
+          interpolatePrompt(
+            typeof agent.system_prompt === "string" && agent.system_prompt ? agent.system_prompt : "You are a STRIKE agent.",
+            { source: "web" },
+          ),
+          agent.split_messages,
+          humanize,
+        ),
+        agentId,
+        userText,
+      ),
+    });
     const completion = await completeWithCalendar({
       model,
       temperature: model.includes("gpt-6") ? 1 : clampTemperature(agent.temperature),
@@ -106,18 +124,7 @@ export async function POST(request: NextRequest) {
       messages: [
         {
           role: "system",
-          content: await withKnowledge(
-            systemPromptWithSplit(
-              interpolatePrompt(
-                typeof agent.system_prompt === "string" && agent.system_prompt ? agent.system_prompt : "You are a STRIKE agent.",
-                { source: "web" },
-              ),
-              agent.split_messages,
-              humanize,
-            ),
-            agentId,
-            userText,
-          ),
+          content: linked.system,
         },
         ...messages,
       ],
