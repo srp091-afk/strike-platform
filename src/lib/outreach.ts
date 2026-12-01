@@ -1,6 +1,7 @@
 import "server-only";
 
 import { effectiveActiveChannels, telegramChannelLabel } from "@/lib/agent-models";
+import { isEvolutionInstance } from "@/lib/evolution-api";
 import { listAgents } from "@/lib/agents";
 import { enqueueAt } from "@/lib/outreach-queue";
 import { nextWindowStart, normalizeSchedule, planSendDelays, queueNeedsReplan, zonedDayStart } from "@/lib/outreach-schedule";
@@ -76,20 +77,33 @@ export function mapLog(row: Record<string, unknown>): OutreachLog {
   };
 }
 
+/** Сессия WhatsApp жива: Evolution — инстанс в open, Green API — сохранены ключи. Тумблер автоответа здесь не участвует. */
+function whatsappOutboundReady(agent: { waInstanceId: string | null; waApiToken: string | null; waIsActive: boolean }) {
+  const instance = agent.waInstanceId?.trim() ?? "";
+  const token = agent.waApiToken?.trim() ?? "";
+  if (!instance || !token) return false;
+  if (isEvolutionInstance(instance)) return agent.waIsActive;
+  return true;
+}
+
 export async function listAgentOptions(): Promise<OutreachAgentOption[]> {
   const agents = await listAgents();
   return agents.map((agent) => {
-    const active = effectiveActiveChannels(agent);
+    const inboundFlags = effectiveActiveChannels(agent);
     // Виджет сам не умеет начинать диалог, поэтому для рассылки он не предлагается.
-    const channels = (["whatsapp", "telegram", "instagram"] as const).filter((channel) => active[channel]);
+    // WhatsApp для исходящих достаточно подключённой сессии: автоответ на входящие — отдельный тумблер.
+    const channels = (["whatsapp", "telegram", "instagram"] as const).filter((channel) =>
+      channel === "whatsapp" ? whatsappOutboundReady(agent) : inboundFlags[channel],
+    );
     const accounts: OutreachAgentOption["accounts"] = {};
-    if (active.whatsapp && agent.waPhoneNumber?.trim()) {
+    if (channels.includes("whatsapp") && agent.waPhoneNumber?.trim()) {
       const phone = agent.waPhoneNumber.trim();
       accounts.whatsapp = /^\d+$/.test(phone) ? `+${phone}` : phone;
     }
     const telegram = telegramChannelLabel(agent);
-    if (active.telegram && telegram) accounts.telegram = telegram;
-    return { id: agent.id, name: agent.name, channels, accounts };
+    if (channels.includes("telegram") && telegram) accounts.telegram = telegram;
+    const inbound = channels.filter((channel) => inboundFlags[channel]);
+    return { id: agent.id, name: agent.name, channels, accounts, inbound };
   });
 }
 

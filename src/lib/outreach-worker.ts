@@ -1,6 +1,6 @@
 import "server-only";
 
-import { sendConnectedWhatsApp } from "@/lib/evolution-api";
+import { isEvolutionInstance, sendConnectedWhatsApp } from "@/lib/evolution-api";
 import { generateOutreachMessage } from "@/lib/outreach-generate";
 import { scheduleOpenBatch } from "@/lib/outreach";
 import { enqueueAt } from "@/lib/outreach-queue";
@@ -144,7 +144,7 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
 
   const { data: agent } = await supabase
     .from("agents")
-    .select("id, name, system_prompt, model, wa_instance_id, wa_api_token")
+    .select("id, name, system_prompt, model, wa_instance_id, wa_api_token, wa_is_active")
     .eq("id", campaign.agent_id)
     .eq("user_id", campaign.user_id)
     .maybeSingle();
@@ -181,6 +181,10 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
   const digits = target.replace(/\D/g, "");
   if (digits.length < 8) return fail("Некорректный номер телефона");
   if (!agent.wa_instance_id || !agent.wa_api_token) return fail("У агента не подключён WhatsApp");
+  // Автоответ на входящие (active_channels) исходящую рассылку не блокирует. Нужна только живая сессия.
+  if (isEvolutionInstance(String(agent.wa_instance_id)) && agent.wa_is_active !== true) {
+    return fail("Сессия WhatsApp не подключена. Подключите номер в каналах агента.");
+  }
 
   try {
     await sendConnectedWhatsApp(String(agent.wa_instance_id), String(agent.wa_api_token), `${digits}@c.us`, generated.message);

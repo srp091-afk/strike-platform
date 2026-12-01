@@ -14,6 +14,7 @@ export function ChannelAccordionCard({
   onEnabledChange,
   switchDisabled = false,
   switchTitle,
+  switchLabel,
   defaultOpen = false,
   children,
 }: {
@@ -25,6 +26,7 @@ export function ChannelAccordionCard({
   onEnabledChange: (enabled: boolean) => void;
   switchDisabled?: boolean;
   switchTitle?: string;
+  switchLabel?: string;
   defaultOpen?: boolean;
   children: ReactNode;
 }) {
@@ -66,7 +68,7 @@ export function ChannelAccordionCard({
             checked={enabled}
             disabled={switchDisabled}
             title={switchTitle}
-            aria-label={title}
+            aria-label={switchLabel ?? title}
             onCheckedChange={onEnabledChange}
           />
         </span>

@@ -155,6 +155,13 @@ export function OutreachSettings({
   const locked = campaign.status === "active";
   const selectedAgent = agents.find((agent) => agent.id === agentId) ?? null;
   const noChannels = Boolean(selectedAgent) && selectedAgent!.channels.length === 0;
+  const inboundOff = Boolean(
+    selectedAgent &&
+      !noChannels &&
+      (channel
+        ? selectedAgent.channels.includes(channel) && !selectedAgent.inbound.includes(channel)
+        : selectedAgent.channels.every((item) => !selectedAgent.inbound.includes(item))),
+  );
 
   function chooseAgent(id: string) {
     setAgentId(id);
@@ -282,7 +289,7 @@ export function OutreachSettings({
                     <Link href={`/agents/${selectedAgent.id}`} className="font-semibold underline">
                       «Агенты»
                     </Link>
-                    , подключите и активируйте канал (например, WhatsApp), чтобы использовать его в кампании.
+                    {" "}и подключите канал (например, WhatsApp), чтобы использовать его в кампании.
                   </p>
                 </div>
               ) : (
@@ -313,13 +320,22 @@ export function OutreachSettings({
               )
             ) : null}
 
-            <div className="flex gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm leading-6 text-sky-900">
-              <Info className="mt-0.5 size-5 shrink-0 text-sky-600" />
-              <p>
-                Этот агент проанализирует сайт и отправит стартовое сообщение в выбранный канал. Как только клиент ответит, бот автоматически
-                продолжит диалог, опираясь на свою базовую инструкцию для входящих сообщений из раздела «Агенты».
-              </p>
-            </div>
+            {noChannels ? null : (
+              <div className="flex gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm leading-6 text-sky-900">
+                <Info className="mt-0.5 size-5 shrink-0 text-sky-600" />
+                {inboundOff ? (
+                  <p>
+                    Канал подключён: исходящая рассылка уйдёт с этого номера. Автоответ бота на входящие выключен, поэтому на сообщения
+                    клиентов бот сам не ответит. Включить автоответ можно в разделе «Агенты» → «Каналы связи».
+                  </p>
+                ) : (
+                  <p>
+                    Этот агент проанализирует сайт и отправит стартовое сообщение в выбранный канал. Как только клиент ответит, бот автоматически
+                    продолжит диалог, опираясь на свою базовую инструкцию для входящих сообщений из раздела «Агенты».
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         )}
       </section>

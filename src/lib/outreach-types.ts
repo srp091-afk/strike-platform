@@ -87,13 +87,17 @@ export type OutreachLog = {
   strike_error: string | null;
 };
 
-/** Агент для селекта: каналы уже отфильтрованы до реально подключённых и включённых. */
+/**
+ * Агент для селекта. `channels` — физически подключённые каналы, с которых можно слать исходящие.
+ * `inbound` — те же каналы, у которых включён автоответ бота на входящие.
+ */
 export type OutreachAgentOption = {
   id: string;
   name: string;
   channels: OutreachChannel[];
   /** Подключённый аккаунт-отправитель по каналам: номер WhatsApp, @бот Telegram. */
   accounts: Partial<Record<OutreachChannel, string>>;
+  inbound: OutreachChannel[];
 };
 
 export function readOutreachChannel(value: unknown): OutreachChannel | null {

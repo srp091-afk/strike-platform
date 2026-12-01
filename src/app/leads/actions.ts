@@ -170,7 +170,7 @@ export async function saveCampaignSettings(id: string, input: CampaignSettingsIn
     const agent = (await listAgentOptions()).find((item) => item.id === input.agent_id);
     if (!agent) return fail("Агент не найден.");
     if (channel && !agent.channels.includes(channel)) {
-      return fail("Этот канал не подключён или выключен у выбранного агента.");
+      return fail("Этот канал не подключён у выбранного агента.");
     }
   }
 
@@ -308,7 +308,7 @@ export async function controlCampaign(id: string, action: "start" | "pause" | "s
   }
   if (!campaign.contact_column) return fail("Загрузите базу и укажите колонку с номером.");
   const agent = (await listAgentOptions()).find((item) => item.id === campaign.agent_id);
-  if (!agent?.channels.includes(campaign.channel_type)) return fail("Выбранный канал больше не активен у агента.");
+  if (!agent?.channels.includes(campaign.channel_type)) return fail("Выбранный канал не подключён у агента.");
   if (!outreachQueueConfigured()) {
     return fail("Очередь фоновых задач не настроена: добавьте QSTASH_TOKEN, OUTREACH_WORKER_SECRET и OUTREACH_WORKER_URL.");
   }

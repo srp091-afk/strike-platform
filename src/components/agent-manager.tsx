@@ -3376,15 +3376,29 @@ function ChannelSettings({
       {connectError ? <p className="text-sm text-red-400">{connectError}</p> : null}
       <ChannelAccordionCard
         title="WhatsApp"
-        description="QR-код, код на телефон или официальный API Twilio"
+        description={
+          whatsappConnected
+            ? "Тумблер — автоответ на входящие. Номер остаётся доступен для рассылки."
+            : "QR-код, код на телефон или официальный API Twilio"
+        }
         connected={whatsappConnected}
         icon={<ChannelMark provider="whatsapp" tone="bg-[#25D366]/10" />}
         enabled={whatsappConnected && channels.whatsapp}
         switchDisabled={!whatsappConnected}
-        switchTitle={whatsappConnected ? undefined : "Сначала подключите номер WhatsApp"}
+        switchLabel="Автоответ WhatsApp на входящие"
+        switchTitle={
+          whatsappConnected
+            ? "Включает автоответ бота на входящие сообщения. Подключённый номер при этом сохраняется и доступен для исходящей рассылки."
+            : "Сначала подключите номер WhatsApp"
+        }
         defaultOpen={initialOpenChannel === "whatsapp"}
         onEnabledChange={(checked) => onChannelsChange({ ...channels, whatsapp: checked })}
       >
+        {whatsappConnected ? (
+          <p className="text-xs leading-5 text-zinc-400">
+            Тумблер включает автоответ бота на входящие. Выключенный автоответ не отключает номер: его можно использовать для исходящей рассылки.
+          </p>
+        ) : null}
         {whatsappConnected && channels.whatsapp ? (
           <ChannelDelay value={delays.whatsapp} onChange={(whatsapp) => onDelaysChange({ ...delays, whatsapp })} />
         ) : null}

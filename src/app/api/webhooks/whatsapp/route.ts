@@ -1069,7 +1069,7 @@ async function resolveWhatsAppAccount(
     integrationId: integration.id,
     userId,
     agentId,
-    canReply: data.wa_is_active === true && apiToken.length > 0,
+    canReply: data.wa_is_active === true && apiToken.length > 0 && whatsappChannelEnabled(data.active_channels),
     credentials: {
       idInstance: String(data.wa_instance_id ?? resolvedInstance),
       apiToken,
@@ -1105,7 +1105,7 @@ async function findWhatsAppAgent(
   supabase: AdminClient,
   hints: { instanceId: string; phone: string; token: string },
 ) {
-  const columns = "id, user_id, wa_instance_id, wa_api_token, wa_phone_number, wa_is_active";
+  const columns = "id, user_id, wa_instance_id, wa_api_token, wa_phone_number, wa_is_active, active_channels";
 
   if (hints.instanceId) {
     const exact = await supabase.from("agents").select(columns).eq("wa_instance_id", hints.instanceId).limit(1);
@@ -1465,7 +1465,7 @@ async function applyEvolutionConnection(body: unknown) {
 async function resolveEvolutionAccount(supabase: AdminClient, instanceName: string) {
   const { data, error } = await supabase
     .from("agents")
-    .select("id, user_id, wa_instance_id, wa_api_token, wa_is_active")
+    .select("id, user_id, wa_instance_id, wa_api_token, wa_is_active, active_channels")
     .eq("wa_instance_id", instanceName)
     .limit(1)
     .maybeSingle();
@@ -1479,7 +1479,7 @@ async function resolveEvolutionAccount(supabase: AdminClient, instanceName: stri
     integrationId: integration.id,
     userId,
     agentId,
-    canReply: data.wa_is_active === true,
+    canReply: data.wa_is_active === true && whatsappChannelEnabled(data.active_channels),
     credentials: {
       idInstance: instanceName,
       apiToken: String(data.wa_api_token ?? "evolution"),
