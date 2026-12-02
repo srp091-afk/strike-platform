@@ -186,11 +186,25 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
     return fail("Сессия WhatsApp не подключена. Подключите номер в каналах агента.");
   }
 
+  let hookMessageId: string | null = null;
   try {
-    await sendConnectedWhatsApp(String(agent.wa_instance_id), String(agent.wa_api_token), `${digits}@c.us`, generated.message);
+    hookMessageId = await sendConnectedWhatsApp(
+      String(agent.wa_instance_id),
+      String(agent.wa_api_token),
+      `${digits}@c.us`,
+      generated.message,
+    );
   } catch (error) {
     return fail(`Ошибка отправки: ${error instanceof Error ? error.message : "неизвестная"}`);
   }
+  await recordHookInHistory(supabase, {
+    userId: String(campaign.user_id),
+    agentId: String(agent.id),
+    instanceId: String(agent.wa_instance_id),
+    digits,
+    text: generated.message,
+    messageId: hookMessageId,
+  });
 
   const sentAt = new Date().toISOString();
   await supabase
@@ -284,5 +298,74 @@ async function notifyWebhook(url: unknown, payload: Record<string, unknown>) {
     });
   } catch {
     // Вебхук клиента не должен ломать рассылку.
+  }
+}
+
+/**
+ * Крючок уходит через API и сам в messages не попадает. Пишем его сразу с id сообщения, чтобы ответ клиента
+ * получил его в истории для модели, а эхо fromMe (Evolution) нашло дубль по id и не поставило бота на паузу как «оператора».
+ * Ошибка записи рассылку не ломает: останется запасной путь через эхо вебхука / syncOpeningHistory.
+ */
+async function recordHookInHistory(
+  supabase: ReturnType<typeof createSupabaseAdminClient>,
+  input: { userId: string; agentId: string; instanceId: string; digits: string; text: string; messageId: string | null },
+) {
+  try {
+    const trimmed = input.instanceId.trim();
+    const externalId = isEvolutionInstance(trimmed) ? trimmed.toLowerCase() : trimmed.replace(/\D/g, "");
+    const { data: integration } = await supabase
+      .from("integrations")
+      .select("id")
+      .eq("provider", "whatsapp")
+      .eq("external_id", externalId)
+      .limit(1)
+      .maybeSingle();
+    if (!integration?.id) return;
+
+    // Как у входящих: Evolution присылает @s.whatsapp.net, Green API — @c.us.
+    const chatId = `${input.digits}@${isEvolutionInstance(trimmed) ? "s.whatsapp.net" : "c.us"}`;
+    const preview = input.text.slice(0, 140);
+    const now = new Date().toISOString();
+    const { data: existing } = await supabase
+      .from("conversations")
+      .select("id")
+      .eq("integration_id", integration.id)
+      .eq("external_chat_id", chatId)
+      .maybeSingle();
+    let conversationId = existing?.id ? String(existing.id) : null;
+    if (conversationId) {
+      await supabase
+        .from("conversations")
+        .update({ agent_id: input.agentId, last_message_preview: preview, last_message_at: now })
+        .eq("id", conversationId);
+    } else {
+      const created = await supabase
+        .from("conversations")
+        .insert({
+          user_id: input.userId,
+          agent_id: input.agentId,
+          integration_id: integration.id,
+          external_chat_id: chatId,
+          last_message_preview: preview,
+          last_message_at: now,
+        })
+        .select("id")
+        .single();
+      if (created.error || !created.data) throw new Error(created.error?.message ?? "conversation insert");
+      conversationId = String(created.data.id);
+    }
+
+    const inserted = await supabase.from("messages").insert({
+      user_id: input.userId,
+      conversation_id: conversationId,
+      role: "assistant",
+      content: input.text,
+      status: "sent",
+      external_message_id: input.messageId,
+      created_at: now,
+    });
+    if (inserted.error && inserted.error.code !== "23505") throw new Error(inserted.error.message);
+  } catch (error) {
+    console.error("[outreach] hook history", error instanceof Error ? error.message : error);
   }
 }
