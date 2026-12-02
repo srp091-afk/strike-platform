@@ -20,7 +20,7 @@ const EMPTY_TWIML = `<?xml version="1.0" encoding="UTF-8"?><Response></Response>
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const AGENT_COLUMNS =
-  "id, user_id, system_prompt, model, temperature, is_active, split_messages, limit_agent_messages, limit_client_messages, limit_total_messages, twilio_sms_enabled, twilio_account_sid, twilio_auth_token, twilio_sms_number";
+  "id, user_id, system_prompt, model, temperature, is_active, split_messages, split_pause_min_sec, split_pause_max_sec, limit_agent_messages, limit_client_messages, limit_total_messages, twilio_sms_enabled, twilio_account_sid, twilio_auth_token, twilio_sms_number";
 
 type SmsAgent = {
   id: string;
@@ -213,7 +213,7 @@ async function replyBySms(input: {
   let preview = chunks[0] ?? reply;
   let repliedOk = false;
   for (const [index, chunk] of chunks.entries()) {
-    if (index > 0) await sleep(splitPauseMs());
+    if (index > 0) await sleep(splitPauseMs(agent));
     const plain = stripMarkdown(chunk).trim();
     if (!plain) continue;
     const sent = await sendTwilioSms({

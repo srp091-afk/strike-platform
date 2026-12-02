@@ -6,7 +6,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 export const maxDuration = 60;
 
 const COLUMNS =
-  "id, user_id, name, system_prompt, model, temperature, is_active, split_messages, limit_agent_messages, limit_client_messages, limit_total_messages, email_address, email_password, email_imap_host, email_imap_port, email_smtp_host, email_smtp_port, email_last_uid";
+  "id, user_id, name, system_prompt, model, temperature, is_active, split_messages, split_pause_min_sec, split_pause_max_sec, limit_agent_messages, limit_client_messages, limit_total_messages, email_address, email_password, email_imap_host, email_imap_port, email_smtp_host, email_smtp_port, email_last_uid";
 
 /**
  * Каждые 2 минуты читает новые письма агентов с включённой почтой.

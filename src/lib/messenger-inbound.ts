@@ -12,7 +12,7 @@ import { replyChunks, sleep, splitPauseMs, stripMarkdown } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 const AGENT_COLUMNS =
-  "id, user_id, name, system_prompt, model, temperature, is_active, split_messages, human_handoff_duration, limit_agent_messages, limit_client_messages, limit_total_messages, fb_messenger_enabled, fb_page_id, fb_page_access_token";
+  "id, user_id, name, system_prompt, model, temperature, is_active, split_messages, split_pause_min_sec, split_pause_max_sec, human_handoff_duration, limit_agent_messages, limit_client_messages, limit_total_messages, fb_messenger_enabled, fb_page_id, fb_page_access_token";
 
 type MessengerAgent = {
   id: string;
@@ -123,7 +123,7 @@ async function handleEvent(event: Incoming) {
   let preview = chunks[0] ?? completion.text;
   let replied = false;
   for (const [index, chunk] of chunks.entries()) {
-    if (index > 0) await sleep(splitPauseMs());
+    if (index > 0) await sleep(splitPauseMs(agent));
     const plain = stripMarkdown(chunk).trim();
     if (!plain) continue;
     const sent = await sendMessengerMessage({ pageAccessToken: token, recipientId: event.senderId, text: plain });

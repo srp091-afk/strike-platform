@@ -336,7 +336,7 @@ async function processIncomingAi(job: IncomingJob) {
     for (const [index, chunk] of chunks.entries()) {
       let delivered = false;
       let outboundId: string | null = null;
-      if (index > 0) await sleep(splitPauseMs());
+      if (index > 0) await sleep(splitPauseMs(agent));
       else if (responseDelay > 0) await sleep(responseDelay * 1000);
 
       if (job.transport === "evolution") {
@@ -843,7 +843,7 @@ async function loadWhatsAppAgent(
 ) {
   const withChannels = await supabase
     .from("agents")
-    .select("id, system_prompt, model, temperature, is_active, active_channels, channel_delays, split_messages, limit_agent_messages, limit_client_messages, limit_total_messages")
+    .select("id, system_prompt, model, temperature, is_active, active_channels, channel_delays, split_messages, split_pause_min_sec, split_pause_max_sec, limit_agent_messages, limit_client_messages, limit_total_messages")
     .eq("id", agentId)
     .maybeSingle();
 

@@ -164,6 +164,8 @@ export type AgentRecord = {
   limit_client_messages: number;
   limit_total_messages: number;
   split_messages: boolean;
+  split_pause_min_sec: number;
+  split_pause_max_sec: number;
   followup_enabled: boolean;
   followup_interval_hours: number;
   followup_max_count: number;
@@ -386,6 +388,24 @@ export function sameChannelDelays(a: ChannelDelays, b: ChannelDelays) {
 
 export function readSplitMessages(value: unknown) {
   return value === true || value === "true";
+}
+
+export const DEFAULT_SPLIT_PAUSE_MIN_SEC = 2;
+export const DEFAULT_SPLIT_PAUSE_MAX_SEC = 4;
+export const MAX_SPLIT_PAUSE_SEC = 60;
+
+function readSplitPauseValue(value: unknown, fallback: number) {
+  if (value == null || value === "") return fallback;
+  const sec = Number(value);
+  if (!Number.isFinite(sec) || sec < 0) return fallback;
+  return Math.min(MAX_SPLIT_PAUSE_SEC, Math.round(sec));
+}
+
+/** Пауза между пузырями (сек). Пустые/некорректные значения → 2–4 с; max < min поднимается до min. */
+export function readSplitPause(minValue: unknown, maxValue: unknown) {
+  const min = readSplitPauseValue(minValue, DEFAULT_SPLIT_PAUSE_MIN_SEC);
+  const max = Math.max(min, readSplitPauseValue(maxValue, Math.max(min, DEFAULT_SPLIT_PAUSE_MAX_SEC)));
+  return { min, max };
 }
 
 export const DEFAULT_FOLLOWUP_INTERVAL_HOURS = 24;

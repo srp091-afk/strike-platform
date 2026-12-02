@@ -210,7 +210,7 @@ export async function POST(request: NextRequest) {
 
   for (let index = 0; index < chunks.length; index += 1) {
     if (index > 0) {
-      await sleep(splitPauseMs());
+      await sleep(splitPauseMs(agent));
     }
 
     const content = chunks[index];
@@ -389,7 +389,7 @@ async function loadWebhookAgent(
 ) {
   const withSplit = await supabase
     .from("agents")
-    .select("id, system_prompt, model, temperature, is_active, split_messages")
+    .select("id, system_prompt, model, temperature, is_active, split_messages, split_pause_min_sec, split_pause_max_sec")
     .eq("id", agentId)
     .maybeSingle();
 

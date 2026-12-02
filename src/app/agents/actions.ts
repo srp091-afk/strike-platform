@@ -9,6 +9,7 @@ import {
   readMessageLimit,
   readChannelDelays,
   readSplitMessages,
+  readSplitPause,
   type ActiveChannels,
   type HandoffDuration,
 } from "@/lib/agent-models";
@@ -48,6 +49,10 @@ function readAgentFields(formData: FormData) {
   const clientMessageLimit = readLimit(formData.get("limit_client_messages"));
   const totalMessageLimit = readLimit(formData.get("limit_total_messages"));
   const splitMessages = readSplitMessages(formData.get("split_messages"));
+  // Поля нет у старых клиентов/шаблонов: тогда сохранённую паузу не трогаем.
+  const splitPause = formData.has("split_pause_min_sec") || formData.has("split_pause_max_sec")
+    ? readSplitPause(formData.get("split_pause_min_sec"), formData.get("split_pause_max_sec"))
+    : null;
   const followupEnabled = readSplitMessages(formData.get("followup_enabled"));
   const followupInterval = readPositiveInt(formData.get("followup_interval_hours"), 24, 1, 24 * 30);
   const followupMaxCount = readPositiveInt(formData.get("followup_max_count"), 2, 0, 20);
@@ -286,6 +291,7 @@ function readAgentFields(formData: FormData) {
     clientMessageLimit,
     totalMessageLimit,
     splitMessages,
+    splitPause,
     activeChannels,
     waInstanceId,
     waApiToken,
@@ -466,6 +472,9 @@ async function persistAgent(formData: FormData): Promise<SaveState> {
       limit_client_messages: fields.clientMessageLimit,
       limit_total_messages: fields.totalMessageLimit,
       split_messages: fields.splitMessages,
+      ...(fields.splitPause
+        ? { split_pause_min_sec: fields.splitPause.min, split_pause_max_sec: fields.splitPause.max }
+        : {}),
       followup_enabled: fields.followupEnabled,
       followup_interval_hours: fields.followupInterval,
       followup_max_count: fields.followupMaxCount,

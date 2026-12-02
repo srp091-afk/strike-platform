@@ -72,6 +72,8 @@ create table if not exists public.agents (
   limit_client_messages integer not null default 0,
   limit_total_messages integer not null default 0,
   split_messages boolean not null default false,
+  split_pause_min_sec integer,
+  split_pause_max_sec integer,
   followup_enabled boolean not null default false,
   followup_interval_hours integer not null default 24,
   followup_max_count integer not null default 2,

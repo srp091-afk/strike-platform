@@ -104,7 +104,7 @@ function readEvents(body: unknown): IncomingEvent[] {
 async function handleMessage(message: IncomingEvent) {
   const supabase = createSupabaseAdminClient();
   const columns =
-    "id, user_id, system_prompt, model, temperature, is_active, active_channels, split_messages, limit_agent_messages, limit_client_messages, limit_total_messages, instagram_account_id, instagram_access_token, instagram_page_id";
+    "id, user_id, system_prompt, model, temperature, is_active, active_channels, split_messages, split_pause_min_sec, split_pause_max_sec, limit_agent_messages, limit_client_messages, limit_total_messages, instagram_account_id, instagram_access_token, instagram_page_id";
   const withDelays = await supabase
     .from("agents")
     .select(`${columns}, channel_delays`)
@@ -228,7 +228,7 @@ async function handleMessage(message: IncomingEvent) {
   let preview = chunks[0] ?? reply;
 
   for (const [index, chunk] of chunks.entries()) {
-    if (index > 0) await sleep(splitPauseMs());
+    if (index > 0) await sleep(splitPauseMs(agent));
     else if (responseDelay > 0) await sleep(responseDelay * 1000);
 
     let delivered = false;

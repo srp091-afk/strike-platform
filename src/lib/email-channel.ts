@@ -242,7 +242,7 @@ async function handleMail(
   let preview = chunks[0] ?? completion.text;
   let replied = false;
   for (const [index, chunk] of chunks.entries()) {
-    if (index > 0) await sleep(splitPauseMs());
+    if (index > 0) await sleep(splitPauseMs(agent));
     const plain = stripMarkdown(chunk).trim();
     if (!plain) continue;
     const sent = await sendEmailReply({

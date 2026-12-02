@@ -1,4 +1,4 @@
-import { readSplitMessages } from "@/lib/agent-models";
+import { readSplitMessages, readSplitPause } from "@/lib/agent-models";
 import { humanizePrompt, humanizeText, readHumanize } from "@/lib/agents/humanize-text";
 
 const SPLIT_TAG = "[SPLIT]";
@@ -46,12 +46,15 @@ export function replyChunks(rawText: string, splitMessages: unknown, humanize?: 
 }
 
 /** Пауза «на печать» между отдельными сообщениями: 2–4 с, чтобы не выглядеть как бот и не ловить бан (WhatsApp). */
-export const SPLIT_PAUSE_MIN_MS = 2000;
-export const SPLIT_PAUSE_MAX_MS = 4000;
 const MAX_PARAGRAPH_CHUNKS = 8;
 
-export function splitPauseMs() {
-  return SPLIT_PAUSE_MIN_MS + Math.floor(Math.random() * (SPLIT_PAUSE_MAX_MS - SPLIT_PAUSE_MIN_MS + 1));
+/** Случайная пауза из настроек агента (split_pause_*_sec); без настроек — 2–4 с. */
+export function splitPauseMs(agent?: object | null) {
+  const row = (agent ?? {}) as { split_pause_min_sec?: unknown; split_pause_max_sec?: unknown };
+  const { min, max } = readSplitPause(row.split_pause_min_sec, row.split_pause_max_sec);
+  const minMs = min * 1000;
+  const maxMs = max * 1000;
+  return minMs + Math.floor(Math.random() * (maxMs - minMs + 1));
 }
 
 /** Абзацы (пустая строка между ними). Лишние абзацы сверх лимита склеиваются в последнее сообщение. */

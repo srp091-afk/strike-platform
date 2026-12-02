@@ -33,7 +33,7 @@ async function handleUpdate(token: string, body: unknown) {
 
   const supabase = createSupabaseAdminClient();
   const columns =
-    "id, user_id, system_prompt, model, temperature, is_active, active_channels, split_messages, limit_agent_messages, limit_client_messages, limit_total_messages, tg_bot_token, tg_is_active";
+    "id, user_id, system_prompt, model, temperature, is_active, active_channels, split_messages, split_pause_min_sec, split_pause_max_sec, limit_agent_messages, limit_client_messages, limit_total_messages, tg_bot_token, tg_is_active";
   const withDelays = await supabase
     .from("agents")
     .select(`${columns}, channel_delays`)
@@ -196,7 +196,7 @@ async function handleUpdate(token: string, body: unknown) {
     let delivered = false;
     try {
       // Пауза «на печать» между сообщениями одного ответа (2–4 с).
-      if (index > 0) await sleep(splitPauseMs());
+      if (index > 0) await sleep(splitPauseMs(agent));
       else if (responseDelay > 0) await sleep(responseDelay * 1000);
       let response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
         method: "POST",

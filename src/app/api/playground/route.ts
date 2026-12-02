@@ -110,7 +110,7 @@ export async function POST(request: NextRequest) {
         for (const [index, content] of chunks.entries()) {
           // Та же пауза «на печать», что и в боевых каналах.
           // Как в боевых каналах: одна пауза перед ответом, дальше — пауза «на печать» между частями.
-          if (index > 0) await sleep(splitPauseMs());
+          if (index > 0) await sleep(splitPauseMs(agent));
           else if (responseDelayMs > 0) await sleep(responseDelayMs);
           send({ type: "chunk", index, content });
         }
@@ -141,14 +141,14 @@ async function loadPlaygroundAgent(
 ) {
   const withDelay = await supabase
     .from("agents")
-    .select("id, name, system_prompt, model, temperature, is_active, split_messages, channel_delays")
+    .select("id, name, system_prompt, model, temperature, is_active, split_messages, split_pause_min_sec, split_pause_max_sec, channel_delays")
     .eq("id", agentId)
     .maybeSingle();
   if (!withDelay.error) return withDelay;
 
   const withSplit = await supabase
     .from("agents")
-    .select("id, name, system_prompt, model, temperature, is_active, split_messages")
+    .select("id, name, system_prompt, model, temperature, is_active, split_messages, split_pause_min_sec, split_pause_max_sec")
     .eq("id", agentId)
     .maybeSingle();
 

@@ -2300,6 +2300,8 @@ function AgentDialog({
     data.set("limit_client_messages", current.limit_client_messages);
     data.set("limit_total_messages", current.limit_total_messages);
     data.set("split_messages", current.split_messages ? "true" : "false");
+    data.set("split_pause_min_sec", current.split_pause_min_sec);
+    data.set("split_pause_max_sec", current.split_pause_max_sec);
     data.set("followup_enabled", current.followup_enabled ? "true" : "false");
     data.set("followup_interval_hours", current.followup_interval_hours);
     data.set("followup_max_count", current.followup_max_count);
@@ -2623,7 +2625,10 @@ function AgentDialog({
                     />
                     <SplitMessagesField
                       enabled={draft.split_messages}
+                      pauseMin={draft.split_pause_min_sec}
+                      pauseMax={draft.split_pause_max_sec}
                       onChange={(split_messages) => patchDraft({ split_messages })}
+                      onPauseChange={patchDraft}
                     />
                     <HumanizeField value={draft.humanize} onChange={(humanize) => patchDraft({ humanize })} />
                     <ReadLinksField
@@ -2786,6 +2791,8 @@ type AgentDraft = {
   limit_client_messages: string;
   limit_total_messages: string;
   split_messages: boolean;
+  split_pause_min_sec: string;
+  split_pause_max_sec: string;
   followup_enabled: boolean;
   followup_interval_hours: string;
   followup_max_count: string;
@@ -2858,6 +2865,8 @@ function draftFromAgent(agent: AgentRecord | null): AgentDraft {
     limit_client_messages: String(agent?.limit_client_messages ?? 0),
     limit_total_messages: String(agent?.limit_total_messages ?? 0),
     split_messages: agent?.split_messages ?? false,
+    split_pause_min_sec: String(agent?.split_pause_min_sec ?? 2),
+    split_pause_max_sec: String(agent?.split_pause_max_sec ?? 4),
     followup_enabled: agent?.followup_enabled ?? false,
     followup_interval_hours: String(agent?.followup_interval_hours ?? 24),
     followup_max_count: String(agent?.followup_max_count ?? 2),
@@ -2925,6 +2934,8 @@ function sameDraft(left: AgentDraft, right: AgentDraft) {
     left.notify_email_enabled === right.notify_email_enabled &&
     left.notify_email_address.trim().toLowerCase() === right.notify_email_address.trim().toLowerCase() &&
     left.split_messages === right.split_messages &&
+    left.split_pause_min_sec === right.split_pause_min_sec &&
+    left.split_pause_max_sec === right.split_pause_max_sec &&
     left.followup_enabled === right.followup_enabled &&
     left.followup_template.trim() === right.followup_template.trim() &&
     sameHumanize(left.humanize, right.humanize) &&
@@ -4878,7 +4889,25 @@ function LimitInput({
   );
 }
 
-function SplitMessagesField({ enabled, onChange }: { enabled: boolean; onChange: (enabled: boolean) => void }) {
+function SplitMessagesField({
+  enabled,
+  pauseMin,
+  pauseMax,
+  onChange,
+  onPauseChange,
+}: {
+  enabled: boolean;
+  pauseMin: string;
+  pauseMax: string;
+  onChange: (enabled: boolean) => void;
+  onPauseChange: (patch: Partial<AgentDraft>) => void;
+}) {
+  // max < min → поднимаем max до min при уходе с поля (сервер делает то же самое).
+  const normalize = () => {
+    const min = Number(pauseMin);
+    const max = Number(pauseMax);
+    if (Number.isFinite(min) && Number.isFinite(max) && max < min) onPauseChange({ split_pause_max_sec: String(min) });
+  };
 
   return (
     <BehaviorAccordion
@@ -4900,6 +4929,51 @@ function SplitMessagesField({ enabled, onChange }: { enabled: boolean; onChange:
       <p className="text-sm leading-6 text-zinc-400">
         Если включено, абзацы будут отправляться отдельными сообщениями (пузырями) с учетом задержки между ними
       </p>
+      {enabled ? (
+        <div className="grid gap-2">
+          <div className="grid grid-cols-2 gap-3">
+            <label className="grid gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
+                Пауза между сообщениями: от (сек)
+              </span>
+              <input
+                className={fieldClass}
+                name="split_pause_min_sec"
+                type="number"
+                min={0}
+                max={60}
+                step={1}
+                value={pauseMin}
+                onChange={(event) => onPauseChange({ split_pause_min_sec: event.target.value })}
+                onBlur={normalize}
+              />
+            </label>
+            <label className="grid gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">до (сек)</span>
+              <input
+                className={fieldClass}
+                name="split_pause_max_sec"
+                type="number"
+                min={0}
+                max={60}
+                step={1}
+                value={pauseMax}
+                onChange={(event) => onPauseChange({ split_pause_max_sec: event.target.value })}
+                onBlur={normalize}
+              />
+            </label>
+          </div>
+          <p className="text-xs leading-5 text-zinc-500">
+            Случайная пауза между 2-м и последующими пузырями. Задержка перед первым сообщением берётся из общей
+            настройки задержки ответа.
+          </p>
+        </div>
+      ) : (
+        <>
+          <input type="hidden" name="split_pause_min_sec" value={pauseMin} />
+          <input type="hidden" name="split_pause_max_sec" value={pauseMax} />
+        </>
+      )}
     </BehaviorAccordion>
   );
 }

@@ -14,7 +14,7 @@ export const maxDuration = 300;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const AGENT_COLUMNS =
-  "id, user_id, name, system_prompt, model, temperature, is_active, split_messages, limit_agent_messages, limit_client_messages, limit_total_messages, viber_enabled, viber_auth_token, viber_bot_name";
+  "id, user_id, name, system_prompt, model, temperature, is_active, split_messages, split_pause_min_sec, split_pause_max_sec, limit_agent_messages, limit_client_messages, limit_total_messages, viber_enabled, viber_auth_token, viber_bot_name";
 
 type ViberAgent = {
   id: string;
@@ -121,7 +121,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ ag
         let preview = chunks[0] ?? completion.text;
         let replied = false;
         for (const [index, chunk] of chunks.entries()) {
-          if (index > 0) await sleep(splitPauseMs());
+          if (index > 0) await sleep(splitPauseMs(agent));
           const plain = stripMarkdown(chunk).trim();
           if (!plain) continue;
           const sent = await sendViberMessage({ authToken, receiver: message.senderId, text: plain, senderName });
