@@ -5,7 +5,7 @@ import { after } from "next/server";
 import { effectiveActiveChannels, readActiveChannels, readTelegramType, telegramChannelLabel } from "@/lib/agent-models";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { isEvolutionInstance } from "@/lib/evolution-api";
-import { enqueueAt } from "@/lib/outreach-queue";
+import { cancelCampaignQueue, enqueueAt } from "@/lib/outreach-queue";
 import { nextWindowStart, normalizeSchedule, planSendDelays, queueNeedsReplan, zonedDayStart } from "@/lib/outreach-schedule";
 import {
   computeRemainingToday,
@@ -334,7 +334,7 @@ export async function countSentToday(campaigns: Array<Pick<OutreachCampaign, "id
 }
 
 const SCHEDULE_BATCH = 80;
-const QUEUE_OVERDUE_MS = 10 * 60 * 1000;
+const QUEUE_OVERDUE_MS = 15 * 60 * 1000;
 
 function scheduleSlackMs(campaign: Pick<OutreachCampaign, "min_delay_minutes" | "max_delay_minutes" | "fixed_delay_minutes">) {
   const gap = Math.max(campaign.min_delay_minutes, campaign.max_delay_minutes, campaign.fixed_delay_minutes, 5);
@@ -361,11 +361,11 @@ async function clearScheduledLocks(campaignId: string) {
   return result.error;
 }
 
-async function bumpQueueGeneration(campaignId: string) {
+async function bumpQueueGeneration(campaignId: string): Promise<{ generation: number; won: boolean }> {
   const supabase = createSupabaseAdminClient();
   const current = await supabase.from("outreach_campaigns").select("queue_generation").eq("id", campaignId).maybeSingle();
   if (current.error) {
-    if (/queue_generation/.test(current.error.message)) return 0;
+    if (/queue_generation/.test(current.error.message)) return { generation: 0, won: true };
     throw new Error(current.error.message);
   }
   const previous = Number(current.data?.queue_generation ?? 0);
@@ -377,23 +377,42 @@ async function bumpQueueGeneration(campaignId: string) {
     .eq("queue_generation", previous)
     .select("queue_generation");
   if (updated.error) {
-    if (/queue_generation/.test(updated.error.message)) return 0;
+    if (/queue_generation/.test(updated.error.message)) return { generation: 0, won: true };
     throw new Error(updated.error.message);
   }
-  return Number(updated.data?.[0]?.queue_generation ?? next);
+  if (!updated.data?.length) return { generation: previous, won: false };
+  return { generation: Number(updated.data[0].queue_generation), won: true };
+}
+
+/**
+ * Инвалидирует активный план очереди при паузе/остановке/замене базы:
+ * поднимает поколение, отменяет отложенные сообщения в QStash и снимает пометку scheduled.
+ */
+export async function cancelOutreachCampaignPlan(campaignId: string) {
+  let bumped = await bumpQueueGeneration(campaignId);
+  if (!bumped.won) bumped = await bumpQueueGeneration(campaignId);
+  await cancelCampaignQueue(campaignId);
+  await clearScheduledLocks(campaignId);
 }
 
 /**
  * Сбрасывает опубликованный план и ставит новый от текущего окна и пояса.
- * Старые задачи QStash остаются в брокере, но воркер их не выполняет: номер поколения уже другой.
+ * Старые задачи отменяются в QStash по метке кампании; если какая-то уже в пути,
+ * воркер отбросит её по несовпадению queue_generation.
  */
-export async function replanCampaignQueue(campaignId: string): Promise<{ queued: number; error?: string; opensAt: string | null }> {
+export async function replanCampaignQueue(
+  campaignId: string,
+  options?: { force?: boolean },
+): Promise<{ queued: number; error?: string; opensAt: string | null }> {
   const campaign = await getCampaignById(campaignId);
   if (!campaign || campaign.status !== "active") return { queued: 0, opensAt: null };
-  const generation = await bumpQueueGeneration(campaignId);
+  let bumped = await bumpQueueGeneration(campaignId);
+  if (!bumped.won && options?.force) bumped = await bumpQueueGeneration(campaignId);
+  if (!bumped.won) return { queued: 0, opensAt: null };
+  await cancelCampaignQueue(campaignId);
   const clearError = await clearScheduledLocks(campaignId);
   if (clearError) return { queued: 0, error: clearError.message, opensAt: null };
-  return scheduleOpenBatch(campaignId, { generation, skipHeal: true });
+  return scheduleOpenBatch(campaignId, { generation: bumped.generation, skipHeal: true });
 }
 
 /**
@@ -411,6 +430,13 @@ export async function healCampaignQueue(campaign: OutreachCampaign): Promise<boo
     .eq("strike_status", "queued")
     .eq("strike_error", "processing")
     .lt("dispatch_after", staleBefore);
+  const { count: activeProcessing } = await supabase
+    .from("outreach_logs")
+    .select("id", { count: "exact", head: true })
+    .eq("campaign_id", campaign.id)
+    .eq("strike_status", "queued")
+    .eq("strike_error", "processing");
+  if ((activeProcessing ?? 0) > 0) return false;
   const { data, error } = await supabase
     .from("outreach_logs")
     .select("dispatch_after")
@@ -531,7 +557,10 @@ export async function scheduleOpenBatch(
   const items = marked.filter((entry) => "taken" in entry && entry.taken).map((entry) => entry.item);
   if (items.length === 0) return { queued: 0, opensAt: null };
 
-  const result = await enqueueAt(items, { generation });
+  const result = await enqueueAt(
+    items.map((item) => ({ logId: item.logId, delaySeconds: item.delaySeconds, dueAt: item.due })),
+    { campaignId, generation },
+  );
   if (result.queued < items.length) {
     const unpublished = items.slice(result.queued).map((item) => item.logId);
     let rollback = await supabase

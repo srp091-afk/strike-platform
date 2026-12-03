@@ -15,6 +15,14 @@ import { Client } from "@upstash/qstash";
 /** Максимальная отложенная доставка QStash на бесплатном плане: 7 дней. */
 const MAX_DELAY_SECONDS = 7 * 24 * 60 * 60;
 
+function campaignQueueLabel(campaignId: string) {
+  return `outreach-c-${campaignId}`;
+}
+
+function campaignGenerationLabel(campaignId: string, generation: number) {
+  return `outreach-c-${campaignId}-g-${generation}`;
+}
+
 function workerUrl() {
   const explicit = process.env.OUTREACH_WORKER_URL?.trim();
   if (explicit) return explicit;
@@ -102,9 +110,31 @@ export async function enqueueLogs(
 /** Публикует уже посчитанные задержки батчами. delaySeconds — секунды от текущего момента. */
 const QSTASH_BATCH_SIZE = 50;
 
-export async function enqueueAt(
-  items: Array<{ logId: string; delaySeconds: number }>,
+export async function cancelCampaignQueue(
+  campaignId: string,
   options?: { generation?: number },
+): Promise<{ cancelled: number; error?: string }> {
+  const token = process.env.QSTASH_TOKEN?.trim();
+  if (!token) return { cancelled: 0 };
+
+  const client = new Client({ token });
+  const label =
+    typeof options?.generation === "number"
+      ? campaignGenerationLabel(campaignId, options.generation)
+      : campaignQueueLabel(campaignId);
+  try {
+    const result = await client.messages.cancel({ filter: { label } });
+    return { cancelled: result.cancelled ?? 0 };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "ошибка отмены";
+    console.warn(`[outreach-queue] не удалось отменить задачи QStash (${label}): ${message}`);
+    return { cancelled: 0, error: message };
+  }
+}
+
+export async function enqueueAt(
+  items: Array<{ logId: string; delaySeconds: number; dueAt?: string }>,
+  options?: { campaignId?: string; generation?: number; dedupSuffix?: string },
 ): Promise<{ queued: number; error?: string }> {
   if (items.length === 0) return { queued: 0 };
   const published = await publisher();
@@ -118,13 +148,28 @@ export async function enqueueAt(
       await client.batchJSON(
         chunk.map((item) => {
           const delay = Math.min(MAX_DELAY_SECONDS, Math.max(0, Math.round(item.delaySeconds)));
+          const label = options?.campaignId
+            ? typeof options.generation === "number"
+              ? [campaignQueueLabel(options.campaignId), campaignGenerationLabel(options.campaignId, options.generation)]
+              : campaignQueueLabel(options.campaignId)
+            : undefined;
+          const deduplicationId =
+            options?.campaignId && typeof options.generation === "number"
+              ? options.dedupSuffix
+                ? `outreach-${options.campaignId}-g${options.generation}-${item.logId}-${options.dedupSuffix}`
+                : `outreach-${options.campaignId}-g${options.generation}-${item.logId}`
+              : undefined;
           return {
             url,
             body: {
               logId: item.logId,
+              ...(options?.campaignId ? { campaignId: options.campaignId } : {}),
               ...(typeof options?.generation === "number" ? { generation: options.generation } : {}),
+              ...(item.dueAt ? { dueAt: item.dueAt } : {}),
             },
             ...(delay > 0 ? { delay } : {}),
+            ...(label ? { label } : {}),
+            ...(deduplicationId ? { deduplicationId } : {}),
             retries: 3,
             headers: { "x-outreach-secret": secret },
           };

@@ -56,10 +56,19 @@ export async function POST(request: Request) {
   if (typeof logId !== "string") return Response.json({ error: "logId required" }, { status: 400 });
 
   const result = await processOutreachLog(logId, generation);
-  console.log(`[outreach-worker] ${logId}: ${result.status}${result.detail ? ` (${result.detail})` : ""}`);
+  if (result.status === "error") {
+    console.error(`[outreach-worker] ${logId}: error${result.detail ? ` (${result.detail})` : ""}`);
+  } else if (!result.silent) {
+    console.log(`[outreach-worker] ${logId}: ${result.status}${result.detail ? ` (${result.detail})` : ""}`);
+  }
+  const responseBody = {
+    status: result.status,
+    ...(result.detail ? { detail: result.detail } : {}),
+    ...(result.rescheduled ? { rescheduled: result.rescheduled } : {}),
+  };
   // Если отложить задачу своим publish не удалось, QStash повторит текущую.
   if ((result.detail === "daily_limit" || result.detail === "outside_hours") && !result.rescheduled) {
-    return Response.json(result, { status: 429, headers: { "Retry-After": "120" } });
+    return Response.json(responseBody, { status: 429, headers: { "Retry-After": "120" } });
   }
-  return Response.json(result);
+  return Response.json(responseBody);
 }

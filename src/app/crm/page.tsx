@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { io } from "next/cache";
 import { Suspense } from "react";
 
 import { CrmView } from "@/components/crm/crm-view";
@@ -15,6 +16,7 @@ export default function CrmPage() {
 }
 
 async function CrmPageBody() {
+  await io();
   let viewerId = "";
   try {
     viewerId = await getEffectiveUserId();

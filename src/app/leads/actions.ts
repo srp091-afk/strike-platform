@@ -5,8 +5,8 @@ import { revalidatePath } from "next/cache";
 
 import { extractSpreadsheetId } from "@/lib/google-sheets";
 import { getEffectiveUserId } from "@/lib/account-context";
-import { getCampaign, listAgentOptions, replanCampaignQueue } from "@/lib/outreach";
-import { outreachQueueConfigured } from "@/lib/outreach-queue";
+import { cancelOutreachCampaignPlan, getCampaign, listAgentOptions, replanCampaignQueue } from "@/lib/outreach";
+import { cancelCampaignQueue, outreachQueueConfigured } from "@/lib/outreach-queue";
 import { isAutomaticTimeZone, readTimeZone, readWorkTime } from "@/lib/outreach-schedule";
 import { getOpenAI } from "@/lib/openai";
 import {
@@ -104,7 +104,7 @@ export async function adoptCampaignTimeZone(id: string, timezoneInput: string): 
     .select("id");
   if (!confirmed.error) {
     if ((confirmed.data ?? []).length === 0) return { ok: true, changed: false };
-    if (campaign.status === "active") await replanCampaignQueue(id);
+    if (campaign.status === "active") await replanCampaignQueue(id, { force: true });
     revalidatePath("/leads");
     return { ok: true, changed: true };
   }
@@ -119,7 +119,7 @@ export async function adoptCampaignTimeZone(id: string, timezoneInput: string): 
     .select("id");
   if (retry.error) return fail(retry.error.message);
   if ((retry.data ?? []).length === 0) return { ok: true, changed: false };
-  if (campaign.status === "active") await replanCampaignQueue(id);
+  if (campaign.status === "active") await replanCampaignQueue(id, { force: true });
   revalidatePath("/leads");
   return { ok: true, changed: true };
 }
@@ -344,6 +344,7 @@ export async function importContacts(id: string, chunk: ImportChunk): Promise<Re
 
   const supabase = createSupabaseAdminClient();
   if (chunk.replace) {
+    await cancelOutreachCampaignPlan(id);
     const { error } = await supabase.from("outreach_logs").delete().eq("campaign_id", id);
     if (error) return fail(error.message);
     const { error: updateError } = await supabase
@@ -384,10 +385,12 @@ export async function controlCampaign(id: string, action: "start" | "pause" | "s
 
   if (action === "pause") {
     await supabase.from("outreach_campaigns").update({ status: "paused" }).eq("id", id).eq("user_id", userId);
+    await cancelOutreachCampaignPlan(id);
     return { ok: true, message: "Кампания на паузе" };
   }
   if (action === "stop") {
     await supabase.from("outreach_campaigns").update({ status: "completed" }).eq("id", id).eq("user_id", userId);
+    await cancelOutreachCampaignPlan(id);
     return { ok: true, message: "Кампания остановлена" };
   }
 
@@ -433,7 +436,7 @@ export async function controlCampaign(id: string, action: "start" | "pause" | "s
   const { error: statusError } = await supabase.from("outreach_campaigns").update({ status: "active" }).eq("id", id).eq("user_id", userId);
   if (statusError) return fail(statusError.message);
 
-  const result = await replanCampaignQueue(id);
+  const result = await replanCampaignQueue(id, { force: true });
   if (result.error && result.queued === 0) {
     if (!wasActive) await supabase.from("outreach_campaigns").update({ status: campaign.status }).eq("id", id).eq("user_id", userId);
     return fail(result.error);
@@ -446,8 +449,14 @@ export async function controlCampaign(id: string, action: "start" | "pause" | "s
 
 export async function deleteCampaign(id: string): Promise<Result> {
   const userId = await getEffectiveUserId();
-  const { error } = await createSupabaseAdminClient().from("outreach_campaigns").delete().eq("id", id).eq("user_id", userId);
+  const { data, error } = await createSupabaseAdminClient()
+    .from("outreach_campaigns")
+    .delete()
+    .eq("id", id)
+    .eq("user_id", userId)
+    .select("id");
   if (error) return fail(error.message);
+  if ((data?.length ?? 0) > 0) await cancelCampaignQueue(id);
   revalidatePath("/leads");
   return { ok: true };
 }

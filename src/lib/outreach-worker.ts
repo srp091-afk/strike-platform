@@ -9,7 +9,13 @@ import { syncSingleOutreachContactToSheets } from "@/lib/outreach-sheets-sync";
 import { OUTREACH_CHANNELS, readGoogleSheetsConfig } from "@/lib/outreach-types";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
-type ProcessResult = { status: "skipped" | "success" | "error"; detail?: string; rescheduled?: boolean; followUpCampaignId?: string };
+type ProcessResult = {
+  status: "skipped" | "success" | "error";
+  detail?: string;
+  rescheduled?: boolean;
+  followUpCampaignId?: string;
+  silent?: boolean;
+};
 
 /**
  * Обрабатывает ОДНУ строку базы: парсинг сайта -> генерация -> отправка -> запись в outreach_logs.
@@ -63,11 +69,8 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
       .maybeSingle();
   }
   const log = logResult.data;
-  if (!log || log.strike_status !== "queued") return { status: "skipped", detail: "строка уже обработана или удалена" };
-
-  const dueAt = "dispatch_after" in log && typeof log.dispatch_after === "string" ? Date.parse(log.dispatch_after) : Number.NaN;
-  if (Number.isFinite(dueAt) && dueAt > Date.now() + 15 * 60 * 1000) {
-    return { status: "skipped", detail: "задача от прошлого плана, срок ещё не наступил" };
+  if (!log || log.strike_status !== "queued") {
+    return { status: "skipped", detail: "строка уже обработана или удалена", silent: true };
   }
 
   const generationRow = await supabase.from("outreach_campaigns").select("queue_generation").eq("id", log.campaign_id).maybeSingle();
@@ -75,7 +78,12 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
   const messageGeneration = typeof generation === "number" ? generation : 0;
   // Не захватываем строку: иначе устаревшая задача снимет пометку scheduled у нового плана.
   if (!generationRow.error && campaignGeneration !== messageGeneration) {
-    return { status: "skipped", detail: "устаревший план очереди" };
+    return { status: "skipped", detail: "устаревший план очереди", silent: true };
+  }
+
+  const dueAt = "dispatch_after" in log && typeof log.dispatch_after === "string" ? Date.parse(log.dispatch_after) : Number.NaN;
+  if (Number.isFinite(dueAt) && dueAt > Date.now() + 15 * 60 * 1000) {
+    return { status: "skipped", detail: "задача от прошлого плана, срок ещё не наступил", silent: true };
   }
 
   // Атомарный захват строки: повторная доставка QStash или повторный запуск после паузы не отправят дубль.
@@ -85,8 +93,14 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
   };
   let { data: claimed } = await claim("scheduled");
   if (!claimed?.length) ({ data: claimed } = await claim(null));
-  if (!claimed?.length) return { status: "skipped", detail: "строка уже в обработке" };
-  const release = () => supabase.from("outreach_logs").update({ strike_error: null }).eq("id", logId);
+  if (!claimed?.length) return { status: "skipped", detail: "строка уже в обработке", silent: true };
+  const release = () =>
+    supabase
+      .from("outreach_logs")
+      .update({ strike_error: null })
+      .eq("id", logId)
+      .eq("strike_status", "queued")
+      .eq("strike_error", "processing");
 
   const scheduleSelect =
     "id, user_id, agent_id, channel_type, outreach_prompt, daily_limit, status, contact_column, website_column, name_column, social_column, message_type, fixed_message, fallback_message, language, webhook_url, min_delay_minutes, max_delay_minutes, delay_mode, fixed_delay_minutes, work_time_start, work_time_end, timezone, queue_generation";
@@ -297,16 +311,27 @@ async function deferUntilWindow(
     random: () => 0,
   });
   const delaySeconds = Math.max(30, delays.length > 0 ? delays[delays.length - 1] : 24 * 60 * 60);
-  const published = await enqueueAt([{ logId, delaySeconds }], { generation: Number(campaign.queue_generation ?? 0) });
+  const dueMs = Date.now() + delaySeconds * 1000;
+  const due = new Date(dueMs).toISOString();
+  const published = await enqueueAt([{ logId, delaySeconds, dueAt: due }], {
+    campaignId: campaign.id,
+    generation: Number(campaign.queue_generation ?? 0),
+    dedupSuffix: `defer-${Math.floor(dueMs / 60_000)}`,
+  });
   if (published.queued === 0) return { ok: false as const, error: published.error };
-  const due = new Date(Date.now() + delaySeconds * 1000).toISOString();
   let { error } = await supabase
     .from("outreach_logs")
     .update({ strike_error: "scheduled", dispatch_after: due })
     .eq("id", logId)
+    .eq("strike_status", "queued")
     .eq("strike_error", "processing");
   if (error && /dispatch_after/.test(error.message)) {
-    ({ error } = await supabase.from("outreach_logs").update({ strike_error: "scheduled" }).eq("id", logId).eq("strike_error", "processing"));
+    ({ error } = await supabase
+      .from("outreach_logs")
+      .update({ strike_error: "scheduled" })
+      .eq("id", logId)
+      .eq("strike_status", "queued")
+      .eq("strike_error", "processing"));
   }
   if (error) return { ok: false as const, error: error.message };
   return { ok: true as const };

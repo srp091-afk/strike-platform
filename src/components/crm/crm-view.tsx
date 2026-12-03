@@ -3,7 +3,7 @@
 import { Check, Copy, Download, FileText, Inbox, MessageCircle, Phone, Search, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import useSWR from "swr";
 
 import type { CrmLead, CrmStatus } from "@/lib/crm/leads";
@@ -38,12 +38,18 @@ export function CrmView({ viewerId }: { viewerId: string }) {
   const [leads, setLeads] = useState<CrmLead[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [over, setOver] = useState<CrmStatus | null>(null);
-  const from = useMemo(() => periodStart(period), [period]);
+  const [from, setFrom] = useState("");
+  const [nowMs, setNowMs] = useState<number | null>(null);
   const listKey = `/api/crm/leads?siteId=${encodeURIComponent(siteId)}&from=${encodeURIComponent(from)}`;
   const leadsQuery = useSWR<{ leads: CrmLead[] }>(listKey, jsonFetcher);
   const sitesQuery = useSWR<{ landings: LandingListItem[] }>("/api/landings", jsonFetcher);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (leadsQuery.data) setLeads(leadsQuery.data.leads);
+  }, [leadsQuery.data]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNowMs(Date.now());
   }, [leadsQuery.data]);
   useEffect(() => {
     if (!viewerId) return;
@@ -128,7 +134,16 @@ export function CrmView({ viewerId }: { viewerId: string }) {
           <option value="">Все сайты</option>
           {sites.map((site) => <option key={site.id} value={site.id}>{site.title}</option>)}
         </select>
-        <select className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-sm text-zinc-900" value={period} aria-label="Период" onChange={(event) => setPeriod(event.target.value)}>
+        <select
+          className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-sm text-zinc-900"
+          value={period}
+          aria-label="Период"
+          onChange={(event) => {
+            const next = event.target.value;
+            setPeriod(next);
+            setFrom(periodStart(next));
+          }}
+        >
           {PERIODS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
         <div className="inline-flex rounded-xl bg-zinc-100 p-0.5 text-[13px]">
@@ -190,7 +205,7 @@ export function CrmView({ viewerId }: { viewerId: string }) {
                   <td className="px-4 py-3 align-top" onClick={(event) => event.stopPropagation()}>
                     <StatusMenu status={lead.status} onChange={(next) => move(lead.id, next)} />
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 align-top text-[13px] text-zinc-500"><span>{formatWhen(lead.createdAt)}</span></td>
+                  <td className="whitespace-nowrap px-4 py-3 align-top text-[13px] text-zinc-500"><span>{formatWhen(lead.createdAt, nowMs)}</span></td>
                 </tr>
               ))}
             </tbody>
@@ -233,7 +248,7 @@ export function CrmView({ viewerId }: { viewerId: string }) {
                       ))}
                       <div className="mt-2 flex items-center justify-between">
                         <MessengerBadge messenger={lead.messenger} />
-                        <span className="text-[11px] text-zinc-400">{formatWhen(lead.createdAt)}</span>
+                        <span className="text-[11px] text-zinc-400">{formatWhen(lead.createdAt, nowMs)}</span>
                       </div>
                     </article>
                   ))}
@@ -289,6 +304,7 @@ function Drawer({ lead, onClose, onSave, onDelete }: { lead: CrmLead; onClose: (
   const [copied, setCopied] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setNotes(lead.notes);
     setAmount(lead.dealAmount === null ? "" : String(lead.dealAmount));
     setNoteState("");
@@ -408,6 +424,7 @@ function SendIcon() {
 }
 
 function periodStart(period: string) {
+  if (period === "all") return "";
   const now = new Date();
   if (period === "today") {
     const start = new Date(now);
@@ -419,15 +436,17 @@ function periodStart(period: string) {
   return "";
 }
 
-function formatWhen(iso: string) {
+function formatWhen(iso: string, nowMs: number | null) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   const time = date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-  const now = new Date();
-  if (date.toDateString() === now.toDateString()) return `Сегодня, ${time}`;
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (date.toDateString() === yesterday.toDateString()) return `Вчера, ${time}`;
+  if (nowMs !== null) {
+    const now = new Date(nowMs);
+    if (date.toDateString() === now.toDateString()) return `Сегодня, ${time}`;
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (date.toDateString() === yesterday.toDateString()) return `Вчера, ${time}`;
+  }
   const day = date.toLocaleDateString("ru-RU", { day: "numeric", month: "short" }).replace(".", "");
   return `${day}, ${time}`;
 }
