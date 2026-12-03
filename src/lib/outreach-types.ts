@@ -67,6 +67,7 @@ export type OutreachCampaign = {
   timezone_is_default: boolean | null;
   /** Сообщения QStash с другим номером относятся к прошлому плану и не отправляются. */
   queue_generation: number;
+  order_index: number;
   created_at: string;
 };
 

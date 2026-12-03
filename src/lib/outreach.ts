@@ -57,6 +57,7 @@ export function mapCampaign(row: Record<string, unknown>): OutreachCampaign {
     timezone: typeof row.timezone === "string" && row.timezone.trim() ? row.timezone : "UTC",
     timezone_is_default: typeof row.timezone_is_default === "boolean" ? row.timezone_is_default : null,
     queue_generation: typeof row.queue_generation === "number" ? row.queue_generation : 0,
+    order_index: typeof row.order_index === "number" ? row.order_index : 0,
     created_at: typeof row.created_at === "string" ? row.created_at : "",
   };
 }
@@ -154,33 +155,41 @@ export async function listCampaignCards(userId: string): Promise<OutreachCampaig
     supabase.from("outreach_campaigns").select(columns).eq("user_id", userId).order("created_at", { ascending: false }),
   );
   const campaigns = (Array.isArray(data) ? data : []).map((row) => mapCampaign(row as Record<string, unknown>));
-  const [counts, sentToday, nameRows] = await Promise.all([
+  const [counts, sentToday, nameRows, orderRows] = await Promise.all([
     countLogs(campaigns.map((c) => c.id)),
     countSentToday(campaigns),
     supabase.from("agents").select("id, name").eq("user_id", userId),
+    // Порядок карточек читается отдельно: если миграция order_index ещё не применена, список просто идёт по дате.
+    supabase.from("outreach_campaigns").select("id, order_index").eq("user_id", userId),
   ]);
   if (nameRows.error) throw new Error(nameRows.error.message);
   const names = new Map((nameRows.data ?? []).map((agent) => [String(agent.id), String(agent.name ?? "")]));
-  return campaigns.map((campaign) => {
-    const sentTodayCount = sentToday.get(campaign.id) ?? 0;
-    const remainingToday = computeRemainingToday(campaign.daily_limit, sentTodayCount);
-    const base = counts.get(campaign.id) ?? {
-      total: 0,
-      sent: 0,
-      failed: 0,
-      sent_today: 0,
-      daily_limit: campaign.daily_limit,
-      remaining_today: remainingToday,
-    };
-    return {
-      ...campaign,
-      ...base,
-      sent_today: sentTodayCount,
-      daily_limit: campaign.daily_limit,
-      remaining_today: remainingToday,
-      agent_name: campaign.agent_id ? (names.get(campaign.agent_id) ?? null) : null,
-    };
-  });
+  const orders = new Map<string, number>(
+    orderRows.error ? [] : (orderRows.data ?? []).map((row) => [String(row.id), Number(row.order_index ?? 0)] as const),
+  );
+  return campaigns
+    .map((campaign) => {
+      const sentTodayCount = sentToday.get(campaign.id) ?? 0;
+      const remainingToday = computeRemainingToday(campaign.daily_limit, sentTodayCount);
+      const base = counts.get(campaign.id) ?? {
+        total: 0,
+        sent: 0,
+        failed: 0,
+        sent_today: 0,
+        daily_limit: campaign.daily_limit,
+        remaining_today: remainingToday,
+      };
+      return {
+        ...campaign,
+        ...base,
+        order_index: orders.get(campaign.id) ?? 0,
+        sent_today: sentTodayCount,
+        daily_limit: campaign.daily_limit,
+        remaining_today: remainingToday,
+        agent_name: campaign.agent_id ? (names.get(campaign.agent_id) ?? null) : null,
+      };
+    })
+    .sort((a, b) => a.order_index - b.order_index || b.created_at.localeCompare(a.created_at));
 }
 
 function oneRow(data: unknown) {
@@ -519,5 +528,149 @@ export async function loadCampaignState(userId: string, id: string) {
       daily_limit: campaign.daily_limit,
       remaining_today: remainingToday,
     },
+  };
+}
+
+const COPY_SUFFIX_RE = /\s*\(Копия(?:\s+(\d+))?\)$/i;
+
+function nextCopyName(sourceName: string, existingNames: string[]): string {
+  const trimmed = sourceName.trim() || "Кампания";
+  const match = COPY_SUFFIX_RE.exec(trimmed);
+  const rawBase = trimmed.replace(COPY_SUFFIX_RE, "").trim();
+  const base = rawBase.slice(0, 105) || "Кампания";
+  const taken = new Set(existingNames.map((item) => item.trim().toLowerCase()));
+
+  if (!match) {
+    const first = `${base} (Копия)`.slice(0, 120);
+    if (!taken.has(first.toLowerCase())) return first;
+  }
+
+  const parsedNum = match?.[1] ? Number(match[1]) : 1;
+  const start = match ? Math.max(2, parsedNum + 1) : 2;
+  for (let index = start; index < 10_000; index += 1) {
+    const candidate = `${base} (Копия ${index})`.slice(0, 120);
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+  return `${base.slice(0, 95)} (Копия ${Date.now()})`;
+}
+
+/** Дублирует кампанию со всеми настройками, но с пустой базой контактов и начальным статусом draft. */
+export async function duplicateCampaignRecord(userId: string, sourceId: string): Promise<OutreachCampaignCard | null> {
+  const source = await getCampaign(userId, sourceId);
+  if (!source) return null;
+
+  const supabase = createSupabaseAdminClient();
+  const { data: existingRows, error: listError } = await supabase
+    .from("outreach_campaigns")
+    .select("id, name, created_at")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false });
+  if (listError) throw new Error(listError.message);
+
+  const name = nextCopyName(
+    source.name,
+    (existingRows ?? []).map((row) => String(row.name ?? "")),
+  );
+
+  const fullPayload: Record<string, unknown> = {
+    user_id: userId,
+    name,
+    agent_id: source.agent_id,
+    channel_type: source.channel_type,
+    outreach_prompt: source.outreach_prompt,
+    message_type: source.message_type,
+    fixed_message: source.fixed_message,
+    fallback_message: source.fallback_message,
+    language: source.language,
+    delay_mode: source.delay_mode,
+    min_delay_minutes: source.min_delay_minutes,
+    max_delay_minutes: source.max_delay_minutes,
+    fixed_delay_minutes: source.fixed_delay_minutes,
+    daily_limit: source.daily_limit,
+    webhook_url: source.webhook_url,
+    work_time_start: source.work_time_start || "09:00",
+    work_time_end: source.work_time_end || "18:00",
+    timezone: source.timezone || "UTC",
+    timezone_is_default: source.timezone_is_default ?? false,
+    status: "draft",
+    source_columns: [],
+    contact_column: null,
+    website_column: null,
+    name_column: null,
+    social_column: null,
+    queue_generation: 0,
+  };
+
+  let payload = { ...fullPayload };
+  let inserted = await supabase.from("outreach_campaigns").insert(payload).select("*").single();
+  if (inserted.error && /queue_generation/.test(inserted.error.message)) {
+    const rest = { ...payload };
+    delete rest.queue_generation;
+    payload = rest;
+    inserted = await supabase.from("outreach_campaigns").insert(payload).select("*").single();
+  }
+  if (inserted.error && /timezone_is_default/.test(inserted.error.message)) {
+    const rest = { ...payload };
+    delete rest.timezone_is_default;
+    payload = rest;
+    inserted = await supabase.from("outreach_campaigns").insert(payload).select("*").single();
+  }
+  if (inserted.error && /work_time_start|work_time_end|timezone/.test(inserted.error.message)) {
+    const rest = { ...payload };
+    delete rest.work_time_start;
+    delete rest.work_time_end;
+    delete rest.timezone;
+    payload = rest;
+    inserted = await supabase.from("outreach_campaigns").insert(payload).select("*").single();
+  }
+  if (inserted.error || !inserted.data) {
+    throw new Error(inserted.error?.message ?? "Не удалось дублировать кампанию.");
+  }
+
+  const created = mapCampaign(inserted.data as Record<string, unknown>);
+
+  // Если колонка order_index уже применена — ставим копию в начало списка. Иначе список сам отсортируется по created_at desc.
+  const orderQuery = await supabase
+    .from("outreach_campaigns")
+    .select("id, order_index, created_at")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false });
+  if (!orderQuery.error && Array.isArray(orderQuery.data)) {
+    const others = orderQuery.data
+      .filter((row) => String(row.id) !== created.id)
+      .sort(
+        (a, b) =>
+          Number(a.order_index ?? 0) - Number(b.order_index ?? 0) ||
+          String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")),
+      );
+    const reorderedIds = [created.id, ...others.map((row) => String(row.id))];
+    await Promise.all(
+      reorderedIds.map((rowId, index) =>
+        supabase.from("outreach_campaigns").update({ order_index: index }).eq("id", rowId).eq("user_id", userId),
+      ),
+    );
+  }
+
+  let agentName: string | null = null;
+  if (created.agent_id) {
+    const { data: agentRow } = await supabase
+      .from("agents")
+      .select("name")
+      .eq("id", created.agent_id)
+      .eq("user_id", userId)
+      .maybeSingle();
+    agentName = agentRow?.name ? String(agentRow.name) : null;
+  }
+
+  return {
+    ...created,
+    order_index: 0,
+    total: 0,
+    sent: 0,
+    failed: 0,
+    sent_today: 0,
+    daily_limit: created.daily_limit,
+    remaining_today: computeRemainingToday(created.daily_limit, 0),
+    agent_name: agentName,
   };
 }

@@ -361,6 +361,30 @@ export async function deleteCampaign(id: string): Promise<Result> {
   return { ok: true };
 }
 
+/** Сохраняет порядок карточек кампаний после drag-and-drop: позиция = индекс в переданном списке. */
+export async function reorderCampaigns(ids: string[]): Promise<{ ok: boolean; error?: string }> {
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || ids.some((id) => typeof id !== "string" || !id)) {
+    return { ok: false, error: "Некорректный порядок кампаний." };
+  }
+
+  const supabase = createSupabaseAdminClient();
+  const userId = await getEffectiveUserId();
+  const results = await Promise.all(
+    ids.map((id, index) => supabase.from("outreach_campaigns").update({ order_index: index }).eq("id", id).eq("user_id", userId)),
+  );
+  const failed = results.find((result) => result.error);
+  if (failed?.error) {
+    const missing = failed.error.message.includes("order_index");
+    return {
+      ok: false,
+      error: missing ? "Примените миграцию 20261203_outreach_order.sql, чтобы порядок сохранялся." : failed.error.message,
+    };
+  }
+
+  revalidatePath("/leads");
+  return { ok: true };
+}
+
 /** Предлагает инструкцию для первого холодного сообщения по системному промпту выбранного агента. */
 const bad = (error: string) => ({ ok: false as const, error });
 
