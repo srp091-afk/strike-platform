@@ -31,17 +31,21 @@ type ParsedFile = { fileName: string; columns: string[]; rows: Array<Record<stri
 function SectionTitle({ index, title, hint }: { index: number; title: string; hint?: string }) {
   return (
     <div className="mb-4">
-      <h2 className="font-heading text-lg font-semibold text-white">
-        <span className="mr-2 text-strike">{index}.</span>
+      <h2 className="font-sans text-[16px] font-semibold tracking-[-0.01em] leading-snug text-neutral-900">
+        <span className="mr-2 tabular-nums text-strike">{index}.</span>
         {title}
       </h2>
-      {hint ? <p className="mt-1 text-sm leading-6 text-zinc-400">{hint}</p> : null}
+      {hint ? <p className="mt-1 text-sm leading-6 text-neutral-500">{hint}</p> : null}
     </div>
   );
 }
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
-  return <span className="mb-1.5 block text-xs font-semibold uppercase tracking-widest text-zinc-400">{children}</span>;
+  return (
+    <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.06em] text-neutral-500">
+      {children}
+    </span>
+  );
 }
 
 async function parseSpreadsheet(file: File): Promise<ParsedFile> {
@@ -346,7 +350,7 @@ export function OutreachSettings({
           title="Первое сообщение"
           hint="Выберите: пусть AI напишет персональный текст по инструкции или отправляйте один и тот же текст с подстановкой переменных."
         />
-        <div role="radiogroup" aria-label="Режим первого сообщения" className="mb-4 inline-flex gap-1 rounded-xl border border-gray-200 bg-gray-50 p-1">
+        <div role="radiogroup" aria-label="Режим первого сообщения" className="mb-4 inline-flex gap-1 rounded-xl border border-neutral-200/80 bg-neutral-100/70 p-1">
           {([
             ["ai", "AI-генерация"],
             ["fixed", "Точный текст"],
@@ -358,8 +362,8 @@ export function OutreachSettings({
               aria-checked={messageType === value}
               disabled={locked}
               onClick={() => setMessageType(value)}
-              className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50 ${
-                messageType === value ? "bg-[#ffffff] text-rose-700 shadow-sm ring-1 ring-gray-200" : "text-gray-500 hover:text-gray-900"
+              className={`rounded-lg px-4 py-1.5 text-[13px] font-medium transition-colors disabled:opacity-50 ${
+                messageType === value ? "bg-[#ffffff] text-rose-700 shadow-xs ring-1 ring-neutral-200/80" : "text-neutral-500 hover:text-neutral-900"
               }`}
             >
               {label}
@@ -368,7 +372,7 @@ export function OutreachSettings({
         </div>
         {messageType === "ai" ? (
           <>
-            <p className="mb-3 text-sm leading-6 text-zinc-400">
+            <p className="mb-3 text-sm leading-6 text-neutral-500">
               Логика только для стартового касания. Например: «Проанализируй сайт, найди главную услугу, составь короткий оффер на 1 абзац и спроси, берут ли они новые объекты». Текст пишет модель выбранного агента.
             </p>
             <Textarea value={prompt} disabled={locked} maxLength={6000} onChange={(event) => setPrompt(event.target.value)} placeholder="Что должно быть в первом сообщении?" />
@@ -378,12 +382,12 @@ export function OutreachSettings({
                 onClick={generateInstruction}
                 disabled={locked || generating || !agentId}
                 title={agentId ? undefined : "Сначала выберите агента"}
-                className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-100 disabled:opacity-60"
+                className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-[13px] font-semibold text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-100 disabled:opacity-60"
               >
                 {generating ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
                 {generating ? "Генерируем…" : "Сгенерировать инструкцию"}
               </button>
-              <span className="text-xs text-zinc-400">AI предложит вариант по системной инструкции агента. Каждый клик даёт новый.</span>
+              <span className="text-xs text-neutral-500">AI предложит вариант по системной инструкции агента. Каждый клик даёт новый.</span>
             </div>
             <div className="mt-5">
               <FieldLabel>Что отправить, если сайт недоступен</FieldLabel>
@@ -394,7 +398,7 @@ export function OutreachSettings({
                 onChange={(event) => setFallbackMessage(event.target.value)}
                 placeholder="Здравствуйте, {{Имя}}! Подскажите, вы сейчас берёте новые проекты?"
               />
-              <p className="mt-2 text-xs text-zinc-400">
+              <p className="mt-2 text-xs leading-5 text-neutral-500">
                 Если поле заполнено, при недоступном сайте сообщение уйдёт этим текстом без анализа сайта (переменные вида {"{{Имя}}"} подставляются). Если пусто — строка получит ошибку и будет пропущена.
               </p>
             </div>
@@ -410,7 +414,7 @@ export function OutreachSettings({
           </>
         ) : (
           <>
-            <p className="mb-3 text-sm leading-6 text-zinc-400">
+            <p className="mb-3 text-sm leading-6 text-neutral-500">
               Нейросеть не вызывается: сообщение уходит ровно так, как написано. Переменные подставляются из колонок базы.
             </p>
             <Textarea
@@ -422,20 +426,20 @@ export function OutreachSettings({
               placeholder="Здравствуйте, {{Имя}}! Увидел ваш сайт {{Сайт}} и хочу предложить…"
             />
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <span className="text-xs text-zinc-400">Вставить переменную:</span>
+              <span className="text-xs text-neutral-500">Вставить переменную:</span>
               {["Имя", "Сайт", "Соцсети", ...campaign.source_columns.filter((column) => !["Имя", "Сайт", "Соцсети"].includes(column)).slice(0, 6)].map((variable) => (
                 <button
                   key={variable}
                   type="button"
                   disabled={locked}
                   onClick={() => insertVariable(variable)}
-                  className="rounded-lg border border-gray-200 bg-[#ffffff] px-2.5 py-1 text-xs font-medium text-gray-700 transition-colors hover:border-rose-300 hover:bg-rose-50 disabled:opacity-50"
+                  className="rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 py-1 text-xs font-medium text-neutral-700 transition-colors hover:border-rose-300 hover:bg-rose-50 disabled:opacity-50"
                 >
                   {`{{${variable}}}`}
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-xs text-zinc-400">
+            <p className="mt-2 text-xs leading-5 text-neutral-500">
               {"{{Имя}}, {{Сайт}}, {{Соцсети}}, {{Телефон}} берутся из выбранных колонок маппинга; любое другое {{Название}} — из одноимённой колонки файла."}
             </p>
           </>
@@ -446,7 +450,7 @@ export function OutreachSettings({
         <div className="grid gap-4">
           <div>
             <FieldLabel>Пауза между отправками</FieldLabel>
-            <div role="radiogroup" aria-label="Тип паузы" className="inline-flex gap-1 rounded-xl border border-gray-200 bg-gray-50 p-1">
+            <div role="radiogroup" aria-label="Тип паузы" className="inline-flex gap-1 rounded-xl border border-neutral-200/80 bg-neutral-100/70 p-1">
               {([
                 ["random", "Случайная"],
                 ["fixed", "Фиксированная"],
@@ -458,8 +462,8 @@ export function OutreachSettings({
                   aria-checked={delayMode === value}
                   disabled={locked}
                   onClick={() => setDelayMode(value)}
-                  className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50 ${
-                    delayMode === value ? "bg-[#ffffff] text-rose-700 shadow-sm ring-1 ring-gray-200" : "text-gray-500 hover:text-gray-900"
+                  className={`rounded-lg px-4 py-1.5 text-[13px] font-medium transition-colors disabled:opacity-50 ${
+                    delayMode === value ? "bg-[#ffffff] text-rose-700 shadow-xs ring-1 ring-neutral-200/80" : "text-neutral-500 hover:text-neutral-900"
                   }`}
                 >
                   {label}
@@ -472,28 +476,29 @@ export function OutreachSettings({
               <>
                 <label>
                   <FieldLabel>Пауза от (мин)</FieldLabel>
-                  <input className={fieldClass} type="number" min={0} max={1440} value={minDelay} disabled={locked} onChange={(event) => setMinDelay(event.target.value)} />
+                  <input className={`${fieldClass} tabular-nums`} type="number" min={0} max={1440} value={minDelay} disabled={locked} onChange={(event) => setMinDelay(event.target.value)} />
                 </label>
                 <label>
                   <FieldLabel>Пауза до (мин)</FieldLabel>
-                  <input className={fieldClass} type="number" min={0} max={1440} value={maxDelay} disabled={locked} onChange={(event) => setMaxDelay(event.target.value)} />
+                  <input className={`${fieldClass} tabular-nums`} type="number" min={0} max={1440} value={maxDelay} disabled={locked} onChange={(event) => setMaxDelay(event.target.value)} />
                 </label>
               </>
             ) : (
               <label>
                 <FieldLabel>Пауза (мин), точно</FieldLabel>
-                <input className={fieldClass} type="number" min={0} max={1440} value={fixedDelay} disabled={locked} onChange={(event) => setFixedDelay(event.target.value)} />
+                <input className={`${fieldClass} tabular-nums`} type="number" min={0} max={1440} value={fixedDelay} disabled={locked} onChange={(event) => setFixedDelay(event.target.value)} />
               </label>
             )}
             <label>
               <FieldLabel>Суточный лимит</FieldLabel>
-              <input className={fieldClass} type="number" min={1} max={5000} value={dailyLimit} disabled={locked} onChange={(event) => setDailyLimit(event.target.value)} />
+              <input className={`${fieldClass} tabular-nums`} type="number" min={1} max={5000} value={dailyLimit} disabled={locked} onChange={(event) => setDailyLimit(event.target.value)} />
             </label>
           </div>
-        </div>        <label className="mt-4 block">
+        </div>
+        <label className="mt-4 block">
           <FieldLabel>Вебхук (Make.com, опционально)</FieldLabel>
           <input className={fieldClass} type="url" placeholder="https://hook.eu1.make.com/..." value={webhook} disabled={locked} onChange={(event) => setWebhook(event.target.value)} />
-          <span className="mt-1.5 block text-xs text-zinc-400">STRIKE отправит сюда телефон, статус и текст после каждой отправки.</span>
+          <span className="mt-1.5 block text-xs text-neutral-500">STRIKE отправит сюда телефон, статус и текст после каждой отправки.</span>
         </label>
       </section>
 
@@ -506,11 +511,11 @@ export function OutreachSettings({
         <div className="grid gap-4 sm:grid-cols-3">
           <label>
             <FieldLabel>Время начала</FieldLabel>
-            <input className={fieldClass} type="time" step={60} value={workStart} disabled={locked} onChange={(event) => setWorkStart(event.target.value)} />
+            <input className={`${fieldClass} tabular-nums`} type="time" step={60} value={workStart} disabled={locked} onChange={(event) => setWorkStart(event.target.value)} />
           </label>
           <label>
             <FieldLabel>Время окончания</FieldLabel>
-            <input className={fieldClass} type="time" step={60} value={workEnd} disabled={locked} onChange={(event) => setWorkEnd(event.target.value)} />
+            <input className={`${fieldClass} tabular-nums`} type="time" step={60} value={workEnd} disabled={locked} onChange={(event) => setWorkEnd(event.target.value)} />
           </label>
           <div>
             <FieldLabel>Часовой пояс</FieldLabel>
@@ -518,15 +523,20 @@ export function OutreachSettings({
           </div>
         </div>
         {workStart > workEnd ? (
-          <p className="mt-3 text-xs leading-5 text-zinc-400">
+          <p className="mt-3 text-xs leading-5 tabular-nums text-neutral-500">
             {`Окно переходит через полночь: отправка будет идти с ${workStart} до ${workEnd}.`}
           </p>
         ) : null}
       </section>
 
-      <div className="flex items-center justify-end gap-3">
-        {locked ? <p className="text-sm text-zinc-400">Кампания в работе: чтобы изменить настройки, поставьте её на паузу.</p> : null}
-        <Button type="button" disabled={saving || locked} onClick={save}>
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        {locked ? <p className="text-sm text-neutral-500">Кампания в работе: чтобы изменить настройки, поставьте её на паузу.</p> : null}
+        <Button
+          type="button"
+          disabled={saving || locked}
+          className="h-10 rounded-xl bg-strike px-5 font-sans text-[13px] font-semibold tracking-normal text-[#ffffff] hover:brightness-110 hover:shadow-none"
+          onClick={save}
+        >
           {saving ? "Сохраняем..." : "Сохранить настройки"}
         </Button>
       </div>
@@ -647,12 +657,14 @@ function DataSource({
             void handleFile(event.dataTransfer.files[0]);
           }}
           className={`flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-colors ${
-            dragging ? "border-strike bg-rose-50" : "border-zinc-700 hover:border-zinc-500"
+            dragging
+              ? "border-strike bg-rose-50/60"
+              : "border-neutral-200 bg-neutral-50/50 hover:border-neutral-300 hover:bg-neutral-50"
           }`}
         >
-          <UploadCloud className="size-8 text-zinc-500" strokeWidth={1.5} />
-          <p className="text-sm font-medium text-white">Перетащите файл сюда или нажмите, чтобы выбрать</p>
-          <p className="text-xs text-zinc-400">CSV, XLSX · до {OUTREACH_MAX_ROWS} строк · первая строка — заголовки</p>
+          <UploadCloud className="size-8 text-neutral-400" strokeWidth={1.5} />
+          <p className="text-sm font-medium text-neutral-900">Перетащите файл сюда или нажмите, чтобы выбрать</p>
+          <p className="text-xs text-neutral-500">CSV, XLSX · до {OUTREACH_MAX_ROWS} строк · первая строка — заголовки</p>
           <input ref={inputRef} type="file" accept=".csv,.xlsx,.xls" className="hidden" onChange={(event) => {
             void handleFile(event.target.files?.[0]);
             event.target.value = "";
@@ -662,8 +674,8 @@ function DataSource({
       {fileError ? <p className="text-sm text-rose-700">{fileError}</p> : null}
 
       {parsed ? (
-        <div className="grid gap-4 rounded-xl border border-zinc-800 bg-black/40 p-4">
-          <p className="flex items-center gap-2 text-sm font-medium text-white">
+        <div className="grid gap-4 rounded-xl border border-neutral-200/80 bg-neutral-50/70 p-4">
+          <p className="flex items-center gap-2 text-sm font-medium tabular-nums text-neutral-900">
             <FileSpreadsheet className="size-4 text-strike" /> {parsed.fileName} · {parsed.rows.length} строк · {parsed.columns.length} колонок
           </p>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -684,20 +696,20 @@ function DataSource({
               <SelectField value={newSocial} options={uploadOptions} onChange={setNewSocial} />
             </div>
           </div>
-          <div className="overflow-x-auto rounded-lg border border-zinc-800">
+          <div className="overflow-x-auto rounded-lg border border-neutral-200/80 bg-[#ffffff]">
             <table className="w-full min-w-max text-left text-xs">
-              <thead className="bg-gray-50 text-zinc-400">
+              <thead className="border-b border-neutral-200/80 bg-neutral-50 text-[11px] font-semibold uppercase tracking-[0.05em] text-neutral-500">
                 <tr>
                   {parsed.columns.map((column) => (
-                    <th key={column} className="px-3 py-2 font-medium">{column}</th>
+                    <th key={column} className="px-3 py-2 font-semibold">{column}</th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-800">
+              <tbody className="divide-y divide-neutral-100">
                 {parsed.rows.slice(0, 3).map((row, index) => (
                   <tr key={index}>
                     {parsed.columns.map((column) => (
-                      <td key={column} className="max-w-[200px] truncate px-3 py-2 text-zinc-300">{row[column]}</td>
+                      <td key={column} className="max-w-[200px] truncate px-3 py-2 tabular-nums text-neutral-700">{row[column]}</td>
                     ))}
                   </tr>
                 ))}
@@ -705,10 +717,21 @@ function DataSource({
             </table>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" disabled={!newContact || progress !== null} onClick={() => void upload()}>
+            <Button
+              type="button"
+              disabled={!newContact || progress !== null}
+              className="h-9 rounded-xl bg-strike px-4 font-sans text-[13px] font-medium tracking-normal text-[#ffffff] hover:brightness-110 hover:shadow-none"
+              onClick={() => void upload()}
+            >
               {progress !== null ? `Загружаем ${progress}%` : `Загрузить ${parsed.rows.length} контактов`}
             </Button>
-            <Button type="button" variant="outline" disabled={progress !== null} onClick={() => setParsed(null)}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={progress !== null}
+              className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-4 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+              onClick={() => setParsed(null)}
+            >
               Отмена
             </Button>
             {!newContact ? <span className="text-xs text-rose-700">Укажите колонку с номером или email</span> : null}
@@ -717,8 +740,8 @@ function DataSource({
       ) : null}
 
       {!parsed && total > 0 ? (
-        <div className="grid gap-4 rounded-xl border border-zinc-800 bg-black/40 p-4">
-          <p className="text-sm font-medium text-white">
+        <div className="grid gap-4 rounded-xl border border-neutral-200/80 bg-neutral-50/70 p-4">
+          <p className="text-sm font-medium tabular-nums text-neutral-900">
             Загружено контактов: {total} · колонок: {columns.length}
           </p>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -740,11 +763,11 @@ function DataSource({
             </div>
           </div>
           {sample.length > 0 ? (
-            <p className="truncate text-xs text-zinc-400">
+            <p className="truncate text-xs tabular-nums text-neutral-500">
               Пример: {columns.map((column) => sample[0].contact_data[column]).filter(Boolean).join(" · ")}
             </p>
           ) : null}
-          <p className="text-xs text-zinc-400">Новый файл заменит текущую базу и сбросит статусы.</p>
+          <p className="text-xs text-neutral-500">Новый файл заменит текущую базу и сбросит статусы.</p>
         </div>
       ) : null}
     </div>

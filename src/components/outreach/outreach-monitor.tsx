@@ -4,10 +4,11 @@ import { Download, FlaskConical, Pause, Play, Square } from "lucide-react";
 import { useState, useTransition } from "react";
 
 import { controlCampaign } from "@/app/leads/actions";
-import { LogStatusBadge, ProgressBar, cardClass } from "@/components/outreach/outreach-ui";
+import { LogStatusBadge, ProgressBar, RatioBar, cardClass } from "@/components/outreach/outreach-ui";
+import { useEffectiveTimeZone } from "@/components/outreach/timezone-field";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
-import type { OutreachCampaign, OutreachCounts, OutreachLog } from "@/lib/outreach-types";
+import { computeRemainingToday, type OutreachCampaign, type OutreachCounts, type OutreachLog } from "@/lib/outreach-types";
 
 type SandboxResponse = {
   error?: string;
@@ -62,59 +63,203 @@ export function OutreachMonitor({
 
   const active = campaign.status === "active";
   const columns = campaign.source_columns;
+  const dailyLimit = campaign.daily_limit;
+  const remainingToday = counts.remaining_today ?? computeRemainingToday(dailyLimit, counts.sent_today);
+  const totalDonePct = counts.total > 0 ? Math.min(100, Math.round(((counts.sent + counts.failed) / counts.total) * 100)) : 0;
+  const todayPct = dailyLimit > 0 ? Math.min(100, Math.round((counts.sent_today / dailyLimit) * 100)) : 0;
+  const baseCompleted = counts.total > 0 && counts.sent + counts.failed >= counts.total;
+  const queuedCount = Math.max(0, counts.total - counts.sent - counts.failed);
+  const effectiveZone = useEffectiveTimeZone(campaign.timezone, campaign.timezone_is_default);
+  const workStart = campaign.work_time_start || "09:00";
+  const workEnd = campaign.work_time_end || "18:00";
+
+  const toolbarHint = active
+    ? `«Перезапустить» пересчитает очередь по поясу ${effectiveZone} и окну ${workStart}–${workEnd}.`
+    : campaign.status === "paused"
+      ? "Кампания на паузе. Нажмите «Продолжить», чтобы возобновить отправку."
+      : campaign.status === "completed"
+        ? "Кампания завершена. Можно экспортировать отчёт или перезапустить."
+        : "Проверьте первое сообщение в тесте или запустите рассылку.";
+
+  const kpiCardClass =
+    "rounded-2xl border border-neutral-200/80 bg-[#ffffff] p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-colors hover:border-neutral-300/90";
+  const kpiLabelClass = "text-[11px] font-semibold uppercase tracking-[0.06em] text-neutral-500";
 
   return (
-    <div className="grid gap-6">
-      <section className={cardClass}>
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-white">
-              {counts.sent}/{counts.total} отправлено
-              {counts.failed > 0 ? <span className="ml-2 text-xs font-normal text-rose-600">ошибок: {counts.failed}</span> : null}
+    <div className="grid gap-5">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className={kpiCardClass}>
+          <p className={kpiLabelClass}>Отправлено всего</p>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <p className="text-2xl font-semibold tabular-nums tracking-[-0.02em] text-neutral-900">
+              {counts.sent}
+              <span className="ml-1 text-sm font-medium text-neutral-400">/ {counts.total}</span>
             </p>
-            <div className="mt-2 max-w-md">
-              <ProgressBar sent={counts.sent} failed={counts.failed} total={counts.total} />
-            </div>
-            {active && nextDispatchAt ? (
-              <p className="mt-2 text-sm text-zinc-400">Следующая отправка: {formatTime(nextDispatchAt)}. «Перезапустить» пересчитает очередь по текущему поясу и окну.</p>
-            ) : null}
+            <span className="text-xs font-medium tabular-nums text-neutral-500">{totalDonePct}%</span>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={pending} onClick={() => control("start")}>
-              <Play className="size-4" /> {active ? "Перезапустить" : campaign.status === "paused" ? "Продолжить" : "Запустить"}
+          <div className="mt-3">
+            <ProgressBar sent={counts.sent} failed={counts.failed} total={counts.total} />
+          </div>
+          <p className="mt-2.5 text-xs tabular-nums text-neutral-500">
+            {counts.failed > 0 ? (
+              <span className="font-medium text-rose-600">Ошибок: {counts.failed}</span>
+            ) : counts.total === 0 ? (
+              "База не загружена"
+            ) : (
+              `В очереди: ${queuedCount}`
+            )}
+          </p>
+        </div>
+
+        <div className={kpiCardClass}>
+          <p className={kpiLabelClass}>Отправлено сегодня</p>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <p className="text-2xl font-semibold tabular-nums tracking-[-0.02em] text-neutral-900">
+              {counts.sent_today}
+              {dailyLimit > 0 ? <span className="ml-1 text-sm font-medium text-neutral-400">/ {dailyLimit}</span> : null}
+            </p>
+            <span className="text-xs font-medium tabular-nums text-neutral-500">
+              {dailyLimit > 0 ? `${todayPct}%` : "без лимита"}
+            </span>
+          </div>
+          <div className="mt-3">
+            {dailyLimit > 0 ? (
+              <RatioBar
+                value={counts.sent_today}
+                max={dailyLimit}
+                barClassName={remainingToday === 0 ? "bg-amber-500" : "bg-strike"}
+              />
+            ) : (
+              <RatioBar value={0} max={1} />
+            )}
+          </div>
+          <p className="mt-2.5 truncate text-xs text-neutral-500" title={effectiveZone}>
+            Пояс: {effectiveZone}
+          </p>
+        </div>
+
+        <div className={kpiCardClass}>
+          <p className={kpiLabelClass}>Осталось сегодня</p>
+          <p
+            className={`mt-2 text-2xl font-semibold tabular-nums tracking-[-0.02em] ${
+              baseCompleted ? "text-emerald-700" : remainingToday === 0 ? "text-amber-700" : "text-neutral-900"
+            }`}
+          >
+            {remainingToday !== null ? remainingToday : "—"}
+          </p>
+          <div className="mt-3">
+            {baseCompleted ? (
+              <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+                База отправлена
+              </span>
+            ) : remainingToday === 0 ? (
+              <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+                Лимит на сегодня достигнут
+              </span>
+            ) : remainingToday !== null ? (
+              <p className="text-xs text-neutral-500">до суточного лимита</p>
+            ) : (
+              <p className="text-xs text-neutral-500">суточный лимит не задан</p>
+            )}
+          </div>
+        </div>
+
+        <div className={kpiCardClass}>
+          <p className={kpiLabelClass}>Следующая отправка</p>
+          <p
+            className={`mt-2 font-semibold tabular-nums tracking-[-0.01em] ${
+              active && nextDispatchAt
+                ? "text-xl text-neutral-900"
+                : baseCompleted
+                  ? "text-base text-emerald-700"
+                  : campaign.status === "paused"
+                    ? "text-base text-neutral-500"
+                    : "text-xl text-neutral-400"
+            }`}
+            suppressHydrationWarning
+          >
+            {active && nextDispatchAt
+              ? formatTime(nextDispatchAt)
+              : baseCompleted
+                ? "База отправлена"
+                : campaign.status === "paused"
+                  ? "На паузе"
+                  : "—"}
+          </p>
+          <p className="mt-3 text-xs tabular-nums text-neutral-500">
+            Окно: {workStart}–{workEnd}
+          </p>
+        </div>
+      </div>
+
+      <section className="rounded-2xl border border-neutral-200/80 bg-[#ffffff] px-5 py-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <p className="text-xs leading-5 text-neutral-500">{toolbarHint}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              disabled={pending}
+              className="h-9 rounded-xl bg-strike px-3.5 font-sans text-[13px] font-medium tracking-normal text-[#ffffff] hover:brightness-110 hover:shadow-none"
+              onClick={() => control("start")}
+            >
+              <Play className="size-3.5" /> {active ? "Перезапустить" : campaign.status === "paused" ? "Продолжить" : "Запустить"}
             </Button>
-            <Button type="button" variant="outline" disabled={pending || !active} onClick={() => control("pause")}>
-              <Pause className="size-4" /> Пауза
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending || !active}
+              className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+              onClick={() => control("pause")}
+            >
+              <Pause className="size-3.5" /> Пауза
             </Button>
-            <Button type="button" variant="outline" disabled={pending || !(active || campaign.status === "paused")} onClick={() => control("stop")}>
-              <Square className="size-4" /> Остановить
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending || !(active || campaign.status === "paused")}
+              className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+              onClick={() => control("stop")}
+            >
+              <Square className="size-3.5" /> Остановить
             </Button>
-            <Button type="button" variant="outline" disabled={sandboxLoading || counts.total === 0} onClick={() => void runSandbox()}>
-              <FlaskConical className="size-4" /> {sandboxLoading ? "Генерируем..." : "Сгенерировать тест"}
+            <Button
+              type="button"
+              variant="outline"
+              disabled={sandboxLoading || counts.total === 0}
+              className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+              onClick={() => void runSandbox()}
+            >
+              <FlaskConical className="size-3.5" /> {sandboxLoading ? "Генерируем..." : "Сгенерировать тест"}
             </Button>
-            <Button asChild variant="outline">
+            <Button
+              asChild
+              variant="outline"
+              className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+            >
               <a href={`/api/leads/${campaign.id}/export`} download>
-                <Download className="size-4" /> Экспорт отчёта
+                <Download className="size-3.5" /> Экспорт отчёта
               </a>
             </Button>
           </div>
         </div>
 
         {sandbox ? (
-          <div className="mt-5 rounded-xl border border-zinc-800 bg-black/40 p-4">
-            <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">Песочница · без отправки</p>
+          <div className="mt-4 rounded-xl border border-neutral-200/80 bg-neutral-50/80 p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-neutral-500">Песочница · без отправки</p>
             {sandbox.steps?.length ? (
-              <ul className="mt-3 grid gap-1 text-sm">
+              <ul className="mt-3 grid gap-1.5 text-sm">
                 {sandbox.steps.map((step, index) => (
                   <li key={index} className={step.ok ? "text-emerald-700" : "text-rose-700"}>
                     {step.ok ? "✓" : "✕"} {step.label}
-                    {step.detail ? <span className="text-zinc-400"> — {step.detail}</span> : null}
+                    {step.detail ? <span className="text-neutral-500"> — {step.detail}</span> : null}
                   </li>
                 ))}
               </ul>
             ) : null}
             {sandbox.message ? (
-              <p className="mt-3 whitespace-pre-wrap rounded-xl border border-zinc-800 bg-zinc-900 p-4 text-sm leading-6 text-white">{sandbox.message}</p>
+              <p className="mt-3 whitespace-pre-wrap rounded-xl border border-neutral-200 bg-[#ffffff] p-4 text-sm leading-6 text-neutral-900">
+                {sandbox.message}
+              </p>
             ) : null}
             {sandbox.error ? <p className="mt-3 text-sm text-rose-700">{sandbox.error}</p> : null}
           </div>
@@ -122,44 +267,50 @@ export function OutreachMonitor({
       </section>
 
       <section className={`${cardClass} !p-0 overflow-hidden`}>
-        <div className="flex items-center justify-between px-6 py-4">
-          <h2 className="font-heading text-lg font-semibold text-white">База и статусы</h2>
-          {counts.total > logs.length ? <span className="text-xs text-zinc-400">Показаны первые {logs.length} из {counts.total}</span> : null}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-4">
+          <h2 className="font-sans text-[16px] font-semibold tracking-[-0.01em] leading-snug text-neutral-900">База и статусы</h2>
+          {counts.total > logs.length ? (
+            <span className="text-xs tabular-nums text-neutral-500">
+              Показаны первые {logs.length} из {counts.total}
+            </span>
+          ) : counts.total > 0 ? (
+            <span className="text-xs tabular-nums text-neutral-500">Всего контактов: {counts.total}</span>
+          ) : null}
         </div>
         {logs.length === 0 ? (
-          <p className="border-t border-zinc-800 px-6 py-10 text-sm text-zinc-400">
+          <p className="border-t border-neutral-200/80 px-6 py-10 text-sm text-neutral-500">
             База пуста. Загрузите файл во вкладке «Настройки», и контакты появятся здесь.
           </p>
         ) : (
-          <div className="max-h-[560px] overflow-auto border-t border-zinc-800">
+          <div className="max-h-[560px] overflow-auto border-t border-neutral-200/80">
             <table className="w-full min-w-max text-left text-sm">
-              <thead className="sticky top-0 bg-gray-50 text-xs uppercase tracking-wider text-zinc-400">
+              <thead className="sticky top-0 z-10 border-b border-neutral-200/80 bg-neutral-50/95 text-[11px] font-semibold uppercase tracking-[0.06em] text-neutral-500 backdrop-blur-sm">
                 <tr>
                   {columns.map((column) => (
-                    <th key={column} className="whitespace-nowrap px-4 py-3 font-medium">
+                    <th key={column} className="whitespace-nowrap px-4 py-3 font-semibold">
                       {column}
                     </th>
                   ))}
-                  <th className="whitespace-nowrap border-l border-zinc-800 px-4 py-3 font-semibold text-strike">STRIKE_Status</th>
+                  <th className="whitespace-nowrap border-l border-neutral-200/80 px-4 py-3 font-semibold text-strike">STRIKE_Status</th>
                   <th className="whitespace-nowrap px-4 py-3 font-semibold text-strike">STRIKE_Sent_Time</th>
                   <th className="whitespace-nowrap px-4 py-3 font-semibold text-strike">STRIKE_Message</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-800">
+              <tbody className="divide-y divide-neutral-100">
                 {logs.map((log) => (
-                  <tr key={log.id} className="align-top">
+                  <tr key={log.id} className="align-top transition-colors hover:bg-neutral-50/70">
                     {columns.map((column) => (
-                      <td key={column} className="max-w-[220px] truncate px-4 py-3 text-zinc-300" title={log.contact_data[column]}>
+                      <td key={column} className="max-w-[220px] truncate px-4 py-3.5 tabular-nums text-neutral-700" title={log.contact_data[column]}>
                         {log.contact_data[column] || "—"}
                       </td>
                     ))}
-                    <td className="border-l border-zinc-800 px-4 py-3">
+                    <td className="border-l border-neutral-200/80 px-4 py-3.5">
                       <LogStatusBadge status={log.strike_status} title={log.strike_error ?? undefined} />
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-zinc-400" suppressHydrationWarning>
+                    <td className="whitespace-nowrap px-4 py-3.5 text-xs tabular-nums text-neutral-500" suppressHydrationWarning>
                       {formatTime(log.strike_sent_time)}
                     </td>
-                    <td className="min-w-[280px] max-w-[420px] px-4 py-3 text-zinc-300">
+                    <td className="min-w-[280px] max-w-[420px] px-4 py-3.5 text-neutral-700">
                       {log.strike_status === "error" ? (
                         <span className="text-rose-700">{log.strike_error ?? "Ошибка"}</span>
                       ) : (

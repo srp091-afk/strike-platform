@@ -36,10 +36,10 @@ async function CampaignContent({ params }: { params: Promise<{ id: string }> }) 
   if (error || !state) {
     return (
       <div className="mx-auto w-full max-w-7xl px-6 py-10">
-        <Link href="/leads" className="text-sm text-zinc-400 hover:text-white">
+        <Link href="/leads" className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-500 transition-colors hover:text-neutral-900">
           ← Все кампании
         </Link>
-        <p className="mt-6 rounded-xl border border-red-900/60 bg-red-950/50 px-4 py-3 text-sm text-red-200">
+        <p className="mt-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
           {error ?? "Кампания не найдена."}
         </p>
       </div>

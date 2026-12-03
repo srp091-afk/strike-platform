@@ -29,11 +29,11 @@ export function OutreachWorkspace({ initial, agents }: { initial: CampaignState;
 
   return (
     <div className="mx-auto w-full max-w-7xl px-6 py-10">
-      <Link href="/leads" className="text-sm text-zinc-400 hover:text-white">
+      <Link href="/leads" className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-500 transition-colors hover:text-neutral-900">
         ← Все кампании
       </Link>
-      <header className="mt-4 flex flex-wrap items-center gap-3">
-        <h1 className="text-3xl font-bold text-white">{state.campaign.name}</h1>
+      <header className="mt-3 flex flex-wrap items-center gap-3">
+        <h1 className="font-sans text-[24px] font-semibold tracking-[-0.015em] leading-snug text-neutral-900">{state.campaign.name}</h1>
         <CampaignStatusBadge
           status={state.campaign.status}
           sentToday={state.counts.sent_today}
@@ -45,10 +45,20 @@ export function OutreachWorkspace({ initial, agents }: { initial: CampaignState;
         />
       </header>
 
-      <Tabs defaultValue="settings" className="mt-8">
-        <TabsList className="max-w-md">
-          <TabsTrigger value="settings">Настройки</TabsTrigger>
-          <TabsTrigger value="monitoring">Мониторинг</TabsTrigger>
+      <Tabs defaultValue="settings" className="mt-7">
+        <TabsList className="inline-flex h-10 w-full max-w-xs rounded-xl border border-neutral-200/80 bg-[#ffffff] p-1 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+          <TabsTrigger
+            value="settings"
+            className="rounded-lg text-[13px] font-medium text-neutral-500 hover:text-neutral-900 data-[state=active]:bg-strike data-[state=active]:text-[#ffffff]"
+          >
+            Настройки
+          </TabsTrigger>
+          <TabsTrigger
+            value="monitoring"
+            className="rounded-lg text-[13px] font-medium text-neutral-500 hover:text-neutral-900 data-[state=active]:bg-strike data-[state=active]:text-[#ffffff]"
+          >
+            Мониторинг
+          </TabsTrigger>
         </TabsList>
         <TabsContent value="settings">
           <OutreachSettings

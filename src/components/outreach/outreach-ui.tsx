@@ -8,12 +8,13 @@ import type { OutreachLogStatus, OutreachStatus } from "@/lib/outreach-types";
 import { OUTREACH_STATUS_LABEL } from "@/lib/outreach-types";
 import { cn } from "@/lib/utils";
 
-export const cardClass = "rounded-2xl border border-zinc-800 bg-zinc-900 shadow-sm p-6";
+export const cardClass =
+  "rounded-2xl border border-neutral-200/80 bg-[#ffffff] p-6 shadow-[0_1px_2px_rgba(16,24,40,0.04)]";
 export const fieldClass =
-  "w-full rounded-xl border border-zinc-800 bg-black px-4 py-3 text-sm text-white outline-none transition-colors duration-200 placeholder:text-zinc-600 hover:border-zinc-700 focus:border-white disabled:opacity-50";
+  "w-full rounded-xl border border-neutral-200 bg-[#ffffff] px-3.5 py-2.5 text-sm text-neutral-900 outline-none transition-colors duration-150 placeholder:text-neutral-400 hover:border-neutral-300 focus:border-strike disabled:bg-neutral-50 disabled:text-neutral-500 disabled:opacity-70";
 
 const STATUS_TONE: Record<OutreachStatus, string> = {
-  draft: "border-gray-200 bg-gray-100 text-gray-700",
+  draft: "border-neutral-200 bg-neutral-100 text-neutral-700",
   active: "border-emerald-200 bg-emerald-50 text-emerald-700",
   paused: "border-amber-200 bg-amber-50 text-amber-700",
   completed: "border-sky-200 bg-sky-50 text-sky-700",
@@ -78,11 +79,15 @@ export function CampaignStatusBadge({
       : null;
   const tone = hold ? HOLD_BADGE[hold].tone : STATUS_TONE[status];
   const label = hold ? HOLD_BADGE[hold].label : OUTREACH_STATUS_LABEL[status];
-  return <span className={cn("inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium", tone)}>{label}</span>;
+  return (
+    <span className={cn("inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium", tone)}>
+      {label}
+    </span>
+  );
 }
 
 const LOG_TONE: Record<OutreachLogStatus, { label: string; tone: string }> = {
-  queued: { label: "В очереди", tone: "border-gray-200 bg-gray-100 text-gray-700" },
+  queued: { label: "В очереди", tone: "border-neutral-200 bg-neutral-100 text-neutral-700" },
   success: { label: "Отправлено", tone: "border-emerald-200 bg-emerald-50 text-emerald-700" },
   error: { label: "Ошибка", tone: "border-rose-200 bg-rose-50 text-rose-700" },
 };
@@ -90,17 +95,32 @@ const LOG_TONE: Record<OutreachLogStatus, { label: string; tone: string }> = {
 export function LogStatusBadge({ status, title }: { status: OutreachLogStatus; title?: string }) {
   const { label, tone } = LOG_TONE[status];
   return (
-    <span title={title} className={cn("inline-flex items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium", tone)}>
+    <span
+      title={title}
+      className={cn("inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium", tone)}
+    >
       {label}
     </span>
   );
 }
 
-export function ProgressBar({ sent, failed, total }: { sent: number; failed: number; total: number }) {
-  const done = total > 0 ? Math.round(((sent + failed) / total) * 100) : 0;
+export function RatioBar({
+  value,
+  max,
+  barClassName = "bg-strike",
+}: {
+  value: number;
+  max: number;
+  barClassName?: string;
+}) {
+  const pct = max > 0 ? Math.min(100, Math.max(0, Math.round((value / max) * 100))) : 0;
   return (
-    <div className="h-2 w-full overflow-hidden rounded-full bg-gray-100">
-      <div className="h-full rounded-full bg-strike transition-all duration-500" style={{ width: `${done}%` }} />
+    <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-100">
+      <div className={cn("h-full rounded-full transition-all duration-500", barClassName)} style={{ width: `${pct}%` }} />
     </div>
   );
+}
+
+export function ProgressBar({ sent, failed, total }: { sent: number; failed: number; total: number }) {
+  return <RatioBar value={sent + failed} max={total} />;
 }

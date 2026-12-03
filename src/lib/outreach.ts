@@ -6,6 +6,7 @@ import { listAgents } from "@/lib/agents";
 import { enqueueAt } from "@/lib/outreach-queue";
 import { nextWindowStart, normalizeSchedule, planSendDelays, queueNeedsReplan, zonedDayStart } from "@/lib/outreach-schedule";
 import {
+  computeRemainingToday,
   readOutreachChannel,
   readOutreachStatus,
   type OutreachAgentOption,
@@ -108,7 +109,12 @@ export async function listAgentOptions(): Promise<OutreachAgentOption[]> {
 }
 
 export async function countLogs(campaignIds: string[]): Promise<Map<string, OutreachCounts>> {
-  const counts = new Map<string, OutreachCounts>(campaignIds.map((id) => [id, { total: 0, sent: 0, failed: 0, sent_today: 0 }]));
+  const counts = new Map<string, OutreachCounts>(
+    campaignIds.map((id) => [
+      id,
+      { total: 0, sent: 0, failed: 0, sent_today: 0, daily_limit: 0, remaining_today: null },
+    ]),
+  );
   if (campaignIds.length === 0) return counts;
   const supabase = createSupabaseAdminClient();
   const { data, error } = await supabase
@@ -150,17 +156,31 @@ export async function listCampaignCards(userId: string): Promise<OutreachCampaig
   const campaigns = (Array.isArray(data) ? data : []).map((row) => mapCampaign(row as Record<string, unknown>));
   const [counts, sentToday, nameRows] = await Promise.all([
     countLogs(campaigns.map((c) => c.id)),
-    countSentToday(campaigns.filter((campaign) => campaign.status === "active")),
+    countSentToday(campaigns),
     supabase.from("agents").select("id, name").eq("user_id", userId),
   ]);
   if (nameRows.error) throw new Error(nameRows.error.message);
   const names = new Map((nameRows.data ?? []).map((agent) => [String(agent.id), String(agent.name ?? "")]));
-  return campaigns.map((campaign) => ({
-    ...campaign,
-    ...(counts.get(campaign.id) ?? { total: 0, sent: 0, failed: 0, sent_today: 0 }),
-    sent_today: sentToday.get(campaign.id) ?? 0,
-    agent_name: campaign.agent_id ? (names.get(campaign.agent_id) ?? null) : null,
-  }));
+  return campaigns.map((campaign) => {
+    const sentTodayCount = sentToday.get(campaign.id) ?? 0;
+    const remainingToday = computeRemainingToday(campaign.daily_limit, sentTodayCount);
+    const base = counts.get(campaign.id) ?? {
+      total: 0,
+      sent: 0,
+      failed: 0,
+      sent_today: 0,
+      daily_limit: campaign.daily_limit,
+      remaining_today: remainingToday,
+    };
+    return {
+      ...campaign,
+      ...base,
+      sent_today: sentTodayCount,
+      daily_limit: campaign.daily_limit,
+      remaining_today: remainingToday,
+      agent_name: campaign.agent_id ? (names.get(campaign.agent_id) ?? null) : null,
+    };
+  });
 }
 
 function oneRow(data: unknown) {
@@ -479,10 +499,25 @@ export async function loadCampaignState(userId: string, id: string) {
     countSentToday([campaign]),
     nextDispatchAt(id),
   ]);
+  const sentTodayCount = sentToday.get(id) ?? 0;
+  const remainingToday = computeRemainingToday(campaign.daily_limit, sentTodayCount);
+  const base = counts.get(id) ?? {
+    total: 0,
+    sent: 0,
+    failed: 0,
+    sent_today: 0,
+    daily_limit: campaign.daily_limit,
+    remaining_today: remainingToday,
+  };
   return {
     campaign,
     logs,
     nextDispatchAt: nextDispatch,
-    counts: { ...(counts.get(id) ?? { total: 0, sent: 0, failed: 0, sent_today: 0 }), sent_today: sentToday.get(id) ?? 0 },
+    counts: {
+      ...base,
+      sent_today: sentTodayCount,
+      daily_limit: campaign.daily_limit,
+      remaining_today: remainingToday,
+    },
   };
 }

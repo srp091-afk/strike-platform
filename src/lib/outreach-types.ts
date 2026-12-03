@@ -70,7 +70,18 @@ export type OutreachCampaign = {
   created_at: string;
 };
 
-export type OutreachCounts = { total: number; sent: number; failed: number; sent_today: number };
+export type OutreachCounts = {
+  total: number;
+  sent: number;
+  failed: number;
+  sent_today: number;
+  daily_limit: number;
+  remaining_today: number | null;
+};
+
+export function computeRemainingToday(dailyLimit: number, sentToday: number): number | null {
+  return dailyLimit > 0 ? Math.max(0, dailyLimit - sentToday) : null;
+}
 
 export type OutreachCampaignCard = OutreachCampaign &
   OutreachCounts & {

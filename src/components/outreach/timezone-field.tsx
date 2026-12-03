@@ -149,8 +149,8 @@ export function TimeZoneField({
         aria-expanded={open}
         aria-controls={listId}
         className={cn(
-          "flex w-full items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-black px-4 py-3 text-left text-sm text-white outline-none transition-colors hover:border-zinc-700 focus:border-white disabled:opacity-50",
-          open && "border-white",
+          "flex w-full items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-[#ffffff] px-3.5 py-2.5 text-left text-sm text-neutral-900 outline-none transition-colors hover:border-neutral-300 focus:border-strike disabled:bg-neutral-50 disabled:text-neutral-500 disabled:opacity-70",
+          open && "border-strike",
         )}
         onClick={() => {
           if (disabled) return;
@@ -159,23 +159,23 @@ export function TimeZoneField({
         }}
       >
         <span className="truncate">{label}</span>
-        <ChevronDown className={cn("size-4 shrink-0 text-zinc-400 transition-transform", open && "rotate-180")} />
+        <ChevronDown className={cn("size-4 shrink-0 text-neutral-400 transition-transform", open && "rotate-180")} />
       </button>
       {open && menuStyle
         ? createPortal(
             <div
               ref={menuRef}
               style={{ top: menuStyle.top, bottom: menuStyle.bottom, left: menuStyle.left, width: menuStyle.width }}
-              className="fixed z-[90] overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 shadow-xl"
+              className="fixed z-[90] overflow-hidden rounded-xl border border-neutral-200 bg-[#ffffff] shadow-lg"
             >
-              <div className="border-b border-zinc-800 p-2">
+              <div className="border-b border-neutral-100 p-2">
                 <input
                   ref={inputRef}
                   value={query}
                   placeholder="Tbilisi, Moscow, UTC+4"
                   aria-label="Поиск часового пояса"
                   aria-controls={listId}
-                  className="w-full rounded-lg border border-zinc-800 bg-black px-3 py-2 text-sm text-white outline-none placeholder:text-zinc-500 focus:border-white"
+                  className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-900 outline-none placeholder:text-neutral-400 focus:border-strike focus:bg-[#ffffff]"
                   onChange={(event) => {
                     setQuery(event.target.value);
                     setActiveIndex(0);
@@ -200,7 +200,7 @@ export function TimeZoneField({
               </div>
               <ul id={listId} role="listbox" className="max-h-64 overflow-y-auto py-1">
                 {matches.length === 0 ? (
-                  <li className="px-4 py-3 text-sm text-zinc-500">Ничего не найдено</li>
+                  <li className="px-4 py-3 text-sm text-neutral-500">Ничего не найдено</li>
                 ) : (
                   matches.map((choice, index) => {
                     const active = choice.value === value;
@@ -211,8 +211,8 @@ export function TimeZoneField({
                           role="option"
                           aria-selected={active}
                           className={cn(
-                            "flex w-full px-4 py-2.5 text-left text-sm text-zinc-300 hover:bg-white/10 hover:text-white",
-                            (active || index === activeIndex) && "bg-white/10 text-white",
+                            "flex w-full px-4 py-2 text-left text-sm text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-neutral-900",
+                            (active || index === activeIndex) && "bg-rose-50 font-medium text-rose-900",
                           )}
                           onMouseEnter={() => setActiveIndex(index)}
                           onClick={() => choose(choice.value)}
