@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, ExternalLink, Globe, Loader2, Mic, Plus, ShieldCheck, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, Copy, ExternalLink, Globe, Loader2, Mic, Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -352,9 +352,12 @@ export function VoiceWidgetBuilder({
           </div>
 
           {config.allowed_domains.length === 0 ? (
-            <p className="rounded-xl border border-amber-900/50 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-200">
-              Список доменов пуст — внешние сайты заблокированы (403). Добавьте домен вашего сайта перед установкой.
-            </p>
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/80 px-3.5 py-3 text-xs leading-5 text-amber-950">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" strokeWidth={2} />
+              <p className="text-neutral-800">
+                Список доменов пуст — внешние сайты заблокированы (403). Добавьте домен вашего сайта перед установкой.
+              </p>
+            </div>
           ) : (
             <ul className="grid gap-1.5">
               {config.allowed_domains.map((domain) => (

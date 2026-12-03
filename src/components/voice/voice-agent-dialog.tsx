@@ -490,12 +490,12 @@ export function VoiceAgentDialog({
                 </div>
               ) : (
                 <Tabs value={activeTab} onValueChange={setActiveTab} className="gap-0">
-                  <TabsList className="mb-6 h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto rounded-2xl border border-zinc-800 bg-zinc-900 p-1.5 shadow-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <TabsList className="mb-6 flex h-auto w-full flex-nowrap items-center justify-start gap-2 overflow-x-auto rounded-2xl border border-zinc-800 bg-zinc-900 p-1.5 shadow-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     {VOICE_TABS.map((tab) => (
                       <TabsTrigger
                         key={tab.value}
                         value={tab.value}
-                        className="h-10 min-w-0 shrink-0 whitespace-nowrap rounded-xl px-3 text-sm data-[state=inactive]:hover:bg-zinc-950 data-[state=inactive]:hover:text-white"
+                        className="h-auto flex-none shrink-0 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm data-[state=inactive]:hover:bg-zinc-950 data-[state=inactive]:hover:text-white"
                       >
                         <span>{tab.label}</span>
                       </TabsTrigger>
@@ -591,7 +591,7 @@ export function VoiceAgentDialog({
                       </div>
 
                       {draft.config.voice_engine === "openai_realtime" ? (
-                        <p className="rounded-xl border border-amber-900/50 bg-amber-950/30 px-4 py-3 text-xs text-amber-200">
+                        <p className="rounded-xl border border-amber-200/80 bg-amber-50/80 px-4 py-3 text-xs text-amber-950">
                           Режим OpenAI Realtime (WebRTC) запланирован к подключению отдельно; базово для виджета используется каскад Whisper + LLM + ElevenLabs.
                         </p>
                       ) : null}
@@ -608,12 +608,28 @@ export function VoiceAgentDialog({
                                 onClick={() => patchDraft({ temperature: mode.value })}
                                 className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
                                   active
-                                    ? "border-strike bg-strike/15 text-white"
+                                    ? "border-rose-500 bg-rose-50 text-rose-950"
                                     : "border-zinc-800 bg-black text-zinc-300 hover:border-zinc-700"
                                 }`}
                               >
-                                <span className="block text-sm font-medium">{mode.label}</span>
-                                <span className="mt-0.5 block text-xs text-zinc-400">{mode.hint}</span>
+                                <span
+                                  className={
+                                    active
+                                      ? "block text-sm font-semibold text-neutral-900"
+                                      : "block text-sm font-medium text-white"
+                                  }
+                                >
+                                  {mode.label}
+                                </span>
+                                <span
+                                  className={
+                                    active
+                                      ? "mt-0.5 block text-xs text-neutral-600"
+                                      : "mt-0.5 block text-xs text-zinc-400"
+                                  }
+                                >
+                                  {mode.hint}
+                                </span>
                               </button>
                             );
                           })}
@@ -674,18 +690,36 @@ export function VoiceAgentDialog({
                                 }}
                                 className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-3.5 transition-colors ${
                                   selected
-                                    ? "border-strike bg-strike/10"
+                                    ? "border-rose-500 bg-rose-50/90"
                                     : "border-zinc-800 bg-black hover:border-zinc-700"
                                 }`}
                               >
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-2">
-                                    <Volume2 className={`size-4 shrink-0 ${selected ? "text-strike" : "text-zinc-500"}`} />
-                                    <span className="truncate text-sm font-semibold text-white">{voice.name}</span>
+                                    <Volume2 className={`size-4 shrink-0 ${selected ? "text-[#D10A38]" : "text-zinc-500"}`} />
+                                    <span
+                                      className={`truncate text-sm font-semibold ${
+                                        selected ? "text-neutral-950" : "text-white"
+                                      }`}
+                                    >
+                                      {voice.name}
+                                    </span>
                                   </div>
-                                  <p className="mt-1 truncate text-xs text-zinc-400">{voice.accent}</p>
+                                  <p
+                                    className={`mt-1 truncate text-xs ${
+                                      selected ? "text-neutral-700" : "text-zinc-400"
+                                    }`}
+                                  >
+                                    {voice.accent}
+                                  </p>
                                   {voice.description ? (
-                                    <p className="mt-0.5 line-clamp-1 text-[11px] text-zinc-500">{voice.description}</p>
+                                    <p
+                                      className={`mt-0.5 line-clamp-1 text-[11px] ${
+                                        selected ? "text-neutral-500" : "text-zinc-500"
+                                      }`}
+                                    >
+                                      {voice.description}
+                                    </p>
                                   ) : null}
                                 </div>
 
@@ -697,7 +731,11 @@ export function VoiceAgentDialog({
                                   }}
                                   disabled={isPreviewing}
                                   aria-label={`Прослушать голос ${voice.name}`}
-                                  className="grid size-9 shrink-0 place-items-center rounded-lg border border-zinc-700 bg-zinc-900 text-white transition-colors hover:border-white hover:bg-zinc-800 disabled:opacity-50"
+                                  className={
+                                    selected
+                                      ? "grid size-9 shrink-0 place-items-center rounded-lg bg-[#D10A38] text-[#ffffff] shadow-xs transition-colors hover:bg-[#b50830] disabled:opacity-50"
+                                      : "grid size-9 shrink-0 place-items-center rounded-lg border border-rose-200 bg-[#ffffff] text-[#D10A38] transition-colors hover:border-rose-300 hover:bg-rose-50 disabled:opacity-50"
+                                  }
                                 >
                                   {isPreviewing ? (
                                     <Loader2 className="size-4 animate-spin" />
