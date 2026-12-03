@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, GripVertical, Info, Link2, Loader2, Maximize, MessageSquareHeart, MessageSquareText, Mic, Pause, Play, Shield, Sparkles, TextQuote, Timer, Trash } from "lucide-react";
+import { Bell, GripVertical, Info, Link2, Loader2, Maximize, MessageSquareHeart, MessageSquareText, Mic, Pause, Play, Shield, Sparkles, TextQuote, Timer, Trash, Trash2 } from "lucide-react";
 import {
   DndContext,
   KeyboardSensor,
@@ -167,6 +167,10 @@ const CARD_CHANNELS: Array<{ provider: Exclude<IntegrationProvider, "sms" | "vib
   { provider: "widget", label: "Веб-виджет", activeClass: "text-strike" },
 ];
 
+function compactPromptPreview(raw: string): string {
+  return raw.replace(/\s+/g, " ").trim();
+}
+
 function SortableAgentCard({ agent, onTest, onEdit }: { agent: AgentRecord; onTest: () => void; onEdit: () => void }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: agent.id,
@@ -174,97 +178,127 @@ function SortableAgentCard({ agent, onTest, onEdit }: { agent: AgentRecord; onTe
 
   const isVoice = agent.agent_type === "voice";
   const channelState = effectiveActiveChannels(agent);
+  const promptPreview = compactPromptPreview(agent.system_prompt);
 
   return (
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`relative min-w-0 rounded-2xl border border-zinc-800 bg-zinc-900 shadow-sm p-6 backdrop-blur-md transition-colors duration-200 hover:border-zinc-600 ${
-        isDragging ? "z-10 border-zinc-600 shadow-lg" : ""
+      className={`relative min-w-0 rounded-2xl border border-neutral-200/80 bg-[#ffffff] p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-all duration-150 hover:border-neutral-300 hover:shadow-sm ${
+        isDragging ? "z-10 border-neutral-300 shadow-lg ring-1 ring-neutral-200/80" : ""
       }`}
     >
-      <div className="flex gap-3">
+      <div className="flex items-start gap-2.5 lg:items-center">
         <button
           type="button"
           ref={setActivatorNodeRef}
           aria-label={`Перетащить агента ${agent.name}`}
           title="Перетащите, чтобы изменить порядок"
-          className="-ml-2 mt-0.5 flex h-8 w-6 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-800 hover:text-zinc-300 active:cursor-grabbing"
+          className="-ml-1.5 mt-0.5 flex h-8 w-6 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-600 active:cursor-grabbing lg:mt-0"
           {...attributes}
           {...listeners}
         >
           <GripVertical className="size-5" strokeWidth={1.75} />
         </button>
-        <div className="flex min-w-0 flex-1 flex-col gap-4 sm:flex-row sm:items-start">
+
+        <div className="flex min-w-0 flex-1 flex-col gap-4 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <p className="font-heading text-xl font-semibold tracking-tight text-white">{agent.name}</p>
               {isVoice ? (
-                <span className="inline-flex items-center gap-1 rounded-full border border-strike/40 bg-strike/15 px-2.5 py-0.5 text-[11px] font-semibold text-strike">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700">
                   <Mic className="size-3" strokeWidth={2} />
                   Голосовой
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-800/80 px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-neutral-200/80 bg-neutral-100 px-2.5 py-0.5 text-[11px] font-medium text-neutral-700">
                   <MessageSquareText className="size-3" strokeWidth={2} />
                   Текстовый
                 </span>
               )}
+              <span className="inline-flex shrink-0 items-center rounded-md border border-neutral-200/80 bg-neutral-50 px-2 py-0.5 font-mono text-[11px] font-medium uppercase tracking-wide text-neutral-600">
+                {agent.model}
+              </span>
+              {isVoice && agent.voiceSummary?.voice_name ? (
+                <span className="text-xs text-neutral-500">
+                  Голос: <span className="font-medium text-neutral-700">{agent.voiceSummary.voice_name}</span>
+                </span>
+              ) : null}
             </div>
-            <p className="mt-1 text-xs font-medium uppercase tracking-widest text-zinc-400">
-              {agent.model}
-              {isVoice && agent.voiceSummary?.voice_name ? ` · ${agent.voiceSummary.voice_name}` : ""}
+
+            <p title={agent.name} className="mt-2 truncate font-sans text-[17px] font-semibold tracking-[-0.01em] leading-snug text-neutral-900">
+              {agent.name}
             </p>
-            <p className="mt-3 line-clamp-3 whitespace-pre-wrap text-sm leading-6 text-zinc-400">{agent.system_prompt}</p>
-          </div>
-          <div className="flex flex-col sm:items-end">
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" aria-label={`Тестировать агента ${agent.name}`} onClick={onTest}>
-                <Play className="size-4" strokeWidth={2} />
-                Тестировать
-              </Button>
-              <Button type="button" variant="outline" onClick={onEdit}>
-                Править
-              </Button>
-              <form action={deleteAgent}>
-                <input type="hidden" name="id" value={agent.id} />
-                <Button
-                  type="submit"
-                  variant="dark"
-                  onClick={(event) => {
-                    if (!window.confirm(`Удалить агента ${agent.name}?`)) {
-                      event.preventDefault();
-                    }
-                  }}
-                >
-                  Удалить
-                </Button>
-              </form>
-            </div>
+
+            {promptPreview ? (
+              <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-neutral-500">{promptPreview}</p>
+            ) : null}
+
             {isVoice ? (
-              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-zinc-400" aria-label="Формат работы">
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-black/60 px-2.5 py-1 text-[11px] text-zinc-300">
+              <div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Формат работы">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200/80 bg-neutral-50 px-2.5 py-1 text-[11px] font-medium text-neutral-600">
                   <Mic className="size-3.5 text-strike" />
                   Голосовой виджет для сайта
                 </span>
               </div>
             ) : (
-              <div className="mt-3 flex flex-wrap items-center gap-2 overflow-hidden" aria-label="Каналы агента">
+              <div className="mt-3 flex flex-wrap items-center gap-1.5" aria-label="Каналы агента">
                 {CARD_CHANNELS.map(({ provider, label, activeClass }) => {
                   const active = channelState[provider];
                   return (
                     <span
                       key={provider}
                       title={`${label}: ${active ? "включён" : "выключен"}`}
-                      className={`inline-flex ${active ? activeClass : "text-zinc-600 opacity-50"}`}
+                      className={`inline-flex size-7 items-center justify-center rounded-lg border transition-colors ${
+                        active
+                          ? `border-neutral-200/90 bg-[#ffffff] shadow-[0_1px_1px_rgba(16,24,40,0.03)] ${activeClass}`
+                          : "border-neutral-200/60 bg-neutral-50/70 text-neutral-300 opacity-60"
+                      }`}
                     >
-                      <ChannelIcon provider={provider} className="size-5" />
+                      <ChannelIcon provider={provider} className="size-3.5" />
                       <span className="sr-only">{`${label}: ${active ? "включён" : "выключен"}`}</span>
                     </span>
                   );
                 })}
               </div>
             )}
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              aria-label={`Тестировать агента ${agent.name}`}
+              className="h-9 rounded-xl bg-strike px-3.5 font-sans text-[13px] font-medium tracking-normal text-[#ffffff] hover:brightness-110 hover:shadow-none"
+              onClick={onTest}
+            >
+              <Play className="size-3.5" strokeWidth={2} />
+              Тестировать
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+              onClick={onEdit}
+            >
+              Править
+            </Button>
+            <form action={deleteAgent}>
+              <input type="hidden" name="id" value={agent.id} />
+              <Button
+                type="submit"
+                variant="outline"
+                size="icon"
+                aria-label={`Удалить агента ${agent.name}`}
+                title="Удалить агента"
+                className="size-9 rounded-xl border-neutral-200 bg-[#ffffff] text-neutral-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                onClick={(event) => {
+                  if (!window.confirm(`Удалить агента ${agent.name}?`)) {
+                    event.preventDefault();
+                  }
+                }}
+              >
+                <Trash2 className="size-4" />
+              </Button>
+            </form>
           </div>
         </div>
       </div>
@@ -451,23 +485,33 @@ export function AgentManager({
   return (
     <div>
       {loadError ? (
-        <p className="mb-6 rounded-xl border border-red-900/60 bg-red-950/50 px-4 py-3 text-sm text-red-200">{loadError}</p>
+        <p className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{loadError}</p>
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-2xl font-semibold">Список агентов</h2>
+        <h2 className="font-sans text-[18px] font-semibold tracking-[-0.01em] leading-snug text-neutral-900">Список агентов</h2>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" onClick={() => setTemplatesOpen(true)}>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+            onClick={() => setTemplatesOpen(true)}
+          >
             <Sparkles className="size-4" />
             Шаблоны
           </Button>
-          <Button type="button" onClick={openCreate} disabled={limitReached}>
+          <Button
+            type="button"
+            onClick={openCreate}
+            disabled={limitReached}
+            className="h-9 rounded-xl bg-strike px-4 font-sans text-[13px] font-semibold tracking-normal text-[#ffffff] hover:brightness-110 hover:shadow-none"
+          >
             + Создать агента
           </Button>
         </div>
       </div>
       {limitReached ? (
-        <p className="mt-3 text-sm text-zinc-500">
+        <p className="mt-3 text-sm text-neutral-500">
           Вы достигли лимита агентов для вашего тарифа{" "}
           <Link href="/dashboard/billing" className="font-semibold text-strike">
             Перейти к тарифам
@@ -476,11 +520,11 @@ export function AgentManager({
       ) : null}
 
       {reorderError ? (
-        <p className="mt-4 rounded-xl border border-red-900/60 bg-red-950/50 px-4 py-3 text-sm text-red-200">{reorderError}</p>
+        <p className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{reorderError}</p>
       ) : null}
 
       {agents.length === 0 ? (
-        <p className="mt-6 rounded-2xl border border-dashed border-zinc-800 bg-zinc-900 shadow-sm px-6 py-10 text-sm text-zinc-400">
+        <p className="mt-6 rounded-2xl border border-dashed border-neutral-200 bg-[#ffffff] px-6 py-12 text-center text-sm text-neutral-500">
           Агентов пока нет. Создайте первого, чтобы подключить канал или открыть симулятор.
         </p>
       ) : (
@@ -501,14 +545,18 @@ export function AgentManager({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setTypeFilter(item.value)}
-                  className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                  className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
                     active
-                      ? "border-strike bg-strike text-white"
-                      : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-white"
+                      ? "border-strike bg-strike text-[#ffffff] shadow-xs"
+                      : "border-neutral-200/90 bg-[#ffffff] text-neutral-600 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
                   }`}
                 >
                   <span>{item.label}</span>
-                  <span className={`rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${active ? "bg-black/25 text-white" : "bg-black text-zinc-500"}`}>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                      active ? "bg-[#ffffff]/20 text-[#ffffff]" : "bg-neutral-100 text-neutral-600"
+                    }`}
+                  >
                     {item.count}
                   </span>
                 </button>
@@ -517,15 +565,15 @@ export function AgentManager({
           </div>
 
           {filteredAgents.length === 0 ? (
-            <p className="mt-6 rounded-2xl border border-dashed border-zinc-800 bg-zinc-900 shadow-sm px-6 py-10 text-sm text-zinc-400">
+            <p className="mt-6 rounded-2xl border border-dashed border-neutral-200 bg-[#ffffff] px-6 py-12 text-center text-sm text-neutral-500">
               {typeFilter === "voice"
                 ? "Голосовых агентов пока нет. Нажмите «+ Создать агента» и выберите «Голосовой агент»."
                 : "Текстовых агентов пока нет."}
             </p>
           ) : (
-            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+            <DndContext id="agents-list-dnd" sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
               <SortableContext items={filteredAgents.map((agent) => agent.id)} strategy={verticalListSortingStrategy}>
-                <ul className="mt-5 grid gap-4">
+                <ul className="mt-5 grid gap-3.5">
                   {filteredAgents.map((agent) => (
                     <SortableAgentCard
                       key={agent.id}
