@@ -477,7 +477,7 @@ export function VoiceAgentDialog({
           </header>
 
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <div className={`mx-auto p-4 sm:p-6 ${activeTab === "widget" ? "max-w-5xl" : "max-w-4xl"}`}>
+            <div className={`mx-auto min-w-0 p-4 sm:p-6 ${activeTab === "widget" ? "max-w-5xl" : "max-w-4xl"}`}>
               {loadError ? (
                 <div className="rounded-2xl border border-red-900/60 bg-red-950/40 p-5 text-sm text-red-200">
                   {loadError}
@@ -489,13 +489,13 @@ export function VoiceAgentDialog({
                   <div className="h-44 animate-pulse rounded-xl bg-zinc-800" />
                 </div>
               ) : (
-                <Tabs value={activeTab} onValueChange={setActiveTab} className="gap-0">
-                  <TabsList className="mb-6 flex h-auto w-full flex-nowrap items-center justify-start gap-2 overflow-x-auto rounded-2xl border border-zinc-800 bg-zinc-900 p-1.5 shadow-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <Tabs value={activeTab} onValueChange={setActiveTab} className="min-w-0 gap-0">
+                  <TabsList className="mb-6 flex h-auto min-w-0 w-full flex-wrap items-center justify-start gap-1.5 rounded-2xl border border-zinc-800 bg-zinc-900 p-1.5 shadow-sm">
                     {VOICE_TABS.map((tab) => (
                       <TabsTrigger
                         key={tab.value}
                         value={tab.value}
-                        className="h-auto flex-none shrink-0 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm data-[state=inactive]:hover:bg-zinc-950 data-[state=inactive]:hover:text-white"
+                        className="h-auto flex-none shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-medium data-[state=inactive]:hover:bg-zinc-950 data-[state=inactive]:hover:text-white"
                       >
                         <span>{tab.label}</span>
                       </TabsTrigger>

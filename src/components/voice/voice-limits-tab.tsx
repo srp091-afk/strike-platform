@@ -118,32 +118,10 @@ export function VoiceLimitsTab({
           <div>
             <h3 className="text-base font-semibold text-white">Тарификация STRIKE Credits (SC)</h3>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Списание идёт с баланса владельца пропорционально фактической длительности разговора.
+              Списание идёт с баланса владельца пропорционально длительности разговора по стандартному тарифу платформы (10 SC/мин).
             </p>
           </div>
         </div>
-
-        <label className="grid gap-2 sm:max-w-xs">
-          <span className={labelClass}>Стоимость минуты разговора (SC / мин)</span>
-          <input
-            type="number"
-            min={1}
-            max={1000}
-            step={1}
-            value={config.sc_per_minute}
-            onChange={(event) =>
-              onConfigChange({
-                sc_per_minute: Math.min(1000, Math.max(1, Math.round(Number(event.target.value) || 10))),
-              })
-            }
-            className={fieldClass}
-          />
-        </label>
-
-        <p className="rounded-xl border border-zinc-800 bg-black px-4 py-3 text-xs leading-5 text-zinc-400">
-          Перед стартом каждой голосовой сессии проверяется минимальный остаток на балансе — не менее{" "}
-          <span className="font-semibold text-white">{config.sc_per_minute} SC</span> (1 минута разговора). Короткие случайные открытия без реплик (менее 5 сек) не списывают кредиты.
-        </p>
       </section>
 
       <section className={cardClass}>

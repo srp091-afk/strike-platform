@@ -106,6 +106,7 @@ export async function createVoiceAgent(rawInput: unknown): Promise<VoiceAgentRec
   const mergedConfig: VoiceAgentConfig = readVoiceConfig({
     ...DEFAULT_VOICE_CONFIG,
     ...(input.config ?? {}),
+    sc_per_minute: DEFAULT_VOICE_CONFIG.sc_per_minute,
   });
 
   const insertAgent = await admin
@@ -215,6 +216,7 @@ export async function updateVoiceAgent(agentId: string, rawInput: unknown): Prom
   const nextConfig = readVoiceConfig({
     ...existing.config,
     ...(input.config ?? {}),
+    sc_per_minute: existing.config.sc_per_minute,
   });
 
   const upsertedConfig = await admin
