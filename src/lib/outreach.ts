@@ -1,8 +1,10 @@
 import "server-only";
 
-import { effectiveActiveChannels, telegramChannelLabel } from "@/lib/agent-models";
+import { after } from "next/server";
+
+import { effectiveActiveChannels, readActiveChannels, readTelegramType, telegramChannelLabel } from "@/lib/agent-models";
+import { getEffectiveUserId } from "@/lib/account-context";
 import { isEvolutionInstance } from "@/lib/evolution-api";
-import { listAgents } from "@/lib/agents";
 import { enqueueAt } from "@/lib/outreach-queue";
 import { nextWindowStart, normalizeSchedule, planSendDelays, queueNeedsReplan, zonedDayStart } from "@/lib/outreach-schedule";
 import {
@@ -90,24 +92,79 @@ function whatsappOutboundReady(agent: { waInstanceId: string | null; waApiToken:
   return true;
 }
 
-export async function listAgentOptions(): Promise<OutreachAgentOption[]> {
-  const agents = await listAgents();
-  return agents.map((agent) => {
-    const inboundFlags = effectiveActiveChannels(agent);
+export async function listAgentOptions(userIdInput?: string): Promise<OutreachAgentOption[]> {
+  const userId = userIdInput ?? (await getEffectiveUserId());
+  const supabase = createSupabaseAdminClient();
+  const fullSelect =
+    "id, name, active_channels, wa_instance_id, wa_api_token, wa_is_active, wa_phone_number, tg_bot_username, telegram_type, telegram_bot_token, telegram_phone, telegram_session, order_index, created_at";
+  const withoutOrderSelect =
+    "id, name, active_channels, wa_instance_id, wa_api_token, wa_is_active, wa_phone_number, tg_bot_username, telegram_type, telegram_bot_token, telegram_phone, telegram_session, created_at";
+  const basicSelect =
+    "id, name, active_channels, wa_instance_id, wa_api_token, wa_is_active, wa_phone_number, tg_bot_username, created_at";
+
+  let query = await supabase
+    .from("agents")
+    .select(fullSelect)
+    .eq("user_id", userId)
+    .order("order_index", { ascending: true })
+    .order("created_at", { ascending: false });
+
+  if (query.error?.message.includes("order_index")) {
+    query = (await supabase
+      .from("agents")
+      .select(withoutOrderSelect)
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })) as typeof query;
+  }
+
+  if (
+    query.error &&
+    /telegram_type|telegram_bot_token|telegram_phone|telegram_session/.test(query.error.message)
+  ) {
+    query = (await supabase
+      .from("agents")
+      .select(basicSelect)
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })) as typeof query;
+  }
+
+  if (query.error) throw new Error(query.error.message);
+
+  return (query.data ?? []).map((row) => {
+    const record = row as Record<string, unknown>;
+    const normalized = {
+      active_channels: readActiveChannels(record.active_channels),
+      waInstanceId: typeof record.wa_instance_id === "string" ? record.wa_instance_id : null,
+      waApiToken: typeof record.wa_api_token === "string" ? record.wa_api_token : null,
+      waPhoneNumber: typeof record.wa_phone_number === "string" ? record.wa_phone_number : null,
+      waIsActive: Boolean(record.wa_is_active),
+      telegram_type: "telegram_type" in record ? readTelegramType(record.telegram_type) : ("bot" as const),
+      telegram_phone:
+        "telegram_phone" in record && typeof record.telegram_phone === "string" ? record.telegram_phone : null,
+      telegram_session:
+        "telegram_session" in record && typeof record.telegram_session === "string" ? record.telegram_session : null,
+      tgBotUsername: typeof record.tg_bot_username === "string" ? record.tg_bot_username : null,
+      telegram_bot_token:
+        "telegram_bot_token" in record && typeof record.telegram_bot_token === "string"
+          ? record.telegram_bot_token
+          : null,
+    };
+
+    const inboundFlags = effectiveActiveChannels(normalized);
     // Виджет сам не умеет начинать диалог, поэтому для рассылки он не предлагается.
     // WhatsApp для исходящих достаточно подключённой сессии: автоответ на входящие — отдельный тумблер.
     const channels = (["whatsapp", "telegram", "instagram"] as const).filter((channel) =>
-      channel === "whatsapp" ? whatsappOutboundReady(agent) : inboundFlags[channel],
+      channel === "whatsapp" ? whatsappOutboundReady(normalized) : inboundFlags[channel],
     );
     const accounts: OutreachAgentOption["accounts"] = {};
-    if (channels.includes("whatsapp") && agent.waPhoneNumber?.trim()) {
-      const phone = agent.waPhoneNumber.trim();
+    if (channels.includes("whatsapp") && normalized.waPhoneNumber?.trim()) {
+      const phone = normalized.waPhoneNumber.trim();
       accounts.whatsapp = /^\d+$/.test(phone) ? `+${phone}` : phone;
     }
-    const telegram = telegramChannelLabel(agent);
+    const telegram = telegramChannelLabel(normalized);
     if (channels.includes("telegram") && telegram) accounts.telegram = telegram;
     const inbound = channels.filter((channel) => inboundFlags[channel]);
-    return { id: agent.id, name: agent.name, channels, accounts, inbound };
+    return { id: String(record.id), name: String(record.name ?? ""), channels, accounts, inbound };
   });
 }
 
@@ -120,6 +177,34 @@ export async function countLogs(campaignIds: string[]): Promise<Map<string, Outr
   );
   if (campaignIds.length === 0) return counts;
   const supabase = createSupabaseAdminClient();
+
+  if (campaignIds.length === 1) {
+    const campaignId = campaignIds[0];
+    const [totalRes, sentRes, failedRes] = await Promise.all([
+      supabase.from("outreach_logs").select("id", { count: "exact", head: true }).eq("campaign_id", campaignId),
+      supabase
+        .from("outreach_logs")
+        .select("id", { count: "exact", head: true })
+        .eq("campaign_id", campaignId)
+        .eq("strike_status", "success"),
+      supabase
+        .from("outreach_logs")
+        .select("id", { count: "exact", head: true })
+        .eq("campaign_id", campaignId)
+        .eq("strike_status", "error"),
+    ]);
+    if (totalRes.error) throw new Error(totalRes.error.message);
+    if (sentRes.error) throw new Error(sentRes.error.message);
+    if (failedRes.error) throw new Error(failedRes.error.message);
+    const entry = counts.get(campaignId);
+    if (entry) {
+      entry.total = totalRes.count ?? 0;
+      entry.sent = sentRes.count ?? 0;
+      entry.failed = failedRes.count ?? 0;
+    }
+    return counts;
+  }
+
   const { data, error } = await supabase
     .from("outreach_logs")
     .select("campaign_id, strike_status")
@@ -514,13 +599,43 @@ async function nextDispatchAt(campaignId: string) {
   return typeof value === "string" ? value : null;
 }
 
+const HEAL_THROTTLE_MS = 45_000;
+const lastHealTriggeredAt = new Map<string, number>();
+
+function triggerBackgroundHeal(campaign: OutreachCampaign) {
+  if (campaign.status !== "active") return;
+  const now = Date.now();
+  const previous = lastHealTriggeredAt.get(campaign.id) ?? 0;
+  if (now - previous < HEAL_THROTTLE_MS) return;
+  lastHealTriggeredAt.set(campaign.id, now);
+
+  const run = () =>
+    healCampaignQueue(campaign).catch((error) => {
+      console.error(
+        `[outreach] фоновый пересчёт очереди ${campaign.id}:`,
+        error instanceof Error ? error.message : error,
+      );
+    });
+
+  try {
+    after(run);
+  } catch {
+    void run();
+  }
+}
+
 /** Состояние для страницы кампании и поллинга мониторинга. */
-export async function loadCampaignState(userId: string, id: string) {
+export async function loadCampaignState(
+  userId: string,
+  id: string,
+  options?: { logsLimit?: number },
+) {
   const campaign = await getCampaign(userId, id);
   if (!campaign) return null;
-  if (campaign.status === "active") await healCampaignQueue(campaign);
+  if (campaign.status === "active") triggerBackgroundHeal(campaign);
+  const logsLimit = options?.logsLimit ?? 500;
   const [logs, counts, sentToday, nextDispatch] = await Promise.all([
-    listLogs(id),
+    listLogs(id, logsLimit),
     countLogs([id]),
     countSentToday([campaign]),
     nextDispatchAt(id),
@@ -538,6 +653,7 @@ export async function loadCampaignState(userId: string, id: string) {
   return {
     campaign,
     logs,
+    logsComplete: logsLimit >= 500 || logs.length >= base.total,
     nextDispatchAt: nextDispatch,
     counts: {
       ...base,

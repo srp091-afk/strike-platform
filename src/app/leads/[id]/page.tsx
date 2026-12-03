@@ -3,6 +3,7 @@ import { io } from "next/cache";
 import Link from "next/link";
 import { Suspense } from "react";
 
+import { LeadDetailSkeleton } from "@/components/outreach/outreach-skeletons";
 import { OutreachWorkspace } from "@/components/outreach/outreach-workspace";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { listAgentOptions, loadCampaignState } from "@/lib/outreach";
@@ -13,7 +14,7 @@ export const metadata: Metadata = {
 
 export default function OutreachCampaignPage({ params }: { params: Promise<{ id: string }> }) {
   return (
-    <Suspense fallback={<div className="mx-auto h-80 max-w-7xl px-6 py-10" />}>
+    <Suspense fallback={<LeadDetailSkeleton />}>
       <CampaignContent params={params} />
     </Suspense>
   );
@@ -28,7 +29,7 @@ async function CampaignContent({ params }: { params: Promise<{ id: string }> }) 
   let error: string | null = null;
   try {
     const userId = await getEffectiveUserId();
-    [state, agents] = await Promise.all([loadCampaignState(userId, id), listAgentOptions()]);
+    [state, agents] = await Promise.all([loadCampaignState(userId, id, { logsLimit: 5 }), listAgentOptions(userId)]);
   } catch (caught) {
     error = caught instanceof Error ? caught.message : "Не удалось загрузить кампанию.";
   }

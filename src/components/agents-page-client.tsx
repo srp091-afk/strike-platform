@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import useSWR from "swr";
 
 import { AgentManager } from "@/components/agent-manager";
@@ -28,10 +29,12 @@ export function AgentsPageClient({
   initialAgentId,
   initialConnectChannel,
   creditsExhausted = false,
+  creditsBanner,
 }: {
   initialAgentId?: string;
   initialConnectChannel?: "whatsapp" | "telegram" | "widget";
   creditsExhausted?: boolean;
+  creditsBanner?: ReactNode;
 } = {}) {
   const ready = useClientReady();
   const { data, error, isLoading, mutate } = useSWR<AgentsResponse>("/api/agents", jsonFetcher, {
@@ -51,7 +54,7 @@ export function AgentsPageClient({
         </p>
       </header>
       <div className="mt-8">
-        <CreditsBanner show={creditsExhausted} />
+        {creditsBanner ?? <CreditsBanner show={creditsExhausted} />}
         {!ready ? null : isLoading && !data ? (
           <ManagerSkeleton />
         ) : (

@@ -22,8 +22,14 @@ function workerUrl() {
   return site ? `${site.replace(/\/$/, "")}/api/leads/worker` : null;
 }
 
-/** QStash не следует редиректам (apex -> www дают 308): заранее находим конечный адрес воркера. */
+const FINAL_URL_TTL_MS = 10 * 60 * 1000;
+const resolvedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+/** QStash не следует редиректам (apex -> www дают 308): заранее находим конечный адрес воркера (кэш 10 мин). */
 async function resolveFinalUrl(start: string): Promise<string> {
+  const cached = resolvedUrlCache.get(start);
+  if (cached && Date.now() < cached.expiresAt) return cached.url;
+
   let current = start;
   for (let hop = 0; hop < 3; hop += 1) {
     try {
@@ -35,6 +41,7 @@ async function resolveFinalUrl(start: string): Promise<string> {
       break;
     }
   }
+  resolvedUrlCache.set(start, { url: current, expiresAt: Date.now() + FINAL_URL_TTL_MS });
   return current;
 }
 
@@ -92,7 +99,9 @@ export async function enqueueLogs(
   return { queued };
 }
 
-/** Публикует уже посчитанные задержки. delaySeconds — секунды от текущего момента. */
+/** Публикует уже посчитанные задержки батчами. delaySeconds — секунды от текущего момента. */
+const QSTASH_BATCH_SIZE = 50;
+
 export async function enqueueAt(
   items: Array<{ logId: string; delaySeconds: number }>,
   options?: { generation?: number },
@@ -102,23 +111,30 @@ export async function enqueueAt(
   if ("error" in published) return { queued: 0, error: published.error };
   const { client, url, secret } = published;
   let queued = 0;
-  for (const item of items) {
-    const delay = Math.min(MAX_DELAY_SECONDS, Math.max(0, Math.round(item.delaySeconds)));
+
+  for (let start = 0; start < items.length; start += QSTASH_BATCH_SIZE) {
+    const chunk = items.slice(start, start + QSTASH_BATCH_SIZE);
     try {
-      await client.publishJSON({
-        url,
-        body: {
-          logId: item.logId,
-          ...(typeof options?.generation === "number" ? { generation: options.generation } : {}),
-        },
-        ...(delay > 0 ? { delay } : {}),
-        retries: 3,
-        headers: { "x-outreach-secret": secret },
-      });
-      queued += 1;
+      await client.batchJSON(
+        chunk.map((item) => {
+          const delay = Math.min(MAX_DELAY_SECONDS, Math.max(0, Math.round(item.delaySeconds)));
+          return {
+            url,
+            body: {
+              logId: item.logId,
+              ...(typeof options?.generation === "number" ? { generation: options.generation } : {}),
+            },
+            ...(delay > 0 ? { delay } : {}),
+            retries: 3,
+            headers: { "x-outreach-secret": secret },
+          };
+        }),
+      );
+      queued += chunk.length;
     } catch (error) {
       return { queued, error: `QStash: ${error instanceof Error ? error.message : "ошибка публикации"}` };
     }
   }
+
   return { queued };
 }

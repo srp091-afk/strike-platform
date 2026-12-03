@@ -1,13 +1,21 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 
 import { AgentsPageClient } from "@/components/agents-page-client";
-import { creditsAreExhausted } from "@/components/credits-notice";
+import { CreditsBannerGate } from "@/components/credits-notice";
 
 export const metadata: Metadata = {
   title: "Агенты",
 };
 
-export default async function AgentsPage() {
-  const creditsExhausted = await creditsAreExhausted();
-  return <AgentsPageClient creditsExhausted={creditsExhausted} />;
+export default function AgentsPage() {
+  return (
+    <AgentsPageClient
+      creditsBanner={
+        <Suspense fallback={null}>
+          <CreditsBannerGate />
+        </Suspense>
+      }
+    />
+  );
 }

@@ -139,9 +139,7 @@ export async function listChatAgents(): Promise<ChatAgentOption[]> {
   });
 }
 
-export async function listAgents(): Promise<AgentRecord[]> {
-  const supabase = createSupabaseAdminClient();
-  const userId = await getEffectiveUserId();
+async function loadBaseAgentRows(supabase: ReturnType<typeof createSupabaseAdminClient>, userId: string) {
   const withPosition = await supabase
     .from("agents")
     .select("id, name, system_prompt, model, temperature, is_active, active_channels, channel_delays, human_handoff_duration, limit_agent_messages, limit_client_messages, limit_total_messages, split_messages, split_pause_min_sec, split_pause_max_sec, followup_enabled, followup_interval_hours, followup_max_count, followup_template, wa_instance_id, wa_api_token, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, telegram_type, telegram_bot_token, telegram_phone, telegram_api_id, telegram_api_hash, telegram_session, telegram_chat_id, widget_position, widget_agent_name, widget_operator_name, widget_auto_open, widget_open_delay, widget_color_header_bg, widget_color_header_text, widget_greeting, widget_avatar_agent, widget_avatar_operator, created_at")
@@ -189,9 +187,56 @@ export async function listAgents(): Promise<AgentRecord[]> {
   if (listed.error) {
     throw new Error(listed.error.message);
   }
+  return listed;
+}
 
-  // Тип агента и сводка голосового конфига читаются отдельно: обратная совместимость до применения миграции.
-  const typeRows = await supabase.from("agents").select("id, agent_type").eq("user_id", userId);
+export async function listAgents(): Promise<AgentRecord[]> {
+  const supabase = createSupabaseAdminClient();
+  const userId = await getEffectiveUserId();
+
+  // Параллелим все независимые запросы к agents: вместо 19 последовательных RTT уходит 1 RTT.
+  const [
+    listed,
+    typeRows,
+    orderRows,
+    igRows,
+    emailRows,
+    humanizeRows,
+    linkRows,
+    calendarRows,
+    webhookRows,
+    amoRows,
+    pipedriveRows,
+    bitrixRows,
+    analyticsRows,
+    smsRows,
+    viberRows,
+    mailRows,
+    messengerRows,
+    paymentRows,
+    bookingRows,
+  ] = await Promise.all([
+    loadBaseAgentRows(supabase, userId),
+    supabase.from("agents").select("id, agent_type").eq("user_id", userId),
+    supabase.from("agents").select("id, order_index").eq("user_id", userId),
+    supabase.from("agents").select("id, instagram_account_id, instagram_username, instagram_avatar_url").eq("user_id", userId),
+    supabase.from("agents").select("id, notify_email_enabled, notify_email_address").eq("user_id", userId),
+    supabase.from("agents").select("id, humanize").eq("user_id", userId),
+    supabase.from("agents").select("id, read_links_in_chat").eq("user_id", userId),
+    supabase.from("agents").select("id, gcal_refresh_token, gcal_timezone").eq("user_id", userId),
+    supabase.from("agents").select("id, webhook_url, webhook_secret").eq("user_id", userId),
+    supabase.from("agents").select("id, amo_domain, amo_access_token, amo_pipeline_id, amo_handoff_status_id").eq("user_id", userId),
+    supabase.from("agents").select("id, pipedrive_api_token, pipedrive_pipeline_id, pipedrive_handoff_stage_id").eq("user_id", userId),
+    supabase.from("agents").select("id, bitrix_webhook_url, bitrix_openline_id, bitrix_responsible_id, bitrix_handoff_status_id").eq("user_id", userId),
+    supabase.from("agents").select("id, ym_counter_id, ga4_measurement_id, ga4_enabled").eq("user_id", userId),
+    supabase.from("agents").select("id, twilio_sms_enabled, twilio_account_sid, twilio_auth_token, twilio_sms_number").eq("user_id", userId),
+    supabase.from("agents").select("id, viber_enabled, viber_auth_token, viber_bot_name").eq("user_id", userId),
+    supabase.from("agents").select("id, email_enabled, email_address, email_password, email_imap_host, email_imap_port, email_smtp_host, email_smtp_port").eq("user_id", userId),
+    supabase.from("agents").select("id, fb_messenger_enabled, fb_page_id, fb_page_name, fb_page_access_token").eq("user_id", userId),
+    supabase.from("agents").select("id, stripe_secret_key, stripe_currency, yookassa_shop_id, yookassa_secret_key, prodamus_shop_url, prodamus_secret_key, payment_success_message, payment_return_url").eq("user_id", userId),
+    supabase.from("agents").select("id, yclients_platform, yclients_company_id, yclients_partner_token, dikidi_booking_url").eq("user_id", userId),
+  ]);
+
   const agentTypes = new Map<string, AgentType>(
     typeRows.error ? [] : (typeRows.data ?? []).map((row) => [String(row.id), readAgentType(row.agent_type)] as const),
   );
@@ -217,27 +262,13 @@ export async function listAgents(): Promise<AgentRecord[]> {
         ] as const),
   );
 
-  // Порядок карточек лежит в отдельном запросе: если миграция order_index ещё не применена, список просто идёт по дате.
-  const orderRows = await supabase.from("agents").select("id, order_index").eq("user_id", userId);
   const orders = new Map<string, number>(
     orderRows.error ? [] : (orderRows.data ?? []).map((row) => [String(row.id), Number(row.order_index ?? 0)] as const),
   );
 
-  // Колонки Instagram лежат в отдельном запросе: пока миграция agent_instagram не применена, список работает как раньше.
-  const igRows = await supabase
-    .from("agents")
-    .select("id, instagram_account_id, instagram_username, instagram_avatar_url")
-    .eq("user_id", userId);
-  // Колонки email лежат отдельно: пока миграция notify_email не применена, карточки агентов открываются как раньше.
-  const emailRows = await supabase
-    .from("agents")
-    .select("id, notify_email_enabled, notify_email_address")
-    .eq("user_id", userId);
-  const humanizeRows = await supabase.from("agents").select("id, humanize").eq("user_id", userId);
   const humanizeById = new Map<string, unknown>(
     humanizeRows.error ? [] : (humanizeRows.data ?? []).map((row) => [String(row.id), row.humanize] as const),
   );
-  const linkRows = await supabase.from("agents").select("id, read_links_in_chat").eq("user_id", userId);
   const readLinksById = new Map<string, boolean>(
     linkRows.error ? [] : (linkRows.data ?? []).map((row) => [String(row.id), row.read_links_in_chat === true] as const),
   );
@@ -252,37 +283,6 @@ export async function listAgents(): Promise<AgentRecord[]> {
           },
         ] as const),
   );
-  const calendarRows = await supabase.from("agents").select("id, gcal_refresh_token, gcal_timezone").eq("user_id", userId);
-  const webhookRows = await supabase.from("agents").select("id, webhook_url, webhook_secret").eq("user_id", userId);
-  const amoRows = await supabase
-    .from("agents")
-    .select("id, amo_domain, amo_access_token, amo_pipeline_id, amo_handoff_status_id")
-    .eq("user_id", userId);
-  const pipedriveRows = await supabase
-    .from("agents")
-    .select("id, pipedrive_api_token, pipedrive_pipeline_id, pipedrive_handoff_stage_id")
-    .eq("user_id", userId);
-  const bitrixRows = await supabase
-    .from("agents")
-    .select("id, bitrix_webhook_url, bitrix_openline_id, bitrix_responsible_id, bitrix_handoff_status_id")
-    .eq("user_id", userId);
-  const analyticsRows = await supabase
-    .from("agents")
-    .select("id, ym_counter_id, ga4_measurement_id, ga4_enabled")
-    .eq("user_id", userId);
-  const smsRows = await supabase
-    .from("agents")
-    .select("id, twilio_sms_enabled, twilio_account_sid, twilio_auth_token, twilio_sms_number")
-    .eq("user_id", userId);
-  const viberRows = await supabase.from("agents").select("id, viber_enabled, viber_auth_token, viber_bot_name").eq("user_id", userId);
-  const mailRows = await supabase
-    .from("agents")
-    .select("id, email_enabled, email_address, email_password, email_imap_host, email_imap_port, email_smtp_host, email_smtp_port")
-    .eq("user_id", userId);
-  const messengerRows = await supabase
-    .from("agents")
-    .select("id, fb_messenger_enabled, fb_page_id, fb_page_name, fb_page_access_token")
-    .eq("user_id", userId);
   const sms = new Map<string, { enabled: boolean; connected: boolean; accountSid: string | null; phoneNumber: string | null }>(
     smsRows.error
       ? []
@@ -345,10 +345,6 @@ export async function listAgents(): Promise<AgentRecord[]> {
           return [String(row.id), { ymCounterId: publicIds.ym_counter_id, ga4MeasurementId: publicIds.ga4_measurement_id, ga4Enabled: publicIds.ga4_enabled }] as const;
         }),
   );
-  const paymentRows = await supabase
-    .from("agents")
-    .select("id, stripe_secret_key, stripe_currency, yookassa_shop_id, yookassa_secret_key, prodamus_shop_url, prodamus_secret_key, payment_success_message, payment_return_url")
-    .eq("user_id", userId);
   const payments = new Map<string, { stripe: boolean; currency: string; yookassa: boolean; shopId: string | null; prodamus: boolean; shopUrl: string | null; successMessage: string | null; returnUrl: string | null }>(
     paymentRows.error
       ? []
@@ -371,10 +367,6 @@ export async function listAgents(): Promise<AgentRecord[]> {
           ] as const;
         }),
   );
-  const bookingRows = await supabase
-    .from("agents")
-    .select("id, yclients_platform, yclients_company_id, yclients_partner_token, dikidi_booking_url")
-    .eq("user_id", userId);
   const booking = new Map<string, { connected: boolean; platform: "yclients" | "altegio"; companyId: string | null; dikidiUrl: string | null }>(
     bookingRows.error
       ? []

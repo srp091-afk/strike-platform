@@ -25,12 +25,14 @@ function formatTime(value: string | null) {
 export function OutreachMonitor({
   campaign,
   logs,
+  logsLoading = false,
   counts,
   nextDispatchAt = null,
   onChanged,
 }: {
   campaign: OutreachCampaign;
   logs: OutreachLog[];
+  logsLoading?: boolean;
   counts: OutreachCounts;
   nextDispatchAt?: string | null;
   onChanged: () => void;
@@ -331,13 +333,21 @@ export function OutreachMonitor({
       <section className={`${cardClass} !p-0 overflow-hidden`}>
         <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-4">
           <h2 className="font-sans text-[16px] font-semibold tracking-[-0.01em] leading-snug text-neutral-900">База и статусы</h2>
-          {counts.total > logs.length ? (
-            <span className="text-xs tabular-nums text-neutral-500">
-              Показаны первые {logs.length} из {counts.total}
-            </span>
-          ) : counts.total > 0 ? (
-            <span className="text-xs tabular-nums text-neutral-500">Всего контактов: {counts.total}</span>
-          ) : null}
+          <div className="flex items-center gap-3">
+            {logsLoading ? (
+              <span className="inline-flex items-center gap-1.5 text-xs text-neutral-500">
+                <Loader2 className="size-3.5 animate-spin" />
+                Загружаем контакты...
+              </span>
+            ) : null}
+            {counts.total > logs.length ? (
+              <span className="text-xs tabular-nums text-neutral-500">
+                Показаны первые {logs.length} из {counts.total}
+              </span>
+            ) : counts.total > 0 ? (
+              <span className="text-xs tabular-nums text-neutral-500">Всего контактов: {counts.total}</span>
+            ) : null}
+          </div>
         </div>
         {logs.length === 0 ? (
           <p className="border-t border-neutral-200/80 px-6 py-10 text-sm text-neutral-500">

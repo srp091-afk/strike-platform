@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import useSWR from "swr";
 
@@ -30,7 +31,13 @@ function InboxSkeleton() {
   );
 }
 
-export function ChatsPageClient({ creditsExhausted = false }: { creditsExhausted?: boolean }) {
+export function ChatsPageClient({
+  creditsExhausted = false,
+  creditsBanner,
+}: {
+  creditsExhausted?: boolean;
+  creditsBanner?: ReactNode;
+}) {
   const ready = useClientReady();
   const params = useSearchParams();
   const requestedChat = params.get("chat");
@@ -69,7 +76,7 @@ export function ChatsPageClient({ creditsExhausted = false }: { creditsExhausted
       title="Чаты"
       description="Живые переписки из подключённых каналов. Агента можно остановить в конкретном диалоге."
     >
-      <CreditsBanner show={creditsExhausted} />
+      {creditsBanner ?? <CreditsBanner show={creditsExhausted} />}
       {booting ? (
         <InboxSkeleton />
       ) : (

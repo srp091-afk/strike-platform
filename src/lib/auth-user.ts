@@ -60,36 +60,36 @@ function developmentUser(): User {
   } as User;
 }
 
+export async function syncAuthenticatedUserProfile(user: User): Promise<void> {
+  const metadata = (user.user_metadata ?? {}) as Record<string, unknown>;
+  const fullName = googleNameOf(metadata, user.email ?? "");
+  const admin = createSupabaseAdminClient();
+  const email = user.email?.trim().toLowerCase() ?? "";
+
+  const [profileResult, claimResult] = await Promise.all([
+    admin.from("profiles").upsert({ id: user.id, full_name: fullName }, { onConflict: "id", ignoreDuplicates: true }),
+    email
+      ? admin
+          .from("account_delegations")
+          .update({ delegate_id: user.id, updated_at: new Date().toISOString() })
+          .eq("delegate_email", email)
+          .is("delegate_id", null)
+      : Promise.resolve({ error: null }),
+  ]);
+
+  if (profileResult.error) {
+    console.error("[auth] profiles sync:", profileResult.error.message);
+  }
+  if (claimResult.error && !/account_delegations/.test(claimResult.error.message)) {
+    console.error("[delegations]", claimResult.error.message);
+  }
+}
+
 export const getAuthenticatedUserId = cache(async () => {
   const user = await readUser();
   if (!user) {
     throw new Error("Нужно войти через Google.");
   }
-
-  const metadata = (user.user_metadata ?? {}) as Record<string, unknown>;
-  const fullName = googleNameOf(metadata, user.email ?? "");
-  const admin = createSupabaseAdminClient();
-  const { error: profileError } = await admin.from("profiles").upsert(
-    { id: user.id, full_name: fullName },
-    { onConflict: "id", ignoreDuplicates: true },
-  );
-
-  if (profileError) {
-    throw new Error(profileError.message);
-  }
-
-  const email = user.email?.trim().toLowerCase() ?? "";
-  if (email) {
-    const { error: claimError } = await admin
-      .from("account_delegations")
-      .update({ delegate_id: user.id, updated_at: new Date().toISOString() })
-      .eq("delegate_email", email)
-      .is("delegate_id", null);
-    if (claimError && !/account_delegations/.test(claimError.message)) {
-      console.error("[delegations]", claimError.message);
-    }
-  }
-
   return user.id;
 });
 
@@ -97,7 +97,6 @@ export const getAccountProfile = cache(async (): Promise<AccountProfile | null> 
   const user = await readUser();
   if (!user) return null;
 
-  await getAuthenticatedUserId();
   const metadata = (user.user_metadata ?? {}) as Record<string, unknown>;
   const email = user.email ?? "";
   const googleName = googleNameOf(metadata, email);

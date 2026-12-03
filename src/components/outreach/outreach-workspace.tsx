@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import Link from "next/link";
+import { useState, useSyncExternalStore } from "react";
 import useSWR from "swr";
 
 import { CampaignStatusBadge } from "@/components/outreach/outreach-ui";
@@ -13,19 +14,41 @@ import { jsonFetcher } from "@/lib/swr";
 export type CampaignState = {
   campaign: OutreachCampaign;
   logs: OutreachLog[];
+  logsComplete?: boolean;
   counts: OutreachCounts;
   nextDispatchAt?: string | null;
 };
 
+type WorkspaceTab = "settings" | "monitoring";
+
+function usePageVisible() {
+  return useSyncExternalStore(
+    (onStoreChange) => {
+      document.addEventListener("visibilitychange", onStoreChange);
+      return () => document.removeEventListener("visibilitychange", onStoreChange);
+    },
+    () => document.visibilityState !== "hidden",
+    () => true,
+  );
+}
+
 export function OutreachWorkspace({ initial, agents }: { initial: CampaignState; agents: OutreachAgentOption[] }) {
   const id = initial.campaign.id;
-  // Живое обновление мониторинга: пока рассылка в работе, опрашиваем состояние раз в 4 секунды.
-  const { data, mutate } = useSWR<CampaignState>(`/api/leads/${id}`, jsonFetcher, {
+  const [tab, setTab] = useState<WorkspaceTab>("settings");
+  const pageVisible = usePageVisible();
+  const swrKey = tab === "monitoring" ? `/api/leads/${id}` : `/api/leads/${id}?logs=sample`;
+
+  // Поллинг работает только на вкладке «Мониторинг» при активной кампании и видимой вкладке браузера.
+  const { data, isValidating, mutate } = useSWR<CampaignState>(swrKey, jsonFetcher, {
     fallbackData: initial,
+    keepPreviousData: true,
     revalidateOnFocus: false,
-    refreshInterval: (latest) => (latest?.campaign.status === "active" ? 4000 : 0),
+    revalidateOnMount: tab === "monitoring",
+    refreshInterval: (latest) =>
+      tab === "monitoring" && pageVisible && latest?.campaign.status === "active" ? 5000 : 0,
   });
   const state = data ?? initial;
+  const logsLoading = tab === "monitoring" && state.logsComplete === false && isValidating;
 
   return (
     <div className="mx-auto w-full max-w-7xl px-6 py-10">
@@ -45,7 +68,7 @@ export function OutreachWorkspace({ initial, agents }: { initial: CampaignState;
         />
       </header>
 
-      <Tabs defaultValue="settings" className="mt-7">
+      <Tabs value={tab} onValueChange={(next) => setTab(next === "monitoring" ? "monitoring" : "settings")} className="mt-7">
         <TabsList className="inline-flex h-10 w-full max-w-xs rounded-xl border border-neutral-200/80 bg-[#ffffff] p-1 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
           <TabsTrigger
             value="settings"
@@ -74,6 +97,7 @@ export function OutreachWorkspace({ initial, agents }: { initial: CampaignState;
           <OutreachMonitor
             campaign={state.campaign}
             logs={state.logs}
+            logsLoading={logsLoading}
             counts={state.counts}
             nextDispatchAt={state.nextDispatchAt}
             onChanged={() => void mutate()}

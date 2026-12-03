@@ -1,6 +1,7 @@
 import { type EmailOtpType } from "@supabase/auth-js";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { syncAuthenticatedUserProfile } from "@/lib/auth-user";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 
 const OTP_TYPES = new Set<EmailOtpType>([
@@ -27,10 +28,13 @@ export async function GET(request: NextRequest) {
   const supabase = await createSupabaseServerClient();
 
   if (code && !tokenHash) {
-    const { error } = await supabase.auth.exchangeCodeForSession(code);
+    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
     if (error) {
       console.error("Auth confirm error:", error.message);
       return NextResponse.redirect(new URL(`/login?error=${encodeURIComponent(error.message)}`, origin));
+    }
+    if (data.user) {
+      await syncAuthenticatedUserProfile(data.user);
     }
     return NextResponse.redirect(new URL(next, origin));
   }
@@ -39,7 +43,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL("/login?error=no_token", origin));
   }
 
-  const { error } = await supabase.auth.verifyOtp({
+  const { data, error } = await supabase.auth.verifyOtp({
     type: type as EmailOtpType,
     token_hash: tokenHash,
   });
@@ -49,6 +53,10 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(
       new URL(`/login?error=${encodeURIComponent(error.message)}`, origin),
     );
+  }
+
+  if (data.user) {
+    await syncAuthenticatedUserProfile(data.user);
   }
 
   return NextResponse.redirect(new URL(next, origin));
