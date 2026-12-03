@@ -1,5 +1,18 @@
 import type { HumanizeSettings } from "@/lib/agents/humanize-text";
 
+export type AgentType = "text" | "voice";
+
+export function readAgentType(value: unknown): AgentType {
+  return value === "voice" ? "voice" : "text";
+}
+
+export type VoiceAgentSummary = {
+  voice_name: string;
+  voice_engine: string;
+  language: string;
+  widget_enabled: boolean;
+};
+
 export const AGENT_MODELS = [
   { value: "gpt-4o-mini", label: "Базовая" },
   { value: "gpt-4o", label: "Продвинутая" },
@@ -150,6 +163,8 @@ export function readWidgetSettings(source: Record<string, unknown> | null | unde
 
 export type AgentRecord = {
   id: string;
+  agent_type: AgentType;
+  voiceSummary?: VoiceAgentSummary | null;
   /** Позиция в списке (drag-and-drop), меньше — выше. */
   order_index: number;
   name: string;

@@ -1,0 +1,680 @@
+import "server-only";
+
+import type OpenAI from "openai";
+
+import { normalizeAgentModel } from "@/lib/agent-models";
+import { withKnowledge } from "@/lib/knowledge";
+import { getOpenAI } from "@/lib/openai";
+import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+import { checkVoiceStartAllowance, syncVoiceSessionBilling } from "@/lib/voice/billing";
+import {
+  captureVoiceLead,
+  VOICE_LEAD_SYSTEM_RULE,
+  VOICE_NOTIFY_MANAGER_CHAT_TOOL,
+  VOICE_NOTIFY_MANAGER_RESPONSE_TOOL,
+} from "@/lib/voice/lead-capture";
+import { signVoiceSessionToken } from "@/lib/voice/security";
+import {
+  DEFAULT_VOICE_SYSTEM_PROMPT,
+  readVoiceConfig,
+  type VoiceAgentConfig,
+  type VoiceTranscriptEntry,
+} from "@/lib/voice/types";
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type PublicVoiceWidgetConfig = {
+  agentId: string;
+  agentName: string;
+  language: string;
+  multilingual: boolean;
+  voice_engine: VoiceAgentConfig["voice_engine"];
+  greeting_text: string;
+  allow_interruptions: boolean;
+  silence_timeout_ms: number;
+  idle_timeout_sec: number;
+  widget_title: string;
+  widget_subtitle: string;
+  widget_position: VoiceAgentConfig["widget_position"];
+  widget_theme: VoiceAgentConfig["widget_theme"];
+  widget_accent_color: string;
+  widget_sphere_color: string;
+  widget_launcher_label: string;
+  widget_chips: string[];
+  widget_allow_text_input: boolean;
+  widget_auto_open: boolean;
+  widget_open_delay: number;
+  max_session_seconds: number;
+};
+
+export type LoadedVoiceAgent = {
+  id: string;
+  userId: string;
+  name: string;
+  systemPrompt: string;
+  model: string;
+  temperature: number;
+  isActive: boolean;
+  telegramChatId: string | null;
+  notifyEmailEnabled: boolean;
+  notifyEmailAddress: string | null;
+  config: VoiceAgentConfig;
+};
+
+export function toPublicWidgetConfig(agent: LoadedVoiceAgent, maxSessionSecondsOverride?: number): PublicVoiceWidgetConfig {
+  const { config } = agent;
+  return {
+    agentId: agent.id,
+    agentName: agent.name,
+    language: config.language,
+    multilingual: config.multilingual,
+    voice_engine: config.voice_engine,
+    greeting_text: config.greeting_text,
+    allow_interruptions: config.allow_interruptions,
+    silence_timeout_ms: config.silence_timeout_ms,
+    idle_timeout_sec: config.idle_timeout_sec,
+    widget_title: config.widget_title,
+    widget_subtitle: config.widget_subtitle,
+    widget_position: config.widget_position,
+    widget_theme: config.widget_theme,
+    widget_accent_color: config.widget_accent_color,
+    widget_sphere_color: config.widget_sphere_color,
+    widget_launcher_label: config.widget_launcher_label,
+    widget_chips: config.widget_chips,
+    widget_allow_text_input: config.widget_allow_text_input,
+    widget_auto_open: config.widget_auto_open,
+    widget_open_delay: config.widget_open_delay,
+    max_session_seconds: maxSessionSecondsOverride ?? config.max_session_seconds,
+  };
+}
+
+/** Загружает голосового агента по ID для публичного виджета/пайплайна (без кук авторизации). */
+export async function loadPublicVoiceAgent(agentId: string): Promise<LoadedVoiceAgent | null> {
+  if (!UUID_PATTERN.test(agentId)) return null;
+  const admin = createSupabaseAdminClient();
+
+  const primary = await admin
+    .from("agents")
+    .select(
+      "id, user_id, agent_type, name, system_prompt, model, temperature, is_active, telegram_chat_id, notify_email_enabled, notify_email_address",
+    )
+    .eq("id", agentId)
+    .maybeSingle();
+
+  const agentResult =
+    primary.error && /telegram_chat_id|notify_email/i.test(primary.error.message)
+      ? await admin
+          .from("agents")
+          .select("id, user_id, agent_type, name, system_prompt, model, temperature, is_active")
+          .eq("id", agentId)
+          .maybeSingle()
+      : primary;
+
+  if (agentResult.error || !agentResult.data) return null;
+  if (agentResult.data.agent_type !== "voice") return null;
+
+  const configResult = await admin.from("voice_agent_configs").select("*").eq("agent_id", agentId).maybeSingle();
+  if (configResult.error) return null;
+
+  const row = agentResult.data as Record<string, unknown>;
+  const config = readVoiceConfig((configResult.data as Record<string, unknown> | null) ?? null);
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    name: typeof row.name === "string" && row.name.trim() ? row.name.trim() : "Голосовой агент",
+    systemPrompt:
+      typeof row.system_prompt === "string" && row.system_prompt.trim()
+        ? row.system_prompt.trim()
+        : DEFAULT_VOICE_SYSTEM_PROMPT,
+    model: normalizeAgentModel(row.model),
+    temperature: Number.isFinite(Number(row.temperature)) ? Number(row.temperature) : 0.7,
+    isActive: row.is_active === true,
+    telegramChatId: typeof row.telegram_chat_id === "string" && row.telegram_chat_id.trim() ? row.telegram_chat_id.trim() : null,
+    notifyEmailEnabled: row.notify_email_enabled === true,
+    notifyEmailAddress:
+      typeof row.notify_email_address === "string" && row.notify_email_address.trim() ? row.notify_email_address.trim() : null,
+    config,
+  };
+}
+
+export async function createPublicVoiceSession(input: {
+  agent: LoadedVoiceAgent;
+  visitorId: string;
+  originHost: string;
+  pageUrl?: string | null;
+}) {
+  const allowance = await checkVoiceStartAllowance({
+    agentId: input.agent.id,
+    userId: input.agent.userId,
+    config: input.agent.config,
+  });
+
+  if (!allowance.ok) {
+    return {
+      ok: false as const,
+      status: allowance.status,
+      error: allowance.error,
+    };
+  }
+
+  const admin = createSupabaseAdminClient();
+  const visitorId = input.visitorId.trim().slice(0, 80) || crypto.randomUUID();
+  const pageUrl = typeof input.pageUrl === "string" && input.pageUrl.trim() ? input.pageUrl.trim().slice(0, 500) : null;
+
+  const { data, error } = await admin
+    .from("voice_sessions")
+    .insert({
+      agent_id: input.agent.id,
+      user_id: input.agent.userId,
+      visitor_id: visitorId,
+      origin_host: input.originHost.slice(0, 255),
+      page_url: pageUrl,
+      status: "active",
+      transcript: [],
+    })
+    .select("id, started_at")
+    .single();
+
+  if (error || !data) {
+    return {
+      ok: false as const,
+      status: 500,
+      error: "Не удалось создать голосовую сессию.",
+    };
+  }
+
+  const sessionId = String(data.id);
+  const { token, expiresAt } = signVoiceSessionToken({
+    sessionId,
+    agentId: input.agent.id,
+    originHost: input.originHost,
+    ttlSeconds: allowance.effectiveMaxSessionSeconds + 30,
+  });
+
+  return {
+    ok: true as const,
+    sessionId,
+    sessionToken: token,
+    expiresAt,
+    widgetConfig: toPublicWidgetConfig(input.agent, allowance.effectiveMaxSessionSeconds),
+  };
+}
+
+export type ActiveVoiceSession = {
+  id: string;
+  agentId: string;
+  userId: string;
+  originHost: string | null;
+  pageUrl: string | null;
+  startedAt: string;
+  turnsCount: number;
+  tokensUsed: number;
+  ttsCharsUsed: number;
+  scSpent: number;
+  transcript: VoiceTranscriptEntry[];
+};
+
+export async function verifyActiveVoiceSession(
+  sessionId: string,
+  agentId: string,
+  options?: { maxSessionSeconds?: number; agentName?: string; scPerMinute?: number },
+): Promise<{ session: ActiveVoiceSession; expired: boolean } | null> {
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await admin
+    .from("voice_sessions")
+    .select("id, agent_id, user_id, origin_host, page_url, status, started_at, transcript, turns_count, tokens_used, tts_chars_used, sc_spent")
+    .eq("id", sessionId)
+    .eq("agent_id", agentId)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  if (data.status !== "active") return null;
+
+  const startedAt = String(data.started_at);
+  const elapsedSec = Math.max(0, Math.round((Date.now() - Date.parse(startedAt)) / 1000));
+  const maxSec = options?.maxSessionSeconds;
+
+  if (typeof maxSec === "number" && Number.isFinite(maxSec) && elapsedSec > maxSec + 10) {
+    await closeVoiceSession({
+      sessionId: String(data.id),
+      agentId: String(data.agent_id),
+      status: "limit_reached",
+      durationSeconds: maxSec,
+      userId: String(data.user_id),
+      agentName: options?.agentName,
+      scPerMinute: options?.scPerMinute,
+    });
+    return {
+      expired: true,
+      session: {
+        id: String(data.id),
+        agentId: String(data.agent_id),
+        userId: String(data.user_id),
+        originHost: typeof data.origin_host === "string" && data.origin_host ? data.origin_host : null,
+        pageUrl: typeof data.page_url === "string" && data.page_url ? data.page_url : null,
+        startedAt,
+        turnsCount: Number(data.turns_count ?? 0),
+        tokensUsed: Number(data.tokens_used ?? 0),
+        ttsCharsUsed: Number(data.tts_chars_used ?? 0),
+        scSpent: Number(data.sc_spent ?? 0),
+        transcript: Array.isArray(data.transcript) ? (data.transcript as VoiceTranscriptEntry[]) : [],
+      },
+    };
+  }
+
+  return {
+    expired: false,
+    session: {
+      id: String(data.id),
+      agentId: String(data.agent_id),
+      userId: String(data.user_id),
+      originHost: typeof data.origin_host === "string" && data.origin_host ? data.origin_host : null,
+      pageUrl: typeof data.page_url === "string" && data.page_url ? data.page_url : null,
+      startedAt,
+      turnsCount: Number(data.turns_count ?? 0),
+      tokensUsed: Number(data.tokens_used ?? 0),
+      ttsCharsUsed: Number(data.tts_chars_used ?? 0),
+      scSpent: Number(data.sc_spent ?? 0),
+      transcript: Array.isArray(data.transcript) ? (data.transcript as VoiceTranscriptEntry[]) : [],
+    },
+  };
+}
+
+export async function appendVoiceTranscriptEntries(input: {
+  sessionId: string;
+  entries: VoiceTranscriptEntry[];
+  turnsIncrement?: number;
+  tokensIncrement?: number;
+  ttsCharsIncrement?: number;
+  languageDetected?: string | null;
+}) {
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await admin
+    .from("voice_sessions")
+    .select("transcript, turns_count, tokens_used, tts_chars_used, started_at")
+    .eq("id", input.sessionId)
+    .maybeSingle();
+
+  if (error || !data) return null;
+
+  const existing = Array.isArray(data.transcript) ? (data.transcript as VoiceTranscriptEntry[]) : [];
+  const nextTranscript = [...existing, ...input.entries].slice(-200);
+  const elapsedSec = Math.max(0, Math.round((Date.now() - Date.parse(String(data.started_at))) / 1000));
+  const nextDuration = Number.isFinite(elapsedSec) ? elapsedSec : 0;
+  const nextTurns = Number(data.turns_count ?? 0) + (input.turnsIncrement ?? 0);
+
+  await admin
+    .from("voice_sessions")
+    .update({
+      transcript: nextTranscript,
+      duration_seconds: nextDuration,
+      turns_count: nextTurns,
+      tokens_used: Number(data.tokens_used ?? 0) + (input.tokensIncrement ?? 0),
+      tts_chars_used: Number(data.tts_chars_used ?? 0) + (input.ttsCharsIncrement ?? 0),
+      ...(input.languageDetected ? { language_detected: input.languageDetected.slice(0, 24) } : {}),
+    })
+    .eq("id", input.sessionId);
+
+  return { durationSeconds: nextDuration, turnsCount: nextTurns };
+}
+
+export async function closeVoiceSession(input: {
+  sessionId: string;
+  agentId: string;
+  status?: "completed" | "limit_reached" | "error";
+  durationSeconds?: number;
+  userId?: string;
+  agentName?: string;
+  scPerMinute?: number;
+}) {
+  const admin = createSupabaseAdminClient();
+  const { data } = await admin
+    .from("voice_sessions")
+    .select("id, user_id, started_at, status, duration_seconds, turns_count")
+    .eq("id", input.sessionId)
+    .eq("agent_id", input.agentId)
+    .maybeSingle();
+
+  if (!data) return false;
+
+  const serverElapsed = Math.max(0, Math.round((Date.now() - Date.parse(String(data.started_at))) / 1000));
+  const duration =
+    typeof input.durationSeconds === "number" && Number.isFinite(input.durationSeconds) && input.durationSeconds >= 0
+      ? Math.min(serverElapsed + 5, Math.round(input.durationSeconds))
+      : Math.max(Number(data.duration_seconds ?? 0), serverElapsed);
+
+  await admin
+    .from("voice_sessions")
+    .update({
+      status: data.status === "active" ? (input.status ?? "completed") : data.status,
+      ended_at: new Date().toISOString(),
+      duration_seconds: duration,
+    })
+    .eq("id", input.sessionId);
+
+  let scPerMinute = input.scPerMinute;
+  let agentName = input.agentName;
+  if (!scPerMinute || !agentName) {
+    const [agentRes, configRes] = await Promise.all([
+      admin.from("agents").select("name").eq("id", input.agentId).maybeSingle(),
+      admin.from("voice_agent_configs").select("sc_per_minute").eq("agent_id", input.agentId).maybeSingle(),
+    ]);
+    agentName = agentName ?? (typeof agentRes.data?.name === "string" ? agentRes.data.name : "Голосовой агент");
+    scPerMinute = scPerMinute ?? Number(configRes.data?.sc_per_minute ?? 10);
+  }
+
+  await syncVoiceSessionBilling({
+    sessionId: input.sessionId,
+    userId: input.userId ?? String(data.user_id),
+    agentName: agentName ?? "Голосовой агент",
+    scPerMinute: scPerMinute ?? 10,
+    durationSeconds: duration,
+    turnsCount: Number(data.turns_count ?? 0),
+  });
+
+  return true;
+}
+
+export function buildVoiceOralSystemPrompt(input: {
+  basePrompt: string;
+  config: VoiceAgentConfig;
+  leadCaptureEnabled?: boolean;
+}): string {
+  const langRule = input.config.multilingual
+    ? input.config.language === "auto"
+      ? "Язык: всегда отвечай строго на том языке, на котором обратился пользователь."
+      : `Язык: основной язык общения — ${input.config.language}, но если собеседник переходит на другой язык, отвечай на его языке.`
+    : `Язык: отвечай строго на языке (${input.config.language === "auto" ? "ru" : input.config.language}).`;
+
+  const oralRules = `ПРАВИЛА ГОЛОСОВОГО ОЗВУЧИВАНИЯ:
+- ${langRule}
+- Отвечай кратко и естественно, 1–3 предложения за раз, как в живом телефонном разговоре.
+- НИКАКИХ markdown-символов (*, #, \`), списков, таблиц и эмодзи.
+- Символы валют и знаки вроде % пиши словами («долларов», «рублей», «процентов»).
+- Опирайся только на факты из инструкции и контекста базы знаний. Не выдумывай цены и условия.`;
+
+  return [input.basePrompt, oralRules, input.leadCaptureEnabled ? VOICE_LEAD_SYSTEM_RULE : ""]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+export type VoiceChatHistoryItem = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+/**
+ * Потоковая генерация ответа для голосового виджета с подключением RAG-контекста (withKnowledge)
+ * и поддержкой инструмента `notify_manager` для сохранения лидов в CRM и уведомлений менеджеру.
+ */
+export async function streamVoiceAgentReply(input: {
+  agent: LoadedVoiceAgent;
+  session: ActiveVoiceSession;
+  messages: VoiceChatHistoryItem[];
+  lastUserText: string;
+  signal: AbortSignal;
+}): Promise<{
+  stream: ReadableStream<Uint8Array>;
+  collectFullText: () => Promise<{ text: string; tokens: number }>;
+}> {
+  const leadCaptureEnabled = input.agent.config.crm_leads_enabled || input.agent.config.notify_on_lead;
+  const baseSystem = buildVoiceOralSystemPrompt({
+    basePrompt: input.agent.systemPrompt,
+    config: input.agent.config,
+    leadCaptureEnabled,
+  });
+  const systemWithRag = await withKnowledge(baseSystem, input.agent.id, input.lastUserText);
+
+  const client = getOpenAI();
+  const model = input.agent.model;
+  const temperature = model.includes("gpt-6") ? 1 : Math.min(2, Math.max(0, input.agent.temperature));
+
+  let fullText = "";
+  let totalTokens = 0;
+  let resolveDone!: (result: { text: string; tokens: number }) => void;
+  const donePromise = new Promise<{ text: string; tokens: number }>((resolve) => {
+    resolveDone = resolve;
+  });
+
+  const encoder = new TextEncoder();
+  const transcriptForLead: VoiceTranscriptEntry[] = [
+    ...input.session.transcript,
+    { role: "user", text: input.lastUserText, source: "voice", ts: new Date().toISOString() },
+  ];
+
+  if (model.includes("gpt-6")) {
+    const tools = leadCaptureEnabled ? [VOICE_NOTIFY_MANAGER_RESPONSE_TOOL] : undefined;
+    const responseStream = await client.responses.create(
+      {
+        model,
+        stream: true,
+        store: true,
+        input: [
+          { role: "system", content: systemWithRag },
+          ...input.messages.map((item) => ({ role: item.role, content: item.content })),
+        ],
+        ...(tools ? { tools, tool_choice: "auto" as const } : {}),
+      },
+      { signal: input.signal },
+    );
+
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        try {
+          let responseId = "";
+          const toolCalls: Array<{ callId: string; name: string; args: string }> = [];
+
+          for await (const event of responseStream) {
+            if (event.type === "response.created" && event.response?.id) {
+              responseId = event.response.id;
+            } else if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
+              const clean = event.delta.replace(/[*`#]/g, "");
+              if (clean) {
+                fullText += clean;
+                controller.enqueue(encoder.encode(clean));
+              }
+            } else if (
+              event.type === "response.output_item.done" &&
+              event.item.type === "function_call" &&
+              event.item.name === "notify_manager"
+            ) {
+              toolCalls.push({
+                callId: event.item.call_id,
+                name: event.item.name,
+                args: event.item.arguments,
+              });
+            } else if (event.type === "response.completed") {
+              if (event.response?.id) responseId = event.response.id;
+              if (event.response?.usage) {
+                totalTokens += Number(event.response.usage.total_tokens ?? 0);
+              }
+            }
+          }
+
+          if (toolCalls.length > 0 && responseId && !input.signal.aborted) {
+            const outputs: OpenAI.Responses.ResponseInputItem.FunctionCallOutput[] = [];
+            for (const call of toolCalls) {
+              const result = await captureVoiceLead({
+                agent: input.agent,
+                session: {
+                  id: input.session.id,
+                  originHost: input.session.originHost,
+                  pageUrl: input.session.pageUrl,
+                },
+                argsRaw: call.args,
+                transcript: transcriptForLead,
+              });
+              outputs.push({
+                type: "function_call_output",
+                call_id: call.callId,
+                output: JSON.stringify(result),
+              });
+            }
+
+            const followUp = await client.responses.create(
+              {
+                model,
+                stream: true,
+                previous_response_id: responseId,
+                input: outputs,
+                ...(tools ? { tools, tool_choice: "none" as const } : {}),
+              },
+              { signal: input.signal },
+            );
+
+            for await (const event of followUp) {
+              if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
+                const clean = event.delta.replace(/[*`#]/g, "");
+                if (clean) {
+                  fullText += clean;
+                  controller.enqueue(encoder.encode(clean));
+                }
+              } else if (event.type === "response.completed" && event.response?.usage) {
+                totalTokens += Number(event.response.usage.total_tokens ?? 0);
+              }
+            }
+          }
+        } catch (error) {
+          if (!input.signal.aborted) {
+            console.error("[voice chat responses]", error instanceof Error ? error.message : error);
+          }
+        } finally {
+          controller.close();
+          resolveDone({ text: fullText.trim(), tokens: totalTokens });
+        }
+      },
+      cancel() {
+        responseStream.controller.abort();
+        resolveDone({ text: fullText.trim(), tokens: totalTokens });
+      },
+    });
+
+    return { stream, collectFullText: () => donePromise };
+  }
+
+  const baseMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
+    { role: "system", content: systemWithRag },
+    ...input.messages.map((item): OpenAI.Chat.ChatCompletionMessageParam => ({
+      role: item.role,
+      content: item.content,
+    })),
+  ];
+
+  const tools = leadCaptureEnabled ? [VOICE_NOTIFY_MANAGER_CHAT_TOOL] : undefined;
+
+  const completion = await client.chat.completions.create(
+    {
+      model,
+      temperature,
+      max_tokens: 240,
+      stream: true,
+      stream_options: { include_usage: true },
+      messages: baseMessages,
+      ...(tools ? { tools, tool_choice: "auto" as const } : {}),
+    },
+    { signal: input.signal },
+  );
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      try {
+        const callsByIndex = new Map<number, { id: string; name: string; arguments: string }>();
+
+        for await (const part of completion) {
+          const delta = part.choices[0]?.delta;
+          if (delta?.content) {
+            const clean = delta.content.replace(/[*`#]/g, "");
+            if (clean) {
+              fullText += clean;
+              controller.enqueue(encoder.encode(clean));
+            }
+          }
+
+          if (Array.isArray(delta?.tool_calls)) {
+            for (const tc of delta.tool_calls) {
+              const entry = callsByIndex.get(tc.index) ?? { id: "", name: "", arguments: "" };
+              if (tc.id) entry.id = tc.id;
+              if (tc.function?.name) entry.name += tc.function.name;
+              if (tc.function?.arguments) entry.arguments += tc.function.arguments;
+              callsByIndex.set(tc.index, entry);
+            }
+          }
+
+          if (part.usage?.total_tokens) {
+            totalTokens += Number(part.usage.total_tokens);
+          }
+        }
+
+        const toolCalls = [...callsByIndex.values()].filter((call) => call.id && call.name === "notify_manager");
+        if (toolCalls.length > 0 && !input.signal.aborted) {
+          const toolMessages: OpenAI.Chat.ChatCompletionToolMessageParam[] = [];
+          for (const call of toolCalls) {
+            const result = await captureVoiceLead({
+              agent: input.agent,
+              session: {
+                id: input.session.id,
+                originHost: input.session.originHost,
+                pageUrl: input.session.pageUrl,
+              },
+              argsRaw: call.arguments,
+              transcript: transcriptForLead,
+            });
+            toolMessages.push({
+              role: "tool",
+              tool_call_id: call.id,
+              content: JSON.stringify(result),
+            });
+          }
+
+          const second = await client.chat.completions.create(
+            {
+              model,
+              temperature,
+              max_tokens: 220,
+              stream: true,
+              stream_options: { include_usage: true },
+              messages: [
+                ...baseMessages,
+                {
+                  role: "assistant",
+                  content: fullText || null,
+                  tool_calls: toolCalls.map((call) => ({
+                    id: call.id,
+                    type: "function" as const,
+                    function: { name: call.name, arguments: call.arguments },
+                  })),
+                },
+                ...toolMessages,
+              ],
+            },
+            { signal: input.signal },
+          );
+
+          for await (const part of second) {
+            const deltaText = part.choices[0]?.delta?.content?.replace(/[*`#]/g, "");
+            if (deltaText) {
+              fullText += deltaText;
+              controller.enqueue(encoder.encode(deltaText));
+            }
+            if (part.usage?.total_tokens) {
+              totalTokens += Number(part.usage.total_tokens);
+            }
+          }
+        }
+      } catch (error) {
+        if (!input.signal.aborted) {
+          console.error("[voice chat stream]", error instanceof Error ? error.message : error);
+        }
+      } finally {
+        controller.close();
+        resolveDone({ text: fullText.trim(), tokens: totalTokens });
+      }
+    },
+    cancel() {
+      completion.controller.abort();
+      resolveDone({ text: fullText.trim(), tokens: totalTokens });
+    },
+  });
+
+  return { stream, collectFullText: () => donePromise };
+}

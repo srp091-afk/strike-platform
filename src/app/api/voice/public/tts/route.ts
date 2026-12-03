@@ -1,0 +1,62 @@
+import { after, connection, type NextRequest } from "next/server";
+
+import { clientIp, isRateLimited } from "@/lib/demo-rate-limit";
+import { appendVoiceTranscriptEntries } from "@/lib/voice/pipeline";
+import { authorizePublicVoiceSession } from "@/lib/voice/public-auth";
+import { synthesizeVoicePreview } from "@/lib/voice/voices";
+
+export const maxDuration = 30;
+
+const MAX_TEXT_CHARS = 600;
+const RATE_MAX_REQUESTS = 160;
+
+export async function POST(request: NextRequest) {
+  await connection();
+
+  if (isRateLimited("voice-public-tts", clientIp(request), RATE_MAX_REQUESTS)) {
+    return Response.json({ error: "Слишком много запросов. Попробуйте позже." }, { status: 429 });
+  }
+
+  const auth = await authorizePublicVoiceSession(request);
+  if (!auth.ok) return auth.response;
+
+  const body = (await request.json().catch(() => null)) as { text?: unknown } | null;
+  const text = typeof body?.text === "string" ? body.text.trim().slice(0, MAX_TEXT_CHARS) : "";
+  if (!text) {
+    return Response.json({ error: "Нужен непустой text." }, { status: 400 });
+  }
+
+  const { agent, session } = auth.context;
+  const { config } = agent;
+
+  const result = await synthesizeVoicePreview({
+    provider: config.voice_provider,
+    voiceId: config.voice_id,
+    text,
+    ttsModel: config.tts_model,
+    speechRate: config.speech_rate,
+    stability: config.voice_stability,
+    similarity: config.voice_similarity,
+    style: config.voice_style,
+    maxChars: MAX_TEXT_CHARS,
+  });
+
+  if (!result.ok) {
+    return Response.json({ error: result.error }, { status: result.status });
+  }
+
+  after(async () => {
+    await appendVoiceTranscriptEntries({
+      sessionId: session.id,
+      entries: [],
+      ttsCharsIncrement: text.length,
+    });
+  });
+
+  return new Response(result.audio, {
+    headers: {
+      "Content-Type": result.contentType,
+      "Cache-Control": "no-store",
+    },
+  });
+}

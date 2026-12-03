@@ -1,0 +1,330 @@
+import { z } from "zod";
+
+import { AGENT_MODELS, DEFAULT_AGENT_MODEL, normalizeAgentModel, type AgentModel } from "@/lib/agent-models";
+
+export const VOICE_ENGINES = [
+  { value: "cascade_elevenlabs", label: "Каскад (Whisper + LLM + ElevenLabs)" },
+  { value: "openai_realtime", label: "OpenAI Realtime (WebRTC · скоро)" },
+] as const;
+
+export type VoiceEngine = (typeof VOICE_ENGINES)[number]["value"];
+
+export const VOICE_PROVIDERS = ["elevenlabs", "openai"] as const;
+export type VoiceProvider = (typeof VOICE_PROVIDERS)[number];
+
+export const VOICE_LANGUAGES = [
+  { value: "auto", label: "Автоопределение (мультиязычный)" },
+  { value: "ru", label: "Русский" },
+  { value: "en", label: "English" },
+  { value: "de", label: "Deutsch" },
+  { value: "es", label: "Español" },
+  { value: "fr", label: "Français" },
+  { value: "tr", label: "Türkçe" },
+  { value: "uk", label: "Українська" },
+  { value: "ka", label: "ქართული" },
+  { value: "kk", label: "Қазақша" },
+] as const;
+
+export const VOICE_TTS_MODELS = [
+  { value: "eleven_turbo_v2_5", label: "Eleven Turbo v2.5 (быстрый, мультиязычный)" },
+  { value: "eleven_flash_v2_5", label: "Eleven Flash v2.5 (сверхнизкая задержка)" },
+  { value: "eleven_multilingual_v2", label: "Eleven Multilingual v2 (максимум выразительности)" },
+] as const;
+
+export const VOICE_WIDGET_POSITIONS = ["bottom-left", "bottom-center", "bottom-right"] as const;
+export type VoiceWidgetPosition = (typeof VOICE_WIDGET_POSITIONS)[number];
+
+export const VOICE_WIDGET_THEMES = ["dark", "light"] as const;
+export type VoiceWidgetTheme = (typeof VOICE_WIDGET_THEMES)[number];
+
+export type VoiceOption = {
+  id: string;
+  name: string;
+  provider: VoiceProvider;
+  gender: "female" | "male" | "neutral";
+  accent: string;
+  description: string;
+  previewUrl?: string | null;
+};
+
+export type VoiceTranscriptEntry = {
+  role: "user" | "assistant";
+  text: string;
+  source: "voice" | "text";
+  ts: string;
+};
+
+export type VoiceSessionStatus = "active" | "completed" | "limit_reached" | "error";
+
+export type VoiceSessionRecord = {
+  id: string;
+  agent_id: string;
+  user_id: string;
+  visitor_id: string;
+  origin_host: string | null;
+  page_url: string | null;
+  language_detected: string | null;
+  status: VoiceSessionStatus;
+  started_at: string;
+  ended_at: string | null;
+  duration_seconds: number;
+  turns_count: number;
+  tokens_used: number;
+  tts_chars_used: number;
+  sc_spent: number;
+  lead_captured: boolean;
+  lead_submission_id: string | null;
+  transcript: VoiceTranscriptEntry[];
+};
+
+export type VoiceAgentConfig = {
+  language: string;
+  multilingual: boolean;
+  voice_engine: VoiceEngine;
+  voice_provider: VoiceProvider;
+  voice_id: string;
+  voice_name: string;
+  tts_model: string;
+  greeting_text: string;
+  speech_rate: number;
+  voice_stability: number;
+  voice_similarity: number;
+  voice_style: number;
+  allow_interruptions: boolean;
+  silence_timeout_ms: number;
+  idle_timeout_sec: number;
+  widget_enabled: boolean;
+  widget_title: string;
+  widget_subtitle: string;
+  widget_position: VoiceWidgetPosition;
+  widget_theme: VoiceWidgetTheme;
+  widget_accent_color: string;
+  widget_sphere_color: string;
+  widget_launcher_label: string;
+  widget_chips: string[];
+  widget_allow_text_input: boolean;
+  widget_auto_open: boolean;
+  widget_open_delay: number;
+  allowed_domains: string[];
+  max_session_seconds: number;
+  daily_minutes_limit: number;
+  sc_per_minute: number;
+  crm_leads_enabled: boolean;
+  notify_on_lead: boolean;
+};
+
+export type VoiceAgentRecord = {
+  id: string;
+  agent_type: "voice";
+  name: string;
+  system_prompt: string;
+  model: AgentModel;
+  temperature: number;
+  is_active: boolean;
+  telegram_chat_id: string | null;
+  notify_email_enabled: boolean;
+  notify_email_address: string | null;
+  created_at: string;
+  config: VoiceAgentConfig;
+};
+
+export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
+  language: "auto",
+  multilingual: true,
+  voice_engine: "cascade_elevenlabs",
+  voice_provider: "elevenlabs",
+  voice_id: "21m00Tcm4TlvDq8ikWAM",
+  voice_name: "Rachel",
+  tts_model: "eleven_turbo_v2_5",
+  greeting_text: "Здравствуйте! Я голосовой ассистент. Чем могу вам помочь?",
+  speech_rate: 1.0,
+  voice_stability: 0.55,
+  voice_similarity: 0.85,
+  voice_style: 0.15,
+  allow_interruptions: true,
+  silence_timeout_ms: 1300,
+  idle_timeout_sec: 30,
+  widget_enabled: true,
+  widget_title: "Голосовой ассистент",
+  widget_subtitle: "Говорите или напишите вопрос",
+  widget_position: "bottom-right",
+  widget_theme: "dark",
+  widget_accent_color: "#cf0234",
+  widget_sphere_color: "#ff1f45",
+  widget_launcher_label: "Поговорить с ИИ",
+  widget_chips: [],
+  widget_allow_text_input: true,
+  widget_auto_open: false,
+  widget_open_delay: 5,
+  allowed_domains: [],
+  max_session_seconds: 300,
+  daily_minutes_limit: 60,
+  sc_per_minute: 10,
+  crm_leads_enabled: true,
+  notify_on_lead: true,
+};
+
+export const DEFAULT_VOICE_SYSTEM_PROMPT = `Ты — дружелюбный голосовой ИИ-консультант компании. Отвечай коротко и естественно, как в живом телефонном разговоре: 1-3 предложения за реплику.
+
+ПРАВИЛА ДЛЯ УСТНОЙ РЕЧИ:
+- НЕ используй markdown, списки со звёздочками, решётки и эмодзи.
+- Числа, проценты и валюты пиши так, чтобы их удобно было произнести вслух (например: «долларов», «процентов»).
+- Заканчивай реплику коротким уточняющим или вовлекающим вопросом.
+- Опирайся только на инструкции и базу знаний компании. Если ответа нет — честно скажи об этом и предложи оставить контакт для менеджера.`;
+
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+const modelValues = AGENT_MODELS.map((item) => item.value) as [AgentModel, ...AgentModel[]];
+
+export const voiceConfigInputSchema = z.object({
+  language: z.string().trim().min(1).max(16).optional(),
+  multilingual: z.boolean().optional(),
+  voice_engine: z.enum(["cascade_elevenlabs", "openai_realtime"]).optional(),
+  voice_provider: z.enum(["elevenlabs", "openai"]).optional(),
+  voice_id: z.string().trim().min(1).max(120).optional(),
+  voice_name: z.string().trim().min(1).max(120).optional(),
+  tts_model: z.string().trim().min(1).max(80).optional(),
+  greeting_text: z.string().trim().max(1000).optional(),
+  speech_rate: z.number().min(0.7).max(1.3).optional(),
+  voice_stability: z.number().min(0).max(1).optional(),
+  voice_similarity: z.number().min(0).max(1).optional(),
+  voice_style: z.number().min(0).max(1).optional(),
+  allow_interruptions: z.boolean().optional(),
+  silence_timeout_ms: z.number().int().min(500).max(5000).optional(),
+  idle_timeout_sec: z.number().int().min(10).max(180).optional(),
+  widget_enabled: z.boolean().optional(),
+  widget_title: z.string().trim().min(1).max(120).optional(),
+  widget_subtitle: z.string().trim().max(200).optional(),
+  widget_position: z.enum(VOICE_WIDGET_POSITIONS).optional(),
+  widget_theme: z.enum(VOICE_WIDGET_THEMES).optional(),
+  widget_accent_color: z.string().trim().regex(HEX_COLOR, "Некорректный HEX-цвет акцента.").optional(),
+  widget_sphere_color: z.string().trim().regex(HEX_COLOR, "Некорректный HEX-цвет сферы.").optional(),
+  widget_launcher_label: z.string().trim().max(60).optional(),
+  widget_chips: z.array(z.string().trim().min(1).max(120)).max(6).optional(),
+  widget_allow_text_input: z.boolean().optional(),
+  widget_auto_open: z.boolean().optional(),
+  widget_open_delay: z.number().int().min(1).max(60).optional(),
+  allowed_domains: z.array(z.string().trim().min(1).max(255)).max(50).optional(),
+  max_session_seconds: z.number().int().min(30).max(1800).optional(),
+  daily_minutes_limit: z.number().int().min(0).max(100000).optional(),
+  sc_per_minute: z.number().int().min(1).max(1000).optional(),
+  crm_leads_enabled: z.boolean().optional(),
+  notify_on_lead: z.boolean().optional(),
+});
+
+export const voiceAgentCreateSchema = z.object({
+  name: z.string().trim().min(1, "Укажите имя голосового агента.").max(120),
+  system_prompt: z.string().max(32000).optional(),
+  model: z.enum(modelValues).optional(),
+  temperature: z.number().min(0).max(2).optional(),
+  is_active: z.boolean().optional(),
+  telegram_chat_id: z.string().trim().max(64).nullable().optional(),
+  notify_email_enabled: z.boolean().optional(),
+  notify_email_address: z.string().trim().max(320).nullable().optional(),
+  config: voiceConfigInputSchema.optional(),
+});
+
+export const voiceAgentUpdateSchema = voiceAgentCreateSchema.partial().refine(
+  (value) => value.name === undefined || value.name.trim().length > 0,
+  { message: "Имя голосового агента не может быть пустым." },
+);
+
+export function normalizeAllowedDomain(raw: string): string | null {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  const withoutProtocol = trimmed.replace(/^https?:\/\//, "").split("/")[0]?.split("?")[0]?.split("#")[0]?.trim() ?? "";
+  if (!withoutProtocol || /\s/.test(withoutProtocol)) return null;
+  return withoutProtocol;
+}
+
+export function readVoiceConfig(row: Record<string, unknown> | null | undefined): VoiceAgentConfig {
+  const source = row ?? {};
+  const chips = Array.isArray(source.widget_chips)
+    ? source.widget_chips
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .map((item) => item.trim().slice(0, 120))
+        .slice(0, 6)
+    : DEFAULT_VOICE_CONFIG.widget_chips;
+
+  const domains = Array.isArray(source.allowed_domains)
+    ? source.allowed_domains
+        .filter((item): item is string => typeof item === "string")
+        .map(normalizeAllowedDomain)
+        .filter((item): item is string => Boolean(item))
+    : DEFAULT_VOICE_CONFIG.allowed_domains;
+
+  const voiceEngine = source.voice_engine === "openai_realtime" ? "openai_realtime" : "cascade_elevenlabs";
+  const voiceProvider = source.voice_provider === "openai" ? "openai" : "elevenlabs";
+  const widgetPosition = VOICE_WIDGET_POSITIONS.includes(source.widget_position as VoiceWidgetPosition)
+    ? (source.widget_position as VoiceWidgetPosition)
+    : DEFAULT_VOICE_CONFIG.widget_position;
+  const widgetTheme = source.widget_theme === "light" ? "light" : "dark";
+
+  return {
+    language: readString(source.language, DEFAULT_VOICE_CONFIG.language, 16),
+    multilingual: source.multilingual !== false,
+    voice_engine: voiceEngine,
+    voice_provider: voiceProvider,
+    voice_id: readString(source.voice_id, DEFAULT_VOICE_CONFIG.voice_id, 120),
+    voice_name: readString(source.voice_name, DEFAULT_VOICE_CONFIG.voice_name, 120),
+    tts_model: readString(source.tts_model, DEFAULT_VOICE_CONFIG.tts_model, 80),
+    greeting_text: readStringAllowEmpty(source.greeting_text, DEFAULT_VOICE_CONFIG.greeting_text, 1000),
+    speech_rate: clampNumber(source.speech_rate, DEFAULT_VOICE_CONFIG.speech_rate, 0.7, 1.3, 2),
+    voice_stability: clampNumber(source.voice_stability, DEFAULT_VOICE_CONFIG.voice_stability, 0, 1, 2),
+    voice_similarity: clampNumber(source.voice_similarity, DEFAULT_VOICE_CONFIG.voice_similarity, 0, 1, 2),
+    voice_style: clampNumber(source.voice_style, DEFAULT_VOICE_CONFIG.voice_style, 0, 1, 2),
+    allow_interruptions: source.allow_interruptions !== false,
+    silence_timeout_ms: clampInt(source.silence_timeout_ms, DEFAULT_VOICE_CONFIG.silence_timeout_ms, 500, 5000),
+    idle_timeout_sec: clampInt(source.idle_timeout_sec, DEFAULT_VOICE_CONFIG.idle_timeout_sec, 10, 180),
+    widget_enabled: source.widget_enabled !== false,
+    widget_title: readString(source.widget_title, DEFAULT_VOICE_CONFIG.widget_title, 120),
+    widget_subtitle: readStringAllowEmpty(source.widget_subtitle, DEFAULT_VOICE_CONFIG.widget_subtitle, 200),
+    widget_position: widgetPosition,
+    widget_theme: widgetTheme,
+    widget_accent_color: readHexColor(source.widget_accent_color, DEFAULT_VOICE_CONFIG.widget_accent_color),
+    widget_sphere_color: readHexColor(source.widget_sphere_color, DEFAULT_VOICE_CONFIG.widget_sphere_color),
+    widget_launcher_label: readStringAllowEmpty(source.widget_launcher_label, DEFAULT_VOICE_CONFIG.widget_launcher_label, 60),
+    widget_chips: chips,
+    widget_allow_text_input: source.widget_allow_text_input !== false,
+    widget_auto_open: source.widget_auto_open === true,
+    widget_open_delay: clampInt(source.widget_open_delay, DEFAULT_VOICE_CONFIG.widget_open_delay, 1, 60),
+    allowed_domains: [...new Set(domains)],
+    max_session_seconds: clampInt(source.max_session_seconds, DEFAULT_VOICE_CONFIG.max_session_seconds, 30, 1800),
+    daily_minutes_limit: clampInt(source.daily_minutes_limit, DEFAULT_VOICE_CONFIG.daily_minutes_limit, 0, 100000),
+    sc_per_minute: clampInt(source.sc_per_minute, DEFAULT_VOICE_CONFIG.sc_per_minute, 1, 1000),
+    crm_leads_enabled: source.crm_leads_enabled !== false,
+    notify_on_lead: source.notify_on_lead !== false,
+  };
+}
+
+export function normalizeVoiceModel(value: unknown): AgentModel {
+  return normalizeAgentModel(value ?? DEFAULT_AGENT_MODEL);
+}
+
+function readString(value: unknown, fallback: string, maxLength: number) {
+  if (typeof value !== "string") return fallback;
+  const trimmed = value.trim().slice(0, maxLength);
+  return trimmed || fallback;
+}
+
+function readStringAllowEmpty(value: unknown, fallback: string, maxLength: number) {
+  if (typeof value !== "string") return fallback;
+  return value.trim().slice(0, maxLength);
+}
+
+function readHexColor(value: unknown, fallback: string) {
+  return typeof value === "string" && HEX_COLOR.test(value.trim()) ? value.trim() : fallback;
+}
+
+function clampNumber(value: unknown, fallback: number, min: number, max: number, precision: number) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  const clamped = Math.min(max, Math.max(min, parsed));
+  return Number(clamped.toFixed(precision));
+}
+
+function clampInt(value: unknown, fallback: number, min: number, max: number) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(parsed)));
+}

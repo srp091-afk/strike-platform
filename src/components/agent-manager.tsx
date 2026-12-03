@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, GripVertical, Info, Link2, Loader2, Maximize, MessageSquareHeart, Pause, Play, Shield, Sparkles, TextQuote, Timer, Trash } from "lucide-react";
+import { Bell, GripVertical, Info, Link2, Loader2, Maximize, MessageSquareHeart, MessageSquareText, Mic, Pause, Play, Shield, Sparkles, TextQuote, Timer, Trash } from "lucide-react";
 import {
   DndContext,
   KeyboardSensor,
@@ -24,6 +24,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { mutate as swrMutate } from "swr";
 import { AgentTemplatesDialog } from "@/components/agent-templates-dialog";
+import { CreateAgentTypeDialog } from "@/components/voice/create-agent-type-dialog";
+import { VoiceAgentDialog } from "@/components/voice/voice-agent-dialog";
+import { VoiceTestDialog } from "@/components/voice/voice-test-dialog";
 import { PlaygroundChat } from "@/components/playground-chat";
 import { deleteAgent, reorderAgents, saveAgent, saveAgentDirect, type SaveState } from "@/app/agents/actions";
 import { disconnectInstagram, disconnectTelegram, disconnectWhatsApp, saveWhatsAppPhone } from "@/app/agents/channels";
@@ -93,6 +96,7 @@ import {
   telegramChannelLabel,
   type ActiveChannels,
   type AgentRecord,
+  type AgentType,
   type HandoffDuration,
 } from "@/lib/agent-models";
 import { activeAccountHeader } from "@/lib/active-account";
@@ -168,6 +172,7 @@ function SortableAgentCard({ agent, onTest, onEdit }: { agent: AgentRecord; onTe
     id: agent.id,
   });
 
+  const isVoice = agent.agent_type === "voice";
   const channelState = effectiveActiveChannels(agent);
 
   return (
@@ -192,8 +197,24 @@ function SortableAgentCard({ agent, onTest, onEdit }: { agent: AgentRecord; onTe
         </button>
         <div className="flex min-w-0 flex-1 flex-col gap-4 sm:flex-row sm:items-start">
           <div className="min-w-0 flex-1">
-            <p className="font-heading text-xl font-semibold tracking-tight text-white">{agent.name}</p>
-            <p className="mt-1 text-xs font-medium uppercase tracking-widest text-zinc-400">{agent.model}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-heading text-xl font-semibold tracking-tight text-white">{agent.name}</p>
+              {isVoice ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-strike/40 bg-strike/15 px-2.5 py-0.5 text-[11px] font-semibold text-strike">
+                  <Mic className="size-3" strokeWidth={2} />
+                  Голосовой
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full border border-zinc-700 bg-zinc-800/80 px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                  <MessageSquareText className="size-3" strokeWidth={2} />
+                  Текстовый
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs font-medium uppercase tracking-widest text-zinc-400">
+              {agent.model}
+              {isVoice && agent.voiceSummary?.voice_name ? ` · ${agent.voiceSummary.voice_name}` : ""}
+            </p>
             <p className="mt-3 line-clamp-3 whitespace-pre-wrap text-sm leading-6 text-zinc-400">{agent.system_prompt}</p>
           </div>
           <div className="flex flex-col sm:items-end">
@@ -220,21 +241,30 @@ function SortableAgentCard({ agent, onTest, onEdit }: { agent: AgentRecord; onTe
                 </Button>
               </form>
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2 overflow-hidden" aria-label="Каналы агента">
-              {CARD_CHANNELS.map(({ provider, label, activeClass }) => {
-                const active = channelState[provider];
-                return (
-                  <span
-                    key={provider}
-                    title={`${label}: ${active ? "включён" : "выключен"}`}
-                    className={`inline-flex ${active ? activeClass : "text-zinc-600 opacity-50"}`}
-                  >
-                    <ChannelIcon provider={provider} className="size-5" />
-                    <span className="sr-only">{`${label}: ${active ? "включён" : "выключен"}`}</span>
-                  </span>
-                );
-              })}
-            </div>
+            {isVoice ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-zinc-400" aria-label="Формат работы">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-black/60 px-2.5 py-1 text-[11px] text-zinc-300">
+                  <Mic className="size-3.5 text-strike" />
+                  Голосовой виджет для сайта
+                </span>
+              </div>
+            ) : (
+              <div className="mt-3 flex flex-wrap items-center gap-2 overflow-hidden" aria-label="Каналы агента">
+                {CARD_CHANNELS.map(({ provider, label, activeClass }) => {
+                  const active = channelState[provider];
+                  return (
+                    <span
+                      key={provider}
+                      title={`${label}: ${active ? "включён" : "выключен"}`}
+                      className={`inline-flex ${active ? activeClass : "text-zinc-600 opacity-50"}`}
+                    >
+                      <ChannelIcon provider={provider} className="size-5" />
+                      <span className="sr-only">{`${label}: ${active ? "включён" : "выключен"}`}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -273,7 +303,15 @@ export function AgentManager({
   }, [agents, editingBase]);
   const [testing, setTesting] = useState<AgentRecord | null>(null);
   const closeTesting = useCallback(() => setTesting(null), []);
+  const [testingVoice, setTestingVoice] = useState<AgentRecord | null>(null);
+  const closeTestingVoice = useCallback(() => setTestingVoice(null), []);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [createPickerOpen, setCreatePickerOpen] = useState(false);
+  const [voiceDialog, setVoiceDialog] = useState<{ open: boolean; agentId: string | null }>({
+    open: false,
+    agentId: null,
+  });
+  const [typeFilter, setTypeFilter] = useState<"all" | AgentType>("all");
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [sessionKey, setSessionKey] = useState("closed");
   const [state, action, pending] = useActionState(saveAgent, initialState);
@@ -325,15 +363,35 @@ export function AgentManager({
       router.push("/dashboard/billing");
       return;
     }
+    setCreatePickerOpen(true);
+  }
+
+  function handleSelectCreateType(type: AgentType) {
+    setCreatePickerOpen(false);
+    if (type === "voice") {
+      setVoiceDialog({ open: true, agentId: null });
+      return;
+    }
     setEditing(null);
     setSessionKey("new");
     setDialogOpen(true);
   }
 
   function openEdit(agent: AgentRecord) {
+    if (agent.agent_type === "voice") {
+      setVoiceDialog({ open: true, agentId: agent.id });
+      return;
+    }
     setEditing(agent);
     setSessionKey(agent.id);
     setDialogOpen(true);
+  }
+
+  function closeVoiceDialog() {
+    setVoiceDialog({ open: false, agentId: null });
+    if (initialEditingId) {
+      router.replace("/agents", { scroll: false });
+    }
   }
 
   // Локальный порядок карточек: применяется сразу при перетаскивании, не дожидаясь ответа сервера.
@@ -345,6 +403,14 @@ export function AgentManager({
     // Агенты вне локального порядка (только что созданные) остаются сверху.
     return [...agents].sort((a, b) => (position.get(a.id) ?? -1) - (position.get(b.id) ?? -1));
   }, [agents, orderIds]);
+  const textAgentsCount = useMemo(() => agents.filter((agent) => agent.agent_type !== "voice").length, [agents]);
+  const voiceAgentsCount = useMemo(() => agents.filter((agent) => agent.agent_type === "voice").length, [agents]);
+  const filteredAgents = useMemo(() => {
+    if (typeFilter === "all") return orderedAgents;
+    return orderedAgents.filter((agent) =>
+      typeFilter === "voice" ? agent.agent_type === "voice" : agent.agent_type !== "voice",
+    );
+  }, [orderedAgents, typeFilter]);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -418,16 +484,81 @@ export function AgentManager({
           Агентов пока нет. Создайте первого, чтобы подключить канал или открыть симулятор.
         </p>
       ) : (
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-          <SortableContext items={orderedAgents.map((agent) => agent.id)} strategy={verticalListSortingStrategy}>
-            <ul className="mt-6 grid gap-4">
-              {orderedAgents.map((agent) => (
-                <SortableAgentCard key={agent.id} agent={agent} onTest={() => setTesting(agent)} onEdit={() => openEdit(agent)} />
-              ))}
-            </ul>
-          </SortableContext>
-        </DndContext>
+        <>
+          <div className="mt-4 flex flex-wrap items-center gap-2" role="tablist" aria-label="Фильтр по типу агента">
+            {(
+              [
+                { value: "all", label: "Все", count: agents.length },
+                { value: "text", label: "Текстовые", count: textAgentsCount },
+                { value: "voice", label: "Голосовые", count: voiceAgentsCount },
+              ] as const
+            ).map((item) => {
+              const active = typeFilter === item.value;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setTypeFilter(item.value)}
+                  className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                    active
+                      ? "border-strike bg-strike text-white"
+                      : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-white"
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  <span className={`rounded-md px-1.5 py-0.5 text-[10px] tabular-nums ${active ? "bg-black/25 text-white" : "bg-black text-zinc-500"}`}>
+                    {item.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {filteredAgents.length === 0 ? (
+            <p className="mt-6 rounded-2xl border border-dashed border-zinc-800 bg-zinc-900 shadow-sm px-6 py-10 text-sm text-zinc-400">
+              {typeFilter === "voice"
+                ? "Голосовых агентов пока нет. Нажмите «+ Создать агента» и выберите «Голосовой агент»."
+                : "Текстовых агентов пока нет."}
+            </p>
+          ) : (
+            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+              <SortableContext items={filteredAgents.map((agent) => agent.id)} strategy={verticalListSortingStrategy}>
+                <ul className="mt-5 grid gap-4">
+                  {filteredAgents.map((agent) => (
+                    <SortableAgentCard
+                      key={agent.id}
+                      agent={agent}
+                      onTest={() => (agent.agent_type === "voice" ? setTestingVoice(agent) : setTesting(agent))}
+                      onEdit={() => openEdit(agent)}
+                    />
+                  ))}
+                </ul>
+              </SortableContext>
+            </DndContext>
+          )}
+        </>
       )}
+
+      {createPickerOpen ? (
+        <CreateAgentTypeDialog onSelect={handleSelectCreateType} onClose={() => setCreatePickerOpen(false)} />
+      ) : null}
+
+      {voiceDialog.open ? (
+        <VoiceAgentDialog
+          key={voiceDialog.agentId ?? "new-voice"}
+          agentId={voiceDialog.agentId}
+          onSaved={() => {
+            if (onSaved) onSaved();
+            else {
+              void swrMutate("/api/agents");
+              router.refresh();
+            }
+          }}
+          onClose={closeVoiceDialog}
+        />
+      ) : null}
 
       {dialogOpen ? (
         <AgentDialog
@@ -449,6 +580,9 @@ export function AgentManager({
         />
       ) : null}
       {testing ? <SimulatorDialog agent={testing} agents={agents} onClose={closeTesting} /> : null}
+      {testingVoice ? (
+        <VoiceTestDialog agentId={testingVoice.id} agentName={testingVoice.name} onClose={closeTestingVoice} />
+      ) : null}
       {templatesOpen ? (
         <AgentTemplatesDialog
           onClose={() => setTemplatesOpen(false)}

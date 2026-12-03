@@ -5,6 +5,7 @@ import { cache } from "react";
 import {
   normalizeAgentModel,
   readActiveChannels,
+  readAgentType,
   readFollowupInterval,
   readFollowupMaxCount,
   readHandoffDuration,
@@ -15,6 +16,8 @@ import {
   readTelegramType,
   readWidgetSettings,
   type AgentRecord,
+  type AgentType,
+  type VoiceAgentSummary,
 } from "@/lib/agent-models";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { readPublicAnalytics } from "@/lib/widget-analytics";
@@ -85,7 +88,7 @@ async function createWorkspaceUser(
   return data.user.id;
 }
 
-/** Slim list for chat filters / nav previews — no prompts or channel secrets. */
+/** Slim list for chat filters / nav previews — only text agents, no prompts or channel secrets. */
 export async function listChatAgents(): Promise<ChatAgentOption[]> {
   const supabase = createSupabaseAdminClient();
   const userId = await getEffectiveUserId();
@@ -93,16 +96,26 @@ export async function listChatAgents(): Promise<ChatAgentOption[]> {
     .from("agents")
     .select("id, name, is_active, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, telegram_type, telegram_phone, created_at")
     .eq("user_id", userId)
+    .eq("agent_type", "text")
     .order("created_at", { ascending: false });
 
-  // Миграция 20261022 (telegram_type / telegram_phone) ещё не применена.
-  const listed = primary.error?.message.includes("telegram_type") || primary.error?.message.includes("telegram_phone")
+  const afterTypeFallback = primary.error?.message.includes("agent_type")
     ? await supabase
         .from("agents")
-        .select("id, name, is_active, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, created_at")
+        .select("id, name, is_active, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, telegram_type, telegram_phone, created_at")
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
     : primary;
+
+  // Миграция 20261022 (telegram_type / telegram_phone) ещё не применена.
+  const listed =
+    afterTypeFallback.error?.message.includes("telegram_type") || afterTypeFallback.error?.message.includes("telegram_phone")
+      ? await supabase
+          .from("agents")
+          .select("id, name, is_active, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, created_at")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: false })
+      : afterTypeFallback;
 
   if (listed.error) {
     throw new Error(listed.error.message);
@@ -176,6 +189,33 @@ export async function listAgents(): Promise<AgentRecord[]> {
   if (listed.error) {
     throw new Error(listed.error.message);
   }
+
+  // Тип агента и сводка голосового конфига читаются отдельно: обратная совместимость до применения миграции.
+  const typeRows = await supabase.from("agents").select("id, agent_type").eq("user_id", userId);
+  const agentTypes = new Map<string, AgentType>(
+    typeRows.error ? [] : (typeRows.data ?? []).map((row) => [String(row.id), readAgentType(row.agent_type)] as const),
+  );
+  const voiceIds = [...agentTypes.entries()].filter(([, type]) => type === "voice").map(([id]) => id);
+  const voiceConfigRows =
+    voiceIds.length > 0
+      ? await supabase
+          .from("voice_agent_configs")
+          .select("agent_id, voice_name, voice_engine, language, widget_enabled")
+          .in("agent_id", voiceIds)
+      : { data: [], error: null };
+  const voiceSummaryById = new Map<string, VoiceAgentSummary>(
+    voiceConfigRows.error
+      ? []
+      : (voiceConfigRows.data ?? []).map((row) => [
+          String(row.agent_id),
+          {
+            voice_name: typeof row.voice_name === "string" && row.voice_name ? row.voice_name : "Rachel",
+            voice_engine: typeof row.voice_engine === "string" && row.voice_engine ? row.voice_engine : "cascade_elevenlabs",
+            language: typeof row.language === "string" && row.language ? row.language : "auto",
+            widget_enabled: row.widget_enabled !== false,
+          },
+        ] as const),
+  );
 
   // Порядок карточек лежит в отдельном запросе: если миграция order_index ещё не применена, список просто идёт по дате.
   const orderRows = await supabase.from("agents").select("id, order_index").eq("user_id", userId);
@@ -429,6 +469,8 @@ export async function listAgents(): Promise<AgentRecord[]> {
 
   const records = (listed.data ?? []).map((row) => ({
     id: row.id as string,
+    agent_type: agentTypes.get(String(row.id)) ?? "text",
+    voiceSummary: voiceSummaryById.get(String(row.id)) ?? null,
     order_index: orders.get(String(row.id)) ?? 0,
     name: row.name as string,
     system_prompt: row.system_prompt as string,

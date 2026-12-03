@@ -101,6 +101,7 @@ export async function middleware(request: NextRequest) {
     pathname === "/widget" ||
     pathname.startsWith("/widget/") ||
     pathname === "/api/widget-chat" ||
+    pathname.startsWith("/api/voice/public/") ||
     // Публичное демо голосового агента: ссылку отправляем клиентам без регистрации.
     pathname === "/demo" ||
     pathname.startsWith("/demo/") ||
@@ -133,7 +134,59 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
+  if (pathname.startsWith("/widget/voice/")) {
+    const agentId = pathname.slice("/widget/voice/".length).split("/")[0] ?? "";
+    const csp = await resolveVoiceFrameAncestors(agentId, supabaseUrl);
+    response.headers.set("Content-Security-Policy", csp);
+    response.headers.set("Permissions-Policy", "microphone=(self)");
+  }
+
   return response;
+}
+
+const VOICE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function resolveVoiceFrameAncestors(agentId: string, supabaseUrl: string): Promise<string> {
+  const sources = new Set<string>(["'self'"]);
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (siteUrl) {
+    try {
+      sources.add(new URL(siteUrl).origin);
+    } catch {
+      // ignore invalid env URL
+    }
+  }
+
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (serviceKey && VOICE_UUID_RE.test(agentId)) {
+    try {
+      const res = await fetch(
+        `${supabaseUrl}/rest/v1/voice_agent_configs?agent_id=eq.${encodeURIComponent(agentId)}&select=allowed_domains&limit=1`,
+        {
+          headers: {
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`,
+          },
+          signal: AbortSignal.timeout(2500),
+        },
+      );
+      if (res.ok) {
+        const rows = (await res.json()) as Array<{ allowed_domains?: unknown }>;
+        const domains = Array.isArray(rows[0]?.allowed_domains) ? rows[0].allowed_domains : [];
+        for (const item of domains) {
+          if (typeof item !== "string") continue;
+          const clean = item.trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0]?.split("?")[0] ?? "";
+          if (!clean || /\s/.test(clean)) continue;
+          sources.add(`https://${clean}`);
+          sources.add(`http://${clean}`);
+        }
+      }
+    } catch {
+      // При сбое оставляем только 'self'
+    }
+  }
+
+  return `frame-ancestors ${Array.from(sources).join(" ")}`;
 }
 
 export const config = {

@@ -1,0 +1,37 @@
+import { connection, type NextRequest } from "next/server";
+
+import { closeVoiceSession } from "@/lib/voice/pipeline";
+import { authorizePublicVoiceSession } from "@/lib/voice/public-auth";
+
+export async function POST(request: NextRequest) {
+  await connection();
+
+  const body = (await request.json().catch(() => null)) as {
+    sessionToken?: unknown;
+    status?: unknown;
+    durationSeconds?: unknown;
+  } | null;
+
+  const fallbackToken = typeof body?.sessionToken === "string" ? body.sessionToken : null;
+  const auth = await authorizePublicVoiceSession(request, fallbackToken);
+  if (!auth.ok) return auth.response;
+
+  const status =
+    body?.status === "limit_reached" || body?.status === "error" ? body.status : "completed";
+  const durationSeconds =
+    typeof body?.durationSeconds === "number" && Number.isFinite(body.durationSeconds)
+      ? body.durationSeconds
+      : undefined;
+
+  await closeVoiceSession({
+    sessionId: auth.context.session.id,
+    agentId: auth.context.agent.id,
+    status,
+    durationSeconds,
+    userId: auth.context.agent.userId,
+    agentName: auth.context.agent.name,
+    scPerMinute: auth.context.agent.config.sc_per_minute,
+  });
+
+  return Response.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
+}

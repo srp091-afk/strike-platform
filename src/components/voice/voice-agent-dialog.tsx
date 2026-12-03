@@ -1,0 +1,981 @@
+"use client";
+
+import { Loader2, Mic, Play, RotateCcw, Sparkles, Square, Volume2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { mutate as swrMutate } from "swr";
+
+import { AgentKnowledge } from "@/components/agent-knowledge";
+import { VoiceLimitsTab } from "@/components/voice/voice-limits-tab";
+import { VoiceSessionsTab } from "@/components/voice/voice-sessions-tab";
+import { VoiceTestDialog } from "@/components/voice/voice-test-dialog";
+import { VoiceWidgetBuilder } from "@/components/voice/voice-widget-builder";
+import { Button } from "@/components/ui/button";
+import { DialogContent } from "@/components/ui/dialog";
+import { SelectField } from "@/components/ui/select-field";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toast } from "@/components/ui/toaster";
+import { activeAccountHeader } from "@/lib/active-account";
+import { AGENT_MODELS, DEFAULT_AGENT_MODEL, type AgentModel } from "@/lib/agent-models";
+import {
+  DEFAULT_VOICE_CONFIG,
+  DEFAULT_VOICE_SYSTEM_PROMPT,
+  VOICE_ENGINES,
+  VOICE_LANGUAGES,
+  VOICE_TTS_MODELS,
+  type VoiceAgentConfig,
+  type VoiceAgentRecord,
+  type VoiceOption,
+} from "@/lib/voice/types";
+
+const fieldClass =
+  "w-full rounded-xl border border-zinc-800 bg-black px-4 py-3 text-sm text-white outline-none transition-colors duration-200 placeholder:text-zinc-600 hover:border-zinc-700 focus:border-white";
+const labelClass = "text-[10px] font-semibold uppercase tracking-widest text-zinc-400";
+const tabCardClass = "grid gap-5 rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-sm";
+
+const VOICE_TABS = [
+  { value: "main", label: "Основные" },
+  { value: "speech", label: "Голос и речь" },
+  { value: "prompt", label: "Инструкции" },
+  { value: "knowledge", label: "База знаний" },
+  { value: "widget", label: "Виджет и установка" },
+  { value: "limits", label: "Лимиты и лиды" },
+  { value: "sessions", label: "Сессии" },
+] as const;
+
+const TEMPERATURE_MODES = [
+  { value: 0.2, label: "Точный и строгий", hint: "Минимум импровизации, строго по БЗ" },
+  { value: 0.7, label: "Сбалансированный", hint: "Живая разговорная речь" },
+  { value: 1.0, label: "Креативный", hint: "Более свободные формулировки" },
+] as const;
+
+type VoiceDraft = {
+  name: string;
+  is_active: boolean;
+  model: AgentModel;
+  temperature: number;
+  system_prompt: string;
+  telegram_chat_id: string;
+  notify_email_enabled: boolean;
+  notify_email_address: string;
+  config: VoiceAgentConfig;
+};
+
+function accountHeaders(extra?: HeadersInit) {
+  const headers = new Headers(extra);
+  const accountId = activeAccountHeader();
+  if (accountId) headers.set("x-account-id", accountId);
+  return headers;
+}
+
+function emptyDraft(): VoiceDraft {
+  return {
+    name: "",
+    is_active: true,
+    model: DEFAULT_AGENT_MODEL,
+    temperature: 0.7,
+    system_prompt: DEFAULT_VOICE_SYSTEM_PROMPT,
+    telegram_chat_id: "",
+    notify_email_enabled: false,
+    notify_email_address: "",
+    config: { ...DEFAULT_VOICE_CONFIG },
+  };
+}
+
+function draftFromRecord(record: VoiceAgentRecord): VoiceDraft {
+  return {
+    name: record.name,
+    is_active: record.is_active,
+    model: record.model,
+    temperature: record.temperature,
+    system_prompt: record.system_prompt,
+    telegram_chat_id: record.telegram_chat_id ?? "",
+    notify_email_enabled: record.notify_email_enabled,
+    notify_email_address: record.notify_email_address ?? "",
+    config: { ...record.config },
+  };
+}
+
+export function VoiceAgentDialog({
+  agentId,
+  initialName = "",
+  onSaved,
+  onClose,
+}: {
+  agentId: string | null;
+  initialName?: string;
+  onSaved: () => void;
+  onClose: () => void;
+}) {
+  const [persistedId, setPersistedId] = useState<string | null>(agentId);
+  const [loading, setLoading] = useState(Boolean(agentId));
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<string>("main");
+
+  const initial = useMemo<VoiceDraft>(() => {
+    const base = emptyDraft();
+    return initialName ? { ...base, name: initialName } : base;
+  }, [initialName]);
+
+  const [draft, setDraft] = useState<VoiceDraft>(initial);
+  const [baseline, setBaseline] = useState<VoiceDraft>(initial);
+
+  const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const [voicesLoading, setVoicesLoading] = useState(true);
+  const [elevenlabsConfigured, setElevenlabsConfigured] = useState(true);
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [previewPhrase, setPreviewPhrase] = useState("");
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+
+  const [siteUrl, setSiteUrl] = useState("");
+  const [parsingSite, setParsingSite] = useState(false);
+  const [testOpen, setTestOpen] = useState(false);
+
+  const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(baseline), [draft, baseline]);
+
+  const stopPreviewAudio = useCallback(() => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.onended = null;
+      previewAudioRef.current.onerror = null;
+      previewAudioRef.current.pause();
+      previewAudioRef.current = null;
+    }
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setPlayingId(null);
+  }, []);
+
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape" && !saving) onClose();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = previous;
+      window.removeEventListener("keydown", onKey);
+      stopPreviewAudio();
+    };
+  }, [onClose, saving, stopPreviewAudio]);
+
+  // Загружаем детали голосового агента при редактировании.
+  useEffect(() => {
+    if (!agentId) return;
+    let cancelled = false;
+    void (async () => {
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const response = await fetch(`/api/voice/agents/${encodeURIComponent(agentId)}`, {
+          credentials: "same-origin",
+          headers: accountHeaders(),
+        });
+        const data = (await response.json().catch(() => null)) as { agent?: VoiceAgentRecord; error?: string } | null;
+        if (cancelled) return;
+        if (!response.ok || !data?.agent) {
+          setLoadError(data?.error ?? "Не удалось загрузить голосового агента.");
+          return;
+        }
+        const loaded = draftFromRecord(data.agent);
+        setDraft(loaded);
+        setBaseline(loaded);
+        setPersistedId(data.agent.id);
+      } catch {
+        if (!cancelled) setLoadError("Не удалось загрузить голосового агента.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [agentId]);
+
+  // Загружаем каталог голосов.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      setVoicesLoading(true);
+      try {
+        const response = await fetch("/api/voice/voices", {
+          credentials: "same-origin",
+          headers: accountHeaders(),
+        });
+        const data = (await response.json().catch(() => null)) as {
+          voices?: VoiceOption[];
+          elevenlabsConfigured?: boolean;
+        } | null;
+        if (cancelled || !response.ok) return;
+        setVoices(data?.voices ?? []);
+        setElevenlabsConfigured(data?.elevenlabsConfigured !== false);
+      } catch {
+        // Фолбэк остаётся пустым — селектор покажет текущий голос.
+      } finally {
+        if (!cancelled) setVoicesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function patchDraft(patch: Partial<VoiceDraft>) {
+    setDraft((current) => ({ ...current, ...patch }));
+  }
+
+  function patchConfig(patch: Partial<VoiceAgentConfig>) {
+    setDraft((current) => ({ ...current, config: { ...current.config, ...patch } }));
+  }
+
+  const providerVoices = useMemo(() => {
+    const provider = draft.config.voice_provider;
+    const filtered = voices.filter((voice) => voice.provider === provider);
+    if (filtered.length > 0) return filtered;
+    return [
+      {
+        id: draft.config.voice_id,
+        name: draft.config.voice_name,
+        provider,
+        gender: "neutral" as const,
+        accent: "По умолчанию",
+        description: "",
+      },
+    ];
+  }, [voices, draft.config.voice_provider, draft.config.voice_id, draft.config.voice_name]);
+
+  async function saveVoiceAgent(showToast = true): Promise<string | null> {
+    if (!draft.name.trim()) {
+      toast.error("Укажите имя голосового агента.");
+      setActiveTab("main");
+      return null;
+    }
+
+    const tgId = draft.telegram_chat_id.trim();
+    if (tgId && !/^-?\d{5,20}$/.test(tgId)) {
+      toast.error("ID чата Telegram должен быть числом, например -1001234567890.");
+      setActiveTab("limits");
+      return null;
+    }
+
+    const email = draft.notify_email_address.trim().toLowerCase();
+    if (draft.notify_email_enabled && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      toast.error("Укажите корректный email для уведомлений о лидах.");
+      setActiveTab("limits");
+      return null;
+    }
+
+    setSaving(true);
+    try {
+      const payload = {
+        name: draft.name.trim(),
+        is_active: draft.is_active,
+        model: draft.model,
+        temperature: draft.temperature,
+        system_prompt: draft.system_prompt,
+        telegram_chat_id: tgId || null,
+        notify_email_enabled: draft.notify_email_enabled,
+        notify_email_address: email || null,
+        config: draft.config,
+      };
+
+      const url = persistedId ? `/api/voice/agents/${encodeURIComponent(persistedId)}` : "/api/voice/agents";
+      const method = persistedId ? "PATCH" : "POST";
+
+      const response = await fetch(url, {
+        method,
+        credentials: "same-origin",
+        headers: accountHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(payload),
+      });
+
+      const data = (await response.json().catch(() => null)) as { agent?: VoiceAgentRecord; error?: string } | null;
+      if (!response.ok || !data?.agent) {
+        toast.error(data?.error ?? "Не удалось сохранить голосового агента.");
+        return null;
+      }
+
+      const savedDraft = draftFromRecord(data.agent);
+      setPersistedId(data.agent.id);
+      setDraft(savedDraft);
+      setBaseline(savedDraft);
+      void swrMutate("/api/agents");
+      onSaved();
+      if (showToast) toast.success(persistedId ? "Голосовой агент обновлён" : "Голосовой агент создан");
+      return data.agent.id;
+    } catch {
+      toast.error("Ошибка сохранения голосового агента.");
+      return null;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handlePreviewVoice(voice: VoiceOption) {
+    if (playingId === voice.id) {
+      stopPreviewAudio();
+      return;
+    }
+    stopPreviewAudio();
+    setPreviewingId(voice.id);
+
+    const textToSpeak =
+      previewPhrase.trim() ||
+      draft.config.greeting_text.trim() ||
+      "Здравствуйте! Я голосовой ассистент компании. Чем могу вам помочь?";
+
+    try {
+      const response = await fetch("/api/voice/voices/preview", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: accountHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          provider: voice.provider,
+          voiceId: voice.id,
+          text: textToSpeak.slice(0, 300),
+          ttsModel: draft.config.tts_model,
+          speechRate: draft.config.speech_rate,
+          stability: draft.config.voice_stability,
+          similarity: draft.config.voice_similarity,
+          style: draft.config.voice_style,
+        }),
+      });
+
+      if (!response.ok) {
+        const err = (await response.json().catch(() => null)) as { error?: string } | null;
+        toast.error(err?.error ?? "Не удалось прослушать голос.");
+        return;
+      }
+
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      previewUrlRef.current = url;
+      previewAudioRef.current = audio;
+      setPlayingId(voice.id);
+      audio.onended = () => stopPreviewAudio();
+      audio.onerror = () => stopPreviewAudio();
+      await audio.play().catch(() => stopPreviewAudio());
+    } catch {
+      toast.error("Не удалось прослушать голос.");
+    } finally {
+      setPreviewingId(null);
+    }
+  }
+
+  async function handleGenerateFromSite() {
+    const trimmed = siteUrl.trim();
+    if (!/^https?:\/\/.+\..+/i.test(trimmed) && !/^[^\s]+\.[^\s]+$/.test(trimmed)) {
+      toast.error("Введите корректный адрес сайта.");
+      return;
+    }
+    setParsingSite(true);
+    try {
+      const response = await fetch("/api/agents/parse-website", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: accountHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ url: trimmed }),
+      });
+      const data = (await response.json().catch(() => null)) as { prompt?: string; error?: string } | null;
+      const generated = data?.prompt?.trim() ?? "";
+      if (!response.ok || !generated) {
+        toast.error(data?.error ?? "Не удалось разобрать сайт.");
+        return;
+      }
+      patchDraft({
+        system_prompt: draft.system_prompt.trim()
+          ? `${draft.system_prompt.trim()}\n\n${generated}`
+          : generated,
+      });
+      toast.success("Инструкция сгенерирована по сайту");
+    } catch {
+      toast.error("Не удалось разобрать сайт.");
+    } finally {
+      setParsingSite(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[60]">
+      <DialogContent aria-labelledby="voice-agent-dialog-title" className="flex flex-col overflow-hidden">
+        <form
+          className="flex min-h-0 flex-1 flex-col"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (saving) return;
+            if (!dirty && persistedId) return;
+            void saveVoiceAgent(true);
+          }}
+        >
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 bg-black px-6 py-4">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1 rounded-full border border-strike/40 bg-strike/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-strike">
+                  <Mic className="size-3" />
+                  Голосовой агент
+                </span>
+              </div>
+              <h2 id="voice-agent-dialog-title" className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="text-2xl font-semibold text-white">
+                  {persistedId ? "Правка голосового агента" : "Новый голосовой агент"}
+                </span>
+                {draft.name.trim() ? (
+                  <span className="max-w-full truncate rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 text-sm font-medium text-zinc-100">
+                    {draft.name.trim()}
+                  </span>
+                ) : null}
+              </h2>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {persistedId ? (
+                <Button
+                  type="button"
+                  variant="dark"
+                  disabled={saving}
+                  onClick={() => {
+                    if (dirty) {
+                      void saveVoiceAgent(true).then((id) => {
+                        if (id) setTestOpen(true);
+                      });
+                      return;
+                    }
+                    setTestOpen(true);
+                  }}
+                >
+                  <Play className="size-4" strokeWidth={2} />
+                  Тестировать
+                </Button>
+              ) : null}
+              <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
+                Закрыть
+              </Button>
+              <Button
+                type="submit"
+                disabled={saving || (Boolean(persistedId) && !dirty)}
+                className="disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {saving ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin" />
+                    Сохранение
+                  </>
+                ) : persistedId ? (
+                  "Сохранить"
+                ) : (
+                  "Создать агента"
+                )}
+              </Button>
+            </div>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className={`mx-auto p-4 sm:p-6 ${activeTab === "widget" ? "max-w-5xl" : "max-w-4xl"}`}>
+              {loadError ? (
+                <div className="rounded-2xl border border-red-900/60 bg-red-950/40 p-5 text-sm text-red-200">
+                  {loadError}
+                </div>
+              ) : loading ? (
+                <div className="grid gap-4 rounded-2xl border border-zinc-800 bg-zinc-900 p-6">
+                  <div className="h-10 animate-pulse rounded-xl bg-zinc-800" />
+                  <div className="h-10 animate-pulse rounded-xl bg-zinc-800" />
+                  <div className="h-44 animate-pulse rounded-xl bg-zinc-800" />
+                </div>
+              ) : (
+                <Tabs value={activeTab} onValueChange={setActiveTab} className="gap-0">
+                  <TabsList className="mb-6 h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto rounded-2xl border border-zinc-800 bg-zinc-900 p-1.5 shadow-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    {VOICE_TABS.map((tab) => (
+                      <TabsTrigger
+                        key={tab.value}
+                        value={tab.value}
+                        className="h-10 min-w-0 shrink-0 whitespace-nowrap rounded-xl px-3 text-sm data-[state=inactive]:hover:bg-zinc-950 data-[state=inactive]:hover:text-white"
+                      >
+                        <span>{tab.label}</span>
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+
+                  {/* 1. ОСНОВНЫЕ */}
+                  <TabsContent value="main" className="grid gap-4">
+                    <section className={tabCardClass}>
+                      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800 pb-4">
+                        <div>
+                          <p className="text-sm font-semibold text-white">Агент активен</p>
+                          <p className="text-xs text-zinc-400">
+                            При отключении голосовой виджет на сайте перестанет принимать новые звонки.
+                          </p>
+                        </div>
+                        <Switch
+                          checked={draft.is_active}
+                          onCheckedChange={(is_active) => patchDraft({ is_active })}
+                          aria-label="Активность голосового агента"
+                        />
+                      </div>
+
+                      <label className="grid gap-2">
+                        <span className={labelClass}>Имя агента</span>
+                        <input
+                          className={fieldClass}
+                          value={draft.name}
+                          required
+                          maxLength={120}
+                          placeholder="Голосовой консультант"
+                          onChange={(event) => patchDraft({ name: event.target.value })}
+                        />
+                      </label>
+
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <label className="grid min-w-0 gap-2">
+                          <span className={labelClass}>Основной язык</span>
+                          <SelectField
+                            value={draft.config.language}
+                            options={VOICE_LANGUAGES.map((lang) => ({ value: lang.value, label: lang.label }))}
+                            onChange={(language) => patchConfig({ language })}
+                          />
+                        </label>
+
+                        <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-black px-4 py-3">
+                          <div>
+                            <p className="text-sm font-medium text-white">Мультиязычность</p>
+                            <p className="text-xs text-zinc-500">Отвечать на языке собеседника</p>
+                          </div>
+                          <Switch
+                            checked={draft.config.multilingual}
+                            onCheckedChange={(multilingual) => patchConfig({ multilingual })}
+                            aria-label="Мультиязычность"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <label className="grid min-w-0 gap-2">
+                          <span className={labelClass}>Модель LLM</span>
+                          <SelectField
+                            value={draft.model}
+                            options={AGENT_MODELS.map((model) => ({
+                              value: model.value,
+                              label: `${model.value} (${model.label})`,
+                            }))}
+                            onChange={(value) => patchDraft({ model: value as AgentModel })}
+                          />
+                        </label>
+
+                        <label className="grid min-w-0 gap-2">
+                          <span className={labelClass}>Голосовой движок</span>
+                          <SelectField
+                            value={draft.config.voice_engine}
+                            options={VOICE_ENGINES.map((engine) => ({
+                              value: engine.value,
+                              label: engine.label,
+                            }))}
+                            onChange={(value) => {
+                              const nextEngine = value === "openai_realtime" ? "openai_realtime" : "cascade_elevenlabs";
+                              patchConfig({
+                                voice_engine: nextEngine,
+                                voice_provider: nextEngine === "openai_realtime" ? "openai" : "elevenlabs",
+                                voice_id:
+                                  nextEngine === "openai_realtime" ? "alloy" : DEFAULT_VOICE_CONFIG.voice_id,
+                                voice_name:
+                                  nextEngine === "openai_realtime" ? "Alloy" : DEFAULT_VOICE_CONFIG.voice_name,
+                              });
+                            }}
+                          />
+                        </label>
+                      </div>
+
+                      {draft.config.voice_engine === "openai_realtime" ? (
+                        <p className="rounded-xl border border-amber-900/50 bg-amber-950/30 px-4 py-3 text-xs text-amber-200">
+                          Режим OpenAI Realtime (WebRTC) запланирован к подключению отдельно; базово для виджета используется каскад Whisper + LLM + ElevenLabs.
+                        </p>
+                      ) : null}
+
+                      <div className="grid gap-2">
+                        <span className={labelClass}>Креативность ответов (Temperature)</span>
+                        <div className="grid gap-2 sm:grid-cols-3">
+                          {TEMPERATURE_MODES.map((mode) => {
+                            const active = Math.abs(draft.temperature - mode.value) < 0.2;
+                            return (
+                              <button
+                                key={mode.value}
+                                type="button"
+                                onClick={() => patchDraft({ temperature: mode.value })}
+                                className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                                  active
+                                    ? "border-strike bg-strike/15 text-white"
+                                    : "border-zinc-800 bg-black text-zinc-300 hover:border-zinc-700"
+                                }`}
+                              >
+                                <span className="block text-sm font-medium">{mode.label}</span>
+                                <span className="mt-0.5 block text-xs text-zinc-400">{mode.hint}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </section>
+                  </TabsContent>
+
+                  {/* 2. ГОЛОС И РЕЧЬ */}
+                  <TabsContent value="speech" className="grid gap-4">
+                    <section className={tabCardClass}>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="text-base font-semibold text-white">Выбор голоса</h3>
+                          <p className="text-xs text-zinc-400">
+                            Провайдер: {draft.config.voice_provider === "elevenlabs" ? "ElevenLabs" : "OpenAI"}
+                            {!elevenlabsConfigured && draft.config.voice_provider === "elevenlabs"
+                              ? " · ELEVENLABS_API_KEY не задан в env (прослушивание недоступно)"
+                              : ""}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-2">
+                        <span className={labelClass}>Тестовая фраза для прослушивания</span>
+                        <input
+                          className={fieldClass}
+                          value={previewPhrase}
+                          maxLength={300}
+                          placeholder={draft.config.greeting_text || "Здравствуйте! Чем могу помочь?"}
+                          onChange={(event) => setPreviewPhrase(event.target.value)}
+                        />
+                      </div>
+
+                      {voicesLoading ? (
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {Array.from({ length: 4 }, (_, index) => (
+                            <div key={index} className="h-20 animate-pulse rounded-xl bg-zinc-800" />
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                          {providerVoices.map((voice) => {
+                            const selected = draft.config.voice_id === voice.id;
+                            const isPreviewing = previewingId === voice.id;
+                            const isPlaying = playingId === voice.id;
+                            return (
+                              <div
+                                key={voice.id}
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => patchConfig({ voice_id: voice.id, voice_name: voice.name })}
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter" || event.key === " ") {
+                                    event.preventDefault();
+                                    patchConfig({ voice_id: voice.id, voice_name: voice.name });
+                                  }
+                                }}
+                                className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-3.5 transition-colors ${
+                                  selected
+                                    ? "border-strike bg-strike/10"
+                                    : "border-zinc-800 bg-black hover:border-zinc-700"
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <Volume2 className={`size-4 shrink-0 ${selected ? "text-strike" : "text-zinc-500"}`} />
+                                    <span className="truncate text-sm font-semibold text-white">{voice.name}</span>
+                                  </div>
+                                  <p className="mt-1 truncate text-xs text-zinc-400">{voice.accent}</p>
+                                  {voice.description ? (
+                                    <p className="mt-0.5 line-clamp-1 text-[11px] text-zinc-500">{voice.description}</p>
+                                  ) : null}
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void handlePreviewVoice(voice);
+                                  }}
+                                  disabled={isPreviewing}
+                                  aria-label={`Прослушать голос ${voice.name}`}
+                                  className="grid size-9 shrink-0 place-items-center rounded-lg border border-zinc-700 bg-zinc-900 text-white transition-colors hover:border-white hover:bg-zinc-800 disabled:opacity-50"
+                                >
+                                  {isPreviewing ? (
+                                    <Loader2 className="size-4 animate-spin" />
+                                  ) : isPlaying ? (
+                                    <Square className="size-3.5 fill-current" />
+                                  ) : (
+                                    <Play className="size-3.5 fill-current" />
+                                  )}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {draft.config.voice_provider === "elevenlabs" ? (
+                        <label className="grid gap-2">
+                          <span className={labelClass}>Модель синтезатора ElevenLabs</span>
+                          <SelectField
+                            value={draft.config.tts_model}
+                            options={VOICE_TTS_MODELS.map((item) => ({ value: item.value, label: item.label }))}
+                            onChange={(tts_model) => patchConfig({ tts_model })}
+                          />
+                        </label>
+                      ) : null}
+
+                      <label className="grid gap-2">
+                        <span className={labelClass}>Приветственная фраза при старте разговора</span>
+                        <textarea
+                          className={`${fieldClass} min-h-20 resize-y`}
+                          value={draft.config.greeting_text}
+                          maxLength={1000}
+                          placeholder="Здравствуйте! Чем могу вам помочь?"
+                          onChange={(event) => patchConfig({ greeting_text: event.target.value })}
+                        />
+                      </label>
+                    </section>
+
+                    <section className={tabCardClass}>
+                      <h3 className="text-base font-semibold text-white">Параметры речи и синтезатора</h3>
+
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <RangeSetting
+                          label="Скорость речи"
+                          value={draft.config.speech_rate}
+                          min={0.7}
+                          max={1.3}
+                          step={0.05}
+                          format={(v) => `${v.toFixed(2)}×`}
+                          onChange={(speech_rate) => patchConfig({ speech_rate })}
+                        />
+                        <RangeSetting
+                          label="Стабильность (Stability)"
+                          value={draft.config.voice_stability}
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          format={(v) => `${Math.round(v * 100)}%`}
+                          onChange={(voice_stability) => patchConfig({ voice_stability })}
+                        />
+                        <RangeSetting
+                          label="Сходство тембра (Similarity)"
+                          value={draft.config.voice_similarity}
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          format={(v) => `${Math.round(v * 100)}%`}
+                          onChange={(voice_similarity) => patchConfig({ voice_similarity })}
+                        />
+                        <RangeSetting
+                          label="Эмоциональность (Style)"
+                          value={draft.config.voice_style}
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          format={(v) => `${Math.round(v * 100)}%`}
+                          onChange={(voice_style) => patchConfig({ voice_style })}
+                        />
+                      </div>
+                    </section>
+
+                    <section className={tabCardClass}>
+                      <h3 className="text-base font-semibold text-white">Перебивание и таймаут тишины</h3>
+
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <p className="text-sm font-medium text-white">Разрешить перебивание агента</p>
+                          <p className="text-xs text-zinc-400">
+                            Посетитель может остановить реплику агента и сразу задать следующий вопрос.
+                          </p>
+                        </div>
+                        <Switch
+                          checked={draft.config.allow_interruptions}
+                          onCheckedChange={(allow_interruptions) => patchConfig({ allow_interruptions })}
+                          aria-label="Разрешить перебивание"
+                        />
+                      </div>
+
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <RangeSetting
+                          label="Пауза тишины до отправки речи"
+                          value={draft.config.silence_timeout_ms}
+                          min={500}
+                          max={5000}
+                          step={100}
+                          format={(v) => `${(v / 1000).toFixed(1)} сек`}
+                          onChange={(silence_timeout_ms) => patchConfig({ silence_timeout_ms })}
+                        />
+                        <RangeSetting
+                          label="Таймаут ожидания ответа (тишина)"
+                          value={draft.config.idle_timeout_sec}
+                          min={10}
+                          max={180}
+                          step={5}
+                          format={(v) => `${v} сек`}
+                          onChange={(idle_timeout_sec) => patchConfig({ idle_timeout_sec })}
+                        />
+                      </div>
+                    </section>
+                  </TabsContent>
+
+                  {/* 3. ИНСТРУКЦИИ */}
+                  <TabsContent value="prompt" className="grid gap-4">
+                    <section className={tabCardClass}>
+                      <div className="rounded-2xl border border-zinc-800 bg-black p-4">
+                        <p className="text-sm font-medium text-white">Автогенерация из сайта (Web-to-Knowledge)</p>
+                        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                          <input
+                            type="url"
+                            inputMode="url"
+                            value={siteUrl}
+                            disabled={parsingSite}
+                            placeholder="https://example.com"
+                            onChange={(event) => setSiteUrl(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") {
+                                event.preventDefault();
+                                if (!parsingSite) void handleGenerateFromSite();
+                              }
+                            }}
+                            className={fieldClass}
+                          />
+                          <Button
+                            type="button"
+                            disabled={parsingSite}
+                            onClick={() => void handleGenerateFromSite()}
+                            className="shrink-0"
+                          >
+                            {parsingSite ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+                            {parsingSite ? "Анализируем..." : "Сгенерировать инструкцию"}
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className={labelClass}>Системная инструкция для устной речи</span>
+                          <button
+                            type="button"
+                            onClick={() => patchDraft({ system_prompt: DEFAULT_VOICE_SYSTEM_PROMPT })}
+                            className="inline-flex items-center gap-1.5 text-xs text-zinc-400 transition-colors hover:text-white"
+                          >
+                            <RotateCcw className="size-3.5" />
+                            Сбросить на шаблон
+                          </button>
+                        </div>
+                        <textarea
+                          className={`${fieldClass} min-h-80 resize-y leading-6`}
+                          value={draft.system_prompt}
+                          placeholder={DEFAULT_VOICE_SYSTEM_PROMPT}
+                          onChange={(event) => patchDraft({ system_prompt: event.target.value })}
+                        />
+                        <p className="text-xs text-zinc-500">
+                          Совет: для голоса лучше работают короткие ответы по 1–3 предложения без списков, markdown и спецсимволов.
+                        </p>
+                      </div>
+                    </section>
+                  </TabsContent>
+
+                  {/* 4. БАЗА ЗНАНИЙ */}
+                  <TabsContent value="knowledge" className="grid gap-4">
+                    <section className={tabCardClass}>
+                      {persistedId ? (
+                        <AgentKnowledge agentId={persistedId} />
+                      ) : (
+                        <div className="flex flex-col items-start gap-3 rounded-2xl border border-dashed border-zinc-700 bg-black p-6">
+                          <p className="text-sm text-zinc-300">
+                            Чтобы загрузить файлы в базу знаний (PDF, DOCX, TXT, CSV, XLSX), сначала сохраните нового агента.
+                          </p>
+                          <Button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => void saveVoiceAgent(true)}
+                          >
+                            {saving ? <Loader2 className="size-4 animate-spin" /> : null}
+                            Создать агента и открыть базу знаний
+                          </Button>
+                        </div>
+                      )}
+                    </section>
+                  </TabsContent>
+
+                  {/* 5. ВИДЖЕТ И УСТАНОВКА */}
+                  <TabsContent value="widget">
+                    <VoiceWidgetBuilder
+                      agentId={persistedId}
+                      hasUnsavedChanges={dirty}
+                      saving={saving}
+                      config={draft.config}
+                      onChange={patchConfig}
+                      onSaveAgent={() => saveVoiceAgent(true)}
+                    />
+                  </TabsContent>
+                  {/* 6. ЛИМИТЫ И ЛИДЫ */}
+                  <TabsContent value="limits">
+                    <VoiceLimitsTab
+                      config={draft.config}
+                      telegramChatId={draft.telegram_chat_id}
+                      notifyEmailEnabled={draft.notify_email_enabled}
+                      notifyEmailAddress={draft.notify_email_address}
+                      onConfigChange={patchConfig}
+                      onNotifyChange={(patch) => patchDraft(patch)}
+                    />
+                  </TabsContent>
+
+                  {/* 7. СЕССИИ */}
+                  <TabsContent value="sessions">
+                    <VoiceSessionsTab agentId={persistedId} />
+                  </TabsContent>
+                </Tabs>
+              )}
+            </div>
+          </div>
+        </form>
+      </DialogContent>
+      {testOpen && persistedId ? (
+        <VoiceTestDialog
+          agentId={persistedId}
+          agentName={draft.name.trim() || "Голосовой агент"}
+          onClose={() => setTestOpen(false)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function RangeSetting({
+  label,
+  value,
+  min,
+  max,
+  step,
+  format,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  format: (value: number) => string;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="grid gap-2 rounded-xl border border-zinc-800 bg-black p-4">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-zinc-300">{label}</span>
+        <span className="text-xs font-semibold tabular-nums text-white">{format(value)}</span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="w-full accent-strike"
+      />
+    </label>
+  );
+}
