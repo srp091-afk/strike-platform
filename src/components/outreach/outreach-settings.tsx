@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
 
 import { generateOutreachInstruction, importContacts, saveCampaignSettings } from "@/app/leads/actions";
+import { OutreachSheetsSection } from "@/components/outreach/outreach-sheets-section";
 import { cardClass, fieldClass } from "@/components/outreach/outreach-ui";
 import { TimeZoneField, useAdoptDefaultTimeZone, useEffectiveTimeZone } from "@/components/outreach/timezone-field";
 import { Button } from "@/components/ui/button";
@@ -12,9 +13,11 @@ import { SelectField } from "@/components/ui/select-field";
 import { toast } from "@/components/ui/toaster";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  DEFAULT_GOOGLE_SHEETS_CONFIG,
   OUTREACH_CHANNELS,
   OUTREACH_LANGUAGES,
   OUTREACH_MAX_ROWS,
+  type GoogleSheetsSyncConfig,
   type OutreachAgentOption,
   type OutreachCampaign,
   type OutreachChannel,
@@ -146,6 +149,9 @@ export function OutreachSettings({
   const [fixedDelay, setFixedDelay] = useState(String(campaign.fixed_delay_minutes));
   const [workStart, setWorkStart] = useState(campaign.work_time_start || "09:00");
   const [workEnd, setWorkEnd] = useState(campaign.work_time_end || "18:00");
+  const [sheetsConfig, setSheetsConfig] = useState<GoogleSheetsSyncConfig>(
+    () => campaign.google_sheets_config ?? DEFAULT_GOOGLE_SHEETS_CONFIG,
+  );
   const effectiveTimeZone = useEffectiveTimeZone(campaign.timezone, campaign.timezone_is_default);
   const [pickedTimeZone, setPickedTimeZone] = useState<string | null>(null);
   const timezone = pickedTimeZone ?? effectiveTimeZone;
@@ -158,6 +164,13 @@ export function OutreachSettings({
 
   const locked = campaign.status === "active";
   const selectedAgent = agents.find((agent) => agent.id === agentId) ?? null;
+  const activeChannelLabel = channel ? OUTREACH_CHANNELS.find((item) => item.value === channel)?.label : null;
+  const activeAccount = channel && selectedAgent ? selectedAgent.accounts[channel] : null;
+  const suggestedSenderLabel = activeChannelLabel
+    ? activeAccount
+      ? `${activeChannelLabel} (${activeAccount})`
+      : activeChannelLabel
+    : null;
   const noChannels = Boolean(selectedAgent) && selectedAgent!.channels.length === 0;
   const inboundOff = Boolean(
     selectedAgent &&
@@ -198,6 +211,7 @@ export function OutreachSettings({
         work_time_start: workStart,
         work_time_end: workEnd,
         timezone,
+        google_sheets_config: sheetsConfig,
       });
       if (result.ok) toast.success("Настройки кампании сохранены");
       else toast.error(result.error);
@@ -528,6 +542,14 @@ export function OutreachSettings({
           </p>
         ) : null}
       </section>
+
+      <OutreachSheetsSection
+        campaignId={campaign.id}
+        value={sheetsConfig}
+        onChange={setSheetsConfig}
+        suggestedSenderLabel={suggestedSenderLabel}
+        onSaved={onChanged}
+      />
 
       <div className="flex flex-wrap items-center justify-end gap-3">
         {locked ? <p className="text-sm text-neutral-500">Кампания в работе: чтобы изменить настройки, поставьте её на паузу.</p> : null}

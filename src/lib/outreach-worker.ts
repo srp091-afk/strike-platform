@@ -5,7 +5,8 @@ import { generateOutreachMessage } from "@/lib/outreach-generate";
 import { scheduleOpenBatch } from "@/lib/outreach";
 import { enqueueAt } from "@/lib/outreach-queue";
 import { isWithinWorkWindow, normalizeSchedule, planSendDelays, zonedDayStart, type WorkSchedule } from "@/lib/outreach-schedule";
-import { OUTREACH_CHANNELS } from "@/lib/outreach-types";
+import { syncSingleOutreachContactToSheets } from "@/lib/outreach-sheets-sync";
+import { OUTREACH_CHANNELS, readGoogleSheetsConfig } from "@/lib/outreach-types";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 type ProcessResult = { status: "skipped" | "success" | "error"; detail?: string; rescheduled?: boolean; followUpCampaignId?: string };
@@ -112,17 +113,35 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
     return { status: "skipped", detail: `кампания не активна (${campaign?.status ?? "не найдена"})` };
   }
 
-  const fail = async (message: string): Promise<ProcessResult> => {
-    await supabase.from("outreach_logs").update({ strike_status: "error", strike_error: message }).eq("id", logId);
-    await notifyWebhook(campaign.webhook_url, { status: "error", error: message, contact: log.contact_data });
-    return { status: "error", detail: message };
-  };
+  const sheetsRow = await supabase.from("outreach_campaigns").select("google_sheets_config").eq("id", log.campaign_id).maybeSingle();
+  const sheetsConfig = sheetsRow.error ? null : readGoogleSheetsConfig(sheetsRow.data?.google_sheets_config);
 
   const schedule = normalizeSchedule({
     workTimeStart: campaign.work_time_start,
     workTimeEnd: campaign.work_time_end,
     timezone: campaign.timezone,
   });
+
+  const contact = Object.fromEntries(
+    Object.entries((log.contact_data ?? {}) as Record<string, unknown>).map(([key, value]) => [key, String(value ?? "")]),
+  );
+  const contactPhone = campaign.contact_column ? (contact[campaign.contact_column] ?? "") : "";
+
+  const fail = async (message: string): Promise<ProcessResult> => {
+    await supabase.from("outreach_logs").update({ strike_status: "error", strike_error: message }).eq("id", logId);
+    await notifyWebhook(campaign.webhook_url, { status: "error", error: message, contact: log.contact_data });
+    await syncSingleOutreachContactToSheets({
+      campaignId: String(campaign.id),
+      userId: String(campaign.user_id),
+      config: sheetsConfig,
+      timezone: schedule.timezone,
+      phone: contactPhone,
+      status: "error",
+      error: message,
+    });
+    return { status: "error", detail: message };
+  };
+
   const now = new Date();
   const { count } = await supabase
     .from("outreach_logs")
@@ -150,9 +169,6 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
     .maybeSingle();
   if (!agent) return fail("Агент кампании не найден");
 
-  const contact = Object.fromEntries(
-    Object.entries((log.contact_data ?? {}) as Record<string, unknown>).map(([key, value]) => [key, String(value ?? "")]),
-  );
   const channel = campaign.channel_type as string;
   const channelLabel = OUTREACH_CHANNELS.find((item) => item.value === channel)?.label ?? channel;
 
@@ -212,6 +228,15 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
     .update({ strike_status: "success", strike_sent_time: sentAt, strike_message: generated.message, strike_error: null })
     .eq("id", logId);
   await notifyWebhook(campaign.webhook_url, { status: "success", sent_at: sentAt, message: generated.message, contact });
+  await syncSingleOutreachContactToSheets({
+    campaignId: String(campaign.id),
+    userId: String(campaign.user_id),
+    config: sheetsConfig,
+    timezone: schedule.timezone,
+    phone: target,
+    status: "success",
+    sentAt,
+  });
 
   const [scheduledLeft, waiting, processing] = await Promise.all([
     countQueued(campaign.id, "scheduled"),

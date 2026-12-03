@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import { Download, FlaskConical, Pause, Play, Square } from "lucide-react";
+import { AlertTriangle, Download, FlaskConical, Loader2, Pause, Play, RefreshCw, Square } from "lucide-react";
 import { useState, useTransition } from "react";
 
 import { controlCampaign } from "@/app/leads/actions";
@@ -38,6 +38,8 @@ export function OutreachMonitor({
   const [pending, startTransition] = useTransition();
   const [sandboxLoading, setSandboxLoading] = useState(false);
   const [sandbox, setSandbox] = useState<SandboxResponse | null>(null);
+  const [syncLoading, setSyncLoading] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   function control(action: "start" | "pause" | "stop") {
     startTransition(async () => {
@@ -60,6 +62,43 @@ export function OutreachMonitor({
       setSandboxLoading(false);
     }
   }
+
+  async function syncWithSheets() {
+    if (syncLoading) return;
+    setSyncLoading(true);
+    setSyncNotice(null);
+    try {
+      const response = await fetch(`/api/leads/${campaign.id}/sync-sheets`, { method: "POST" });
+      const payload = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        updated?: number;
+        skippedOtherSender?: number;
+        skippedNoChanges?: number;
+        notFound?: number;
+        error?: string;
+      };
+      if (!response.ok || !payload.ok) {
+        const message = payload.error ?? "Не удалось синхронизироваться с Google Таблицей.";
+        toast.error(message);
+        onChanged();
+        return;
+      }
+      const updated = payload.updated ?? 0;
+      const skipped = (payload.skippedOtherSender ?? 0) + (payload.skippedNoChanges ?? 0);
+      const notFound = payload.notFound ?? 0;
+      const summary = `Обновлено: ${updated} · Пропущено: ${skipped} · Не найдено: ${notFound}`;
+      setSyncNotice(summary);
+      toast.success(summary);
+      onChanged();
+    } catch {
+      toast.error("Не удалось связаться с сервером.");
+    } finally {
+      setSyncLoading(false);
+    }
+  }
+
+  const sheetsEnabled = campaign.google_sheets_config?.enabled === true;
+  const sheetsSyncError = campaign.google_sheets_config?.last_sync_error;
 
   const active = campaign.status === "active";
   const columns = campaign.source_columns;
@@ -240,8 +279,31 @@ export function OutreachMonitor({
                 <Download className="size-3.5" /> Экспорт отчёта
               </a>
             </Button>
+            {sheetsEnabled ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={syncLoading}
+                onClick={() => void syncWithSheets()}
+                className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+              >
+                {syncLoading ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+                {syncLoading ? "Синхронизируем..." : "Синхронизировать с таблицей"}
+              </Button>
+            ) : null}
           </div>
         </div>
+
+        {sheetsEnabled && syncNotice ? (
+          <p className="mt-3 text-xs tabular-nums text-emerald-700">Google Таблица · {syncNotice}</p>
+        ) : null}
+
+        {sheetsEnabled && sheetsSyncError ? (
+          <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-5 text-amber-900">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
+            <span>Ошибка синхронизации с Google Таблицей: {sheetsSyncError}</span>
+          </div>
+        ) : null}
 
         {sandbox ? (
           <div className="mt-4 rounded-xl border border-neutral-200/80 bg-neutral-50/80 p-4">

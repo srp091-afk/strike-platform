@@ -7,6 +7,7 @@ import { enqueueAt } from "@/lib/outreach-queue";
 import { nextWindowStart, normalizeSchedule, planSendDelays, queueNeedsReplan, zonedDayStart } from "@/lib/outreach-schedule";
 import {
   computeRemainingToday,
+  readGoogleSheetsConfig,
   readOutreachChannel,
   readOutreachStatus,
   type OutreachAgentOption,
@@ -58,6 +59,7 @@ export function mapCampaign(row: Record<string, unknown>): OutreachCampaign {
     timezone_is_default: typeof row.timezone_is_default === "boolean" ? row.timezone_is_default : null,
     queue_generation: typeof row.queue_generation === "number" ? row.queue_generation : 0,
     order_index: typeof row.order_index === "number" ? row.order_index : 0,
+    google_sheets_config: readGoogleSheetsConfig(row.google_sheets_config),
     created_at: typeof row.created_at === "string" ? row.created_at : "",
   };
 }
@@ -155,17 +157,23 @@ export async function listCampaignCards(userId: string): Promise<OutreachCampaig
     supabase.from("outreach_campaigns").select(columns).eq("user_id", userId).order("created_at", { ascending: false }),
   );
   const campaigns = (Array.isArray(data) ? data : []).map((row) => mapCampaign(row as Record<string, unknown>));
-  const [counts, sentToday, nameRows, orderRows] = await Promise.all([
+  const [counts, sentToday, nameRows, orderRows, sheetsRows] = await Promise.all([
     countLogs(campaigns.map((c) => c.id)),
     countSentToday(campaigns),
     supabase.from("agents").select("id, name").eq("user_id", userId),
-    // Порядок карточек читается отдельно: если миграция order_index ещё не применена, список просто идёт по дате.
+    // Порядок карточек и конфиг Google Таблиц читаются отдельно: graceful fallback до прогона миграций.
     supabase.from("outreach_campaigns").select("id, order_index").eq("user_id", userId),
+    supabase.from("outreach_campaigns").select("id, google_sheets_config").eq("user_id", userId),
   ]);
   if (nameRows.error) throw new Error(nameRows.error.message);
   const names = new Map((nameRows.data ?? []).map((agent) => [String(agent.id), String(agent.name ?? "")]));
   const orders = new Map<string, number>(
     orderRows.error ? [] : (orderRows.data ?? []).map((row) => [String(row.id), Number(row.order_index ?? 0)] as const),
+  );
+  const sheetsMap = new Map(
+    sheetsRows.error
+      ? []
+      : (sheetsRows.data ?? []).map((row) => [String(row.id), readGoogleSheetsConfig(row.google_sheets_config)] as const),
   );
   return campaigns
     .map((campaign) => {
@@ -183,6 +191,7 @@ export async function listCampaignCards(userId: string): Promise<OutreachCampaig
         ...campaign,
         ...base,
         order_index: orders.get(campaign.id) ?? 0,
+        google_sheets_config: sheetsMap.get(campaign.id) ?? campaign.google_sheets_config,
         sent_today: sentTodayCount,
         daily_limit: campaign.daily_limit,
         remaining_today: remainingToday,
@@ -198,10 +207,18 @@ function oneRow(data: unknown) {
 
 export async function getCampaign(userId: string, id: string): Promise<OutreachCampaign | null> {
   const supabase = createSupabaseAdminClient();
-  const data = await campaignRows((columns) =>
-    supabase.from("outreach_campaigns").select(columns).eq("id", id).eq("user_id", userId).maybeSingle(),
-  );
-  return oneRow(data);
+  const [data, sheetsRow] = await Promise.all([
+    campaignRows((columns) =>
+      supabase.from("outreach_campaigns").select(columns).eq("id", id).eq("user_id", userId).maybeSingle(),
+    ),
+    supabase.from("outreach_campaigns").select("google_sheets_config").eq("id", id).eq("user_id", userId).maybeSingle(),
+  ]);
+  const campaign = oneRow(data);
+  if (!campaign) return null;
+  if (!sheetsRow.error && sheetsRow.data) {
+    campaign.google_sheets_config = readGoogleSheetsConfig(sheetsRow.data.google_sheets_config);
+  }
+  return campaign;
 }
 
 async function getCampaignById(id: string): Promise<OutreachCampaign | null> {
@@ -572,6 +589,14 @@ export async function duplicateCampaignRecord(userId: string, sourceId: string):
     (existingRows ?? []).map((row) => String(row.name ?? "")),
   );
 
+  const copiedSheetsConfig = source.google_sheets_config
+    ? {
+        ...source.google_sheets_config,
+        last_sync_at: null,
+        last_sync_error: null,
+      }
+    : null;
+
   const fullPayload: Record<string, unknown> = {
     user_id: userId,
     name,
@@ -592,6 +617,7 @@ export async function duplicateCampaignRecord(userId: string, sourceId: string):
     work_time_end: source.work_time_end || "18:00",
     timezone: source.timezone || "UTC",
     timezone_is_default: source.timezone_is_default ?? false,
+    google_sheets_config: copiedSheetsConfig,
     status: "draft",
     source_columns: [],
     contact_column: null,
@@ -603,6 +629,12 @@ export async function duplicateCampaignRecord(userId: string, sourceId: string):
 
   let payload = { ...fullPayload };
   let inserted = await supabase.from("outreach_campaigns").insert(payload).select("*").single();
+  if (inserted.error && /google_sheets_config/.test(inserted.error.message)) {
+    const rest = { ...payload };
+    delete rest.google_sheets_config;
+    payload = rest;
+    inserted = await supabase.from("outreach_campaigns").insert(payload).select("*").single();
+  }
   if (inserted.error && /queue_generation/.test(inserted.error.message)) {
     const rest = { ...payload };
     delete rest.queue_generation;

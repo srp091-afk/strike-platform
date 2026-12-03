@@ -37,6 +37,125 @@ export const OUTREACH_LANGUAGES = [
 ] as const;
 export const DEFAULT_OUTREACH_LANGUAGE = "Русский";
 
+export type GoogleSheetsDateFormat = "DD.MM.YY" | "DD.MM.YYYY" | "DD.MM.YYYY HH:mm";
+
+export const GOOGLE_SHEETS_DATE_FORMATS: ReadonlyArray<{ value: GoogleSheetsDateFormat; label: string }> = [
+  { value: "DD.MM.YY", label: "03.12.26 (DD.MM.YY)" },
+  { value: "DD.MM.YYYY", label: "03.12.2026 (DD.MM.YYYY)" },
+  { value: "DD.MM.YYYY HH:mm", label: "03.12.2026 18:08 (DD.MM.YYYY HH:mm)" },
+];
+
+export type GoogleSheetsSyncConfig = {
+  enabled: boolean;
+  spreadsheet_url: string;
+  spreadsheet_id: string;
+  spreadsheet_title?: string;
+  sheet_name: string;
+  columns: {
+    phone: string;
+    date?: string | null;
+    status?: string | null;
+    sender?: string | null;
+    comment?: string | null;
+  };
+  values: {
+    date_format: GoogleSheetsDateFormat;
+    status_sent?: string;
+    status_error?: string;
+    sender_label?: string;
+    write_error_to_comment: boolean;
+  };
+  rules: {
+    strict_sender_match: boolean;
+    overwrite_existing_date: boolean;
+    overwrite_existing_status: boolean;
+  };
+  last_sync_at?: string | null;
+  last_sync_error?: string | null;
+};
+
+export const DEFAULT_GOOGLE_SHEETS_CONFIG: GoogleSheetsSyncConfig = {
+  enabled: false,
+  spreadsheet_url: "",
+  spreadsheet_id: "",
+  spreadsheet_title: "",
+  sheet_name: "",
+  columns: {
+    phone: "",
+    date: null,
+    status: null,
+    sender: null,
+    comment: null,
+  },
+  values: {
+    date_format: "DD.MM.YY",
+    status_sent: "",
+    status_error: "",
+    sender_label: "",
+    write_error_to_comment: true,
+  },
+  rules: {
+    strict_sender_match: true,
+    overwrite_existing_date: false,
+    overwrite_existing_status: false,
+  },
+  last_sync_at: null,
+  last_sync_error: null,
+};
+
+function readSheetsCol(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim().toUpperCase();
+  return /^[A-Z]{1,3}$/.test(trimmed) ? trimmed : null;
+}
+
+function readDateFormat(value: unknown): GoogleSheetsDateFormat {
+  return value === "DD.MM.YYYY" || value === "DD.MM.YYYY HH:mm" ? value : "DD.MM.YY";
+}
+
+export function readGoogleSheetsConfig(raw: unknown): GoogleSheetsSyncConfig | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const cols = obj.columns && typeof obj.columns === "object" && !Array.isArray(obj.columns)
+    ? (obj.columns as Record<string, unknown>)
+    : {};
+  const vals = obj.values && typeof obj.values === "object" && !Array.isArray(obj.values)
+    ? (obj.values as Record<string, unknown>)
+    : {};
+  const rules = obj.rules && typeof obj.rules === "object" && !Array.isArray(obj.rules)
+    ? (obj.rules as Record<string, unknown>)
+    : {};
+
+  return {
+    enabled: obj.enabled === true,
+    spreadsheet_url: typeof obj.spreadsheet_url === "string" ? obj.spreadsheet_url.trim().slice(0, 500) : "",
+    spreadsheet_id: typeof obj.spreadsheet_id === "string" ? obj.spreadsheet_id.trim().slice(0, 200) : "",
+    spreadsheet_title: typeof obj.spreadsheet_title === "string" ? obj.spreadsheet_title.trim().slice(0, 200) : undefined,
+    sheet_name: typeof obj.sheet_name === "string" ? obj.sheet_name.trim().slice(0, 200) : "",
+    columns: {
+      phone: readSheetsCol(cols.phone) ?? "",
+      date: readSheetsCol(cols.date),
+      status: readSheetsCol(cols.status),
+      sender: readSheetsCol(cols.sender),
+      comment: readSheetsCol(cols.comment),
+    },
+    values: {
+      date_format: readDateFormat(vals.date_format),
+      status_sent: typeof vals.status_sent === "string" ? vals.status_sent.trim().slice(0, 200) : "",
+      status_error: typeof vals.status_error === "string" ? vals.status_error.trim().slice(0, 200) : "",
+      sender_label: typeof vals.sender_label === "string" ? vals.sender_label.trim().slice(0, 200) : "",
+      write_error_to_comment: vals.write_error_to_comment !== false,
+    },
+    rules: {
+      strict_sender_match: rules.strict_sender_match !== false,
+      overwrite_existing_date: rules.overwrite_existing_date === true,
+      overwrite_existing_status: rules.overwrite_existing_status === true,
+    },
+    last_sync_at: typeof obj.last_sync_at === "string" ? obj.last_sync_at : null,
+    last_sync_error: typeof obj.last_sync_error === "string" ? obj.last_sync_error : null,
+  };
+}
+
 export type OutreachCampaign = {
   id: string;
   name: string;
@@ -68,6 +187,7 @@ export type OutreachCampaign = {
   /** Сообщения QStash с другим номером относятся к прошлому плану и не отправляются. */
   queue_generation: number;
   order_index: number;
+  google_sheets_config: GoogleSheetsSyncConfig | null;
   created_at: string;
 };
 

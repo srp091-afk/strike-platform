@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 
+import { extractSpreadsheetId } from "@/lib/google-sheets";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { getCampaign, listAgentOptions, replanCampaignQueue } from "@/lib/outreach";
 import { outreachQueueConfigured } from "@/lib/outreach-queue";
@@ -12,7 +13,9 @@ import {
   DEFAULT_OUTREACH_LANGUAGE,
   OUTREACH_LANGUAGES,
   OUTREACH_MAX_ROWS,
+  readGoogleSheetsConfig,
   readOutreachChannel,
+  type GoogleSheetsSyncConfig,
   type OutreachChannel,
   type OutreachDelayMode,
   type OutreachMessageType,
@@ -143,13 +146,51 @@ export type CampaignSettingsInput = {
   work_time_start: string;
   work_time_end: string;
   timezone: string;
+  google_sheets_config?: GoogleSheetsSyncConfig | null;
 };
+
+function validateGoogleSheetsConfig(
+  raw: GoogleSheetsSyncConfig | null | undefined,
+  existing: GoogleSheetsSyncConfig | null,
+): { ok: true; config: GoogleSheetsSyncConfig | null } | { ok: false; error: string } {
+  const parsed = readGoogleSheetsConfig(raw);
+  if (!parsed) return { ok: true, config: null };
+  const extractedId =
+    extractSpreadsheetId(parsed.spreadsheet_url) ??
+    extractSpreadsheetId(parsed.spreadsheet_id) ??
+    "";
+  const next: GoogleSheetsSyncConfig = {
+    ...parsed,
+    spreadsheet_id: extractedId,
+    last_sync_at: existing?.last_sync_at ?? parsed.last_sync_at ?? null,
+    last_sync_error: null,
+  };
+  if (next.enabled) {
+    if (!next.spreadsheet_id) {
+      return { ok: false, error: "Укажите ссылку на Google Таблицу и загрузите листы." };
+    }
+    if (!next.sheet_name) {
+      return { ok: false, error: "Выберите лист Google Таблицы." };
+    }
+    if (!next.columns.phone) {
+      return { ok: false, error: "Укажите колонку с телефоном в Google Таблице." };
+    }
+  }
+  return { ok: true, config: next };
+}
 
 export async function saveCampaignSettings(id: string, input: CampaignSettingsInput): Promise<Result> {
   const userId = await getEffectiveUserId();
   const campaign = await getCampaign(userId, id);
   if (!campaign) return fail("Кампания не найдена.");
   if (campaign.status === "active") return fail("Поставьте кампанию на паузу, чтобы изменить настройки.");
+
+  let nextSheetsConfig: GoogleSheetsSyncConfig | null | undefined;
+  if (input.google_sheets_config !== undefined) {
+    const validatedSheets = validateGoogleSheetsConfig(input.google_sheets_config, campaign.google_sheets_config);
+    if (!validatedSheets.ok) return fail(validatedSheets.error);
+    nextSheetsConfig = validatedSheets.config;
+  }
 
   const name = input.name.trim().slice(0, 120) || DEFAULT_NAME;
   const min = Math.max(0, Math.min(1440, Math.round(Number(input.min_delay_minutes) || 0)));
@@ -183,7 +224,7 @@ export async function saveCampaignSettings(id: string, input: CampaignSettingsIn
   const nameColumn = input.name_column && columns.includes(input.name_column) ? input.name_column : null;
   const socialColumn = input.social_column && columns.includes(input.social_column) ? input.social_column : null;
 
-  const payload = {
+  const payload: Record<string, unknown> = {
     name,
     agent_id: input.agent_id || null,
     channel_type: input.agent_id ? channel : null,
@@ -205,16 +246,31 @@ export async function saveCampaignSettings(id: string, input: CampaignSettingsIn
     work_time_start: workStart,
     work_time_end: workEnd,
     timezone,
+    ...(nextSheetsConfig !== undefined ? { google_sheets_config: nextSheetsConfig } : {}),
     updated_at: new Date().toISOString(),
   };
   const supabase = createSupabaseAdminClient();
+  let effectivePayload = { ...payload };
   let { error } = await supabase
     .from("outreach_campaigns")
-    .update({ ...payload, timezone_is_default: false })
+    .update({ ...effectivePayload, timezone_is_default: false })
     .eq("id", id)
     .eq("user_id", userId);
+  if (error && /google_sheets_config/.test(error.message)) {
+    if (nextSheetsConfig?.enabled) {
+      return fail("Примените миграцию 20261203_outreach_google_sheets.sql, чтобы сохранять настройки Google Таблицы.");
+    }
+    const withoutSheets = { ...effectivePayload };
+    delete withoutSheets.google_sheets_config;
+    effectivePayload = withoutSheets;
+    ({ error } = await supabase
+      .from("outreach_campaigns")
+      .update({ ...effectivePayload, timezone_is_default: false })
+      .eq("id", id)
+      .eq("user_id", userId));
+  }
   if (error && /timezone_is_default/.test(error.message)) {
-    ({ error } = await supabase.from("outreach_campaigns").update(payload).eq("id", id).eq("user_id", userId));
+    ({ error } = await supabase.from("outreach_campaigns").update(effectivePayload).eq("id", id).eq("user_id", userId));
   }
   if (error) {
     if (/outreach_work_window/.test(error.message)) return fail("Примените миграцию 20261201_outreach_overnight_window.sql.");
@@ -222,7 +278,42 @@ export async function saveCampaignSettings(id: string, input: CampaignSettingsIn
   }
 
   revalidatePath("/leads");
+  revalidatePath(`/leads/${id}`);
   return { ok: true };
+}
+
+/** Сохраняет только настройки синхронизации Google Таблиц — работает даже при активной кампании. */
+export async function saveCampaignGoogleSheets(
+  id: string,
+  input: GoogleSheetsSyncConfig | null,
+): Promise<Result> {
+  const userId = await getEffectiveUserId();
+  const campaign = await getCampaign(userId, id);
+  if (!campaign) return fail("Кампания не найдена.");
+
+  const validated = validateGoogleSheetsConfig(input, campaign.google_sheets_config);
+  if (!validated.ok) return fail(validated.error);
+
+  const supabase = createSupabaseAdminClient();
+  const { error } = await supabase
+    .from("outreach_campaigns")
+    .update({
+      google_sheets_config: validated.config,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", id)
+    .eq("user_id", userId);
+
+  if (error) {
+    if (/google_sheets_config/.test(error.message)) {
+      return fail("Примените миграцию 20261203_outreach_google_sheets.sql, чтобы сохранять настройки Google Таблицы.");
+    }
+    return fail(error.message);
+  }
+
+  revalidatePath("/leads");
+  revalidatePath(`/leads/${id}`);
+  return { ok: true, message: "Настройки Google Таблицы сохранены" };
 }
 
 export type ImportChunk = {
