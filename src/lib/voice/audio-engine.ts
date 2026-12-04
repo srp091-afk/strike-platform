@@ -7,7 +7,7 @@ export type VoiceChatChunkEvent =
 
 export const VOICE_TIMEOUTS_MS = {
   session: 10_000,
-  stt: 10_000,
+  stt: 15_000,
   chatTtft: 12_000,
   tts: 10_000,
   recorderStop: 1_500,
@@ -266,16 +266,19 @@ export type VadListeningAction =
   | "idle_restart";
 
 /**
- * Адаптивный VAD с первичной калибровкой фонового шума комнаты (~500 мс),
- * фильтрацией коротких щелчков и отдельным порогом для перебивания (barge-in).
+ * Адаптивный VAD с калибровкой шума (~500 мс), гистерезисом конца речи (`speechEnergyEma`)
+ * и фильтром кратковременных щелчков (`resumeVoiceHoldMs = 100 мс`), чтобы настройка тишины 0.5 с
+ * отрабатывала точно без растягивания до 2–5 с из-за фонового гула или AGC.
  */
 export class AdaptiveVad {
   private readonly calibrationMs: number;
   private readonly minSpeechFloor: number;
   private readonly speechMultiplier: number;
+  private readonly speechStartHoldMs: number;
   private readonly minVoiceMs: number;
+  private readonly resumeVoiceHoldMs: number;
   private readonly idleRestartMs: number;
-  private readonly silenceTimeoutMs: number;
+  private silenceTimeoutMs: number;
   private readonly bargeInFloor: number;
   private readonly bargeInMultiplier: number;
   private readonly bargeInHoldMs: number;
@@ -288,7 +291,9 @@ export class AdaptiveVad {
   private elapsedListeningMs = 0;
   private voicedMs = 0;
   private peakRms = 0;
+  private speechEnergyEma = 0;
   private silenceMs = 0;
+  private resumeVoiceMs = 0;
   private speaking = false;
   private bargeInHold = 0;
 
@@ -296,7 +301,9 @@ export class AdaptiveVad {
     calibrationMs?: number;
     minSpeechFloor?: number;
     speechMultiplier?: number;
+    speechStartHoldMs?: number;
     minVoiceMs?: number;
+    resumeVoiceHoldMs?: number;
     idleRestartMs?: number;
     silenceTimeoutMs?: number;
     bargeInFloor?: number;
@@ -306,7 +313,9 @@ export class AdaptiveVad {
     this.calibrationMs = options?.calibrationMs ?? 500;
     this.minSpeechFloor = options?.minSpeechFloor ?? 0.018;
     this.speechMultiplier = options?.speechMultiplier ?? 2.4;
-    this.minVoiceMs = options?.minVoiceMs ?? 350;
+    this.speechStartHoldMs = options?.speechStartHoldMs ?? 140;
+    this.minVoiceMs = options?.minVoiceMs ?? 260;
+    this.resumeVoiceHoldMs = options?.resumeVoiceHoldMs ?? 100;
     this.idleRestartMs = options?.idleRestartMs ?? 2400;
     this.silenceTimeoutMs = Math.max(450, options?.silenceTimeoutMs ?? 850);
     this.bargeInFloor = options?.bargeInFloor ?? 0.028;
@@ -314,11 +323,20 @@ export class AdaptiveVad {
     this.bargeInHoldMs = options?.bargeInHoldMs ?? 220;
   }
 
+  setSilenceTimeoutMs(ms: number) {
+    this.silenceTimeoutMs = Math.max(450, ms);
+  }
+
   getThresholds() {
     const speechThreshold = clamp(
       Math.max(this.minSpeechFloor, this.noiseFloor * this.speechMultiplier),
       this.minSpeechFloor,
       0.085,
+    );
+    const speechEndThreshold = clamp(
+      Math.max(speechThreshold, this.speechEnergyEma * 0.25),
+      speechThreshold,
+      0.075,
     );
     const bargeInThreshold = clamp(
       Math.max(this.bargeInFloor, this.noiseFloor * this.bargeInMultiplier),
@@ -328,6 +346,7 @@ export class AdaptiveVad {
     return {
       noiseFloor: this.noiseFloor,
       speechThreshold,
+      speechEndThreshold,
       bargeInThreshold,
       isCalibrated: this.calibratedMs >= this.calibrationMs,
     };
@@ -341,7 +360,10 @@ export class AdaptiveVad {
     this.speaking = true;
     this.voicedMs = Math.max(this.voicedMs, this.minVoiceMs);
     this.silenceMs = 0;
-    this.peakRms = Math.max(this.peakRms, this.getThresholds().speechThreshold * 1.25);
+    this.resumeVoiceMs = 0;
+    const { speechThreshold } = this.getThresholds();
+    this.peakRms = Math.max(this.peakRms, speechThreshold * 1.25);
+    this.speechEnergyEma = Math.max(this.speechEnergyEma, speechThreshold * 1.25);
   }
 
   resetSession() {
@@ -357,7 +379,9 @@ export class AdaptiveVad {
     this.elapsedListeningMs = 0;
     this.voicedMs = 0;
     this.peakRms = 0;
+    this.speechEnergyEma = 0;
     this.silenceMs = 0;
+    this.resumeVoiceMs = 0;
     this.speaking = false;
   }
 
@@ -382,29 +406,33 @@ export class AdaptiveVad {
     }
 
     this.elapsedListeningMs += safeDt;
-    const { speechThreshold } = this.getThresholds();
+    const { speechThreshold, speechEndThreshold } = this.getThresholds();
 
-    if (rms > speechThreshold) {
-      this.voicedMs += safeDt;
-      this.peakRms = Math.max(this.peakRms, rms);
-      this.silenceMs = 0;
-      if (!this.speaking && this.voicedMs >= 180) {
-        this.speaking = true;
-        return "speech_start";
-      }
-      return this.speaking ? "voice" : "none";
-    }
-
-    // Медленная подстройка шума только в спокойной тишине
-    if (!this.speaking && this.voicedMs === 0) {
-      this.noiseFloor = clamp(this.noiseFloor + (rms - this.noiseFloor) * 0.04, 0.004, 0.045);
-    }
-
-    this.silenceMs += safeDt;
     if (!this.speaking) {
-      if (this.voicedMs > 0 && this.silenceMs >= 550) {
+      if (rms > speechThreshold) {
+        this.voicedMs += safeDt;
+        this.peakRms = Math.max(this.peakRms, rms);
+        this.speechEnergyEma =
+          this.speechEnergyEma > 0 ? this.speechEnergyEma * 0.8 + rms * 0.2 : rms;
+        this.silenceMs = 0;
+        if (this.voicedMs >= this.speechStartHoldMs) {
+          this.speaking = true;
+          this.resumeVoiceMs = 0;
+          return "speech_start";
+        }
+        return "none";
+      }
+
+      // Медленная подстройка шума только в спокойной тишине
+      if (this.voicedMs === 0) {
+        this.noiseFloor = clamp(this.noiseFloor + (rms - this.noiseFloor) * 0.04, 0.004, 0.045);
+      }
+
+      this.silenceMs += safeDt;
+      if (this.voicedMs > 0 && this.silenceMs >= 500) {
         this.voicedMs = 0;
         this.peakRms = 0;
+        this.speechEnergyEma = 0;
       }
       if (this.elapsedListeningMs >= this.idleRestartMs) {
         return "idle_restart";
@@ -412,6 +440,36 @@ export class AdaptiveVad {
       return "none";
     }
 
+    // Пользователь уже говорит: отделяем реальное продолжение речи от пост-речевого шума/AGC и щелчков
+    if (rms > speechEndThreshold) {
+      if (this.silenceMs === 0) {
+        this.voicedMs += safeDt;
+        this.peakRms = Math.max(this.peakRms, rms);
+        this.speechEnergyEma = this.speechEnergyEma * 0.8 + rms * 0.2;
+        this.resumeVoiceMs = 0;
+        return "voice";
+      }
+
+      this.resumeVoiceMs += safeDt;
+      if (this.resumeVoiceMs >= this.resumeVoiceHoldMs) {
+        this.voicedMs += this.resumeVoiceMs;
+        this.peakRms = Math.max(this.peakRms, rms);
+        this.speechEnergyEma = this.speechEnergyEma * 0.8 + rms * 0.2;
+        this.silenceMs = 0;
+        this.resumeVoiceMs = 0;
+        return "voice";
+      }
+
+      this.silenceMs += safeDt;
+      if (this.silenceMs >= this.silenceTimeoutMs) {
+        const hasValidEnergy = this.voicedMs >= this.minVoiceMs && this.peakRms >= speechThreshold * 1.15;
+        return hasValidEnergy ? "commit" : "discard";
+      }
+      return "none";
+    }
+
+    this.resumeVoiceMs = 0;
+    this.silenceMs += safeDt;
     if (this.silenceMs >= this.silenceTimeoutMs) {
       const hasValidEnergy = this.voicedMs >= this.minVoiceMs && this.peakRms >= speechThreshold * 1.15;
       return hasValidEnergy ? "commit" : "discard";
@@ -676,6 +734,75 @@ export class ThinkingFillerGate {
   }
 }
 
+export function validateVoiceAudioBlobMeta(meta: {
+  byteLength: number;
+  contentType?: string;
+  durationSec?: number | null;
+}): boolean {
+  if (!Number.isFinite(meta.byteLength) || meta.byteLength < 1500) {
+    return false;
+  }
+  const mime = (meta.contentType ?? "").trim().toLowerCase();
+  if (mime && !mime.startsWith("audio/") && mime !== "application/octet-stream") {
+    return false;
+  }
+  if (typeof meta.durationSec === "number") {
+    if (!Number.isFinite(meta.durationSec) || meta.durationSec < 0.18 || meta.durationSec > 3.5) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Буфер склейки прерванного длинного монолога пользователя: если клиент договорил продолжение фразы,
+ * пока прошлый кусок ещё распознавался или ждал ответа в thinking, части объединяются в один запрос без потери контекста.
+ */
+export class UtteranceContinuationBuffer {
+  private pendingTexts: string[] = [];
+  private pendingSttPromises: Array<Promise<string>> = [];
+
+  stashPendingText(text: string) {
+    const clean = text.trim();
+    if (clean) this.pendingTexts.push(clean);
+  }
+
+  stashPendingStt(promise: Promise<string> | null) {
+    if (promise) this.pendingSttPromises.push(promise);
+  }
+
+  hasPending() {
+    return this.pendingTexts.length > 0 || this.pendingSttPromises.length > 0;
+  }
+
+  async consumeMerged(currentText: string, maxWaitMs = 3500): Promise<string> {
+    const texts = [...this.pendingTexts];
+    const promises = [...this.pendingSttPromises];
+    this.pendingTexts = [];
+    this.pendingSttPromises = [];
+
+    if (promises.length > 0) {
+      const resolved = await Promise.race([
+        Promise.all(promises.map((item) => item.catch(() => ""))),
+        new Promise<string[]>((resolve) => setTimeout(() => resolve([]), maxWaitMs)),
+      ]);
+      for (const item of resolved) {
+        const clean = item.trim();
+        if (clean) texts.push(clean);
+      }
+    }
+
+    const tail = currentText.trim();
+    if (tail) texts.push(tail);
+    return texts.join(" ").replace(/\s{2,}/g, " ").trim();
+  }
+
+  clear() {
+    this.pendingTexts = [];
+    this.pendingSttPromises = [];
+  }
+}
+
 /**
  * Координатор жизненного цикла голосового хода:
  * гарантирует отмену всех активных fetch/audio при barge-in и возврат из thinking при любых сбоях.
@@ -718,10 +845,14 @@ export class VoiceTurnCoordinator {
     this.fillerAbort = controller;
   }
 
-  abortAllInFlight() {
+  abortAllInFlight(options?: { keepSttAlive?: boolean }) {
     this.activeTurnId += 1;
-    this.sttAbort?.abort();
-    this.sttAbort = null;
+    if (options?.keepSttAlive) {
+      this.sttAbort = null;
+    } else {
+      this.sttAbort?.abort();
+      this.sttAbort = null;
+    }
     this.chatAbort?.abort();
     this.chatAbort = null;
     this.ttsAbort?.abort();
@@ -730,8 +861,8 @@ export class VoiceTurnCoordinator {
     this.fillerAbort = null;
   }
 
-  interrupt(options: { stopPlayback: () => void; resumeListening: boolean }) {
-    this.abortAllInFlight();
+  interrupt(options: { stopPlayback: () => void; resumeListening: boolean; keepSttAlive?: boolean }) {
+    this.abortAllInFlight({ keepSttAlive: options.keepSttAlive });
     options.stopPlayback();
     this.setStatus(options.resumeListening ? "listening" : "idle");
   }

@@ -797,11 +797,16 @@ function snapV3Stability(value: number): number {
   return 1;
 }
 
-function buildElevenLabsVoiceSettings(modelId: string, input: VoicePreviewInput, minimal: boolean) {
-  const stability = clamp(input.stability ?? 0.55, 0, 1);
-  const similarity = clamp(input.similarity ?? 0.85, 0, 1);
-  const style = clamp(input.style ?? 0.15, 0, 1);
-  const speed = clamp(input.speechRate ?? 1.0, 0.7, 1.2);
+function buildElevenLabsVoiceSettings(
+  modelId: string,
+  input: VoicePreviewInput & { filler?: boolean },
+  minimal: boolean,
+) {
+  const isFiller = input.filler === true;
+  const stability = isFiller ? Math.max(0.65, clamp(input.stability ?? 0.55, 0, 1)) : clamp(input.stability ?? 0.55, 0, 1);
+  const similarity = isFiller ? clamp(input.similarity ?? 0.8, 0.65, 0.82) : clamp(input.similarity ?? 0.85, 0, 1);
+  const style = isFiller ? 0 : clamp(input.style ?? 0.15, 0, 1);
+  const speed = isFiller ? clamp(input.speechRate ?? 1.0, 0.92, 1.05) : clamp(input.speechRate ?? 1.0, 0.7, 1.2);
   const isV3Base = modelId === "eleven_v3";
 
   if (minimal) {
@@ -913,9 +918,11 @@ export async function synthesizeVoiceStream(
     for (let index = 0; index < candidates.length; index += 1) {
       const modelId = candidates[index]!;
       const hasNext = index < candidates.length - 1;
+      const isFiller = input.filler === true;
       const supportsLatencyParam =
-        modelId === "eleven_flash_v2_5" || modelId === "eleven_multilingual_v2" || modelId === "eleven_turbo_v2_5";
-      const params = new URLSearchParams({ output_format: "mp3_44100_64" });
+        !isFiller &&
+        (modelId === "eleven_flash_v2_5" || modelId === "eleven_multilingual_v2" || modelId === "eleven_turbo_v2_5");
+      const params = new URLSearchParams({ output_format: isFiller ? "mp3_44100_128" : "mp3_44100_64" });
       if (supportsLatencyParam) {
         params.set("optimize_streaming_latency", "3");
       }

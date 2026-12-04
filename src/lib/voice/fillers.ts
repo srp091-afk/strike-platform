@@ -71,19 +71,19 @@ const FILLER_BANKS: Record<string, StyleBank> = {
 
 const BACKCHANNEL_BANKS: Record<string, StyleBank> = {
   ru: {
-    friendly: ["Ага…", "Угу…", "Да-да…"],
-    business: ["Понял…", "Принял…", "Слушаю…"],
-    calm: ["Да…", "Хорошо…", "Угу…"],
+    friendly: ["Ага, слушаю.", "Да, понял.", "Да-да, слушаю."],
+    business: ["Да, слушаю.", "Понял вас.", "Хорошо, слушаю."],
+    calm: ["Да, хорошо.", "Слушаю вас.", "Хорошо, понял."],
   },
   en: {
-    friendly: ["Uh-huh…", "Yeah…", "Right…"],
-    business: ["Understood…", "Got it…", "I hear you…"],
-    calm: ["Yes…", "Sure…", "Mm-hmm…"],
+    friendly: ["Sure, listening.", "Got it, go ahead.", "Right, I hear you."],
+    business: ["Understood, listening.", "Yes, go ahead.", "I hear you."],
+    calm: ["Yes, go ahead.", "Sure, listening.", "Okay, I hear you."],
   },
   uk: {
-    friendly: ["Ага…", "Угу…", "Так-так…"],
-    business: ["Зрозумів…", "Прийняв…", "Слухаю…"],
-    calm: ["Так…", "Добре…", "Угу…"],
+    friendly: ["Ага, слухаю.", "Так, зрозумів.", "Так-так, слухаю."],
+    business: ["Так, слухаю.", "Зрозумів вас.", "Добре, слухаю."],
+    calm: ["Так, добре.", "Слухаю вас.", "Добре, зрозумів."],
   },
   de: {
     friendly: ["Mhm…", "Ja, klar…", "Genau…"],

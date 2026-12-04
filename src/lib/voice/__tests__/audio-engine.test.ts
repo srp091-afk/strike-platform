@@ -7,10 +7,12 @@ import {
   NdjsonChatStreamParser,
   SentenceStreamSplitter,
   ThinkingFillerGate,
+  UtteranceContinuationBuffer,
   VoiceTurnCoordinator,
+  validateVoiceAudioBlobMeta,
 } from "../audio-engine";
-import { resolveThinkingFillerPhrases, THINKING_FILLER_DELAY_MS } from "../fillers";
-import { DEFAULT_VOICE_THINKING_FILLERS } from "../types";
+import { resolveBackchannelPhrases, resolveThinkingFillerPhrases, THINKING_FILLER_DELAY_MS } from "../fillers";
+import { DEFAULT_VOICE_BACKCHANNELING, DEFAULT_VOICE_THINKING_FILLERS } from "../types";
 
 function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -393,6 +395,148 @@ async function runTests() {
     });
     assert.ok(ruPhrases.every((p) => !/понял/i.test(p)));
     pass("ThinkingFillerGate cooldown, early first-clause split, and natural filler bank");
+  }
+
+  // 7. Zero-lag validated backchannel audio + clean non-garbled Russian interjections
+  {
+    assert.equal(validateVoiceAudioBlobMeta({ byteLength: 500, contentType: "audio/mpeg" }), false);
+    assert.equal(validateVoiceAudioBlobMeta({ byteLength: 4200, contentType: "text/html" }), false);
+    assert.equal(validateVoiceAudioBlobMeta({ byteLength: 4200, contentType: "audio/mpeg", durationSec: 0.08 }), false);
+    assert.equal(validateVoiceAudioBlobMeta({ byteLength: 4200, contentType: "audio/mpeg", durationSec: 4.5 }), false);
+    assert.equal(validateVoiceAudioBlobMeta({ byteLength: 4200, contentType: "audio/mpeg", durationSec: 0.72 }), true);
+
+    for (const style of ["friendly", "business", "calm"] as const) {
+      const bcPhrases = resolveBackchannelPhrases({
+        backchanneling: { ...DEFAULT_VOICE_BACKCHANNELING, enabled: true, style },
+        speechPreset: null,
+        language: "ru",
+      });
+      assert.ok(bcPhrases.length >= 3);
+      for (const phrase of bcPhrases) {
+        assert.ok(phrase.length >= 8, `Expected crisp multi-syllable backchannel, got "${phrase}"`);
+        assert.ok(!/^[а-яё]{1,4}…$/i.test(phrase), `Unexpected short interjection grunt: "${phrase}"`);
+      }
+    }
+    pass("Backchannel audio blob validation and clean Russian phrases");
+  }
+
+  // 8. Long 12-sec monologue + backchanneling + continuation-safe thinking interrupt preserves full context
+  {
+    const tracker = new BackchannelTracker(650);
+    const continuation = new UtteranceContinuationBuffer();
+    const coordinator = new VoiceTurnCoordinator();
+    const queue = new AudioPlaybackQueue<string>({
+      playClip: async () => undefined,
+      disposeClip: () => undefined,
+      onSpeakingChange: () => undefined,
+    });
+
+    // Симулируем 14 секунд длинного монолога с паузами дыхания по 320 мс -> поддакивание срабатывает 2 раза
+    let now = 1000;
+    let bcFired = 0;
+    for (let sec = 0; sec < 14; sec += 1) {
+      for (let t = 0; t < 17; t += 1) {
+        now += 40;
+        if (tracker.update({ isVoiceActive: true, dtMs: 40, nowMs: now, silenceTimeoutMs: 500, triggerMs: 3000, cooldownMs: 7000 })) {
+          bcFired += 1;
+        }
+      }
+      for (let p = 0; p < 8; p += 1) {
+        now += 40;
+        tracker.update({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 500, triggerMs: 3000, cooldownMs: 7000 });
+      }
+    }
+    assert.equal(bcFired, 2);
+
+    // Клиент делает короткую паузу (часть 1 уходит в STT), и пока STT ещё идёт — клиент продолжает говорить!
+    let resolveStt1!: (text: string) => void;
+    let stt1Aborted = false;
+    const stt1Promise = new Promise<string>((resolve) => {
+      resolveStt1 = resolve;
+    });
+
+    let staleChatCalled = false;
+    const turn1 = coordinator.runVoicePipeline({
+      hasMic: () => true,
+      recognize: (signal) => {
+        signal.addEventListener("abort", () => {
+          stt1Aborted = true;
+        });
+        return stt1Promise;
+      },
+      streamChatAndSynthesize: async () => {
+        staleChatCalled = true;
+      },
+      queue,
+      onError: () => undefined,
+    });
+
+    await delay(10);
+    // Переход на дозапись во время thinking: keepSttAlive=true сохраняет stt1Promise без abort
+    continuation.stashPendingStt(stt1Promise);
+    coordinator.interrupt({ stopPlayback: () => queue.stop(), resumeListening: true, keepSttAlive: true });
+    assert.equal(stt1Aborted, false);
+
+    resolveStt1("Мы хотим подключить голосового бота для отдела продаж");
+    await turn1;
+    assert.equal(staleChatCalled, false);
+
+    // Часть 2 завершается в новом ходе -> объединяется с частью 1 и уходит в Chat полным контекстом
+    const sentToChat: string[] = [];
+    await coordinator.runVoicePipeline({
+      hasMic: () => true,
+      recognize: async () => "на сто входящих звонков в день с передачей заявок в CRM.",
+      streamChatAndSynthesize: async (segment2) => {
+        const merged = await continuation.consumeMerged(segment2, 2000);
+        sentToChat.push(merged);
+      },
+      queue,
+      onError: () => undefined,
+    });
+
+    assert.equal(sentToChat.length, 1);
+    assert.equal(
+      sentToChat[0],
+      "Мы хотим подключить голосового бота для отдела продаж на сто входящих звонков в день с передачей заявок в CRM.",
+    );
+    pass("Long monologue + backchannels + continuation-safe STT merge preserves 100% context");
+  }
+
+  // 9. silenceTimeoutMs = 500 commits near 500ms even with post-speech AGC hum and a single 40ms pop
+  {
+    const vad = new AdaptiveVad({ calibrationMs: 400, silenceTimeoutMs: 1300 });
+    for (let i = 0; i < 10; i += 1) {
+      vad.processListeningTick(0.006, 40);
+    }
+    const calibratedNoise = vad.getThresholds().noiseFloor;
+    // Изменение настройки паузы на 500 мс НЕ сбрасывает калибровку комнаты
+    vad.setSilenceTimeoutMs(500);
+    assert.equal(vad.getThresholds().noiseFloor, calibratedNoise);
+
+    // Клиент говорит уверенным голосом rms = 0.14 (~1.4 сек)
+    let started = false;
+    for (let i = 0; i < 35; i += 1) {
+      const act = vad.processListeningTick(0.14, 40);
+      if (act === "speech_start") started = true;
+    }
+    assert.equal(started, true);
+    assert.ok(vad.getThresholds().speechEndThreshold > 0.025);
+
+    // После фразы микрофонный AGC оставляет лёгкий гул 0.022 и проскакивает одиночный щелчок 40 мс (0.045)
+    let elapsedSilenceMs = 0;
+    let committed = false;
+    for (let i = 0; i < 20; i += 1) {
+      elapsedSilenceMs += 40;
+      const rms = i === 4 ? 0.045 : 0.022;
+      const act = vad.processListeningTick(rms, 40);
+      if (act === "commit") {
+        committed = true;
+        break;
+      }
+    }
+    assert.equal(committed, true);
+    assert.ok(elapsedSilenceMs >= 480 && elapsedSilenceMs <= 560, `Expected ~500ms commit, got ${elapsedSilenceMs}ms`);
+    pass("AdaptiveVad commits ~500ms under post-speech AGC hum and 40ms pop");
   }
 
   console.log(`\nALL ${passed} VOICE ENGINE TESTS PASSED`);
