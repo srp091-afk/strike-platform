@@ -1,6 +1,25 @@
 "use client";
 
-import { AlertTriangle, HelpCircle, Loader2, Mic, Play, RotateCcw, SlidersHorizontal, Sparkles, Square, Volume2 } from "lucide-react";
+import {
+  AlertTriangle,
+  BookOpen,
+  Briefcase,
+  Building2,
+  Car,
+  Check,
+  GraduationCap,
+  HelpCircle,
+  Loader2,
+  Mic,
+  Play,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Stethoscope,
+  Volume2,
+  type LucideIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { mutate as swrMutate } from "swr";
@@ -25,6 +44,11 @@ import {
   resolveSilenceReengagePhrases,
   resolveThinkingFillerPhrases,
 } from "@/lib/voice/fillers";
+import {
+  VOICE_AGENT_TEMPLATES,
+  type VoiceAgentTemplate,
+  type VoiceTemplateIcon,
+} from "@/lib/voice/templates";
 import {
   DEFAULT_VOICE_CONFIG,
   DEFAULT_VOICE_SYSTEM_PROMPT,
@@ -160,6 +184,7 @@ export function VoiceAgentDialog({
   const [customReengageText, setCustomReengageText] = useState("");
   const [demoUsedSeconds, setDemoUsedSeconds] = useState(0);
   const [voicePickerOpen, setVoicePickerOpen] = useState(false);
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
 
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(baseline), [draft, baseline]);
@@ -182,7 +207,7 @@ export function VoiceAgentDialog({
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && !saving && !voicePickerOpen && !testOpen) onClose();
+      if (event.key === "Escape" && !saving && !voicePickerOpen && !templatePickerOpen && !testOpen) onClose();
     }
     window.addEventListener("keydown", onKey);
     return () => {
@@ -190,7 +215,7 @@ export function VoiceAgentDialog({
       window.removeEventListener("keydown", onKey);
       stopPreviewAudio();
     };
-  }, [onClose, saving, voicePickerOpen, testOpen, stopPreviewAudio]);
+  }, [onClose, saving, templatePickerOpen, voicePickerOpen, testOpen, stopPreviewAudio]);
 
   // Загружаем детали голосового агента при редактировании.
   useEffect(() => {
@@ -468,7 +493,7 @@ export function VoiceAgentDialog({
         method: "POST",
         credentials: "same-origin",
         headers: accountHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ url: trimmed }),
+        body: JSON.stringify({ url: trimmed, agentType: "voice" }),
       });
       const data = (await response.json().catch(() => null)) as { prompt?: string; error?: string } | null;
       const generated = data?.prompt?.trim() ?? "";
@@ -476,17 +501,67 @@ export function VoiceAgentDialog({
         toast.error(data?.error ?? "Не удалось разобрать сайт.");
         return;
       }
+      const currentPrompt = draft.system_prompt.trim();
+      const isUntouchedDefault =
+        !currentPrompt ||
+        currentPrompt === DEFAULT_VOICE_SYSTEM_PROMPT.trim() ||
+        VOICE_AGENT_TEMPLATES.some((tpl) => tpl.systemPrompt.trim() === currentPrompt);
       patchDraft({
-        system_prompt: draft.system_prompt.trim()
-          ? `${draft.system_prompt.trim()}\n\n${generated}`
-          : generated,
+        system_prompt: isUntouchedDefault ? generated : `${currentPrompt}\n\n${generated}`,
       });
-      toast.success("Инструкция сгенерирована по сайту");
+      toast.success("Голосовая инструкция сгенерирована по сайту");
     } catch {
       toast.error("Не удалось разобрать сайт.");
     } finally {
       setParsingSite(false);
     }
+  }
+
+  function applyVoiceTemplate(template: VoiceAgentTemplate, scope: "prompt_only" | "full") {
+    if (scope === "prompt_only") {
+      setDraft((current) => ({
+        ...current,
+        system_prompt: template.systemPrompt,
+        config: {
+          ...current.config,
+          greeting_text: template.greeting,
+        },
+      }));
+      setTemplatePickerOpen(false);
+      toast.success(`Применена инструкция шаблона «${template.title}»`);
+      return;
+    }
+
+    setDraft((current) => ({
+      ...current,
+      system_prompt: template.systemPrompt,
+      config: {
+        ...current.config,
+        greeting_text: template.greeting,
+        voice_provider: template.voicePreset.voice_provider,
+        voice_id: template.voicePreset.voice_id,
+        voice_name: template.voicePreset.voice_name,
+        tts_model: template.voicePreset.tts_model,
+        speech_rate: template.voicePreset.speech_rate,
+        voice_stability: template.voicePreset.voice_stability,
+        voice_similarity: template.voicePreset.voice_similarity,
+        voice_style: template.voicePreset.voice_style,
+        allow_interruptions: template.behaviorPreset.allow_interruptions,
+        silence_timeout_ms: template.behaviorPreset.silence_timeout_ms,
+        idle_timeout_sec: template.behaviorPreset.idle_timeout_sec,
+        thinking_fillers: template.behaviorPreset.thinking_fillers,
+        backchanneling: template.behaviorPreset.backchanneling,
+        widget_chips: [...template.suggestedQuestions],
+        demo: {
+          ...current.config.demo,
+          suggestedQuestions: [...template.suggestedQuestions],
+        },
+      },
+    }));
+    setCustomFillersText(template.behaviorPreset.thinking_fillers.custom_phrases.join(", "));
+    setCustomBackchannelText(template.behaviorPreset.backchanneling.custom_phrases.join(", "));
+    setTemplatePickerOpen(false);
+    toast.success(`Применён полный пресет «${template.title}»`);
   }
 
   return (
@@ -1484,14 +1559,24 @@ export function VoiceAgentDialog({
                       <div className="grid gap-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className={labelClass}>Системная инструкция для устной речи</span>
-                          <button
-                            type="button"
-                            onClick={() => patchDraft({ system_prompt: DEFAULT_VOICE_SYSTEM_PROMPT })}
-                            className="inline-flex items-center gap-1.5 text-xs text-zinc-400 transition-colors hover:text-white"
-                          >
-                            <RotateCcw className="size-3.5" />
-                            Сбросить на шаблон
-                          </button>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setTemplatePickerOpen(true)}
+                              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#D10A38] transition-colors hover:underline"
+                            >
+                              <BookOpen className="size-3.5" />
+                              Выбрать шаблон
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => patchDraft({ system_prompt: DEFAULT_VOICE_SYSTEM_PROMPT })}
+                              className="inline-flex items-center gap-1.5 text-xs text-zinc-400 transition-colors hover:text-white"
+                            >
+                              <RotateCcw className="size-3.5" />
+                              Сбросить на шаблон
+                            </button>
+                          </div>
                         </div>
                         <textarea
                           className={`${fieldClass} min-h-80 resize-y leading-6`}
@@ -1582,6 +1667,20 @@ export function VoiceAgentDialog({
           accountHeaders={accountHeaders}
         />
       ) : null}
+      {templatePickerOpen ? (
+        <VoiceTemplatePickerModal
+          hasCustomPrompt={(() => {
+            const currentPrompt = draft.system_prompt.trim();
+            return (
+              currentPrompt.length > 0 &&
+              currentPrompt !== DEFAULT_VOICE_SYSTEM_PROMPT.trim() &&
+              !VOICE_AGENT_TEMPLATES.some((tpl) => tpl.systemPrompt.trim() === currentPrompt)
+            );
+          })()}
+          onApply={applyVoiceTemplate}
+          onClose={() => setTemplatePickerOpen(false)}
+        />
+      ) : null}
       {testOpen && persistedId ? (
         <VoiceTestDialog
           agentId={persistedId}
@@ -1590,6 +1689,195 @@ export function VoiceAgentDialog({
         />
       ) : null}
     </div>
+  );
+}
+
+const VOICE_TEMPLATE_ICONS: Record<VoiceTemplateIcon, LucideIcon> = {
+  Briefcase,
+  Stethoscope,
+  Building2,
+  Car,
+  GraduationCap,
+};
+
+function VoiceTemplatePickerModal({
+  hasCustomPrompt,
+  onApply,
+  onClose,
+}: {
+  hasCustomPrompt: boolean;
+  onApply: (template: VoiceAgentTemplate, scope: "prompt_only" | "full") => void;
+  onClose: () => void;
+}) {
+  const [selectedId, setSelectedId] = useState<string>(VOICE_AGENT_TEMPLATES[0]!.id);
+  const [showPrompt, setShowPrompt] = useState(false);
+  const [confirmScope, setConfirmScope] = useState<"prompt_only" | "full" | null>(null);
+
+  const selected =
+    VOICE_AGENT_TEMPLATES.find((item) => item.id === selectedId) ?? VOICE_AGENT_TEMPLATES[0]!;
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
+  function handleRequestApply(scope: "prompt_only" | "full") {
+    if (hasCustomPrompt) {
+      setConfirmScope(scope);
+      return;
+    }
+    onApply(selected, scope);
+  }
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[80] grid place-items-center bg-black/75 p-4 backdrop-blur-xs"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="voice-template-picker-title"
+        className="flex max-h-[min(44rem,calc(100dvh-2rem))] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl"
+      >
+        <header className="flex items-center justify-between gap-3 border-b border-zinc-800 px-5 py-4">
+          <div className="min-w-0">
+            <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">Голосовые пресеты</p>
+            <h2 id="voice-template-picker-title" className="font-heading text-lg font-semibold text-white">
+              Библиотека голосовых шаблонов
+            </h2>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={onClose}>
+            Закрыть
+          </Button>
+        </header>
+
+        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-zinc-800 md:grid-cols-[310px_minmax(0,1fr)] md:divide-x md:divide-y-0">
+          {/* Список 5 шаблонов */}
+          <div className="flex flex-col gap-2 overflow-y-auto p-4">
+            {VOICE_AGENT_TEMPLATES.map((item) => {
+              const Icon = VOICE_TEMPLATE_ICONS[item.icon];
+              const active = item.id === selected.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedId(item.id);
+                    setConfirmScope(null);
+                  }}
+                  className={`flex flex-col gap-1.5 rounded-xl border p-3 text-left transition-colors ${
+                    active
+                      ? "border-rose-500 bg-rose-50/90 text-neutral-950 shadow-xs"
+                      : "border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-700"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
+                      <Icon className="size-3.5" />
+                      {item.category}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        active ? "bg-white text-[#D10A38]" : "bg-black text-zinc-400"
+                      }`}
+                    >
+                      {item.recommendedStyleLabel}
+                    </span>
+                  </div>
+                  <p className={`text-xs font-semibold ${active ? "text-neutral-950" : "text-white"}`}>
+                    {item.title}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Предпросмотр и применение */}
+          <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-5">
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-semibold text-white">{selected.title}</h3>
+                <span className="rounded-full border border-zinc-800 bg-black px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                  Голос {selected.voicePreset.voice_name} · {selected.voicePreset.tts_model}
+                </span>
+              </div>
+              <p className="mt-1.5 text-sm leading-6 text-zinc-400">{selected.description}</p>
+            </div>
+
+            <div className="rounded-xl border border-zinc-800 bg-black p-3.5">
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
+                Приветствие при соединении
+              </p>
+              <p className="mt-1 text-xs leading-5 text-white">{selected.greeting}</p>
+            </div>
+
+            <div className="flex flex-wrap gap-2 text-[11px] text-zinc-300">
+              <span className="rounded-lg border border-zinc-800 bg-black px-2.5 py-1">
+                Стиль: {selected.recommendedStyleLabel}
+              </span>
+              <span className="rounded-lg border border-zinc-800 bg-black px-2.5 py-1">
+                Пауза: {(selected.behaviorPreset.silence_timeout_ms / 1000).toFixed(1)} сек
+              </span>
+              <span className="rounded-lg border border-zinc-800 bg-black px-2.5 py-1">
+                Паузы раздумья: {selected.behaviorPreset.thinking_fillers.enabled ? "вкл." : "выкл."}
+              </span>
+              <span className="rounded-lg border border-zinc-800 bg-black px-2.5 py-1">
+                Поддакивание: {selected.behaviorPreset.backchanneling.enabled ? "редко" : "выкл."}
+              </span>
+            </div>
+
+            <div className="grid gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPrompt((prev) => !prev)}
+                className="w-fit text-xs font-medium text-[#D10A38] hover:underline"
+              >
+                {showPrompt ? "Скрыть полный текст инструкции" : "Показать полный текст инструкции"}
+              </button>
+              {showPrompt ? (
+                <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-xl border border-zinc-800 bg-black p-3.5 font-sans text-xs leading-5 text-zinc-300">
+                  {selected.systemPrompt}
+                </pre>
+              ) : null}
+            </div>
+
+            {confirmScope ? (
+              <div className="mt-auto flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200/80 bg-amber-50/90 px-4 py-3 text-xs text-neutral-900">
+                <span>Текущая инструкция уже изменена и будет заменена. Продолжить?</span>
+                <div className="flex items-center gap-2">
+                  <Button type="button" size="sm" onClick={() => onApply(selected, confirmScope)}>
+                    <Check className="size-3.5" />
+                    Заменить
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setConfirmScope(null)}>
+                    Отмена
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-auto flex flex-wrap items-center justify-end gap-2 border-t border-zinc-800 pt-4">
+                <Button type="button" variant="outline" size="sm" onClick={() => handleRequestApply("prompt_only")}>
+                  Только инструкцию и приветствие
+                </Button>
+                <Button type="button" size="sm" onClick={() => handleRequestApply("full")}>
+                  Применить целиком (+ стиль речи)
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 

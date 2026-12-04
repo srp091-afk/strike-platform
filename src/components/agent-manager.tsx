@@ -633,8 +633,9 @@ export function AgentManager({
       ) : null}
       {templatesOpen ? (
         <AgentTemplatesDialog
+          initialTab={typeFilter === "voice" ? "voice" : "text"}
           onClose={() => setTemplatesOpen(false)}
-          onCreated={async (agentId) => {
+          onCreated={async (agentId, agentType) => {
             setTemplatesOpen(false);
             try {
               const accountId = activeAccountHeader();
@@ -649,7 +650,12 @@ export function AgentManager({
                 return payload;
               });
             } catch {
-              // Редактор всё равно откроется по ссылке, когда список догрузится.
+              // Редактор всё равно откроется, когда список догрузится.
+            }
+            if (agentType === "voice") {
+              setTypeFilter((current) => (current === "text" ? "all" : current));
+              setVoiceDialog({ open: true, agentId });
+              return;
             }
             router.replace(`/agents/${agentId}`, { scroll: false });
           }}
