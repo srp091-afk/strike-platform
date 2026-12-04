@@ -11,6 +11,9 @@ import {
   type VoiceStyleTag,
 } from "@/lib/voice/types";
 
+const DEFAULT_RUSSIAN_PREVIEW = "Привет! Подскажите, пожалуйста, чем могу помочь — давайте посмотрим варианты.";
+const BUSINESS_RUSSIAN_PREVIEW = "Здравствуйте! Подскажите, какая у вас сейчас задача и в какие сроки планируете запуск?";
+
 const SAFE_VOICE_ID = /^[A-Za-z0-9_-]{2,80}$/;
 
 const GENDER_LABEL: Record<VoiceOption["gender"], string> = {
@@ -48,10 +51,11 @@ type VoicePickerModalProps = {
   loading: boolean;
   selectedVoiceId: string;
   selectedVoiceName: string;
+  greetingText?: string;
   elevenlabsConfigured: boolean;
   previewingId: string | null;
   playingId: string | null;
-  onPreview: (voice: VoicePreviewTarget) => void;
+  onPreview: (voice: VoicePreviewTarget, previewText?: string) => void;
   onSelect: (voice: { id: string; name: string }) => void;
   onClose: () => void;
   accountHeaders: (extra?: HeadersInit) => Headers;
@@ -63,6 +67,7 @@ export function VoicePickerModal({
   loading,
   selectedVoiceId,
   selectedVoiceName,
+  greetingText = "",
   elevenlabsConfigured,
   previewingId,
   playingId,
@@ -82,10 +87,11 @@ export function VoicePickerModal({
     name: selectedVoiceName,
   });
 
+  const [sampleText, setSampleText] = useState(DEFAULT_RUSSIAN_PREVIEW);
   const [search, setSearch] = useState("");
   const [genderFilter, setGenderFilter] = useState<"all" | VoiceOption["gender"]>("all");
   const [styleFilter, setStyleFilter] = useState<"all" | VoiceStyleTag>("all");
-  const [sourceFilter, setSourceFilter] = useState<"all" | "account" | "multilingual">("all");
+  const [sourceFilter, setSourceFilter] = useState<"all" | "russian" | "account" | "multilingual">("all");
 
   const [customId, setCustomId] = useState(isCustomInitial ? selectedVoiceId : "");
   const [customName, setCustomName] = useState(isCustomInitial ? selectedVoiceName : "");
@@ -110,6 +116,17 @@ export function VoicePickerModal({
     [voices],
   );
 
+  const hasRussianNativeVoices = useMemo(
+    () => voices.some((voice) => (voice.language ?? "").toLowerCase().includes("натив") || voice.tags?.includes("русский")),
+    [voices],
+  );
+
+  const cleanGreeting = useMemo(() => {
+    const trimmed = greetingText.trim();
+    if (!trimmed || /\[[^\]]+\]/.test(trimmed)) return "";
+    return trimmed.slice(0, 260);
+  }, [greetingText]);
+
   const availableStyles = useMemo(() => {
     const present = new Set(voices.map((voice) => voice.style).filter(Boolean));
     return STYLE_FILTERS.filter((item) => item.value === "all" || present.has(item.value));
@@ -121,6 +138,13 @@ export function VoicePickerModal({
       if (genderFilter !== "all" && voice.gender !== genderFilter) return false;
       if (styleFilter !== "all" && voice.style !== styleFilter) return false;
       if (sourceFilter === "account" && voice.source !== "account") return false;
+      if (
+        sourceFilter === "russian" &&
+        !(voice.language ?? "").toLowerCase().includes("натив") &&
+        !voice.tags?.includes("русский")
+      ) {
+        return false;
+      }
       if (
         sourceFilter === "multilingual" &&
         !`${voice.language ?? ""}`.toLowerCase().match(/мультиязыч|ru|multi/)
@@ -348,6 +372,20 @@ export function VoicePickerModal({
                   );
                 })}
 
+                {hasRussianNativeVoices ? (
+                  <button
+                    type="button"
+                    onClick={() => setSourceFilter((current) => (current === "russian" ? "all" : "russian"))}
+                    className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
+                      sourceFilter === "russian"
+                        ? "bg-[#1d4ed8] text-[#ffffff]"
+                        : "border border-[#e5e7eb] bg-[#ffffff] text-[#1d4ed8] hover:border-[#93c5fd] hover:bg-[#eff6ff]"
+                    }`}
+                  >
+                    Русские (нативные)
+                  </button>
+                ) : null}
+
                 {hasAccountVoices ? (
                   <button
                     type="button"
@@ -386,6 +424,56 @@ export function VoicePickerModal({
                     Сбросить
                   </button>
                 ) : null}
+              </div>
+
+              {/* Фраза для быстрого предпрослуха на русском языке */}
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#e5e7eb] bg-[#ffffff] px-3 py-2">
+                <span className="shrink-0 text-[11px] font-semibold text-[#6b7280]">Фраза превью:</span>
+                <input
+                  type="text"
+                  value={sampleText}
+                  maxLength={280}
+                  onChange={(event) => setSampleText(event.target.value)}
+                  placeholder={DEFAULT_RUSSIAN_PREVIEW}
+                  className="min-w-44 flex-1 bg-transparent text-xs text-[#111827] outline-none placeholder:text-[#9ca3af]"
+                />
+                <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setSampleText(DEFAULT_RUSSIAN_PREVIEW)}
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                      sampleText === DEFAULT_RUSSIAN_PREVIEW
+                        ? "bg-[#fff1f4] text-[#cf0234]"
+                        : "bg-[#f3f4f6] text-[#4b5563] hover:text-[#111827]"
+                    }`}
+                  >
+                    Живая RU
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSampleText(BUSINESS_RUSSIAN_PREVIEW)}
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                      sampleText === BUSINESS_RUSSIAN_PREVIEW
+                        ? "bg-[#fff1f4] text-[#cf0234]"
+                        : "bg-[#f3f4f6] text-[#4b5563] hover:text-[#111827]"
+                    }`}
+                  >
+                    Деловая RU
+                  </button>
+                  {cleanGreeting ? (
+                    <button
+                      type="button"
+                      onClick={() => setSampleText(cleanGreeting)}
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        sampleText === cleanGreeting
+                          ? "bg-[#fff1f4] text-[#cf0234]"
+                          : "bg-[#f3f4f6] text-[#4b5563] hover:text-[#111827]"
+                      }`}
+                    >
+                      Приветствие
+                    </button>
+                  ) : null}
+                </div>
               </div>
             </div>
 
@@ -498,7 +586,7 @@ export function VoicePickerModal({
                           type="button"
                           onClick={(event) => {
                             event.stopPropagation();
-                            onPreview({ id: voice.id, name: voice.name, provider: voice.provider });
+                            onPreview({ id: voice.id, name: voice.name, provider: voice.provider }, sampleText);
                           }}
                           disabled={isPreviewing}
                           aria-label={`Прослушать голос ${voice.name}`}
@@ -634,11 +722,14 @@ export function VoicePickerModal({
                   type="button"
                   disabled={!customIdValid || previewingId === trimmedCustomId}
                   onClick={() =>
-                    onPreview({
-                      id: trimmedCustomId,
-                      name: customName.trim() || lookupInfo?.name || trimmedCustomId,
-                      provider,
-                    })
+                    onPreview(
+                      {
+                        id: trimmedCustomId,
+                        name: customName.trim() || lookupInfo?.name || trimmedCustomId,
+                        provider,
+                      },
+                      sampleText,
+                    )
                   }
                   className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#fecdd3] bg-[#fff1f4] px-4 text-xs font-semibold text-[#cf0234] transition-colors hover:bg-[#ffe4e9] disabled:opacity-50"
                 >

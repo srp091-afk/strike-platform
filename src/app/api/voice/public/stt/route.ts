@@ -87,16 +87,35 @@ export async function POST(request: NextRequest) {
   const { signal, cleanup } = linkSttAbortSignal(request.signal, STT_TIMEOUT_MS);
   const sttStart = performance.now();
   try {
-    const file = await toFile(Buffer.from(await audio.arrayBuffer()), `speech.${extension}`, { type: mime });
-    const result = await getOpenAI().audio.transcriptions.create(
-      {
-        file,
-        model: "whisper-1",
-        temperature: 0,
-        ...(whisperLanguage ? { language: whisperLanguage } : {}),
-      },
-      { signal },
-    );
+    const audioBuf = Buffer.from(await audio.arrayBuffer());
+    let modelUsed = "gpt-4o-mini-transcribe";
+    let result: { text: string };
+    try {
+      const primaryFile = await toFile(audioBuf, `speech.${extension}`, { type: mime });
+      result = await getOpenAI().audio.transcriptions.create(
+        {
+          file: primaryFile,
+          model: "gpt-4o-mini-transcribe",
+          temperature: 0,
+          ...(whisperLanguage ? { language: whisperLanguage } : {}),
+        },
+        { signal },
+      );
+    } catch (primaryError) {
+      if (signal.aborted) throw primaryError;
+      modelUsed = "whisper-1";
+      const fallbackFile = await toFile(audioBuf, `speech.${extension}`, { type: mime });
+      result = await getOpenAI().audio.transcriptions.create(
+        {
+          file: fallbackFile,
+          model: "whisper-1",
+          temperature: 0,
+          ...(whisperLanguage ? { language: whisperLanguage } : {}),
+        },
+        { signal },
+      );
+    }
+
     const sttMs = Math.round(performance.now() - sttStart);
     const totalMs = Math.round(performance.now() - reqStart);
     const text = result.text.trim();
@@ -105,6 +124,7 @@ export async function POST(request: NextRequest) {
       {
         headers: {
           "Cache-Control": "no-store",
+          "X-Voice-STT-Model": modelUsed,
           "Server-Timing": `auth;dur=${authMs}, stt;dur=${sttMs}, total;dur=${totalMs}`,
         },
       },

@@ -105,8 +105,8 @@ export class SentenceStreamSplitter {
     firstClauseChars?: number;
     nextClauseChars?: number;
   }) {
-    this.minSentenceChars = options?.minSentenceChars ?? 12;
-    this.firstClauseChars = options?.firstClauseChars ?? 36;
+    this.minSentenceChars = options?.minSentenceChars ?? 10;
+    this.firstClauseChars = options?.firstClauseChars ?? 30;
     this.nextClauseChars = options?.nextClauseChars ?? 45;
   }
 
@@ -307,7 +307,7 @@ export class AdaptiveVad {
     this.minSpeechFloor = options?.minSpeechFloor ?? 0.018;
     this.speechMultiplier = options?.speechMultiplier ?? 2.4;
     this.minVoiceMs = options?.minVoiceMs ?? 350;
-    this.idleRestartMs = options?.idleRestartMs ?? 6000;
+    this.idleRestartMs = options?.idleRestartMs ?? 2400;
     this.silenceTimeoutMs = Math.max(450, options?.silenceTimeoutMs ?? 850);
     this.bargeInFloor = options?.bargeInFloor ?? 0.028;
     this.bargeInMultiplier = options?.bargeInMultiplier ?? 3.0;
@@ -624,6 +624,55 @@ export class AudioPlaybackQueue<TClip> {
         }
       }
     }
+  }
+}
+
+/**
+ * Контролирует частоту филлеров раздумья: ~45% на медленных ходах и обязательный кулдаун,
+ * чтобы агент никогда не вставлял «Секунду...» подряд на каждом ходе.
+ */
+export class ThinkingFillerGate {
+  private readonly probability: number;
+  private readonly cooldownTurns: number;
+  private readonly cooldownMs: number;
+  private readonly random: () => number;
+
+  private turnIndex = 0;
+  private lastFiredTurnIndex = -100;
+  private lastFiredAtMs = 0;
+
+  constructor(options?: {
+    probability?: number;
+    cooldownTurns?: number;
+    cooldownMs?: number;
+    random?: () => number;
+  }) {
+    this.probability = clamp(options?.probability ?? 0.45, 0, 1);
+    this.cooldownTurns = Math.max(0, Math.round(options?.cooldownTurns ?? 1));
+    this.cooldownMs = Math.max(0, options?.cooldownMs ?? 12_000);
+    this.random = options?.random ?? Math.random;
+  }
+
+  beginTurn(nowMs: number): boolean {
+    this.turnIndex += 1;
+    if (this.turnIndex - this.lastFiredTurnIndex <= this.cooldownTurns) {
+      return false;
+    }
+    if (this.lastFiredAtMs > 0 && nowMs - this.lastFiredAtMs < this.cooldownMs) {
+      return false;
+    }
+    return this.random() < this.probability;
+  }
+
+  markFired(nowMs: number) {
+    this.lastFiredTurnIndex = this.turnIndex;
+    this.lastFiredAtMs = nowMs;
+  }
+
+  reset() {
+    this.turnIndex = 0;
+    this.lastFiredTurnIndex = -100;
+    this.lastFiredAtMs = 0;
   }
 }
 

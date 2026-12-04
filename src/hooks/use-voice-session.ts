@@ -8,6 +8,7 @@ import {
   BackchannelTracker,
   NdjsonChatStreamParser,
   SentenceStreamSplitter,
+  ThinkingFillerGate,
   VOICE_TIMEOUTS_MS,
   VoiceTurnCoordinator,
   linkAbortSignal,
@@ -53,12 +54,24 @@ export type UseVoiceSessionConfig = {
 
 type PerfMark = {
   sttMs: number;
+  sttSrvMs: number;
+  sttModel: string;
+  ragMs: number;
   chatStartAt: number;
   ttftMs: number;
   firstSentenceMs: number;
   tts1Ms: number;
+  tts1SrvMs: number;
+  ttsModel: string;
   logged: boolean;
 };
+
+function parseServerTimingMetric(headerValue: string | null, metricName: string): number {
+  if (!headerValue) return 0;
+  const escaped = metricName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = headerValue.match(new RegExp(`(?:^|,)\\s*${escaped};dur=(\\d+(?:\\.\\d+)?)`, "i"));
+  return match ? Math.round(Number(match[1])) : 0;
+}
 
 const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
 const VOICE_GAIN = 1.8;
@@ -178,6 +191,9 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
 
   const vadRef = useRef<AdaptiveVad>(new AdaptiveVad({ silenceTimeoutMs: config.silenceTimeoutMs }));
   const backchannelTrackerRef = useRef<BackchannelTracker>(new BackchannelTracker(650));
+  const thinkingFillerGateRef = useRef<ThinkingFillerGate>(
+    new ThinkingFillerGate({ probability: 0.45, cooldownTurns: 1, cooldownMs: 12_000 }),
+  );
 
   useEffect(() => {
     vadRef.current = new AdaptiveVad({ silenceTimeoutMs: config.silenceTimeoutMs });
@@ -294,8 +310,11 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         if (mark && !mark.logged) {
           mark.logged = true;
           const totalToAudio = Math.round(performance.now() - mark.chatStartAt) + mark.sttMs;
+          const sttInfo = mark.sttModel ? `(${mark.sttSrvMs || mark.sttMs}ms,${mark.sttModel})` : "";
+          const ragInfo = mark.ragMs > 0 ? `(rag=${mark.ragMs}ms)` : "";
+          const ttsInfo = mark.ttsModel ? `(${mark.tts1SrvMs || mark.tts1Ms}ms,${mark.ttsModel})` : "";
           console.info(
-            `[VoicePerf] stt=${mark.sttMs}ms ttft=${mark.ttftMs}ms first_sentence=${mark.firstSentenceMs}ms tts1=${mark.tts1Ms}ms total_to_audio=${totalToAudio}ms`,
+            `[VoicePerf] stt=${mark.sttMs}ms${sttInfo} ttft=${mark.ttftMs}ms${ragInfo} first_sentence=${mark.firstSentenceMs}ms tts1=${mark.tts1Ms}ms${ttsInfo} total_to_audio=${totalToAudio}ms`,
           );
         }
       },
@@ -365,6 +384,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     micCtxRef.current = null;
     vadRef.current.resetSession();
     backchannelTrackerRef.current.resetAll();
+    thinkingFillerGateRef.current.reset();
     setIsRecording(false);
     setUserSpeakingState(false);
   }, [cancelBackchannel, setUserSpeakingState, stopVadMonitorLoop]);
@@ -448,6 +468,10 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           signal: linked.signal,
         });
         if (!response.ok) return null;
+        if (isFirstChunk && perfRef.current) {
+          perfRef.current.tts1SrvMs = parseServerTimingMetric(response.headers.get("server-timing"), "tts");
+          perfRef.current.ttsModel = response.headers.get("x-voice-tts-model") ?? "";
+        }
         const blob = await response.blob();
         if (linked.signal.aborted) return null;
         if (isFirstChunk && perfRef.current) {
@@ -519,7 +543,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             fillers: cfg.thinkingFillers,
             speechPreset: cfg.speechPreset,
             language: cfg.language,
-          }).slice(0, 3),
+          }).slice(0, 2),
         );
       }
       if (cfg.backchanneling.enabled) {
@@ -528,16 +552,21 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             backchanneling: cfg.backchanneling,
             speechPreset: cfg.speechPreset,
             language: cfg.language,
-          }).slice(0, 3),
+          }).slice(0, 2),
         );
       }
 
       if (phrases.length === 0) return;
 
       void (async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
         for (const phrase of [...new Set(phrases)]) {
+          while (micOnRef.current && (isReplyingRef.current || isSpeakingRef.current)) {
+            await new Promise((resolve) => setTimeout(resolve, 350));
+          }
           if (!micOnRef.current || limitReachedRef.current) break;
           await fetchFillerBlob(phrase, token);
+          await new Promise((resolve) => setTimeout(resolve, 300));
         }
       })();
     },
@@ -686,10 +715,15 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       if (!perfRef.current) {
         perfRef.current = {
           sttMs: 0,
+          sttSrvMs: 0,
+          sttModel: "",
+          ragMs: 0,
           chatStartAt: performance.now(),
           ttftMs: 0,
           firstSentenceMs: 0,
           tts1Ms: 0,
+          tts1SrvMs: 0,
+          ttsModel: "",
           logged: false,
         };
       } else {
@@ -698,7 +732,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       const chatStartAt = perfRef.current.chatStartAt;
 
       const fillerCfg = cfg.thinkingFillers;
-      if (fillerCfg.enabled) {
+      if (fillerCfg.enabled && thinkingFillerGateRef.current.beginTurn(performance.now())) {
         const phrases = resolveThinkingFillerPhrases({
           fillers: fillerCfg,
           speechPreset: cfg.speechPreset,
@@ -719,9 +753,9 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           const prefetchTimer = fetchPromise
             ? null
             : setTimeout(() => {
-                if (cancelled || controllers.chatSignal.aborted) return;
+                if (cancelled || controllers.chatSignal.aborted || ttsEnqueued > 0) return;
                 fetchPromise = fetchFillerBlob(phrase, token, fillerAbort.signal);
-              }, Math.max(120, delayMs - 450));
+              }, Math.max(200, delayMs - 550));
 
           cancelPendingFiller = () => {
             if (cancelled) return;
@@ -734,9 +768,27 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
 
           playTimer = setTimeout(() => {
             void (async () => {
-              if (cancelled || controllers.chatSignal.aborted || ttsEnqueued > 0) return;
+              if (
+                cancelled ||
+                controllers.chatSignal.aborted ||
+                ttsEnqueued > 0 ||
+                playbackQueueRef.current?.isSpeaking() ||
+                playbackQueueRef.current?.isPlaying()
+              ) {
+                return;
+              }
               const blob = await (fetchPromise ?? fetchFillerBlob(phrase, token, fillerAbort.signal));
-              if (cancelled || controllers.chatSignal.aborted || ttsEnqueued > 0 || !blob) return;
+              if (
+                cancelled ||
+                controllers.chatSignal.aborted ||
+                ttsEnqueued > 0 ||
+                playbackQueueRef.current?.isSpeaking() ||
+                playbackQueueRef.current?.isPlaying() ||
+                !blob
+              ) {
+                return;
+              }
+              thinkingFillerGateRef.current.markFired(performance.now());
               lastFillerRef.current = phrase;
               playbackQueueRef.current?.enqueue(Promise.resolve(URL.createObjectURL(blob)));
             })();
@@ -776,6 +828,9 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         }
 
         const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+        if (perfRef.current) {
+          perfRef.current.ragMs = parseServerTimingMetric(response.headers.get("server-timing"), "rag");
+        }
         const parser = new NdjsonChatStreamParser(contentType.includes("ndjson") ? "ndjson" : "plain");
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -905,10 +960,15 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
 
       perfRef.current = {
         sttMs: 0,
+        sttSrvMs: 0,
+        sttModel: "",
+        ragMs: 0,
         chatStartAt: performance.now(),
         ttftMs: 0,
         firstSentenceMs: 0,
         tts1Ms: 0,
+        tts1SrvMs: 0,
+        ttsModel: "",
         logged: false,
       };
       const sttStartedAt = performance.now();
@@ -943,6 +1003,8 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           }
           if (perfRef.current) {
             perfRef.current.sttMs = Math.round(performance.now() - sttStartedAt);
+            perfRef.current.sttSrvMs = parseServerTimingMetric(response.headers.get("server-timing"), "stt");
+            perfRef.current.sttModel = response.headers.get("x-voice-stt-model") ?? "";
           }
           return payload?.text?.trim() ?? "";
         },
@@ -986,9 +1048,16 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       );
       let recorder: MediaRecorder;
       try {
-        recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+        recorder = new MediaRecorder(stream, {
+          ...(mimeType ? { mimeType } : {}),
+          audioBitsPerSecond: 32_000,
+        });
       } catch {
-        return;
+        try {
+          recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+        } catch {
+          return;
+        }
       }
 
       const chunks: Blob[] = [];

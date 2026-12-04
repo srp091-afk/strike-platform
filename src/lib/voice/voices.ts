@@ -12,6 +12,150 @@ import {
 /** Расширенный каталог мультиязычных голосов ElevenLabs и OpenAI. Работает даже если ключ в env не задан. */
 export const CURATED_ELEVENLABS_VOICES: VoiceOption[] = [
   {
+    id: "ymDCYd8puC7gYjxIamPt",
+    name: "Марина (Marina)",
+    provider: "elevenlabs",
+    gender: "female",
+    accent: "Мягкий, тёплый и чистый",
+    language: "RU (нативный)",
+    style: "friendly",
+    tags: ["русский", "разговорный", "поддержка", "продажи"],
+    description: "Живой нативный русский женский голос — тёплый, естественный, без «роботизированной» подачи.",
+    source: "catalog",
+  },
+  {
+    id: "YjESejviApN7SHrbfnA2",
+    name: "Настя (Nastya)",
+    provider: "elevenlabs",
+    gender: "female",
+    accent: "Живой разговорный",
+    language: "RU (нативный)",
+    style: "conversational",
+    tags: ["русский", "диалог", "живой", "молодёжный"],
+    description: "Естественный молодёжный женский голос с живой разговорной интонацией на русском языке.",
+    source: "catalog",
+  },
+  {
+    id: "AB9XsbSA4eLG12t2myjN",
+    name: "Лариса (Larisa)",
+    provider: "elevenlabs",
+    gender: "female",
+    accent: "Уверенный, чёткий деловой",
+    language: "RU (нативный)",
+    style: "business",
+    tags: ["русский", "b2b", "консультант", "чёткий"],
+    description: "Собранный нативный русский женский голос для экспертных консультаций и B2B-звонков.",
+    source: "catalog",
+  },
+  {
+    id: "7G0NvIkWRnU0Dqjgz13p",
+    name: "Катя (Kate)",
+    provider: "elevenlabs",
+    gender: "female",
+    accent: "Спокойный, естественный",
+    language: "RU (нативный)",
+    style: "calm",
+    tags: ["русский", "спокойный", "запись", "универсальный"],
+    description: "Мягкий уравновешенный русский женский тембр для записи клиентов, медицины и сервиса.",
+    source: "catalog",
+  },
+  {
+    id: "gedzfqL7OGdPbwm0ynTP",
+    name: "Надя (Nadia)",
+    provider: "elevenlabs",
+    gender: "female",
+    accent: "Энергичный, ясный",
+    language: "RU (нативный)",
+    style: "energetic",
+    tags: ["русский", "продажи", "квалификация", "бодрый"],
+    description: "Динамичный и чёткий русский женский голос для активных продаж и вовлечения клиентов.",
+    source: "catalog",
+  },
+  {
+    id: "FZGeNF7bE3syeQOynDKC",
+    name: "Виктория (Victoria)",
+    provider: "elevenlabs",
+    gender: "female",
+    accent: "Выразительный, вовлекающий",
+    language: "RU (нативный)",
+    style: "conversational",
+    tags: ["русский", "харизматичный", "онлайн-школы", "живой"],
+    description: "Выразительный женский голос с богатой русской интонацией для презентаций и диалогов.",
+    source: "catalog",
+  },
+  {
+    id: "3EuKHIEZbSzrHGNmdYsx",
+    name: "Николай (Nikolay)",
+    provider: "elevenlabs",
+    gender: "male",
+    accent: "Уверенный, чистый деловой",
+    language: "RU (нативный)",
+    style: "business",
+    tags: ["русский", "b2b", "консультант", "уверенный"],
+    description: "Естественный нативный русский мужской голос — уверенный и разборчивый для деловых диалогов.",
+    source: "catalog",
+  },
+  {
+    id: "0BcDz9UPwL3MpsnTeUlO",
+    name: "Денис (Denis)",
+    provider: "elevenlabs",
+    gender: "male",
+    accent: "Приятный, дружелюбный",
+    language: "RU (нативный)",
+    style: "friendly",
+    tags: ["русский", "дружелюбный", "сервис", "живой"],
+    description: "Тёплый открытый русский мужской голос для дружелюбных консультаций и поддержки.",
+    source: "catalog",
+  },
+  {
+    id: "ogi2DyUAKJb7CEdqqvlU",
+    name: "Станислав (Stanislav)",
+    provider: "elevenlabs",
+    gender: "male",
+    accent: "Глубокий, тёплый, эмпатичный",
+    language: "RU (нативный)",
+    style: "calm",
+    tags: ["русский", "спокойный", "доверие", "премиум"],
+    description: "Бархатный спокойный русский мужской голос для доверительных и неторопливых разговоров.",
+    source: "catalog",
+  },
+  {
+    id: "kwajW3Xh5svCeKU5ky2S",
+    name: "Дмитрий (Dmitry)",
+    provider: "elevenlabs",
+    gender: "male",
+    accent: "Чёткий, бодрый, энергичный",
+    language: "RU (нативный)",
+    style: "energetic",
+    tags: ["русский", "продажи", "авто", "динамичный"],
+    description: "Бодрый энергичный русский мужской голос с хорошей дикцией для продаж и квалификации.",
+    source: "catalog",
+  },
+  {
+    id: "Vl27Cllkuw8BhyPqus2n",
+    name: "Васко (Vasko)",
+    provider: "elevenlabs",
+    gender: "male",
+    accent: "Глубокий, солидный",
+    language: "RU (нативный)",
+    style: "deep",
+    tags: ["русский", "глубокий", "недвижимость", "солидный"],
+    description: "Низкий солидный русский мужской тембр для премиальных продуктов и крупных сделок.",
+    source: "catalog",
+  },
+  {
+    id: "rQOBu7YxCDxGiFdTm28w",
+    name: "Артём (Artem)",
+    provider: "elevenlabs",
+    gender: "male",
+    accent: "Живой, современный",
+    language: "RU (нативный)",
+    style: "conversational",
+    tags: ["русский", "диалог", "стартап", "современный"],
+    description: "Современный разговорный русский мужской голос с живыми человеческими паузами и интонациями.",
+    source: "catalog",
+  },
+  {
     id: "21m00Tcm4TlvDq8ikWAM",
     name: "Rachel",
     provider: "elevenlabs",
@@ -851,106 +995,15 @@ export async function synthesizeVoiceStream(
  * Синтезирует короткую тестовую фразу на сервере без утечки ключей провайдеров на клиент.
  */
 export async function synthesizeVoicePreview(input: VoicePreviewInput): Promise<VoicePreviewResult> {
-  const voiceId = input.voiceId.trim();
-  if (!SAFE_VOICE_ID.test(voiceId)) {
-    return { ok: false, status: 400, error: "Некорректный идентификатор голоса." };
-  }
-
   const limit = Math.min(600, Math.max(50, Math.round(input.maxChars ?? 300)));
-  const text = input.text.trim().slice(0, limit);
-  if (!text) {
-    return { ok: false, status: 400, error: "Укажите текст для прослушивания." };
-  }
-
-  if (input.provider === "openai") {
-    if (!process.env.OPENAI_API_KEY?.trim()) {
-      return { ok: false, status: 503, error: "OPENAI_API_KEY не задан на сервере." };
-    }
-    try {
-      const allowedVoice: OpenAIVoiceId = OPENAI_VOICE_IDS.includes(voiceId as OpenAIVoiceId)
-        ? (voiceId as OpenAIVoiceId)
-        : "alloy";
-      const speech = await getOpenAI().audio.speech.create({
-        model: "tts-1",
-        voice: allowedVoice,
-        input: text,
-        speed: clamp(input.speechRate ?? 1, 0.7, 1.3),
-        response_format: "mp3",
-      });
-      return { ok: true, audio: await speech.arrayBuffer(), contentType: "audio/mpeg" };
-    } catch (error) {
-      console.error("[voice preview openai]", error instanceof Error ? error.message : error);
-      return { ok: false, status: 502, error: "Не удалось синтезировать превью через OpenAI." };
-    }
-  }
-
-  const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
-  if (!apiKey) {
-    return {
-      ok: false,
-      status: 503,
-      error: "ELEVENLABS_API_KEY не задан на сервере — прослушивание недоступно.",
-    };
-  }
-
-  const requestedModel = normalizeVoiceTtsModel(input.ttsModel || DEFAULT_VOICE_TTS_MODEL);
-  const candidates = candidateElevenLabsModels(requestedModel);
-
+  const streamed = await synthesizeVoiceStream({ ...input, maxChars: limit });
+  if (!streamed.ok) return streamed;
   try {
-    for (let index = 0; index < candidates.length; index += 1) {
-      const modelId = candidates[index];
-      const hasNext = index < candidates.length - 1;
-
-      for (const minimal of [false, true]) {
-        const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`, {
-          method: "POST",
-          headers: {
-            "xi-api-key": apiKey,
-            "Content-Type": "application/json",
-            Accept: "audio/mpeg",
-          },
-          body: JSON.stringify({
-            text,
-            model_id: modelId,
-            voice_settings: buildElevenLabsVoiceSettings(modelId, input, minimal),
-          }),
-          signal: AbortSignal.timeout(15000),
-        });
-
-        if (response.ok) {
-          return { ok: true, audio: await response.arrayBuffer(), contentType: "audio/mpeg" };
-        }
-
-        const details = (await response.text().catch(() => "")).slice(0, 280);
-        const isModelError = /model|not_found|does not exist|unsupported|invalid_model|deprecated/i.test(details);
-
-        if ((response.status === 404 || /voice_not_found|voice .* not found/i.test(details)) && !isModelError) {
-          return { ok: false, status: 404, error: "Голос с таким Voice ID не найден в ElevenLabs." };
-        }
-
-        if (
-          !minimal &&
-          (response.status === 400 || response.status === 422) &&
-          /stability|voice_settings|style|speed|speaker_boost/i.test(details)
-        ) {
-          continue;
-        }
-
-        if (hasNext && (response.status === 400 || response.status === 404 || response.status === 422) && isModelError) {
-          unsupportedElevenLabsModels.set(modelId, Date.now());
-          console.warn(`[voice preview elevenlabs] модель ${modelId} недоступна (${response.status}), переключаемся на fallback`);
-          break;
-        }
-
-        console.error("[voice preview elevenlabs]", modelId, response.status, details);
-        return { ok: false, status: 502, error: "Не удалось озвучить тестовую фразу." };
-      }
-    }
-
-    return { ok: false, status: 502, error: "Не удалось озвучить тестовую фразу." };
+    const audio = await new Response(streamed.stream).arrayBuffer();
+    return { ok: true, audio, contentType: streamed.contentType };
   } catch (error) {
-    console.error("[voice preview elevenlabs]", error instanceof Error ? error.message : error);
-    return { ok: false, status: 502, error: "Ошибка соединения с голосовым сервисом." };
+    console.error("[voice preview buffer]", error instanceof Error ? error.message : error);
+    return { ok: false, status: 502, error: "Не удалось озвучить тестовую фразу." };
   }
 }
 

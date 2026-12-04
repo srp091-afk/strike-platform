@@ -6,8 +6,11 @@ import {
   BackchannelTracker,
   NdjsonChatStreamParser,
   SentenceStreamSplitter,
+  ThinkingFillerGate,
   VoiceTurnCoordinator,
 } from "../audio-engine";
+import { resolveThinkingFillerPhrases, THINKING_FILLER_DELAY_MS } from "../fillers";
+import { DEFAULT_VOICE_THINKING_FILLERS } from "../types";
 
 function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -344,6 +347,52 @@ async function runTests() {
     assert.equal(vad.processBargeInTick(0.01, 40), false); // лёгкое затухание не обнуляет hold на 0
     assert.equal(vad.processBargeInTick(loud, 80), true);
     pass("AdaptiveVad calibration, click discard, commit, and barge-in detection");
+  }
+
+  // 6. ThinkingFillerGate probability, anti-consecutive cooldown, and clean Russian filler phrases
+  {
+    const seq = [0.2, 0.2, 0.8, 0.2];
+    let idx = 0;
+    const gate = new ThinkingFillerGate({
+      probability: 0.45,
+      cooldownTurns: 1,
+      cooldownMs: 12_000,
+      random: () => seq[idx++] ?? 0.2,
+    });
+
+    // Ход 1: random=0.2 < 0.45 -> разрешён и реально проигран (markFired)
+    assert.equal(gate.beginTurn(1_000), true);
+    gate.markFired(1_000);
+
+    // Ход 2 (подряд): запрещён кулдауном 1 хода (даже если random=0.2)
+    assert.equal(gate.beginTurn(5_000), false);
+
+    // Ход 3 (< 12s с последнего срабатывания): запрещён по cooldownMs
+    assert.equal(gate.beginTurn(8_000), false);
+
+    // Ход 4 (> 12s, random=0.2 < 0.45): разрешён, но отменён до проигрывания -> markFired не вызван
+    assert.equal(gate.beginTurn(15_000), true);
+
+    // Ход 5: по вероятности random=0.8 -> пропуск; Ход 6: random=0.2 -> разрешён без сгорания кулдауна на ходе 4
+    assert.equal(gate.beginTurn(16_000), false);
+    assert.equal(gate.beginTurn(17_000), true);
+
+    // Быстрое разбиение 1-й клаузы (~30 символов) + отсутствие «Ага, понял» в фразах раздумья
+    const fastSplitter = new SentenceStreamSplitter();
+    const first = fastSplitter.push("Конечно, давайте посмотрим варианты, я всё подскажу.");
+    assert.equal(first.length, 1);
+    assert.equal(first[0], "Конечно, давайте посмотрим варианты,");
+
+    assert.equal(THINKING_FILLER_DELAY_MS.moderate, 1500);
+    assert.equal(THINKING_FILLER_DELAY_MS.long, 2300);
+
+    const ruPhrases = resolveThinkingFillerPhrases({
+      fillers: { ...DEFAULT_VOICE_THINKING_FILLERS, enabled: true, style: "friendly" },
+      speechPreset: "friendly",
+      language: "ru",
+    });
+    assert.ok(ruPhrases.every((p) => !/понял/i.test(p)));
+    pass("ThinkingFillerGate cooldown, early first-clause split, and natural filler bank");
   }
 
   console.log(`\nALL ${passed} VOICE ENGINE TESTS PASSED`);

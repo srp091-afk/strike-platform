@@ -9,8 +9,8 @@ import type {
 } from "@/lib/voice/types";
 
 export const THINKING_FILLER_DELAY_MS: Record<VoiceThinkingFillerMode, number> = {
-  long: 1200,
-  moderate: 800,
+  long: 2300,
+  moderate: 1500,
 };
 
 export const BACKCHANNEL_TIMING_MS: Record<VoiceBackchannelFrequency, { triggerMs: number; cooldownMs: number }> = {
@@ -23,19 +23,19 @@ type StyleBank = Record<ConcreteFillerStyle, readonly string[]>;
 
 const FILLER_BANKS: Record<string, StyleBank> = {
   ru: {
-    friendly: ["Секунду…", "Щас гляну…", "Ага, понял…", "Сейчас проверю…"],
-    business: ["Минуту, уточню…", "Сейчас проверю…", "Понял вас…", "Одну секунду…"],
-    calm: ["Секунду…", "Хорошо, сейчас посмотрю…", "Минутку…", "Понял, уточняю…"],
+    friendly: ["Секунду…", "Сейчас гляну…", "Минутку, посмотрю…", "Так, сейчас проверю…"],
+    business: ["Одну секунду…", "Сейчас уточню…", "Минуту, проверю…", "Секунду, посмотрю…"],
+    calm: ["Секунду…", "Минутку…", "Сейчас посмотрю…", "Одну секунду, уточню…"],
   },
   en: {
-    friendly: ["One second…", "Let me check…", "Got it, one sec…", "Hang on…"],
-    business: ["One moment, let me check…", "Understood, checking now…", "Just a moment…", "Let me verify that…"],
-    calm: ["One moment…", "Sure, let me take a look…", "Just a second…", "Checking for you…"],
+    friendly: ["One second…", "Let me check…", "Just a sec…", "Hang on…"],
+    business: ["One moment, let me check…", "Checking now…", "Just a moment…", "Let me verify that…"],
+    calm: ["One moment…", "Let me take a look…", "Just a second…", "Checking for you…"],
   },
   uk: {
-    friendly: ["Секунду…", "Зараз гляну…", "Ага, зрозумів…", "Зараз перевірю…"],
-    business: ["Хвилину, уточню…", "Зараз перевірю…", "Зрозумів вас…", "Одну секунду…"],
-    calm: ["Секунду…", "Добре, зараз подивлюся…", "Хвилинку…"],
+    friendly: ["Секунду…", "Зараз гляну…", "Хвилинку, подивлюся…", "Зараз перевірю…"],
+    business: ["Хвилину, уточню…", "Зараз перевірю…", "Одну секунду…", "Зараз уточню…"],
+    calm: ["Секунду…", "Зараз подивлюся…", "Хвилинку…"],
   },
   de: {
     friendly: ["Einen Moment…", "Ich schaue kurz nach…", "Alles klar, Sekunde…"],

@@ -429,7 +429,7 @@ export function VoiceAgentDialog({
     }
   }
 
-  async function handlePreviewVoice(voice: VoicePreviewTarget) {
+  async function handlePreviewVoice(voice: VoicePreviewTarget, customText?: string) {
     if (playingId === voice.id) {
       stopPreviewAudio();
       return;
@@ -437,10 +437,13 @@ export function VoiceAgentDialog({
     stopPreviewAudio();
     setPreviewingId(voice.id);
 
+    const greeting = draft.config.greeting_text.trim();
+    const usableGreeting = greeting && !/\[[^\]]+\]/.test(greeting) ? greeting : "";
     const textToSpeak =
+      customText?.trim() ||
       previewPhrase.trim() ||
-      draft.config.greeting_text.trim() ||
-      "Здравствуйте! Я голосовой ассистент компании. Чем могу вам помочь?";
+      usableGreeting ||
+      "Привет! Подскажите, пожалуйста, чем могу помочь — давайте посмотрим варианты.";
 
     try {
       const response = await fetch("/api/voice/voices/preview", {
@@ -1106,7 +1109,7 @@ export function VoiceAgentDialog({
                       <div className="grid gap-4 sm:grid-cols-2">
                         <RangeSetting
                           label="Пауза тишины до отправки речи"
-                          tooltip="Сколько секунд тишины агент ждёт после слов собеседника, прежде чем решить, что фраза закончена, и начать отвечать. Меньше (0.7–1.0 сек) — диалог быстрее, но агент может перебивать на паузах раздумья; больше (1.5–2.0 сек) — комфортнее для неторопливой речи, но ответы кажутся медленнее. Оптимально: 1.0–1.4 сек."
+                          tooltip="Сколько секунд тишины агент ждёт после слов собеседника, прежде чем решить, что фраза закончена, и начать отвечать. Меньше (0.7–1.0 сек) — диалог быстрее и живее; больше (1.3–2.0 сек) — комфортнее для неторопливой речи, но ответы кажутся медленнее. Оптимально: 0.8–1.1 сек."
                           minLabel="Отвечает быстрее"
                           maxLabel="Ждёт дольше"
                           value={draft.config.silence_timeout_ms}
@@ -1137,11 +1140,11 @@ export function VoiceAgentDialog({
                               <p className="text-sm font-medium text-white">Заполнять паузы раздумья</p>
                               <ParamTooltip
                                 label="Заполнять паузы раздумья"
-                                text="Если подготовка ответа или обращение к базе знаний и инструментам занимает больше ~1 сек, агент вставит короткую естественную фразу («Секунду…», «Сейчас посмотрю…»), чтобы убрать неловкую тишину. На быстрых ответах фраза не звучит и не попадает в историю диалога."
+                                text="Если подготовка ответа или поиск по базе знаний задерживается дольше 1.5–2.3 сек, агент изредка (~45% случаев и не на каждом ходу подряд) вставит живую фразу ожидания («Секунду…», «Сейчас гляну…»). Если основной ответ уже готов, филлер автоматически отменяется."
                               />
                             </div>
                             <p className="text-xs text-zinc-400">
-                              Короткая естественная фраза только если ответ LLM или поиск по базе знаний задерживается.
+                              Естественная короткая пауза только при реальной задержке ответа — не чаще ~1 раза на 2–3 хода.
                             </p>
                           </div>
                           <Switch
@@ -1655,10 +1658,11 @@ export function VoiceAgentDialog({
           loading={voicesLoading}
           selectedVoiceId={draft.config.voice_id}
           selectedVoiceName={draft.config.voice_name}
+          greetingText={draft.config.greeting_text}
           elevenlabsConfigured={elevenlabsConfigured}
           previewingId={previewingId}
           playingId={playingId}
-          onPreview={(voice) => void handlePreviewVoice(voice)}
+          onPreview={(voice, customText) => void handlePreviewVoice(voice, customText)}
           onSelect={({ id, name }) => patchConfig({ voice_id: id, voice_name: name })}
           onClose={() => {
             stopPreviewAudio();
