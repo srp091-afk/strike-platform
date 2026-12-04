@@ -1,4 +1,6 @@
 import type {
+  VoiceBackchannelFrequency,
+  VoiceBackchannelingConfig,
   VoiceSpeechPresetId,
   VoiceThinkingFillerMode,
   VoiceThinkingFillerStyle,
@@ -8,6 +10,11 @@ import type {
 export const THINKING_FILLER_DELAY_MS: Record<VoiceThinkingFillerMode, number> = {
   long: 1200,
   moderate: 800,
+};
+
+export const BACKCHANNEL_TIMING_MS: Record<VoiceBackchannelFrequency, { triggerMs: number; cooldownMs: number }> = {
+  rare: { triggerMs: 5500, cooldownMs: 12000 },
+  moderate: { triggerMs: 3500, cooldownMs: 8000 },
 };
 
 type ConcreteFillerStyle = Exclude<VoiceThinkingFillerStyle, "auto">;
@@ -61,6 +68,54 @@ const FILLER_BANKS: Record<string, StyleBank> = {
   },
 };
 
+const BACKCHANNEL_BANKS: Record<string, StyleBank> = {
+  ru: {
+    friendly: ["Ага…", "Угу…", "Да-да…"],
+    business: ["Понял…", "Принял…", "Слушаю…"],
+    calm: ["Да…", "Хорошо…", "Угу…"],
+  },
+  en: {
+    friendly: ["Uh-huh…", "Yeah…", "Right…"],
+    business: ["Understood…", "Got it…", "I hear you…"],
+    calm: ["Yes…", "Sure…", "Mm-hmm…"],
+  },
+  uk: {
+    friendly: ["Ага…", "Угу…", "Так-так…"],
+    business: ["Зрозумів…", "Прийняв…", "Слухаю…"],
+    calm: ["Так…", "Добре…", "Угу…"],
+  },
+  de: {
+    friendly: ["Mhm…", "Ja, klar…", "Genau…"],
+    business: ["Verstanden…", "Alles klar…", "Ich höre…"],
+    calm: ["Ja…", "Gut…", "Mhm…"],
+  },
+  es: {
+    friendly: ["Ajá…", "Sí, claro…", "Ya…"],
+    business: ["Entendido…", "De acuerdo…", "Le escucho…"],
+    calm: ["Sí…", "Bien…", "Ajá…"],
+  },
+  fr: {
+    friendly: ["Oui…", "D’accord…", "Tout à fait…"],
+    business: ["Compris…", "Très bien…", "Je vous écoute…"],
+    calm: ["Oui…", "Bien sûr…", "Mhm…"],
+  },
+  tr: {
+    friendly: ["Hı-hı…", "Evet…", "Aynen…"],
+    business: ["Anladım…", "Tamam…", "Dinliyorum…"],
+    calm: ["Evet…", "Güzel…", "Hı-hı…"],
+  },
+  ka: {
+    friendly: ["ჰო…", "აჰა…", "კი-კი…"],
+    business: ["გასაგებია…", "მიღებულია…", "გისმენთ…"],
+    calm: ["დიახ…", "კარგი…", "ჰო…"],
+  },
+  kk: {
+    friendly: ["Иә…", "Аха…", "Иә-иә…"],
+    business: ["Түсіндім…", "Қабылдадым…", "Тыңдап тұрмын…"],
+    calm: ["Иә…", "Жақсы…", "Аха…"],
+  },
+};
+
 export function resolveEffectiveFillerStyle(
   style: VoiceThinkingFillerStyle,
   speechPreset: VoiceSpeechPresetId | null,
@@ -93,6 +148,21 @@ export function resolveThinkingFillerPhrases(input: {
   const lang = resolveFillerLanguage(input.language, input.lastUserText);
   const bank = FILLER_BANKS[lang] ?? FILLER_BANKS.ru!;
   const style = resolveEffectiveFillerStyle(input.fillers.style, input.speechPreset);
+  return [...bank[style]];
+}
+
+export function resolveBackchannelPhrases(input: {
+  backchanneling: VoiceBackchannelingConfig;
+  speechPreset: VoiceSpeechPresetId | null;
+  language: string;
+  lastUserText?: string;
+}): string[] {
+  if (input.backchanneling.custom_phrases.length > 0) {
+    return input.backchanneling.custom_phrases;
+  }
+  const lang = resolveFillerLanguage(input.language, input.lastUserText);
+  const bank = BACKCHANNEL_BANKS[lang] ?? BACKCHANNEL_BANKS.ru!;
+  const style = resolveEffectiveFillerStyle(input.backchanneling.style, input.speechPreset);
   return [...bank[style]];
 }
 

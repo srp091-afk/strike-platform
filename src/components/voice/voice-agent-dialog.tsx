@@ -19,7 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toaster";
 import { activeAccountHeader } from "@/lib/active-account";
 import { AGENT_MODELS, DEFAULT_AGENT_MODEL, type AgentModel } from "@/lib/agent-models";
-import { parseCustomFillerPhrases, resolveThinkingFillerPhrases } from "@/lib/voice/fillers";
+import { parseCustomFillerPhrases, resolveBackchannelPhrases, resolveThinkingFillerPhrases } from "@/lib/voice/fillers";
 import {
   DEFAULT_VOICE_CONFIG,
   DEFAULT_VOICE_SYSTEM_PROMPT,
@@ -27,6 +27,8 @@ import {
   getVoiceTtsModelOptions,
   isLegacyVoiceTtsModel,
   matchVoiceSpeechPreset,
+  VOICE_BACKCHANNEL_FREQUENCIES,
+  VOICE_BACKCHANNEL_STYLES,
   VOICE_ENGINES,
   VOICE_LANGUAGES,
   VOICE_SPEECH_PRESETS,
@@ -35,6 +37,7 @@ import {
   VOICE_THINKING_FILLER_STYLES,
   type VoiceAgentConfig,
   type VoiceAgentRecord,
+  type VoiceBackchannelingConfig,
   type VoiceOption,
   type VoiceThinkingFillersConfig,
 } from "@/lib/voice/types";
@@ -144,6 +147,7 @@ export function VoiceAgentDialog({
   const [siteUrl, setSiteUrl] = useState("");
   const [parsingSite, setParsingSite] = useState(false);
   const [customFillersText, setCustomFillersText] = useState("");
+  const [customBackchannelText, setCustomBackchannelText] = useState("");
   const [demoUsedSeconds, setDemoUsedSeconds] = useState(0);
   const [voicePickerOpen, setVoicePickerOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
@@ -200,6 +204,7 @@ export function VoiceAgentDialog({
         setDraft(loaded);
         setBaseline(loaded);
         setCustomFillersText(loaded.config.thinking_fillers.custom_phrases.join(", "));
+        setCustomBackchannelText(loaded.config.backchanneling.custom_phrases.join(", "));
         setDemoUsedSeconds(data.agent.demo_used_seconds ?? 0);
         setPersistedId(data.agent.id);
       } catch {
@@ -255,6 +260,16 @@ export function VoiceAgentDialog({
       config: {
         ...current.config,
         thinking_fillers: { ...current.config.thinking_fillers, ...patch },
+      },
+    }));
+  }
+
+  function patchBackchanneling(patch: Partial<VoiceBackchannelingConfig>) {
+    setDraft((current) => ({
+      ...current,
+      config: {
+        ...current.config,
+        backchanneling: { ...current.config.backchanneling, ...patch },
       },
     }));
   }
@@ -353,6 +368,7 @@ export function VoiceAgentDialog({
       setDraft(savedDraft);
       setBaseline(savedDraft);
       setCustomFillersText(savedDraft.config.thinking_fillers.custom_phrases.join(", "));
+      setCustomBackchannelText(savedDraft.config.backchanneling.custom_phrases.join(", "));
       setDemoUsedSeconds(data.agent.demo_used_seconds ?? 0);
       void swrMutate("/api/agents");
       onSaved();
@@ -1122,6 +1138,119 @@ export function VoiceAgentDialog({
                                   const raw = event.target.value;
                                   setCustomFillersText(raw);
                                   patchFillers({ custom_phrases: parseCustomFillerPhrases(raw) });
+                                }}
+                                className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-xs text-white outline-none transition-colors placeholder:text-zinc-500 hover:border-zinc-700 focus:border-white"
+                              />
+                            </label>
+                          </div>
+                        ) : null}
+                      </div>
+
+                      <div className="grid gap-4 border-t border-zinc-800 pt-5">
+                        <div className="flex items-center justify-between gap-4">
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <p className="text-sm font-medium text-white">Поддакивать во время речи</p>
+                              <ParamTooltip
+                                label="Поддакивать во время речи"
+                                text="Агент коротко и тихо подаёт сигнал, что слушает («Ага...», «Понял...»), когда собеседник говорит длинную фразу. Не прерывает речь клиента. Лучше выключать в строгих деловых сценариях или при шумной линии."
+                              />
+                            </div>
+                            <p className="text-xs text-zinc-400">
+                              Короткий сигнал во время длинного монолога клиента, не прерывая запись и не попадая в диалог.
+                            </p>
+                          </div>
+                          <Switch
+                            checked={draft.config.backchanneling.enabled}
+                            onCheckedChange={(enabled) => patchBackchanneling({ enabled })}
+                            aria-label="Поддакивать во время речи"
+                          />
+                        </div>
+
+                        {draft.config.backchanneling.enabled ? (
+                          <div className="grid gap-4 rounded-xl border border-zinc-800 bg-black p-4">
+                            <div className="grid gap-2">
+                              <span className={labelClass}>Частота</span>
+                              <div className="grid gap-2 sm:grid-cols-2">
+                                {VOICE_BACKCHANNEL_FREQUENCIES.map((item) => {
+                                  const active = draft.config.backchanneling.frequency === item.value;
+                                  return (
+                                    <button
+                                      key={item.value}
+                                      type="button"
+                                      onClick={() => patchBackchanneling({ frequency: item.value })}
+                                      className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                                        active
+                                          ? "border-rose-500 bg-rose-50/90 text-neutral-950 shadow-xs"
+                                          : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700"
+                                      }`}
+                                    >
+                                      <span
+                                        className={
+                                          active
+                                            ? "text-xs font-semibold text-neutral-950"
+                                            : "text-xs font-medium text-white"
+                                        }
+                                      >
+                                        {item.label}
+                                      </span>
+                                      <span
+                                        className={
+                                          active
+                                            ? "text-[11px] font-semibold text-[#D10A38]"
+                                            : "text-[11px] text-zinc-400"
+                                        }
+                                      >
+                                        {item.hint}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="grid gap-2">
+                              <span className={labelClass}>Стиль фраз</span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {VOICE_BACKCHANNEL_STYLES.map((item) => {
+                                  const active = draft.config.backchanneling.style === item.value;
+                                  return (
+                                    <button
+                                      key={item.value}
+                                      type="button"
+                                      onClick={() => patchBackchanneling({ style: item.value })}
+                                      className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                                        active
+                                          ? "border-[#cf0234] bg-[#cf0234] text-[#ffffff]"
+                                          : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-white"
+                                      }`}
+                                    >
+                                      {item.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <p className="text-[11px] text-zinc-400">
+                                Примеры фраз:{" "}
+                                {resolveBackchannelPhrases({
+                                  backchanneling: draft.config.backchanneling,
+                                  speechPreset: activeSpeechPreset,
+                                  language: draft.config.language,
+                                }).join(" · ")}
+                              </p>
+                            </div>
+
+                            <label className="grid gap-1.5">
+                              <span className={labelClass}>Свои фразы (через запятую, необязательно)</span>
+                              <input
+                                type="text"
+                                value={customBackchannelText}
+                                maxLength={400}
+                                placeholder="Например: Ага…, Понял…, Да-да…"
+                                onChange={(event) => {
+                                  const raw = event.target.value;
+                                  setCustomBackchannelText(raw);
+                                  patchBackchanneling({ custom_phrases: parseCustomFillerPhrases(raw) });
                                 }}
                                 className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-xs text-white outline-none transition-colors placeholder:text-zinc-500 hover:border-zinc-700 focus:border-white"
                               />

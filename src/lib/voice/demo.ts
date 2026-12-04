@@ -6,6 +6,7 @@ import {
   matchVoiceSpeechPreset,
   normalizeDemoSlug,
   validateDemoSlug,
+  type VoiceBackchannelingConfig,
   type VoiceDemoConfig,
   type VoiceDemoTheme,
   type VoiceSpeechPresetId,
@@ -30,6 +31,7 @@ export type PublicDemoPayload = {
   maxSessionSeconds: number;
   remainingTotalSeconds: number | null;
   thinkingFillers: VoiceThinkingFillersConfig;
+  backchanneling: VoiceBackchannelingConfig;
   speechPreset: VoiceSpeechPresetId | null;
 };
 
@@ -238,6 +240,7 @@ export async function evaluateDemoAvailability(agent: LoadedVoiceAgent | null): 
       maxSessionSeconds: effectiveMaxSessionSeconds,
       remainingTotalSeconds,
       thinkingFillers: config.thinking_fillers,
+      backchanneling: config.backchanneling,
       speechPreset: matchVoiceSpeechPreset(config),
     },
   };

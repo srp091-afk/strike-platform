@@ -19,6 +19,7 @@ import {
   matchVoiceSpeechPreset,
   readVoiceConfig,
   type VoiceAgentConfig,
+  type VoiceBackchannelingConfig,
   type VoiceSpeechPresetId,
   type VoiceThinkingFillersConfig,
   type VoiceTranscriptEntry,
@@ -36,6 +37,7 @@ export type PublicVoiceWidgetConfig = {
   tts_model: string;
   speech_preset: VoiceSpeechPresetId | null;
   thinking_fillers: VoiceThinkingFillersConfig;
+  backchanneling: VoiceBackchannelingConfig;
   greeting_text: string;
   allow_interruptions: boolean;
   silence_timeout_ms: number;
@@ -80,6 +82,7 @@ export function toPublicWidgetConfig(agent: LoadedVoiceAgent, maxSessionSecondsO
     tts_model: config.tts_model,
     speech_preset: matchVoiceSpeechPreset(config),
     thinking_fillers: config.thinking_fillers,
+    backchanneling: config.backchanneling,
     greeting_text: config.greeting_text,
     allow_interruptions: config.allow_interruptions,
     silence_timeout_ms: config.silence_timeout_ms,

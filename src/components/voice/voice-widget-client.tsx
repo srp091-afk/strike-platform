@@ -93,6 +93,7 @@ export function VoiceWidgetClient({
             ttsModel: config.tts_model,
             speechPreset: config.speech_preset,
             thinkingFillers: config.thinking_fillers,
+            backchanneling: config.backchanneling,
           }}
         />
       </section>

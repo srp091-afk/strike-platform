@@ -321,6 +321,44 @@ export const VOICE_THINKING_FILLER_STYLES: ReadonlyArray<{
   { value: "calm", label: "Спокойный" },
 ];
 
+export type VoiceBackchannelFrequency = "rare" | "moderate";
+export type VoiceBackchannelStyle = "auto" | "friendly" | "business" | "calm";
+
+export type VoiceBackchannelingConfig = {
+  enabled: boolean;
+  frequency: VoiceBackchannelFrequency;
+  style: VoiceBackchannelStyle;
+  custom_phrases: string[];
+};
+
+export const DEFAULT_VOICE_BACKCHANNELING: VoiceBackchannelingConfig = {
+  enabled: false,
+  frequency: "rare",
+  style: "auto",
+  custom_phrases: [],
+};
+
+export const VOICE_BACKCHANNEL_FREQUENCIES: ReadonlyArray<{
+  value: VoiceBackchannelFrequency;
+  label: string;
+  hint: string;
+  triggerMs: number;
+  cooldownMs: number;
+}> = [
+  { value: "rare", label: "Редко", hint: "от ~5.5 сек · раз в ~12 сек", triggerMs: 5500, cooldownMs: 12000 },
+  { value: "moderate", label: "Умеренно", hint: "от ~3.5 сек · раз в ~8 сек", triggerMs: 3500, cooldownMs: 8000 },
+];
+
+export const VOICE_BACKCHANNEL_STYLES: ReadonlyArray<{
+  value: VoiceBackchannelStyle;
+  label: string;
+}> = [
+  { value: "auto", label: "Авто (под стиль голоса)" },
+  { value: "friendly", label: "Приятельский" },
+  { value: "business", label: "Деловой" },
+  { value: "calm", label: "Спокойный" },
+];
+
 export type VoiceAgentConfig = {
   language: string;
   multilingual: boolean;
@@ -338,6 +376,7 @@ export type VoiceAgentConfig = {
   silence_timeout_ms: number;
   idle_timeout_sec: number;
   thinking_fillers: VoiceThinkingFillersConfig;
+  backchanneling: VoiceBackchannelingConfig;
   widget_enabled: boolean;
   widget_title: string;
   widget_subtitle: string;
@@ -392,6 +431,7 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   silence_timeout_ms: 1300,
   idle_timeout_sec: 30,
   thinking_fillers: DEFAULT_VOICE_THINKING_FILLERS,
+  backchanneling: DEFAULT_VOICE_BACKCHANNELING,
   widget_enabled: true,
   widget_title: "Голосовой ассистент",
   widget_subtitle: "Говорите или напишите вопрос",
@@ -514,6 +554,14 @@ export const voiceConfigInputSchema = z.object({
       custom_phrases: z.array(z.string().trim().min(1).max(80)).max(10).optional(),
     })
     .optional(),
+  backchanneling: z
+    .object({
+      enabled: z.boolean().optional(),
+      frequency: z.enum(["rare", "moderate"]).optional(),
+      style: z.enum(["auto", "friendly", "business", "calm"]).optional(),
+      custom_phrases: z.array(z.string().trim().min(1).max(80)).max(10).optional(),
+    })
+    .optional(),
   widget_enabled: z.boolean().optional(),
   widget_title: z.string().trim().min(1).max(120).optional(),
   widget_subtitle: z.string().trim().max(200).optional(),
@@ -615,6 +663,7 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     silence_timeout_ms: clampInt(source.silence_timeout_ms, DEFAULT_VOICE_CONFIG.silence_timeout_ms, 500, 5000),
     idle_timeout_sec: clampInt(source.idle_timeout_sec, DEFAULT_VOICE_CONFIG.idle_timeout_sec, 10, 180),
     thinking_fillers: readThinkingFillers(source.thinking_fillers),
+    backchanneling: readBackchanneling(source.backchanneling),
     widget_enabled: source.widget_enabled !== false,
     widget_title: readString(source.widget_title, DEFAULT_VOICE_CONFIG.widget_title, 120),
     widget_subtitle: readStringAllowEmpty(source.widget_subtitle, DEFAULT_VOICE_CONFIG.widget_subtitle, 200),
@@ -753,6 +802,28 @@ function readThinkingFillers(value: unknown): VoiceThinkingFillersConfig {
     }
   }
   return { enabled, mode, style, custom_phrases: phrases };
+}
+
+function readBackchanneling(value: unknown): VoiceBackchannelingConfig {
+  const raw = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const enabled = raw.enabled === true;
+  const frequency: VoiceBackchannelFrequency = raw.frequency === "moderate" ? "moderate" : "rare";
+  const style: VoiceBackchannelStyle =
+    raw.style === "friendly" || raw.style === "business" || raw.style === "calm" ? raw.style : "auto";
+  const phrases: string[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(raw.custom_phrases)) {
+    for (const item of raw.custom_phrases) {
+      if (typeof item !== "string") continue;
+      const trimmed = item.trim().slice(0, 80);
+      const key = trimmed.toLowerCase();
+      if (!trimmed || seen.has(key)) continue;
+      seen.add(key);
+      phrases.push(trimmed);
+      if (phrases.length >= 10) break;
+    }
+  }
+  return { enabled, frequency, style, custom_phrases: phrases };
 }
 
 export function normalizeVoiceModel(value: unknown): AgentModel {

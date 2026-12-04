@@ -137,6 +137,7 @@ export function VoiceTestDialog({
                 ttsModel: agent.config.tts_model,
                 speechPreset: matchVoiceSpeechPreset(agent.config),
                 thinkingFillers: agent.config.thinking_fillers,
+                backchanneling: agent.config.backchanneling,
               }}
             />
           </div>

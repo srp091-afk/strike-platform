@@ -34,6 +34,45 @@ function isMissingVoiceMigration(message: string) {
   return /agent_type|voice_agent_configs|schema cache/i.test(message);
 }
 
+function isMissingOptionalConfigColumn(message: string) {
+  return isMissingDemoMigration(message) || /thinking_fillers|backchanneling/i.test(message);
+}
+
+function buildFallbackConfigPayload(
+  payload: Record<string, unknown>,
+  config: VoiceAgentConfig,
+  errorMessage: string,
+): Record<string, unknown> {
+  if (isMissingDemoMigration(errorMessage) && config.demo.enabled) {
+    throw new VoiceAgentError(
+      "Примените миграцию 20261204_voice_agent_demo_links.sql, чтобы включать публичные демо-ссылки.",
+      503,
+    );
+  }
+  if (/thinking_fillers/i.test(errorMessage) && config.thinking_fillers.enabled) {
+    throw new VoiceAgentError(
+      "Примените миграцию 20261204_voice_thinking_fillers.sql, чтобы сохранять настройки заполнения пауз.",
+      503,
+    );
+  }
+  if (/backchanneling/i.test(errorMessage) && config.backchanneling.enabled) {
+    throw new VoiceAgentError(
+      "Примените миграцию 20261204_voice_backchanneling.sql, чтобы сохранять настройки поддакивания.",
+      503,
+    );
+  }
+
+  const next = { ...payload };
+  if (/thinking_fillers/i.test(errorMessage)) delete next.thinking_fillers;
+  if (/backchanneling/i.test(errorMessage)) delete next.backchanneling;
+  if (isMissingDemoMigration(errorMessage)) {
+    delete next.demo_enabled;
+    delete next.demo_slug;
+    delete next.demo_config;
+  }
+  return next;
+}
+
 function isMissingDemoMigration(message: string) {
   return /demo_slug|demo_enabled|demo_config/i.test(message);
 }
@@ -212,40 +251,23 @@ export async function createVoiceAgent(rawInput: unknown): Promise<VoiceAgentRec
   }
 
   const agentId = String(insertAgent.data.id);
-  const insertPayload = toVoiceConfigDbPayload(mergedConfig);
+  let insertPayload = toVoiceConfigDbPayload(mergedConfig);
   let insertConfig = await admin
     .from("voice_agent_configs")
     .insert({ agent_id: agentId, ...insertPayload })
     .select("*")
     .single();
 
-  if (insertConfig.error && (isMissingDemoMigration(insertConfig.error.message) || /thinking_fillers/i.test(insertConfig.error.message))) {
-    if (isMissingDemoMigration(insertConfig.error.message) && mergedConfig.demo.enabled) {
+  for (let pass = 0; pass < 3 && insertConfig.error && isMissingOptionalConfigColumn(insertConfig.error.message); pass += 1) {
+    try {
+      insertPayload = buildFallbackConfigPayload(insertPayload, mergedConfig, insertConfig.error.message);
+    } catch (error) {
       await admin.from("agents").delete().eq("id", agentId).eq("user_id", userId);
-      throw new VoiceAgentError(
-        "Примените миграцию 20261204_voice_agent_demo_links.sql, чтобы включать публичные демо-ссылки.",
-        503,
-      );
-    }
-    if (/thinking_fillers/i.test(insertConfig.error.message) && mergedConfig.thinking_fillers.enabled) {
-      await admin.from("agents").delete().eq("id", agentId).eq("user_id", userId);
-      throw new VoiceAgentError(
-        "Примените миграцию 20261204_voice_thinking_fillers.sql, чтобы сохранять настройки заполнения пауз.",
-        503,
-      );
-    }
-    const fallbackPayload = { ...insertPayload };
-    if (/thinking_fillers/i.test(insertConfig.error.message)) {
-      delete fallbackPayload.thinking_fillers;
-    }
-    if (isMissingDemoMigration(insertConfig.error.message)) {
-      delete fallbackPayload.demo_enabled;
-      delete fallbackPayload.demo_slug;
-      delete fallbackPayload.demo_config;
+      throw error;
     }
     insertConfig = await admin
       .from("voice_agent_configs")
-      .insert({ agent_id: agentId, ...fallbackPayload })
+      .insert({ agent_id: agentId, ...insertPayload })
       .select("*")
       .single();
   }
@@ -340,38 +362,18 @@ export async function updateVoiceAgent(agentId: string, rawInput: unknown): Prom
     demo: await resolveDemoSlugForSave(rawNextConfig.demo, agentId),
   };
 
-  const upsertPayload = toVoiceConfigDbPayload(nextConfig);
+  let upsertPayload = toVoiceConfigDbPayload(nextConfig);
   let upsertedConfig = await admin
     .from("voice_agent_configs")
     .upsert({ agent_id: agentId, ...upsertPayload }, { onConflict: "agent_id" })
     .select("*")
     .single();
 
-  if (upsertedConfig.error && (isMissingDemoMigration(upsertedConfig.error.message) || /thinking_fillers/i.test(upsertedConfig.error.message))) {
-    if (isMissingDemoMigration(upsertedConfig.error.message) && nextConfig.demo.enabled) {
-      throw new VoiceAgentError(
-        "Примените миграцию 20261204_voice_agent_demo_links.sql, чтобы включать публичные демо-ссылки.",
-        503,
-      );
-    }
-    if (/thinking_fillers/i.test(upsertedConfig.error.message) && nextConfig.thinking_fillers.enabled) {
-      throw new VoiceAgentError(
-        "Примените миграцию 20261204_voice_thinking_fillers.sql, чтобы сохранять настройки заполнения пауз.",
-        503,
-      );
-    }
-    const fallbackPayload = { ...upsertPayload };
-    if (/thinking_fillers/i.test(upsertedConfig.error.message)) {
-      delete fallbackPayload.thinking_fillers;
-    }
-    if (isMissingDemoMigration(upsertedConfig.error.message)) {
-      delete fallbackPayload.demo_enabled;
-      delete fallbackPayload.demo_slug;
-      delete fallbackPayload.demo_config;
-    }
+  for (let pass = 0; pass < 3 && upsertedConfig.error && isMissingOptionalConfigColumn(upsertedConfig.error.message); pass += 1) {
+    upsertPayload = buildFallbackConfigPayload(upsertPayload, nextConfig, upsertedConfig.error.message);
     upsertedConfig = await admin
       .from("voice_agent_configs")
-      .upsert({ agent_id: agentId, ...fallbackPayload }, { onConflict: "agent_id" })
+      .upsert({ agent_id: agentId, ...upsertPayload }, { onConflict: "agent_id" })
       .select("*")
       .single();
   }

@@ -473,6 +473,7 @@ export function VoiceWidgetBuilder({
                     ttsModel: config.tts_model,
                     speechPreset: matchVoiceSpeechPreset(config),
                     thinkingFillers: config.thinking_fillers,
+                    backchanneling: config.backchanneling,
                   }}
                 />
               </div>

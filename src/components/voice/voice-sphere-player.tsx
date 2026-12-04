@@ -6,9 +6,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { VoiceSphereState } from "@/components/voice/voice-sphere";
 import { cn } from "@/lib/utils";
-import { pickNextFillerPhrase, resolveThinkingFillerPhrases, THINKING_FILLER_DELAY_MS } from "@/lib/voice/fillers";
 import {
+  BACKCHANNEL_TIMING_MS,
+  pickNextFillerPhrase,
+  resolveBackchannelPhrases,
+  resolveThinkingFillerPhrases,
+  THINKING_FILLER_DELAY_MS,
+} from "@/lib/voice/fillers";
+import {
+  DEFAULT_VOICE_BACKCHANNELING,
   DEFAULT_VOICE_THINKING_FILLERS,
+  type VoiceBackchannelingConfig,
   type VoiceSpeechPresetId,
   type VoiceThinkingFillersConfig,
 } from "@/lib/voice/types";
@@ -38,6 +46,7 @@ export type VoicePlayerSettings = {
   ttsModel?: string;
   speechPreset?: VoiceSpeechPresetId | null;
   thinkingFillers?: VoiceThinkingFillersConfig;
+  backchanneling?: VoiceBackchannelingConfig;
 };
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
@@ -135,6 +144,12 @@ export function VoiceSpherePlayer({
   const lastFillerRef = useRef<string | null>(null);
   const cancelFillerRef = useRef<(() => void) | null>(null);
 
+  const backchannelAudioRef = useRef<HTMLAudioElement | null>(null);
+  const backchannelAbortRef = useRef<AbortController | null>(null);
+  const backchannelUrlRef = useRef<string | null>(null);
+  const lastBackchannelAtRef = useRef(0);
+  const lastBackchannelPhraseRef = useRef<string | null>(null);
+
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSupported(typeof MediaRecorder !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia));
@@ -175,12 +190,36 @@ export function VoiceSpherePlayer({
       }
     }
     void audioCtxRef.current?.resume();
+    if (!backchannelAudioRef.current) {
+      const bcAudio = new Audio();
+      bcAudio.preload = "auto";
+      bcAudio.volume = 0.7;
+      bcAudio.src = SILENT_WAV;
+      void bcAudio.play().catch(() => undefined);
+      backchannelAudioRef.current = bcAudio;
+    }
     return audioRef.current;
+  }, []);
+
+  const cancelBackchannel = useCallback(() => {
+    backchannelAbortRef.current?.abort();
+    backchannelAbortRef.current = null;
+    const bcAudio = backchannelAudioRef.current;
+    if (bcAudio) {
+      bcAudio.onended = null;
+      bcAudio.onerror = null;
+      bcAudio.pause();
+    }
+    if (backchannelUrlRef.current) {
+      URL.revokeObjectURL(backchannelUrlRef.current);
+      backchannelUrlRef.current = null;
+    }
   }, []);
 
   const stopSpeaking = useCallback(() => {
     cancelFillerRef.current?.();
     cancelFillerRef.current = null;
+    cancelBackchannel();
     epochRef.current += 1;
     ttsAbortRef.current?.abort();
     ttsAbortRef.current = null;
@@ -199,10 +238,11 @@ export function VoiceSpherePlayer({
     finishPlayRef.current = null;
     playingRef.current = false;
     setIsSpeaking(false);
-  }, []);
+  }, [cancelBackchannel]);
 
   const releaseMic = useCallback(() => {
     micOnRef.current = false;
+    cancelBackchannel();
     if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
     sessionRecRef.current?.stop(false);
     micStreamRef.current?.getTracks().forEach((track) => track.stop());
@@ -212,7 +252,7 @@ export function VoiceSpherePlayer({
     micCtxRef.current = null;
     setIsRecording(false);
     setInterim("");
-  }, []);
+  }, [cancelBackchannel]);
 
   const endRemoteSession = useCallback(
     (status: "completed" | "limit_reached" = "completed", beacon = false) => {
@@ -436,6 +476,7 @@ export function VoiceSpherePlayer({
       if (!trimmed || limitReached) return;
       if (!settings.allowInterruptions && (isReplying || isSpeaking)) return;
 
+      cancelBackchannel();
       if (settings.allowInterruptions) interruptAgent();
 
       if (previewMode) {
@@ -576,6 +617,7 @@ export function VoiceSpherePlayer({
       }
     },
     [
+      cancelBackchannel,
       ensureSession,
       enqueueSpeech,
       fetchFillerBlob,
@@ -598,6 +640,7 @@ export function VoiceSpherePlayer({
   const transcribeAudio = useCallback(
     async (blob: Blob) => {
       if (previewMode) return;
+      cancelBackchannel();
       setIsReplying(true);
       let recognized = "";
       try {
@@ -626,7 +669,7 @@ export function VoiceSpherePlayer({
         setIsReplying(false);
       }
     },
-    [ensureSession, previewMode, sendToAgent],
+    [cancelBackchannel, ensureSession, previewMode, sendToAgent],
   );
 
   const startListening = useCallback(() => {
@@ -750,6 +793,114 @@ export function VoiceSpherePlayer({
   }, [interruptAgent, isRecording, isReplying, isSpeaking, limitReached, previewMode, settings.allowInterruptions]);
 
   const userSpeaking = isRecording && interim !== "";
+
+  // Поддакивание во время длинной речи клиента (backchanneling): не прерывает запись и не попадает в диалог.
+  useEffect(() => {
+    const bc = settings.backchanneling ?? DEFAULT_VOICE_BACKCHANNELING;
+    if (!bc.enabled || !isRecording || !userSpeaking || isSpeaking || isReplying || previewMode || limitReached) {
+      return;
+    }
+
+    const timing = BACKCHANNEL_TIMING_MS[bc.frequency];
+    let cancelled = false;
+    let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
+    let fireTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleNext = (delayMs: number) => {
+      const phrases = resolveBackchannelPhrases({
+        backchanneling: bc,
+        speechPreset: settings.speechPreset ?? null,
+        language: settings.language ?? "auto",
+      });
+      const phrase = pickNextFillerPhrase(phrases, lastBackchannelPhraseRef.current);
+      if (!phrase) return;
+
+      const token = sessionTokenRef.current;
+      if (!token) return;
+
+      const cacheKey = `${settings.voiceId ?? ""}|${settings.ttsModel ?? ""}|${phrase}`;
+      const abort = new AbortController();
+      backchannelAbortRef.current = abort;
+      let fetchPromise: Promise<Blob | null> | null = fillerCacheRef.current.has(cacheKey)
+        ? Promise.resolve(fillerCacheRef.current.get(cacheKey)!)
+        : null;
+
+      if (!fetchPromise) {
+        prefetchTimer = setTimeout(() => {
+          if (cancelled || !micOnRef.current || busyRef.current) return;
+          fetchPromise = fetchFillerBlob(phrase, token, abort.signal);
+        }, Math.max(250, delayMs - 650));
+      }
+
+      fireTimer = setTimeout(() => {
+        void (async () => {
+          if (cancelled || !micOnRef.current || busyRef.current || !sessionRecRef.current) return;
+          const blob = await (fetchPromise ?? fetchFillerBlob(phrase, token, abort.signal));
+          if (cancelled || !micOnRef.current || busyRef.current || !sessionRecRef.current || !blob) return;
+
+          const bcAudio = backchannelAudioRef.current;
+          if (!bcAudio) return;
+
+          if (backchannelUrlRef.current) {
+            URL.revokeObjectURL(backchannelUrlRef.current);
+            backchannelUrlRef.current = null;
+          }
+
+          const url = URL.createObjectURL(blob);
+          backchannelUrlRef.current = url;
+          lastBackchannelAtRef.current = performance.now();
+          lastBackchannelPhraseRef.current = phrase;
+
+          bcAudio.volume = 0.7;
+          bcAudio.onended = () => {
+            if (backchannelUrlRef.current === url) {
+              URL.revokeObjectURL(url);
+              backchannelUrlRef.current = null;
+            }
+          };
+          bcAudio.onerror = () => {
+            if (backchannelUrlRef.current === url) {
+              URL.revokeObjectURL(url);
+              backchannelUrlRef.current = null;
+            }
+          };
+          bcAudio.src = url;
+          await bcAudio.play().catch(() => undefined);
+
+          if (!cancelled && micOnRef.current && !busyRef.current && sessionRecRef.current) {
+            scheduleNext(timing.cooldownMs);
+          }
+        })();
+      }, delayMs);
+    };
+
+    const remainingCooldown =
+      lastBackchannelAtRef.current > 0
+        ? Math.max(0, lastBackchannelAtRef.current + timing.cooldownMs - performance.now())
+        : 0;
+    scheduleNext(Math.max(timing.triggerMs, remainingCooldown));
+
+    return () => {
+      cancelled = true;
+      if (prefetchTimer) clearTimeout(prefetchTimer);
+      if (fireTimer) clearTimeout(fireTimer);
+      cancelBackchannel();
+    };
+  }, [
+    cancelBackchannel,
+    fetchFillerBlob,
+    isRecording,
+    isReplying,
+    isSpeaking,
+    limitReached,
+    previewMode,
+    settings.backchanneling,
+    settings.language,
+    settings.speechPreset,
+    settings.ttsModel,
+    settings.voiceId,
+    userSpeaking,
+  ]);
 
   // Таймаут тишины (idle_timeout_sec): если собеседник долго молчит, выключаем микрофон и закрываем сессию.
   useEffect(() => {
