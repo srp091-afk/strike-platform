@@ -10,6 +10,7 @@ import {
   GraduationCap,
   HelpCircle,
   Loader2,
+  Maximize,
   Mic,
   Play,
   RotateCcw,
@@ -38,6 +39,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toaster";
 import { activeAccountHeader } from "@/lib/active-account";
 import { AGENT_MODELS, DEFAULT_AGENT_MODEL, type AgentModel } from "@/lib/agent-models";
+import { lockBodyScroll } from "@/lib/scroll-lock";
 import {
   parseCustomFillerPhrases,
   resolveBackchannelPhrases,
@@ -185,6 +187,7 @@ export function VoiceAgentDialog({
   const [demoUsedSeconds, setDemoUsedSeconds] = useState(0);
   const [voicePickerOpen, setVoicePickerOpen] = useState(false);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
+  const [promptFullscreenOpen, setPromptFullscreenOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
 
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(baseline), [draft, baseline]);
@@ -203,19 +206,28 @@ export function VoiceAgentDialog({
     setPlayingId(null);
   }, []);
 
+  useEffect(() => lockBodyScroll(), []);
+
+  useEffect(() => () => stopPreviewAudio(), [stopPreviewAudio]);
+
   useEffect(() => {
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && !saving && !voicePickerOpen && !templatePickerOpen && !testOpen) onClose();
+      if (
+        event.key === "Escape" &&
+        !saving &&
+        !voicePickerOpen &&
+        !templatePickerOpen &&
+        !promptFullscreenOpen &&
+        !testOpen
+      ) {
+        onClose();
+      }
     }
     window.addEventListener("keydown", onKey);
     return () => {
-      document.body.style.overflow = previous;
       window.removeEventListener("keydown", onKey);
-      stopPreviewAudio();
     };
-  }, [onClose, saving, templatePickerOpen, voicePickerOpen, testOpen, stopPreviewAudio]);
+  }, [onClose, saving, templatePickerOpen, voicePickerOpen, promptFullscreenOpen, testOpen]);
 
   // Загружаем детали голосового агента при редактировании.
   useEffect(() => {
@@ -1579,6 +1591,16 @@ export function VoiceAgentDialog({
                               <RotateCcw className="size-3.5" />
                               Сбросить на шаблон
                             </button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label="Развернуть системную инструкцию"
+                              title="Развернуть на весь экран"
+                              onClick={() => setPromptFullscreenOpen(true)}
+                            >
+                              <Maximize className="size-4" />
+                            </Button>
                           </div>
                         </div>
                         <textarea
@@ -1685,6 +1707,13 @@ export function VoiceAgentDialog({
           onClose={() => setTemplatePickerOpen(false)}
         />
       ) : null}
+      {promptFullscreenOpen ? (
+        <VoiceSystemPromptDialog
+          value={draft.system_prompt}
+          onChange={(value) => patchDraft({ system_prompt: value })}
+          onClose={() => setPromptFullscreenOpen(false)}
+        />
+      ) : null}
       {testOpen && persistedId ? (
         <VoiceTestDialog
           agentId={persistedId}
@@ -1693,6 +1722,68 @@ export function VoiceAgentDialog({
         />
       ) : null}
     </div>
+  );
+}
+
+function VoiceSystemPromptDialog({
+  value,
+  onChange,
+  onClose,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onClose: () => void;
+}) {
+  useEffect(() => lockBodyScroll(), []);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="voice-system-prompt-title"
+        className="flex h-[min(90vh,calc(100dvh-2rem))] w-[min(90vw,calc(100dvw-2rem))] flex-col rounded-2xl border border-zinc-800 bg-zinc-950 p-6"
+      >
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">Голосовой агент</p>
+          <h2 id="voice-system-prompt-title" className="mt-1 text-2xl font-semibold text-white">
+            Системная инструкция для устной речи
+          </h2>
+        </div>
+        <textarea
+          className={`${fieldClass} mt-4 min-h-0 flex-1 resize-none leading-6`}
+          value={value}
+          autoFocus
+          placeholder={DEFAULT_VOICE_SYSTEM_PROMPT}
+          onChange={(event) => onChange(event.target.value)}
+        />
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
+          <p>
+            Совет: для голоса лучше работают короткие ответы по 1–3 предложения без списков, markdown и спецсимволов.
+          </p>
+          <span className="shrink-0 tabular-nums text-zinc-400">{value.length} симв.</span>
+        </div>
+        <div className="mt-4 flex justify-end">
+          <Button type="button" onClick={onClose}>
+            Готово
+          </Button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 

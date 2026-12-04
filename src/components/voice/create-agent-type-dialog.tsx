@@ -4,6 +4,7 @@ import { MessageSquareText, Mic, X } from "lucide-react";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 
+import { lockBodyScroll } from "@/lib/scroll-lock";
 import type { AgentType } from "@/lib/agent-models";
 
 export function CreateAgentTypeDialog({
@@ -13,15 +14,14 @@ export function CreateAgentTypeDialog({
   onSelect: (type: AgentType) => void;
   onClose: () => void;
 }) {
+  useEffect(() => lockBodyScroll(), []);
+
   useEffect(() => {
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") onClose();
     }
     window.addEventListener("keydown", onKey);
     return () => {
-      document.body.style.overflow = previous;
       window.removeEventListener("keydown", onKey);
     };
   }, [onClose]);

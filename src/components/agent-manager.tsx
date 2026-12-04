@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, GripVertical, Info, Link2, Loader2, Maximize, MessageSquareHeart, MessageSquareText, Mic, Pause, Play, Shield, Sparkles, TextQuote, Timer, Trash, Trash2 } from "lucide-react";
+import { Bell, Copy, GripVertical, Info, Link2, Loader2, Maximize, MessageSquareHeart, MessageSquareText, Mic, Pause, Play, Shield, Sparkles, TextQuote, Timer, Trash, Trash2 } from "lucide-react";
 import {
   DndContext,
   KeyboardSensor,
@@ -101,6 +101,7 @@ import {
 } from "@/lib/agent-models";
 import { activeAccountHeader } from "@/lib/active-account";
 import { CALENDAR_TIMEZONES } from "@/lib/calendar-timezones";
+import { lockBodyScroll } from "@/lib/scroll-lock";
 import type { IntegrationProvider } from "@/lib/integration-catalog";
 import { PROMPT_VARIABLES } from "@/lib/utils/prompt-parser";
 
@@ -171,7 +172,21 @@ function compactPromptPreview(raw: string): string {
   return raw.replace(/\s+/g, " ").trim();
 }
 
-function SortableAgentCard({ agent, onTest, onEdit }: { agent: AgentRecord; onTest: () => void; onEdit: () => void }) {
+function SortableAgentCard({
+  agent,
+  onTest,
+  onEdit,
+  onDuplicate,
+  duplicating,
+  duplicateDisabled,
+}: {
+  agent: AgentRecord;
+  onTest: () => void;
+  onEdit: () => void;
+  onDuplicate: () => void;
+  duplicating: boolean;
+  duplicateDisabled: boolean;
+}) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: agent.id,
   });
@@ -281,6 +296,18 @@ function SortableAgentCard({ agent, onTest, onEdit }: { agent: AgentRecord; onTe
             >
               Править
             </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              disabled={duplicateDisabled}
+              aria-label={`Дублировать агента ${agent.name}`}
+              title="Дублировать агента"
+              className="size-9 rounded-xl border-neutral-200 bg-[#ffffff] text-neutral-500 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+              onClick={onDuplicate}
+            >
+              {duplicating ? <Loader2 className="size-4 animate-spin" /> : <Copy className="size-4" />}
+            </Button>
             <form action={deleteAgent}>
               <input type="hidden" name="id" value={agent.id} />
               <Button
@@ -347,6 +374,7 @@ export function AgentManager({
   });
   const [typeFilter, setTypeFilter] = useState<"all" | AgentType>("all");
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [sessionKey, setSessionKey] = useState("closed");
   const [state, action, pending] = useActionState(saveAgent, initialState);
 
@@ -472,6 +500,46 @@ export function AgentManager({
     }
   }
 
+  async function handleDuplicate(agent: AgentRecord) {
+    if (duplicatingId !== null) return;
+    if (limitReached) {
+      toast.error("Вы достигли лимита агентов для вашего тарифа");
+      return;
+    }
+
+    setDuplicatingId(agent.id);
+    try {
+      const headers = new Headers();
+      const accountId = activeAccountHeader();
+      if (accountId) headers.set("x-account-id", accountId);
+
+      const response = await fetch(`/api/agents/${encodeURIComponent(agent.id)}/duplicate`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+      });
+      const payload = (await response.json().catch(() => null)) as
+        | { agent?: { id: string; name: string }; error?: string }
+        | null;
+
+      if (!response.ok || !payload?.agent) {
+        toast.error(payload?.error || "Не удалось дублировать агента.");
+        return;
+      }
+
+      if (onSaved) onSaved();
+      else {
+        void swrMutate("/api/agents");
+        router.refresh();
+      }
+      toast.success(`Агент «${payload.agent.name}» создан`);
+    } catch {
+      toast.error("Не удалось дублировать агента.");
+    } finally {
+      setDuplicatingId(null);
+    }
+  }
+
   function closeDialog() {
     if (pending) return;
     setDialogOpen(false);
@@ -580,6 +648,9 @@ export function AgentManager({
                       agent={agent}
                       onTest={() => (agent.agent_type === "voice" ? setTestingVoice(agent) : setTesting(agent))}
                       onEdit={() => openEdit(agent)}
+                      onDuplicate={() => void handleDuplicate(agent)}
+                      duplicating={duplicatingId === agent.id}
+                      duplicateDisabled={duplicatingId !== null || limitReached}
                     />
                   ))}
                 </ul>
@@ -684,15 +755,14 @@ function SimulatorDialog({
   agents: AgentRecord[];
   onClose: () => void;
 }) {
+  useEffect(() => lockBodyScroll(), []);
+
   useEffect(() => {
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") onClose();
     }
     window.addEventListener("keydown", onKey);
     return () => {
-      document.body.style.overflow = previous;
       window.removeEventListener("keydown", onKey);
     };
   }, [onClose]);
@@ -2440,15 +2510,14 @@ function AgentDialog({
     setPersistedId(saved.agentId);
   }, [saved]);
 
+  useEffect(() => lockBodyScroll(), []);
+
   useEffect(() => {
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape" && !document.querySelector("[data-channel-dialog]")) onClose();
     }
     window.addEventListener("keydown", onKey);
     return () => {
-      document.body.style.overflow = previous;
       window.removeEventListener("keydown", onKey);
     };
   }, [onClose]);

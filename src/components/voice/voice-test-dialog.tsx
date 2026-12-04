@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 
 import { VoiceSpherePlayer } from "@/components/voice/voice-sphere-player";
 import { activeAccountHeader } from "@/lib/active-account";
+import { lockBodyScroll } from "@/lib/scroll-lock";
 import { matchVoiceSpeechPreset, type VoiceAgentRecord } from "@/lib/voice/types";
 
 function accountHeaders() {
@@ -28,15 +29,14 @@ export function VoiceTestDialog({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => lockBodyScroll(), []);
+
   useEffect(() => {
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") onClose();
     }
     window.addEventListener("keydown", onKey);
     return () => {
-      document.body.style.overflow = previous;
       window.removeEventListener("keydown", onKey);
     };
   }, [onClose]);

@@ -24,6 +24,7 @@ import { toast } from "@/components/ui/toaster";
 import { activeAccountHeader } from "@/lib/active-account";
 import { DEFAULT_ACTIVE_CHANNELS, DEFAULT_CHANNEL_DELAYS } from "@/lib/agent-models";
 import { AGENT_TEMPLATES, type AgentTemplate, type AgentTemplateIcon } from "@/lib/agent-templates";
+import { lockBodyScroll } from "@/lib/scroll-lock";
 import {
   buildVoiceTemplateCreatePayload,
   VOICE_AGENT_TEMPLATES,
@@ -67,9 +68,9 @@ export function AgentTemplatesDialog({
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
   const busy = creatingId !== null;
 
+  useEffect(() => lockBodyScroll(), []);
+
   useEffect(() => {
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Escape" || busy) return;
       if (preview) setPreview(null);
@@ -77,7 +78,6 @@ export function AgentTemplatesDialog({
     }
     window.addEventListener("keydown", onKey);
     return () => {
-      document.body.style.overflow = previous;
       window.removeEventListener("keydown", onKey);
     };
   }, [busy, onClose, preview]);
