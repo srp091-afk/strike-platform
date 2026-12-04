@@ -1,7 +1,8 @@
 "use client";
 
-import { AlertTriangle, Loader2, Mic, Play, RotateCcw, SlidersHorizontal, Sparkles, Square, Volume2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, HelpCircle, Loader2, Mic, Play, RotateCcw, SlidersHorizontal, Sparkles, Square, Volume2 } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { mutate as swrMutate } from "swr";
 
 import { AgentKnowledge } from "@/components/agent-knowledge";
@@ -24,8 +25,10 @@ import {
   findVoiceTtsModelOption,
   getVoiceTtsModelOptions,
   isLegacyVoiceTtsModel,
+  matchVoiceSpeechPreset,
   VOICE_ENGINES,
   VOICE_LANGUAGES,
+  VOICE_SPEECH_PRESETS,
   VOICE_STYLE_LABELS,
   type VoiceAgentConfig,
   type VoiceAgentRecord,
@@ -270,6 +273,11 @@ export function VoiceAgentDialog({
     () => isLegacyVoiceTtsModel(draft.config.tts_model),
     [draft.config.tts_model],
   );
+  const activeSpeechPreset = useMemo(
+    () => matchVoiceSpeechPreset(draft.config),
+    [draft.config],
+  );
+  const isDefaultSpeech = activeSpeechPreset === "business";
 
   async function saveVoiceAgent(showToast = true): Promise<string | null> {
     if (!draft.name.trim()) {
@@ -804,42 +812,135 @@ export function VoiceAgentDialog({
                     </section>
 
                     <section className={tabCardClass}>
-                      <h3 className="text-base font-semibold text-white">Параметры речи и синтезатора</h3>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <h3 className="text-base font-semibold text-white">Параметры речи и синтезатора</h3>
+                          {activeSpeechPreset === null ? (
+                            <span className="rounded-full border border-zinc-700 bg-black px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                              Свой
+                            </span>
+                          ) : null}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={isDefaultSpeech}
+                          onClick={() =>
+                            patchConfig({
+                              speech_rate: DEFAULT_VOICE_CONFIG.speech_rate,
+                              voice_stability: DEFAULT_VOICE_CONFIG.voice_stability,
+                              voice_similarity: DEFAULT_VOICE_CONFIG.voice_similarity,
+                              voice_style: DEFAULT_VOICE_CONFIG.voice_style,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-black px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:text-white disabled:cursor-default disabled:opacity-45"
+                        >
+                          <RotateCcw className="size-3.5" />
+                          Сбросить
+                        </button>
+                      </div>
+
+                      <div className="grid gap-2">
+                        <span className={labelClass}>Стиль речи</span>
+                        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                          {VOICE_SPEECH_PRESETS.map((preset) => {
+                            const active = activeSpeechPreset === preset.id;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() =>
+                                  patchConfig({
+                                    speech_rate: preset.speech_rate,
+                                    voice_stability: preset.voice_stability,
+                                    voice_similarity: preset.voice_similarity,
+                                    voice_style: preset.voice_style,
+                                  })
+                                }
+                                className={`flex flex-col items-start rounded-xl border px-3.5 py-3 text-left transition-colors ${
+                                  active
+                                    ? "border-rose-500 bg-rose-50/90 text-neutral-950 shadow-xs"
+                                    : "border-zinc-800 bg-black text-zinc-300 hover:border-zinc-700"
+                                }`}
+                              >
+                                <div className="flex w-full items-center justify-between gap-2">
+                                  <span
+                                    className={
+                                      active
+                                        ? "text-sm font-semibold text-neutral-950"
+                                        : "text-sm font-medium text-white"
+                                    }
+                                  >
+                                    {preset.label}
+                                  </span>
+                                  {active ? (
+                                    <span className="size-2 shrink-0 rounded-full bg-[#D10A38]" aria-hidden />
+                                  ) : null}
+                                </div>
+                                <span
+                                  className={
+                                    active
+                                      ? "mt-1 text-[11px] leading-4 text-neutral-600"
+                                      : "mt-1 text-[11px] leading-4 text-zinc-400"
+                                  }
+                                >
+                                  {preset.description}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <p className="text-xs text-zinc-400">
+                          Стиль настраивает интонацию и темп озвучки. Манеру общения («на ты/вы», сленг и речевые обороты) задавайте во вкладке «Инструкции».
+                        </p>
+                      </div>
 
                       <div className="grid gap-4 sm:grid-cols-2">
                         <RangeSetting
                           label="Скорость речи"
+                          tooltip="Темп произношения агента. Оптимально для живых диалогов — 0.95×–1.08×: слишком высокая речь может «проглатывать» слова, слишком низкая затягивает разговор."
+                          minLabel="Медленнее"
+                          maxLabel="Быстрее"
                           value={draft.config.speech_rate}
                           min={0.7}
                           max={1.3}
-                          step={0.05}
+                          step={0.01}
                           format={(v) => `${v.toFixed(2)}×`}
                           onChange={(speech_rate) => patchConfig({ speech_rate })}
                         />
                         <RangeSetting
                           label="Стабильность (Stability)"
+                          tooltip="Насколько ровно и предсказуемо звучит голос. Выше — спокойнее и стабильнее от фразы к фразе; ниже — живее и эмоциональнее, но интонация может заметнее меняться."
+                          minLabel="Живее"
+                          maxLabel="Ровнее"
                           value={draft.config.voice_stability}
                           min={0}
                           max={1}
-                          step={0.05}
+                          step={0.01}
                           format={(v) => `${Math.round(v * 100)}%`}
                           onChange={(voice_stability) => patchConfig({ voice_stability })}
                         />
                         <RangeSetting
                           label="Сходство тембра (Similarity)"
+                          tooltip="Насколько точно синтез держится выбранного голоса. Рекомендуемый диапазон — 75–85%. Слишком высокие значения (95–100%) иногда усиливают шумы исходной записи."
+                          minLabel="Свободнее"
+                          maxLabel="Ближе к оригиналу"
                           value={draft.config.voice_similarity}
                           min={0}
                           max={1}
-                          step={0.05}
+                          step={0.01}
                           format={(v) => `${Math.round(v * 100)}%`}
                           onChange={(voice_similarity) => patchConfig({ voice_similarity })}
                         />
                         <RangeSetting
                           label="Эмоциональность (Style)"
+                          tooltip="Усиливает выразительность и стилистическую окраску речи. Для деловых и спокойных сценариев лучше держать 0–20%, для живых и продающих — 30–45%. Очень высокие значения могут замедлять ответ."
+                          minLabel="Сдержанно"
+                          maxLabel="Выразительно"
                           value={draft.config.voice_style}
                           min={0}
                           max={1}
-                          step={0.05}
+                          step={0.01}
                           format={(v) => `${Math.round(v * 100)}%`}
                           onChange={(voice_style) => patchConfig({ voice_style })}
                         />
@@ -1030,8 +1131,118 @@ export function VoiceAgentDialog({
   );
 }
 
+function ParamTooltip({ label, text }: { label: string; text: string }) {
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; placement: "above" | "below" } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const tipId = useId();
+
+  const open = hovered || pinned;
+
+  const updateCoords = useCallback(() => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const width = Math.min(288, window.innerWidth - 24);
+    const left = Math.min(window.innerWidth - width - 12, Math.max(12, rect.left + rect.width / 2 - width / 2));
+    const placeAbove = rect.top > 150;
+    setCoords({
+      top: placeAbove ? rect.top - 8 : rect.bottom + 8,
+      left,
+      placement: placeAbove ? "above" : "below",
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+
+    function onPointerDown(event: PointerEvent) {
+      const target = event.target as Node;
+      if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      setPinned(false);
+      setHovered(false);
+    }
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setPinned(false);
+        setHovered(false);
+      }
+    }
+
+    window.addEventListener("resize", updateCoords);
+    window.addEventListener("scroll", updateCoords, true);
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("resize", updateCoords);
+      window.removeEventListener("scroll", updateCoords, true);
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open, updateCoords]);
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label={`Подсказка: ${label}`}
+        aria-expanded={open}
+        aria-describedby={open ? tipId : undefined}
+        onMouseEnter={() => {
+          updateCoords();
+          setHovered(true);
+        }}
+        onMouseLeave={() => setHovered(false)}
+        onFocus={() => {
+          updateCoords();
+          setHovered(true);
+        }}
+        onBlur={() => setHovered(false)}
+        onClick={(event) => {
+          event.preventDefault();
+          updateCoords();
+          setPinned((current) => !current);
+        }}
+        className={`inline-flex size-4 shrink-0 items-center justify-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#cf0234]/50 ${
+          open ? "text-[#D10A38]" : "text-zinc-500 hover:text-zinc-300"
+        }`}
+      >
+        <HelpCircle className="size-3.5" />
+      </button>
+      {open && coords
+        ? createPortal(
+            <div
+              ref={popoverRef}
+              id={tipId}
+              role="tooltip"
+              onMouseEnter={() => setHovered(true)}
+              onMouseLeave={() => setHovered(false)}
+              style={{
+                top: coords.top,
+                left: coords.left,
+                transform: coords.placement === "above" ? "translateY(-100%)" : undefined,
+              }}
+              className="fixed z-[95] w-[min(18rem,calc(100vw-24px))] rounded-xl border border-[#e5e7eb] bg-[#ffffff] px-3.5 py-2.5 text-xs leading-5 text-[#374151] shadow-xl"
+            >
+              <p className="font-semibold text-[#111827]">{label}</p>
+              <p className="mt-1 text-[#4b5563]">{text}</p>
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
+  );
+}
+
 function RangeSetting({
   label,
+  tooltip,
+  minLabel,
+  maxLabel,
   value,
   min,
   max,
@@ -1040,6 +1251,9 @@ function RangeSetting({
   onChange,
 }: {
   label: string;
+  tooltip?: string;
+  minLabel?: string;
+  maxLabel?: string;
   value: number;
   min: number;
   max: number;
@@ -1047,13 +1261,20 @@ function RangeSetting({
   format: (value: number) => string;
   onChange: (value: number) => void;
 }) {
+  const inputId = useId();
   return (
-    <label className="grid gap-2 rounded-xl border border-zinc-800 bg-black p-4">
+    <div className="grid gap-2 rounded-xl border border-zinc-800 bg-black p-4">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-zinc-300">{label}</span>
-        <span className="text-xs font-semibold tabular-nums text-white">{format(value)}</span>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <label htmlFor={inputId} className="truncate text-xs font-medium text-zinc-300">
+            {label}
+          </label>
+          {tooltip ? <ParamTooltip label={label} text={tooltip} /> : null}
+        </div>
+        <span className="shrink-0 text-xs font-semibold tabular-nums text-white">{format(value)}</span>
       </div>
       <input
+        id={inputId}
         type="range"
         min={min}
         max={max}
@@ -1062,6 +1283,12 @@ function RangeSetting({
         onChange={(event) => onChange(Number(event.target.value))}
         className="w-full accent-strike"
       />
-    </label>
+      {minLabel || maxLabel ? (
+        <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500">
+          <span>{minLabel ?? ""}</span>
+          <span>{maxLabel ?? ""}</span>
+        </div>
+      ) : null}
+    </div>
   );
 }

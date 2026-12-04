@@ -242,9 +242,9 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   tts_model: DEFAULT_VOICE_TTS_MODEL,
   greeting_text: "Здравствуйте! Я голосовой ассистент. Чем могу вам помочь?",
   speech_rate: 1.0,
-  voice_stability: 0.55,
+  voice_stability: 0.62,
   voice_similarity: 0.85,
-  voice_style: 0.15,
+  voice_style: 0.12,
   allow_interruptions: true,
   silence_timeout_ms: 1300,
   idle_timeout_sec: 30,
@@ -267,6 +267,71 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   crm_leads_enabled: true,
   notify_on_lead: true,
 };
+
+export type VoiceSpeechPresetId = "friendly" | "business" | "calm" | "energetic";
+
+export type VoiceSpeechPreset = {
+  id: VoiceSpeechPresetId;
+  label: string;
+  description: string;
+  speech_rate: number;
+  voice_stability: number;
+  voice_similarity: number;
+  voice_style: number;
+};
+
+export const VOICE_SPEECH_PRESETS: readonly VoiceSpeechPreset[] = [
+  {
+    id: "friendly",
+    label: "Приятельский",
+    description: "Живой, неформальный тон · инфобиз, прогревы, тёплое общение",
+    speech_rate: 1.03,
+    voice_stability: 0.42,
+    voice_similarity: 0.8,
+    voice_style: 0.35,
+  },
+  {
+    id: "business",
+    label: "Деловой",
+    description: "Собранная, уверенная подача · B2B, услуги, консультации",
+    speech_rate: 1.0,
+    voice_stability: 0.62,
+    voice_similarity: 0.85,
+    voice_style: 0.12,
+  },
+  {
+    id: "calm",
+    label: "Спокойный",
+    description: "Мягкий, ровный и неторопливый · поддержка, запись, сопровождение",
+    speech_rate: 0.94,
+    voice_stability: 0.78,
+    voice_similarity: 0.85,
+    voice_style: 0.05,
+  },
+  {
+    id: "energetic",
+    label: "Энергичный",
+    description: "Бодрая, вовлекающая подача · активные продажи, офферы",
+    speech_rate: 1.08,
+    voice_stability: 0.38,
+    voice_similarity: 0.8,
+    voice_style: 0.42,
+  },
+];
+
+export function matchVoiceSpeechPreset(
+  config: Pick<VoiceAgentConfig, "speech_rate" | "voice_stability" | "voice_similarity" | "voice_style">,
+): VoiceSpeechPresetId | null {
+  const eps = 0.005;
+  const found = VOICE_SPEECH_PRESETS.find(
+    (preset) =>
+      Math.abs(config.speech_rate - preset.speech_rate) < eps &&
+      Math.abs(config.voice_stability - preset.voice_stability) < eps &&
+      Math.abs(config.voice_similarity - preset.voice_similarity) < eps &&
+      Math.abs(config.voice_style - preset.voice_style) < eps,
+  );
+  return found ? found.id : null;
+}
 
 export const DEFAULT_VOICE_SYSTEM_PROMPT = `Ты — дружелюбный голосовой ИИ-консультант компании. Отвечай коротко и естественно, как в живом телефонном разговоре: 1-3 предложения за реплику.
 
