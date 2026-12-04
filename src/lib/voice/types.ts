@@ -181,6 +181,43 @@ export type VoiceSessionRecord = {
   transcript: VoiceTranscriptEntry[];
 };
 
+export type VoiceThinkingFillerMode = "long" | "moderate";
+export type VoiceThinkingFillerStyle = "auto" | "friendly" | "business" | "calm";
+
+export type VoiceThinkingFillersConfig = {
+  enabled: boolean;
+  mode: VoiceThinkingFillerMode;
+  style: VoiceThinkingFillerStyle;
+  custom_phrases: string[];
+};
+
+export const DEFAULT_VOICE_THINKING_FILLERS: VoiceThinkingFillersConfig = {
+  enabled: false,
+  mode: "long",
+  style: "auto",
+  custom_phrases: [],
+};
+
+export const VOICE_THINKING_FILLER_MODES: ReadonlyArray<{
+  value: VoiceThinkingFillerMode;
+  label: string;
+  hint: string;
+  delayMs: number;
+}> = [
+  { value: "long", label: "Только на долгих паузах", hint: "~1.2 сек", delayMs: 1200 },
+  { value: "moderate", label: "Умеренно", hint: "~0.8 сек", delayMs: 800 },
+];
+
+export const VOICE_THINKING_FILLER_STYLES: ReadonlyArray<{
+  value: VoiceThinkingFillerStyle;
+  label: string;
+}> = [
+  { value: "auto", label: "Авто (под стиль голоса)" },
+  { value: "friendly", label: "Приятельский" },
+  { value: "business", label: "Деловой" },
+  { value: "calm", label: "Спокойный" },
+];
+
 export type VoiceAgentConfig = {
   language: string;
   multilingual: boolean;
@@ -197,6 +234,7 @@ export type VoiceAgentConfig = {
   allow_interruptions: boolean;
   silence_timeout_ms: number;
   idle_timeout_sec: number;
+  thinking_fillers: VoiceThinkingFillersConfig;
   widget_enabled: boolean;
   widget_title: string;
   widget_subtitle: string;
@@ -248,6 +286,7 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   allow_interruptions: true,
   silence_timeout_ms: 1300,
   idle_timeout_sec: 30,
+  thinking_fillers: DEFAULT_VOICE_THINKING_FILLERS,
   widget_enabled: true,
   widget_title: "Голосовой ассистент",
   widget_subtitle: "Говорите или напишите вопрос",
@@ -361,6 +400,14 @@ export const voiceConfigInputSchema = z.object({
   allow_interruptions: z.boolean().optional(),
   silence_timeout_ms: z.number().int().min(500).max(5000).optional(),
   idle_timeout_sec: z.number().int().min(10).max(180).optional(),
+  thinking_fillers: z
+    .object({
+      enabled: z.boolean().optional(),
+      mode: z.enum(["long", "moderate"]).optional(),
+      style: z.enum(["auto", "friendly", "business", "calm"]).optional(),
+      custom_phrases: z.array(z.string().trim().min(1).max(80)).max(10).optional(),
+    })
+    .optional(),
   widget_enabled: z.boolean().optional(),
   widget_title: z.string().trim().min(1).max(120).optional(),
   widget_subtitle: z.string().trim().max(200).optional(),
@@ -445,6 +492,7 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     allow_interruptions: source.allow_interruptions !== false,
     silence_timeout_ms: clampInt(source.silence_timeout_ms, DEFAULT_VOICE_CONFIG.silence_timeout_ms, 500, 5000),
     idle_timeout_sec: clampInt(source.idle_timeout_sec, DEFAULT_VOICE_CONFIG.idle_timeout_sec, 10, 180),
+    thinking_fillers: readThinkingFillers(source.thinking_fillers),
     widget_enabled: source.widget_enabled !== false,
     widget_title: readString(source.widget_title, DEFAULT_VOICE_CONFIG.widget_title, 120),
     widget_subtitle: readStringAllowEmpty(source.widget_subtitle, DEFAULT_VOICE_CONFIG.widget_subtitle, 200),
@@ -464,6 +512,28 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     crm_leads_enabled: source.crm_leads_enabled !== false,
     notify_on_lead: source.notify_on_lead !== false,
   };
+}
+
+function readThinkingFillers(value: unknown): VoiceThinkingFillersConfig {
+  const raw = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const enabled = raw.enabled === true;
+  const mode: VoiceThinkingFillerMode = raw.mode === "moderate" ? "moderate" : "long";
+  const style: VoiceThinkingFillerStyle =
+    raw.style === "friendly" || raw.style === "business" || raw.style === "calm" ? raw.style : "auto";
+  const phrases: string[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(raw.custom_phrases)) {
+    for (const item of raw.custom_phrases) {
+      if (typeof item !== "string") continue;
+      const trimmed = item.trim().slice(0, 80);
+      const key = trimmed.toLowerCase();
+      if (!trimmed || seen.has(key)) continue;
+      seen.add(key);
+      phrases.push(trimmed);
+      if (phrases.length >= 10) break;
+    }
+  }
+  return { enabled, mode, style, custom_phrases: phrases };
 }
 
 export function normalizeVoiceModel(value: unknown): AgentModel {

@@ -86,7 +86,13 @@ export function VoiceWidgetClient({
             allowTextInput: config.widget_allow_text_input,
             allowInterruptions: config.allow_interruptions,
             silenceTimeoutMs: config.silence_timeout_ms,
+            idleTimeoutSec: config.idle_timeout_sec,
             maxSessionSeconds: config.max_session_seconds,
+            language: config.language,
+            voiceId: config.voice_id,
+            ttsModel: config.tts_model,
+            speechPreset: config.speech_preset,
+            thinkingFillers: config.thinking_fillers,
           }}
         />
       </section>

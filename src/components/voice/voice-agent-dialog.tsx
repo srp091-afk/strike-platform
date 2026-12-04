@@ -19,6 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toaster";
 import { activeAccountHeader } from "@/lib/active-account";
 import { AGENT_MODELS, DEFAULT_AGENT_MODEL, type AgentModel } from "@/lib/agent-models";
+import { parseCustomFillerPhrases, resolveThinkingFillerPhrases } from "@/lib/voice/fillers";
 import {
   DEFAULT_VOICE_CONFIG,
   DEFAULT_VOICE_SYSTEM_PROMPT,
@@ -30,9 +31,12 @@ import {
   VOICE_LANGUAGES,
   VOICE_SPEECH_PRESETS,
   VOICE_STYLE_LABELS,
+  VOICE_THINKING_FILLER_MODES,
+  VOICE_THINKING_FILLER_STYLES,
   type VoiceAgentConfig,
   type VoiceAgentRecord,
   type VoiceOption,
+  type VoiceThinkingFillersConfig,
 } from "@/lib/voice/types";
 
 const fieldClass =
@@ -139,6 +143,7 @@ export function VoiceAgentDialog({
 
   const [siteUrl, setSiteUrl] = useState("");
   const [parsingSite, setParsingSite] = useState(false);
+  const [customFillersText, setCustomFillersText] = useState("");
   const [voicePickerOpen, setVoicePickerOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
 
@@ -193,6 +198,7 @@ export function VoiceAgentDialog({
         const loaded = draftFromRecord(data.agent);
         setDraft(loaded);
         setBaseline(loaded);
+        setCustomFillersText(loaded.config.thinking_fillers.custom_phrases.join(", "));
         setPersistedId(data.agent.id);
       } catch {
         if (!cancelled) setLoadError("Не удалось загрузить голосового агента.");
@@ -239,6 +245,16 @@ export function VoiceAgentDialog({
 
   function patchConfig(patch: Partial<VoiceAgentConfig>) {
     setDraft((current) => ({ ...current, config: { ...current.config, ...patch } }));
+  }
+
+  function patchFillers(patch: Partial<VoiceThinkingFillersConfig>) {
+    setDraft((current) => ({
+      ...current,
+      config: {
+        ...current.config,
+        thinking_fillers: { ...current.config.thinking_fillers, ...patch },
+      },
+    }));
   }
 
   const providerVoices = useMemo(
@@ -334,6 +350,7 @@ export function VoiceAgentDialog({
       setPersistedId(data.agent.id);
       setDraft(savedDraft);
       setBaseline(savedDraft);
+      setCustomFillersText(savedDraft.config.thinking_fillers.custom_phrases.join(", "));
       void swrMutate("/api/agents");
       onSaved();
       if (showToast) toast.success(persistedId ? "Голосовой агент обновлён" : "Голосовой агент создан");
@@ -952,7 +969,13 @@ export function VoiceAgentDialog({
 
                       <div className="flex items-center justify-between gap-4">
                         <div>
-                          <p className="text-sm font-medium text-white">Разрешить перебивание агента</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-sm font-medium text-white">Разрешить перебивание агента</p>
+                            <ParamTooltip
+                              label="Разрешить перебивание агента"
+                              text="При включённой опции собеседник может прервать длинную реплику агента голосом или кнопкой — как в живом разговоре. Выключайте, если агент зачитывает важные условия или клиенты часто звонят из шумных мест, где фоновые звуки ложно сбивают речь."
+                            />
+                          </div>
                           <p className="text-xs text-zinc-400">
                             Посетитель может остановить реплику агента и сразу задать следующий вопрос.
                           </p>
@@ -967,6 +990,9 @@ export function VoiceAgentDialog({
                       <div className="grid gap-4 sm:grid-cols-2">
                         <RangeSetting
                           label="Пауза тишины до отправки речи"
+                          tooltip="Сколько секунд тишины агент ждёт после слов собеседника, прежде чем решить, что фраза закончена, и начать отвечать. Меньше (0.7–1.0 сек) — диалог быстрее, но агент может перебивать на паузах раздумья; больше (1.5–2.0 сек) — комфортнее для неторопливой речи, но ответы кажутся медленнее. Оптимально: 1.0–1.4 сек."
+                          minLabel="Отвечает быстрее"
+                          maxLabel="Ждёт дольше"
                           value={draft.config.silence_timeout_ms}
                           min={500}
                           max={5000}
@@ -976,6 +1002,9 @@ export function VoiceAgentDialog({
                         />
                         <RangeSetting
                           label="Таймаут ожидания ответа (тишина)"
+                          tooltip="Через сколько секунд полной тишины со стороны собеседника агент автоматически выключит микрофон и завершит голосовую сессию, чтобы не расходовать минуты впустую. Рекомендуемый диапазон: 20–45 сек."
+                          minLabel="Завершает быстрее"
+                          maxLabel="Ждёт дольше"
                           value={draft.config.idle_timeout_sec}
                           min={10}
                           max={180}
@@ -983,6 +1012,119 @@ export function VoiceAgentDialog({
                           format={(v) => `${v} сек`}
                           onChange={(idle_timeout_sec) => patchConfig({ idle_timeout_sec })}
                         />
+                      </div>
+
+                      <div className="grid gap-4 border-t border-zinc-800 pt-5">
+                        <div className="flex items-center justify-between gap-4">
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <p className="text-sm font-medium text-white">Заполнять паузы раздумья</p>
+                              <ParamTooltip
+                                label="Заполнять паузы раздумья"
+                                text="Если подготовка ответа или обращение к базе знаний и инструментам занимает больше ~1 сек, агент вставит короткую естественную фразу («Секунду…», «Сейчас посмотрю…»), чтобы убрать неловкую тишину. На быстрых ответах фраза не звучит и не попадает в историю диалога."
+                              />
+                            </div>
+                            <p className="text-xs text-zinc-400">
+                              Короткая естественная фраза только если ответ LLM или поиск по базе знаний задерживается.
+                            </p>
+                          </div>
+                          <Switch
+                            checked={draft.config.thinking_fillers.enabled}
+                            onCheckedChange={(enabled) => patchFillers({ enabled })}
+                            aria-label="Заполнять паузы раздумья"
+                          />
+                        </div>
+
+                        {draft.config.thinking_fillers.enabled ? (
+                          <div className="grid gap-4 rounded-xl border border-zinc-800 bg-black p-4">
+                            <div className="grid gap-2">
+                              <span className={labelClass}>Задержка срабатывания</span>
+                              <div className="grid gap-2 sm:grid-cols-2">
+                                {VOICE_THINKING_FILLER_MODES.map((item) => {
+                                  const active = draft.config.thinking_fillers.mode === item.value;
+                                  return (
+                                    <button
+                                      key={item.value}
+                                      type="button"
+                                      onClick={() => patchFillers({ mode: item.value })}
+                                      className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                                        active
+                                          ? "border-rose-500 bg-rose-50/90 text-neutral-950 shadow-xs"
+                                          : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700"
+                                      }`}
+                                    >
+                                      <span
+                                        className={
+                                          active
+                                            ? "text-xs font-semibold text-neutral-950"
+                                            : "text-xs font-medium text-white"
+                                        }
+                                      >
+                                        {item.label}
+                                      </span>
+                                      <span
+                                        className={
+                                          active
+                                            ? "text-[11px] font-semibold text-[#D10A38]"
+                                            : "text-[11px] text-zinc-400"
+                                        }
+                                      >
+                                        {item.hint}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="grid gap-2">
+                              <span className={labelClass}>Стиль фраз</span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {VOICE_THINKING_FILLER_STYLES.map((item) => {
+                                  const active = draft.config.thinking_fillers.style === item.value;
+                                  return (
+                                    <button
+                                      key={item.value}
+                                      type="button"
+                                      onClick={() => patchFillers({ style: item.value })}
+                                      className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                                        active
+                                          ? "border-[#cf0234] bg-[#cf0234] text-[#ffffff]"
+                                          : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-white"
+                                      }`}
+                                    >
+                                      {item.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <p className="text-[11px] text-zinc-400">
+                                Примеры фраз:{" "}
+                                {resolveThinkingFillerPhrases({
+                                  fillers: draft.config.thinking_fillers,
+                                  speechPreset: activeSpeechPreset,
+                                  language: draft.config.language,
+                                }).join(" · ")}
+                              </p>
+                            </div>
+
+                            <label className="grid gap-1.5">
+                              <span className={labelClass}>Свои фразы (через запятую, необязательно)</span>
+                              <input
+                                type="text"
+                                value={customFillersText}
+                                maxLength={400}
+                                placeholder="Например: Секунду…, Сейчас проверю…, Одну минутку…"
+                                onChange={(event) => {
+                                  const raw = event.target.value;
+                                  setCustomFillersText(raw);
+                                  patchFillers({ custom_phrases: parseCustomFillerPhrases(raw) });
+                                }}
+                                className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-xs text-white outline-none transition-colors placeholder:text-zinc-500 hover:border-zinc-700 focus:border-white"
+                              />
+                            </label>
+                          </div>
+                        ) : null}
                       </div>
                     </section>
                   </TabsContent>

@@ -6,6 +6,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { VoiceSphereState } from "@/components/voice/voice-sphere";
 import { cn } from "@/lib/utils";
+import { pickNextFillerPhrase, resolveThinkingFillerPhrases, THINKING_FILLER_DELAY_MS } from "@/lib/voice/fillers";
+import {
+  DEFAULT_VOICE_THINKING_FILLERS,
+  type VoiceSpeechPresetId,
+  type VoiceThinkingFillersConfig,
+} from "@/lib/voice/types";
 
 const VoiceSphere = dynamic(() => import("@/components/voice/voice-sphere").then((mod) => mod.VoiceSphere), {
   ssr: false,
@@ -25,7 +31,13 @@ export type VoicePlayerSettings = {
   allowTextInput: boolean;
   allowInterruptions: boolean;
   silenceTimeoutMs: number;
+  idleTimeoutSec?: number;
   maxSessionSeconds: number;
+  language?: string;
+  voiceId?: string;
+  ttsModel?: string;
+  speechPreset?: VoiceSpeechPresetId | null;
+  thinkingFillers?: VoiceThinkingFillersConfig;
 };
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
@@ -88,6 +100,7 @@ export function VoiceSpherePlayer({
   const [interim, setInterim] = useState("");
   const [draft, setDraft] = useState("");
   const [lastReply, setLastReply] = useState("");
+  const [idleNotice, setIdleNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [supported, setSupported] = useState(true);
   const [limitReached, setLimitReached] = useState(false);
@@ -116,6 +129,11 @@ export function VoiceSpherePlayer({
   const epochRef = useRef(0);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const finishPlayRef = useRef<(() => void) | null>(null);
+  const speechStartedAtRef = useRef(0);
+
+  const fillerCacheRef = useRef<Map<string, Blob>>(new Map());
+  const lastFillerRef = useRef<string | null>(null);
+  const cancelFillerRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -161,6 +179,8 @@ export function VoiceSpherePlayer({
   }, []);
 
   const stopSpeaking = useCallback(() => {
+    cancelFillerRef.current?.();
+    cancelFillerRef.current = null;
     epochRef.current += 1;
     ttsAbortRef.current?.abort();
     ttsAbortRef.current = null;
@@ -225,12 +245,14 @@ export function VoiceSpherePlayer({
 
   useEffect(() => {
     const onUnload = () => endRemoteSession("completed", true);
+    const fillerCache = fillerCacheRef.current;
     window.addEventListener("pagehide", onUnload);
     return () => {
       window.removeEventListener("pagehide", onUnload);
       releaseMic();
       chatAbortRef.current?.abort();
       stopSpeaking();
+      fillerCache.clear();
       endRemoteSession("completed", true);
     };
   }, [endRemoteSession, releaseMic, stopSpeaking]);
@@ -271,6 +293,7 @@ export function VoiceSpherePlayer({
         finishPlayRef.current = resolve;
         audio.onended = () => resolve();
         audio.onerror = () => resolve();
+        speechStartedAtRef.current = performance.now();
         audio.src = url;
         audio.play().catch(() => resolve());
       });
@@ -300,6 +323,37 @@ export function VoiceSpherePlayer({
       return null;
     }
   }, []);
+
+  const fetchFillerBlob = useCallback(
+    async (phrase: string, token: string, signal: AbortSignal): Promise<Blob | null> => {
+      const cacheKey = `${settings.voiceId ?? ""}|${settings.ttsModel ?? ""}|${phrase}`;
+      const cached = fillerCacheRef.current.get(cacheKey);
+      if (cached) return cached;
+
+      try {
+        const response = await fetch("/api/voice/public/tts", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ text: phrase, filler: true }),
+          signal,
+        });
+        if (!response.ok) return null;
+        const blob = await response.blob();
+        if (fillerCacheRef.current.size >= 20) {
+          const firstKey = fillerCacheRef.current.keys().next().value;
+          if (firstKey !== undefined) fillerCacheRef.current.delete(firstKey);
+        }
+        fillerCacheRef.current.set(cacheKey, blob);
+        return blob;
+      } catch {
+        return null;
+      }
+    },
+    [settings.ttsModel, settings.voiceId],
+  );
 
   const enqueueSpeech = useCallback(
     (sentence: string, token: string) => {
@@ -403,12 +457,64 @@ export function VoiceSpherePlayer({
       chatAbortRef.current = controller;
       const reply: ChatMessage = { role: "assistant", content: "" };
       let sentenceBuffer = "";
+      let cancelPendingFiller = () => {};
       setIsReplying(true);
+      setIdleNotice(null);
       setError(null);
 
       try {
         const token = await ensureSession();
         if (!token) return;
+
+        const fillerConfig = settings.thinkingFillers ?? DEFAULT_VOICE_THINKING_FILLERS;
+        if (fillerConfig.enabled) {
+          const phrases = resolveThinkingFillerPhrases({
+            fillers: fillerConfig,
+            speechPreset: settings.speechPreset ?? null,
+            language: settings.language ?? "auto",
+            lastUserText: trimmed,
+          });
+          const phrase = pickNextFillerPhrase(phrases, lastFillerRef.current);
+          if (phrase) {
+            const delayMs = THINKING_FILLER_DELAY_MS[fillerConfig.mode];
+            const cacheKey = `${settings.voiceId ?? ""}|${settings.ttsModel ?? ""}|${phrase}`;
+            const fillerAbort = new AbortController();
+            let cancelled = false;
+            let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
+            let playTimer: ReturnType<typeof setTimeout> | null = null;
+            let fetchPromise: Promise<Blob | null> | null = fillerCacheRef.current.has(cacheKey)
+              ? Promise.resolve(fillerCacheRef.current.get(cacheKey)!)
+              : null;
+
+            cancelPendingFiller = () => {
+              if (cancelled) return;
+              cancelled = true;
+              if (prefetchTimer) clearTimeout(prefetchTimer);
+              if (playTimer) clearTimeout(playTimer);
+              fillerAbort.abort();
+            };
+            cancelFillerRef.current = cancelPendingFiller;
+
+            if (!fetchPromise) {
+              prefetchTimer = setTimeout(() => {
+                if (cancelled || controller.signal.aborted) return;
+                fetchPromise = fetchFillerBlob(phrase, token, fillerAbort.signal);
+              }, Math.max(150, delayMs - 500));
+            }
+
+            playTimer = setTimeout(() => {
+              void (async () => {
+                if (cancelled || controller.signal.aborted) return;
+                const blob = await (fetchPromise ?? fetchFillerBlob(phrase, token, fillerAbort.signal));
+                if (cancelled || controller.signal.aborted || !blob) return;
+                lastFillerRef.current = phrase;
+                queueRef.current.push(Promise.resolve(URL.createObjectURL(blob)));
+                setIsSpeaking(true);
+                void playQueue();
+              })();
+            }, delayMs);
+          }
+        }
 
         historyRef.current = [...historyRef.current, { role: "user", content: trimmed }];
 
@@ -445,15 +551,23 @@ export function VoiceSpherePlayer({
 
           const taken = takeSentences(sentenceBuffer + chunk);
           sentenceBuffer = taken.rest;
-          for (const sentence of taken.sentences) enqueueSpeech(sentence, token);
+          if (taken.sentences.length > 0) {
+            cancelPendingFiller();
+            for (const sentence of taken.sentences) enqueueSpeech(sentence, token);
+          }
         }
 
         const tail = sentenceBuffer.trim();
-        if (tail && !controller.signal.aborted) enqueueSpeech(tail, token);
+        if (tail && !controller.signal.aborted) {
+          cancelPendingFiller();
+          enqueueSpeech(tail, token);
+        }
       } catch (failure) {
         if (controller.signal.aborted) return;
         setError(failure instanceof Error ? failure.message : "Ошибка соединения с агентом.");
       } finally {
+        cancelPendingFiller();
+        if (cancelFillerRef.current === cancelPendingFiller) cancelFillerRef.current = null;
         if (!reply.content) {
           historyRef.current = historyRef.current.filter((item) => item !== reply);
         }
@@ -464,13 +578,20 @@ export function VoiceSpherePlayer({
     [
       ensureSession,
       enqueueSpeech,
+      fetchFillerBlob,
       interruptAgent,
       isReplying,
       isSpeaking,
       limitReached,
+      playQueue,
       previewMode,
       settings.allowInterruptions,
       settings.greetingText,
+      settings.language,
+      settings.speechPreset,
+      settings.thinkingFillers,
+      settings.ttsModel,
+      settings.voiceId,
     ],
   );
 
@@ -591,6 +712,59 @@ export function VoiceSpherePlayer({
     startListeningRef.current = startListening;
   }, [startListening]);
 
+  // Голосовое перебивание (barge-in): если клиент заговорил поверх заполнителя или ответа, останавливаем озвучку и слушаем.
+  useEffect(() => {
+    if (!isRecording || !settings.allowInterruptions || (!isSpeaking && !isReplying) || previewMode || limitReached) {
+      return;
+    }
+    const analyser = micAnalyserRef.current;
+    if (!analyser) return;
+
+    const samples = new Float32Array(analyser.fftSize);
+    let loudMs = 0;
+
+    const timer = window.setInterval(() => {
+      if (performance.now() - speechStartedAtRef.current < 350) return;
+      analyser.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (const sample of samples) sum += sample * sample;
+      const rms = Math.sqrt(sum / samples.length);
+
+      if (rms > 0.06) {
+        loudMs += VAD_TICK_MS;
+        if (loudMs >= 240) {
+          window.clearInterval(timer);
+          interruptAgent();
+          if (micOnRef.current) {
+            busyRef.current = false;
+            if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
+            restartTimerRef.current = setTimeout(() => startListeningRef.current(), 60);
+          }
+        }
+      } else {
+        loudMs = 0;
+      }
+    }, VAD_TICK_MS);
+
+    return () => window.clearInterval(timer);
+  }, [interruptAgent, isRecording, isReplying, isSpeaking, limitReached, previewMode, settings.allowInterruptions]);
+
+  const userSpeaking = isRecording && interim !== "";
+
+  // Таймаут тишины (idle_timeout_sec): если собеседник долго молчит, выключаем микрофон и закрываем сессию.
+  useEffect(() => {
+    if (!isRecording || isSpeaking || isReplying || userSpeaking || previewMode || limitReached) {
+      return;
+    }
+    const timeoutMs = Math.max(10, settings.idleTimeoutSec ?? 30) * 1000;
+    const timer = window.setTimeout(() => {
+      releaseMic();
+      endRemoteSession("completed");
+      setIdleNotice("Разговор завершён из-за тишины. Нажмите на микрофон, чтобы продолжить.");
+    }, timeoutMs);
+    return () => window.clearTimeout(timer);
+  }, [endRemoteSession, isRecording, isReplying, isSpeaking, limitReached, previewMode, releaseMic, settings.idleTimeoutSec, userSpeaking]);
+
   function toggleMic() {
     if (limitReached) return;
     ensureAudio();
@@ -606,12 +780,14 @@ export function VoiceSpherePlayer({
 
     if (previewMode) {
       setIsRecording(true);
+      setIdleNotice(null);
       setError(null);
       const greeting = settings.greetingText.trim();
       if (greeting) setLastReply(greeting);
       return;
     }
 
+    setIdleNotice(null);
     setError(null);
     micOnRef.current = true;
     setIsRecording(true);
@@ -669,7 +845,6 @@ export function VoiceSpherePlayer({
   }
 
   const isLight = settings.theme === "light";
-  const userSpeaking = isRecording && interim !== "";
   const sphereState: VoiceSphereState = isSpeaking
     ? "speaking"
     : isReplying
@@ -688,7 +863,7 @@ export function VoiceSpherePlayer({
           ? "Говорю…"
           : isRecording
             ? "Слушаю…"
-            : lastReply || settings.greetingText;
+            : idleNotice || lastReply || settings.greetingText;
 
   return (
     <div

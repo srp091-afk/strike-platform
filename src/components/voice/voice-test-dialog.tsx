@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 
 import { VoiceSpherePlayer } from "@/components/voice/voice-sphere-player";
 import { activeAccountHeader } from "@/lib/active-account";
-import type { VoiceAgentRecord } from "@/lib/voice/types";
+import { matchVoiceSpeechPreset, type VoiceAgentRecord } from "@/lib/voice/types";
 
 function accountHeaders() {
   const headers = new Headers();
@@ -130,7 +130,13 @@ export function VoiceTestDialog({
                 allowTextInput: agent.config.widget_allow_text_input,
                 allowInterruptions: agent.config.allow_interruptions,
                 silenceTimeoutMs: agent.config.silence_timeout_ms,
+                idleTimeoutSec: agent.config.idle_timeout_sec,
                 maxSessionSeconds: agent.config.max_session_seconds,
+                language: agent.config.language,
+                voiceId: agent.config.voice_id,
+                ttsModel: agent.config.tts_model,
+                speechPreset: matchVoiceSpeechPreset(agent.config),
+                thinkingFillers: agent.config.thinking_fillers,
               }}
             />
           </div>

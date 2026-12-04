@@ -16,8 +16,11 @@ import {
 import { signVoiceSessionToken } from "@/lib/voice/security";
 import {
   DEFAULT_VOICE_SYSTEM_PROMPT,
+  matchVoiceSpeechPreset,
   readVoiceConfig,
   type VoiceAgentConfig,
+  type VoiceSpeechPresetId,
+  type VoiceThinkingFillersConfig,
   type VoiceTranscriptEntry,
 } from "@/lib/voice/types";
 
@@ -29,6 +32,10 @@ export type PublicVoiceWidgetConfig = {
   language: string;
   multilingual: boolean;
   voice_engine: VoiceAgentConfig["voice_engine"];
+  voice_id: string;
+  tts_model: string;
+  speech_preset: VoiceSpeechPresetId | null;
+  thinking_fillers: VoiceThinkingFillersConfig;
   greeting_text: string;
   allow_interruptions: boolean;
   silence_timeout_ms: number;
@@ -69,6 +76,10 @@ export function toPublicWidgetConfig(agent: LoadedVoiceAgent, maxSessionSecondsO
     language: config.language,
     multilingual: config.multilingual,
     voice_engine: config.voice_engine,
+    voice_id: config.voice_id,
+    tts_model: config.tts_model,
+    speech_preset: matchVoiceSpeechPreset(config),
+    thinking_fillers: config.thinking_fillers,
     greeting_text: config.greeting_text,
     allow_interruptions: config.allow_interruptions,
     silence_timeout_ms: config.silence_timeout_ms,

@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toaster";
 import { VoiceSpherePlayer } from "@/components/voice/voice-sphere-player";
 import {
+  matchVoiceSpeechPreset,
   normalizeAllowedDomain,
   VOICE_WIDGET_POSITIONS,
   type VoiceAgentConfig,
@@ -454,7 +455,13 @@ export function VoiceWidgetBuilder({
                     allowTextInput: config.widget_allow_text_input,
                     allowInterruptions: config.allow_interruptions,
                     silenceTimeoutMs: config.silence_timeout_ms,
+                    idleTimeoutSec: config.idle_timeout_sec,
                     maxSessionSeconds: config.max_session_seconds,
+                    language: config.language,
+                    voiceId: config.voice_id,
+                    ttsModel: config.tts_model,
+                    speechPreset: matchVoiceSpeechPreset(config),
+                    thinkingFillers: config.thinking_fillers,
                   }}
                 />
               </div>

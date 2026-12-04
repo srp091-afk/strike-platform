@@ -20,8 +20,10 @@ export async function POST(request: NextRequest) {
   const auth = await authorizePublicVoiceSession(request);
   if (!auth.ok) return auth.response;
 
-  const body = (await request.json().catch(() => null)) as { text?: unknown } | null;
-  const text = typeof body?.text === "string" ? body.text.trim().slice(0, MAX_TEXT_CHARS) : "";
+  const body = (await request.json().catch(() => null)) as { text?: unknown; filler?: unknown } | null;
+  const isFiller = body?.filler === true;
+  const maxChars = isFiller ? 100 : MAX_TEXT_CHARS;
+  const text = typeof body?.text === "string" ? body.text.trim().slice(0, maxChars) : "";
   if (!text) {
     return Response.json({ error: "Нужен непустой text." }, { status: 400 });
   }
@@ -38,20 +40,22 @@ export async function POST(request: NextRequest) {
     stability: config.voice_stability,
     similarity: config.voice_similarity,
     style: config.voice_style,
-    maxChars: MAX_TEXT_CHARS,
+    maxChars,
   });
 
   if (!result.ok) {
     return Response.json({ error: result.error }, { status: result.status });
   }
 
-  after(async () => {
-    await appendVoiceTranscriptEntries({
-      sessionId: session.id,
-      entries: [],
-      ttsCharsIncrement: text.length,
+  if (!isFiller) {
+    after(async () => {
+      await appendVoiceTranscriptEntries({
+        sessionId: session.id,
+        entries: [],
+        ttsCharsIncrement: text.length,
+      });
     });
-  });
+  }
 
   return new Response(result.audio, {
     headers: {

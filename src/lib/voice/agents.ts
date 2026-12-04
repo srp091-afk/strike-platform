@@ -137,11 +137,28 @@ export async function createVoiceAgent(rawInput: unknown): Promise<VoiceAgentRec
   }
 
   const agentId = String(insertAgent.data.id);
-  const insertConfig = await admin
+  let insertConfig = await admin
     .from("voice_agent_configs")
     .insert({ agent_id: agentId, ...mergedConfig })
     .select("*")
     .single();
+
+  if (insertConfig.error && /thinking_fillers/i.test(insertConfig.error.message)) {
+    if (mergedConfig.thinking_fillers.enabled) {
+      await admin.from("agents").delete().eq("id", agentId).eq("user_id", userId);
+      throw new VoiceAgentError(
+        "Примените миграцию 20261204_voice_thinking_fillers.sql, чтобы сохранять настройки заполнения пауз.",
+        503,
+      );
+    }
+    const configWithoutFillers = { ...mergedConfig } as Record<string, unknown>;
+    delete configWithoutFillers.thinking_fillers;
+    insertConfig = await admin
+      .from("voice_agent_configs")
+      .insert({ agent_id: agentId, ...configWithoutFillers })
+      .select("*")
+      .single();
+  }
 
   if (insertConfig.error || !insertConfig.data) {
     // Откатываем строку агента, если не удалось создать конфигурацию.
@@ -219,11 +236,27 @@ export async function updateVoiceAgent(agentId: string, rawInput: unknown): Prom
     sc_per_minute: existing.config.sc_per_minute,
   });
 
-  const upsertedConfig = await admin
+  let upsertedConfig = await admin
     .from("voice_agent_configs")
     .upsert({ agent_id: agentId, ...nextConfig }, { onConflict: "agent_id" })
     .select("*")
     .single();
+
+  if (upsertedConfig.error && /thinking_fillers/i.test(upsertedConfig.error.message)) {
+    if (nextConfig.thinking_fillers.enabled) {
+      throw new VoiceAgentError(
+        "Примените миграцию 20261204_voice_thinking_fillers.sql, чтобы сохранять настройки заполнения пауз.",
+        503,
+      );
+    }
+    const configWithoutFillers = { ...nextConfig } as Record<string, unknown>;
+    delete configWithoutFillers.thinking_fillers;
+    upsertedConfig = await admin
+      .from("voice_agent_configs")
+      .upsert({ agent_id: agentId, ...configWithoutFillers }, { onConflict: "agent_id" })
+      .select("*")
+      .single();
+  }
 
   if (upsertedConfig.error || !upsertedConfig.data) {
     throw new VoiceAgentError(upsertedConfig.error?.message ?? "Не удалось обновить конфигурацию.", 500);
