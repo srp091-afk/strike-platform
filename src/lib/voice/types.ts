@@ -25,17 +25,117 @@ export const VOICE_LANGUAGES = [
   { value: "kk", label: "Қазақша" },
 ] as const;
 
-export const VOICE_TTS_MODELS = [
-  { value: "eleven_turbo_v2_5", label: "Eleven Turbo v2.5 (быстрый, мультиязычный)" },
-  { value: "eleven_flash_v2_5", label: "Eleven Flash v2.5 (сверхнизкая задержка)" },
-  { value: "eleven_multilingual_v2", label: "Eleven Multilingual v2 (максимум выразительности)" },
-] as const;
+export type VoiceTtsModelOption = {
+  value: string;
+  label: string;
+  hint: string;
+  legacy?: boolean;
+};
+
+export const DEFAULT_VOICE_TTS_MODEL = "eleven_v4_turbo";
+
+export const VOICE_TTS_MODELS: readonly VoiceTtsModelOption[] = [
+  {
+    value: "eleven_v4_turbo",
+    label: "Eleven v4 Turbo — быстрый выразительный для живых диалогов",
+    hint: "Быстрый выразительный вариант для живых диалогов с низкой задержкой.",
+  },
+  {
+    value: "eleven_v4",
+    label: "Eleven v4 — выразительный синтез высокого качества",
+    hint: "Выразительный синтез высокого качества и естественные интонации.",
+  },
+  {
+    value: "eleven_v3_conversational",
+    label: "Eleven v3 Conversational — разговорный для живых агентов",
+    hint: "Разговорный вариант v3, настроенный для живых голосовых агентов.",
+  },
+  {
+    value: "eleven_v3",
+    label: "Eleven v3 — выразительная модель с аудио-тегами",
+    hint: "Выразительная модель v3 с поддержкой аудио-тегов и эмоций.",
+  },
+  {
+    value: "eleven_flash_v2_5",
+    label: "Eleven Flash v2.5 — сверхбыстрая модель реального времени",
+    hint: "Сверхбыстрая модель реального времени с минимальной задержкой.",
+  },
+  {
+    value: "eleven_multilingual_v2",
+    label: "Eleven Multilingual v2 — ровный многоязычный вариант",
+    hint: "Ровный многоязычный вариант со стабильной дикцией.",
+  },
+];
+
+export const LEGACY_VOICE_TTS_MODELS: readonly VoiceTtsModelOption[] = [
+  {
+    value: "eleven_turbo_v2_5",
+    label: "Eleven Turbo v2.5 (устаревшая · legacy)",
+    hint: "Устаревшая модель. Рекомендуем переключиться на Eleven v4 Turbo или Eleven v3 Conversational.",
+    legacy: true,
+  },
+];
+
+const TTS_MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{1,79}$/i;
+
+export function normalizeVoiceTtsModel(value: unknown): string {
+  if (typeof value !== "string") return DEFAULT_VOICE_TTS_MODEL;
+  const trimmed = value.trim();
+  return TTS_MODEL_ID_PATTERN.test(trimmed) ? trimmed : DEFAULT_VOICE_TTS_MODEL;
+}
+
+export function findVoiceTtsModelOption(model?: string | null): VoiceTtsModelOption | null {
+  const trimmed = typeof model === "string" ? model.trim() : "";
+  if (!trimmed) return null;
+  return (
+    VOICE_TTS_MODELS.find((item) => item.value === trimmed) ??
+    LEGACY_VOICE_TTS_MODELS.find((item) => item.value === trimmed) ??
+    null
+  );
+}
+
+export function isLegacyVoiceTtsModel(model?: string | null): boolean {
+  const trimmed = typeof model === "string" ? model.trim() : "";
+  if (!trimmed) return false;
+  return LEGACY_VOICE_TTS_MODELS.some((item) => item.value === trimmed);
+}
+
+export function getVoiceTtsModelOptions(currentModel?: string | null): VoiceTtsModelOption[] {
+  const trimmed = typeof currentModel === "string" ? currentModel.trim() : "";
+  if (!trimmed || VOICE_TTS_MODELS.some((item) => item.value === trimmed)) {
+    return [...VOICE_TTS_MODELS];
+  }
+  const legacy = LEGACY_VOICE_TTS_MODELS.find((item) => item.value === trimmed);
+  if (legacy) {
+    return [...VOICE_TTS_MODELS, legacy];
+  }
+  return [
+    ...VOICE_TTS_MODELS,
+    {
+      value: trimmed,
+      label: `${trimmed} (устаревшая · legacy)`,
+      hint: "Сохранённая модель из БД — рекомендуем выбрать актуальную модель выше.",
+      legacy: true,
+    },
+  ];
+}
 
 export const VOICE_WIDGET_POSITIONS = ["bottom-left", "bottom-center", "bottom-right"] as const;
 export type VoiceWidgetPosition = (typeof VOICE_WIDGET_POSITIONS)[number];
 
 export const VOICE_WIDGET_THEMES = ["dark", "light"] as const;
 export type VoiceWidgetTheme = (typeof VOICE_WIDGET_THEMES)[number];
+
+export type VoiceStyleTag = "business" | "friendly" | "energetic" | "calm" | "deep" | "conversational";
+
+export const VOICE_STYLE_LABELS: Record<VoiceStyleTag, string> = {
+  business: "Деловой",
+  friendly: "Дружелюбный",
+  energetic: "Энергичный",
+  calm: "Спокойный",
+  deep: "Глубокий",
+  conversational: "Разговорный",
+};
 
 export type VoiceOption = {
   id: string;
@@ -45,6 +145,10 @@ export type VoiceOption = {
   accent: string;
   description: string;
   previewUrl?: string | null;
+  language?: string;
+  style?: VoiceStyleTag;
+  tags?: string[];
+  source?: "catalog" | "account" | "custom";
 };
 
 export type VoiceTranscriptEntry = {
@@ -135,7 +239,7 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   voice_provider: "elevenlabs",
   voice_id: "21m00Tcm4TlvDq8ikWAM",
   voice_name: "Rachel",
-  tts_model: "eleven_turbo_v2_5",
+  tts_model: DEFAULT_VOICE_TTS_MODEL,
   greeting_text: "Здравствуйте! Я голосовой ассистент. Чем могу вам помочь?",
   speech_rate: 1.0,
   voice_stability: 0.55,
@@ -183,7 +287,7 @@ export const voiceConfigInputSchema = z.object({
   voice_provider: z.enum(["elevenlabs", "openai"]).optional(),
   voice_id: z.string().trim().min(1).max(120).optional(),
   voice_name: z.string().trim().min(1).max(120).optional(),
-  tts_model: z.string().trim().min(1).max(80).optional(),
+  tts_model: z.string().trim().regex(TTS_MODEL_ID_PATTERN, "Некорректный ID модели синтезатора.").optional(),
   greeting_text: z.string().trim().max(1000).optional(),
   speech_rate: z.number().min(0.7).max(1.3).optional(),
   voice_stability: z.number().min(0).max(1).optional(),
@@ -267,7 +371,7 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     voice_provider: voiceProvider,
     voice_id: readString(source.voice_id, DEFAULT_VOICE_CONFIG.voice_id, 120),
     voice_name: readString(source.voice_name, DEFAULT_VOICE_CONFIG.voice_name, 120),
-    tts_model: readString(source.tts_model, DEFAULT_VOICE_CONFIG.tts_model, 80),
+    tts_model: normalizeVoiceTtsModel(source.tts_model),
     greeting_text: readStringAllowEmpty(source.greeting_text, DEFAULT_VOICE_CONFIG.greeting_text, 1000),
     speech_rate: clampNumber(source.speech_rate, DEFAULT_VOICE_CONFIG.speech_rate, 0.7, 1.3, 2),
     voice_stability: clampNumber(source.voice_stability, DEFAULT_VOICE_CONFIG.voice_stability, 0, 1, 2),

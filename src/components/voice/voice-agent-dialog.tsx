@@ -1,11 +1,12 @@
 "use client";
 
-import { Loader2, Mic, Play, RotateCcw, Sparkles, Square, Volume2 } from "lucide-react";
+import { AlertTriangle, Loader2, Mic, Play, RotateCcw, SlidersHorizontal, Sparkles, Square, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { mutate as swrMutate } from "swr";
 
 import { AgentKnowledge } from "@/components/agent-knowledge";
 import { VoiceLimitsTab } from "@/components/voice/voice-limits-tab";
+import { VoicePickerModal, type VoicePreviewTarget } from "@/components/voice/voice-picker-modal";
 import { VoiceSessionsTab } from "@/components/voice/voice-sessions-tab";
 import { VoiceTestDialog } from "@/components/voice/voice-test-dialog";
 import { VoiceWidgetBuilder } from "@/components/voice/voice-widget-builder";
@@ -20,9 +21,12 @@ import { AGENT_MODELS, DEFAULT_AGENT_MODEL, type AgentModel } from "@/lib/agent-
 import {
   DEFAULT_VOICE_CONFIG,
   DEFAULT_VOICE_SYSTEM_PROMPT,
+  findVoiceTtsModelOption,
+  getVoiceTtsModelOptions,
+  isLegacyVoiceTtsModel,
   VOICE_ENGINES,
   VOICE_LANGUAGES,
-  VOICE_TTS_MODELS,
+  VOICE_STYLE_LABELS,
   type VoiceAgentConfig,
   type VoiceAgentRecord,
   type VoiceOption,
@@ -132,6 +136,7 @@ export function VoiceAgentDialog({
 
   const [siteUrl, setSiteUrl] = useState("");
   const [parsingSite, setParsingSite] = useState(false);
+  const [voicePickerOpen, setVoicePickerOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
 
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(baseline), [draft, baseline]);
@@ -154,7 +159,7 @@ export function VoiceAgentDialog({
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && !saving) onClose();
+      if (event.key === "Escape" && !saving && !voicePickerOpen && !testOpen) onClose();
     }
     window.addEventListener("keydown", onKey);
     return () => {
@@ -162,7 +167,7 @@ export function VoiceAgentDialog({
       window.removeEventListener("keydown", onKey);
       stopPreviewAudio();
     };
-  }, [onClose, saving, stopPreviewAudio]);
+  }, [onClose, saving, voicePickerOpen, testOpen, stopPreviewAudio]);
 
   // Загружаем детали голосового агента при редактировании.
   useEffect(() => {
@@ -233,21 +238,38 @@ export function VoiceAgentDialog({
     setDraft((current) => ({ ...current, config: { ...current.config, ...patch } }));
   }
 
-  const providerVoices = useMemo(() => {
-    const provider = draft.config.voice_provider;
-    const filtered = voices.filter((voice) => voice.provider === provider);
-    if (filtered.length > 0) return filtered;
-    return [
-      {
-        id: draft.config.voice_id,
-        name: draft.config.voice_name,
-        provider,
-        gender: "neutral" as const,
-        accent: "По умолчанию",
-        description: "",
-      },
-    ];
-  }, [voices, draft.config.voice_provider, draft.config.voice_id, draft.config.voice_name]);
+  const providerVoices = useMemo(
+    () => voices.filter((voice) => voice.provider === draft.config.voice_provider),
+    [voices, draft.config.voice_provider],
+  );
+
+  const selectedVoice = useMemo<VoiceOption>(() => {
+    const matched = providerVoices.find((voice) => voice.id === draft.config.voice_id);
+    if (matched) return matched;
+    return {
+      id: draft.config.voice_id,
+      name: draft.config.voice_name || draft.config.voice_id,
+      provider: draft.config.voice_provider,
+      gender: "neutral",
+      accent: "Свой Voice ID",
+      language: "Мультиязычный",
+      description: "Голос подключён по индивидуальному Voice ID.",
+      source: "custom",
+    };
+  }, [providerVoices, draft.config.voice_provider, draft.config.voice_id, draft.config.voice_name]);
+
+  const ttsModelOptions = useMemo(
+    () => getVoiceTtsModelOptions(draft.config.tts_model),
+    [draft.config.tts_model],
+  );
+  const selectedTtsModelInfo = useMemo(
+    () => findVoiceTtsModelOption(draft.config.tts_model),
+    [draft.config.tts_model],
+  );
+  const legacyTtsModel = useMemo(
+    () => isLegacyVoiceTtsModel(draft.config.tts_model),
+    [draft.config.tts_model],
+  );
 
   async function saveVoiceAgent(showToast = true): Promise<string | null> {
     if (!draft.name.trim()) {
@@ -316,7 +338,7 @@ export function VoiceAgentDialog({
     }
   }
 
-  async function handlePreviewVoice(voice: VoiceOption) {
+  async function handlePreviewVoice(voice: VoicePreviewTarget) {
     if (playingId === voice.id) {
       stopPreviewAudio();
       return;
@@ -643,15 +665,98 @@ export function VoiceAgentDialog({
                     <section className={tabCardClass}>
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
-                          <h3 className="text-base font-semibold text-white">Выбор голоса</h3>
+                          <h3 className="text-base font-semibold text-white">Голос агента</h3>
                           <p className="text-xs text-zinc-400">
                             Провайдер: {draft.config.voice_provider === "elevenlabs" ? "ElevenLabs" : "OpenAI"}
+                            {providerVoices.length > 0 ? ` · Доступно в каталоге: ${providerVoices.length}` : ""}
                             {!elevenlabsConfigured && draft.config.voice_provider === "elevenlabs"
                               ? " · ELEVENLABS_API_KEY не задан в env (прослушивание недоступно)"
                               : ""}
                           </p>
                         </div>
                       </div>
+
+                      {voicesLoading ? (
+                        <div className="h-24 animate-pulse rounded-xl bg-zinc-800" />
+                      ) : (
+                        <div className="flex flex-col justify-between gap-4 rounded-2xl border border-rose-500/40 bg-rose-50/70 p-4 sm:flex-row sm:items-center">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#D10A38] text-[#ffffff]">
+                                <Volume2 className="size-4" />
+                              </span>
+                              <span className="truncate text-base font-semibold text-neutral-950">
+                                {selectedVoice.name}
+                              </span>
+                              {selectedVoice.source === "custom" ? (
+                                <span className="rounded-full border border-neutral-300 bg-[#ffffff] px-2 py-0.5 text-[11px] font-medium text-neutral-700">
+                                  Свой Voice ID
+                                </span>
+                              ) : selectedVoice.source === "account" ? (
+                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+                                  Аккаунт ElevenLabs
+                                </span>
+                              ) : null}
+                            </div>
+
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-neutral-700">
+                              <span className="rounded-md bg-[#ffffff]/80 px-2 py-0.5 font-medium text-neutral-800">
+                                {selectedVoice.gender === "female"
+                                  ? "Женский"
+                                  : selectedVoice.gender === "male"
+                                    ? "Мужской"
+                                    : "Нейтральный"}
+                              </span>
+                              {selectedVoice.style ? (
+                                <span className="rounded-md bg-[#ffffff]/80 px-2 py-0.5 font-medium text-neutral-800">
+                                  {VOICE_STYLE_LABELS[selectedVoice.style]}
+                                </span>
+                              ) : null}
+                              {selectedVoice.language ? (
+                                <span className="rounded-md bg-[#ffffff]/80 px-2 py-0.5 font-medium text-neutral-700">
+                                  {selectedVoice.language}
+                                </span>
+                              ) : null}
+                              <span>{selectedVoice.accent}</span>
+                              <span className="font-mono text-[11px] text-neutral-500">ID: {selectedVoice.id}</span>
+                            </div>
+
+                            {selectedVoice.description ? (
+                              <p className="mt-1.5 line-clamp-2 text-xs text-neutral-600">
+                                {selectedVoice.description}
+                              </p>
+                            ) : null}
+                          </div>
+
+                          <div className="flex shrink-0 flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handlePreviewVoice(selectedVoice)}
+                              disabled={previewingId === selectedVoice.id}
+                              aria-label={`Прослушать голос ${selectedVoice.name}`}
+                              className="inline-flex h-10 items-center gap-2 rounded-xl border border-rose-200 bg-[#ffffff] px-3.5 text-xs font-semibold text-[#D10A38] transition-colors hover:bg-rose-50 disabled:opacity-50"
+                            >
+                              {previewingId === selectedVoice.id ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : playingId === selectedVoice.id ? (
+                                <Square className="size-3.5 fill-current" />
+                              ) : (
+                                <Play className="size-3.5 fill-current" />
+                              )}
+                              {playingId === selectedVoice.id ? "Стоп" : "Прослушать"}
+                            </button>
+
+                            <Button
+                              type="button"
+                              onClick={() => setVoicePickerOpen(true)}
+                              className="h-10 gap-2 rounded-xl px-4 text-xs"
+                            >
+                              <SlidersHorizontal className="size-3.5" />
+                              Сменить голос
+                            </Button>
+                          </div>
+                        </div>
+                      )}
 
                       <div className="grid gap-2">
                         <span className={labelClass}>Тестовая фраза для прослушивания</span>
@@ -664,102 +769,26 @@ export function VoiceAgentDialog({
                         />
                       </div>
 
-                      {voicesLoading ? (
-                        <div className="grid gap-2 sm:grid-cols-2">
-                          {Array.from({ length: 4 }, (_, index) => (
-                            <div key={index} className="h-20 animate-pulse rounded-xl bg-zinc-800" />
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="grid gap-2.5 sm:grid-cols-2">
-                          {providerVoices.map((voice) => {
-                            const selected = draft.config.voice_id === voice.id;
-                            const isPreviewing = previewingId === voice.id;
-                            const isPlaying = playingId === voice.id;
-                            return (
-                              <div
-                                key={voice.id}
-                                role="button"
-                                tabIndex={0}
-                                onClick={() => patchConfig({ voice_id: voice.id, voice_name: voice.name })}
-                                onKeyDown={(event) => {
-                                  if (event.key === "Enter" || event.key === " ") {
-                                    event.preventDefault();
-                                    patchConfig({ voice_id: voice.id, voice_name: voice.name });
-                                  }
-                                }}
-                                className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-3.5 transition-colors ${
-                                  selected
-                                    ? "border-rose-500 bg-rose-50/90"
-                                    : "border-zinc-800 bg-black hover:border-zinc-700"
-                                }`}
-                              >
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2">
-                                    <Volume2 className={`size-4 shrink-0 ${selected ? "text-[#D10A38]" : "text-zinc-500"}`} />
-                                    <span
-                                      className={`truncate text-sm font-semibold ${
-                                        selected ? "text-neutral-950" : "text-white"
-                                      }`}
-                                    >
-                                      {voice.name}
-                                    </span>
-                                  </div>
-                                  <p
-                                    className={`mt-1 truncate text-xs ${
-                                      selected ? "text-neutral-700" : "text-zinc-400"
-                                    }`}
-                                  >
-                                    {voice.accent}
-                                  </p>
-                                  {voice.description ? (
-                                    <p
-                                      className={`mt-0.5 line-clamp-1 text-[11px] ${
-                                        selected ? "text-neutral-500" : "text-zinc-500"
-                                      }`}
-                                    >
-                                      {voice.description}
-                                    </p>
-                                  ) : null}
-                                </div>
-
-                                <button
-                                  type="button"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    void handlePreviewVoice(voice);
-                                  }}
-                                  disabled={isPreviewing}
-                                  aria-label={`Прослушать голос ${voice.name}`}
-                                  className={
-                                    selected
-                                      ? "grid size-9 shrink-0 place-items-center rounded-lg bg-[#D10A38] text-[#ffffff] shadow-xs transition-colors hover:bg-[#b50830] disabled:opacity-50"
-                                      : "grid size-9 shrink-0 place-items-center rounded-lg border border-rose-200 bg-[#ffffff] text-[#D10A38] transition-colors hover:border-rose-300 hover:bg-rose-50 disabled:opacity-50"
-                                  }
-                                >
-                                  {isPreviewing ? (
-                                    <Loader2 className="size-4 animate-spin" />
-                                  ) : isPlaying ? (
-                                    <Square className="size-3.5 fill-current" />
-                                  ) : (
-                                    <Play className="size-3.5 fill-current" />
-                                  )}
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-
                       {draft.config.voice_provider === "elevenlabs" ? (
-                        <label className="grid gap-2">
+                        <div className="grid gap-2">
                           <span className={labelClass}>Модель синтезатора ElevenLabs</span>
                           <SelectField
                             value={draft.config.tts_model}
-                            options={VOICE_TTS_MODELS.map((item) => ({ value: item.value, label: item.label }))}
+                            options={ttsModelOptions.map((item) => ({ value: item.value, label: item.label }))}
                             onChange={(tts_model) => patchConfig({ tts_model })}
                           />
-                        </label>
+                          {selectedTtsModelInfo ? (
+                            <p className="text-xs text-zinc-400">{selectedTtsModelInfo.hint}</p>
+                          ) : null}
+                          {legacyTtsModel ? (
+                            <p className="flex items-start gap-2 rounded-xl border border-amber-200/80 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-950">
+                              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-700" />
+                              <span>
+                                Этот агент использует устаревшую модель Eleven Turbo v2.5. Рекомендуем переключиться на Eleven v4 Turbo или Eleven v3 Conversational.
+                              </span>
+                            </p>
+                          ) : null}
+                        </div>
                       ) : null}
 
                       <label className="grid gap-2">
@@ -971,6 +1000,25 @@ export function VoiceAgentDialog({
           </div>
         </form>
       </DialogContent>
+      {voicePickerOpen ? (
+        <VoicePickerModal
+          provider={draft.config.voice_provider}
+          voices={providerVoices}
+          loading={voicesLoading}
+          selectedVoiceId={draft.config.voice_id}
+          selectedVoiceName={draft.config.voice_name}
+          elevenlabsConfigured={elevenlabsConfigured}
+          previewingId={previewingId}
+          playingId={playingId}
+          onPreview={(voice) => void handlePreviewVoice(voice)}
+          onSelect={({ id, name }) => patchConfig({ voice_id: id, voice_name: name })}
+          onClose={() => {
+            stopPreviewAudio();
+            setVoicePickerOpen(false);
+          }}
+          accountHeaders={accountHeaders}
+        />
+      ) : null}
       {testOpen && persistedId ? (
         <VoiceTestDialog
           agentId={persistedId}
