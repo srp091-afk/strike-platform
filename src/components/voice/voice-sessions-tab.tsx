@@ -182,6 +182,11 @@ export function VoiceSessionsTab({ agentId }: { agentId: string | null }) {
                       <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.className}`}>
                         {badge.label}
                       </span>
+                      {session.source === "demo" ? (
+                        <span className="rounded-full border border-rose-300/80 bg-rose-50/90 px-2 py-0.5 text-[10px] font-semibold text-[#be123c]">
+                          Демо
+                        </span>
+                      ) : null}
                       {session.lead_captured ? (
                         <span className="inline-flex items-center gap-1 rounded-full border border-emerald-700/60 bg-emerald-950/50 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
                           <UserCheck className="size-3" />

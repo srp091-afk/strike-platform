@@ -734,7 +734,7 @@ export function VoiceAgentDemo() {
         </div>
       </div>
 
-      <div className="flex w-full max-w-3xl shrink-0 flex-col items-center gap-4">
+      <div className="flex w-full max-w-3xl shrink-0 flex-col items-center gap-3.5">
         <p className="flex items-center gap-1.5 text-xs tracking-wide text-zinc-500">
           <Globe className="size-3.5" strokeWidth={1.5} />
           Говорю на любом языке
@@ -780,15 +780,6 @@ export function VoiceAgentDemo() {
             <ArrowUp className="size-4" strokeWidth={2} />
           </button>
           <div className="relative shrink-0">
-            {!isRecording && supported && !limitReached ? (
-              <span
-                role="tooltip"
-                className="pointer-events-none absolute right-0 bottom-full mb-3 animate-bounce whitespace-nowrap rounded-full bg-strike px-3 py-1.5 text-xs font-medium text-white shadow-[0_0_24px_-6px_rgba(207,2,52,0.9)]"
-              >
-                Нажмите, чтобы начать диалог
-                <span aria-hidden className="absolute -bottom-1 right-4 size-2 rotate-45 bg-strike" />
-              </span>
-            ) : null}
             <button
               type="button"
               onClick={toggleMic}
@@ -813,6 +804,18 @@ export function VoiceAgentDemo() {
             </button>
           </div>
         </form>
+
+        <div className="flex min-h-8 w-full max-w-xl items-center justify-end">
+          {!isRecording && supported && !limitReached ? (
+            <span
+              role="tooltip"
+              className="pointer-events-none relative inline-flex animate-bounce items-center whitespace-nowrap rounded-full bg-strike px-3 py-1.5 text-xs font-medium text-white shadow-[0_0_24px_-6px_rgba(207,2,52,0.9)]"
+            >
+              <span aria-hidden className="absolute -top-1 right-5 size-2 rotate-45 bg-strike" />
+              Нажмите, чтобы начать диалог
+            </span>
+          ) : null}
+        </div>
       </div>
     </div>
   );

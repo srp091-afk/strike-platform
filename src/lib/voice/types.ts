@@ -159,12 +159,115 @@ export type VoiceTranscriptEntry = {
 };
 
 export type VoiceSessionStatus = "active" | "completed" | "limit_reached" | "error";
+export type VoiceSessionSource = "widget" | "demo";
+export type VoiceDemoTheme = "dark" | "light";
+
+export type VoiceDemoConfig = {
+  enabled: boolean;
+  slug: string;
+  theme: VoiceDemoTheme;
+  accentColor: string;
+  brandName: string;
+  logoUrl: string | null;
+  suggestedQuestions: string[];
+  expiresAt: string | null;
+  maxTotalMinutes: number | null;
+  maxSessionMinutes: number | null;
+  showPoweredBy: boolean;
+  usageResetAt: string | null;
+};
+
+export const RESERVED_DEMO_SLUGS = new Set([
+  "voice-agent",
+  "api",
+  "admin",
+  "login",
+  "dashboard",
+  "widget",
+  "new",
+  "demo",
+  "pricing",
+  "settings",
+  "auth",
+  "app",
+  "agents",
+  "crm",
+  "billing",
+  "ai-tasks",
+]);
+
+export const VOICE_DEMO_ACCENT_PRESETS = [
+  "#E11D48",
+  "#CF0234",
+  "#2563EB",
+  "#7C3AED",
+  "#059669",
+  "#EA580C",
+] as const;
+
+export const DEFAULT_VOICE_DEMO_CONFIG: VoiceDemoConfig = {
+  enabled: false,
+  slug: "",
+  theme: "dark",
+  accentColor: "#E11D48",
+  brandName: "",
+  logoUrl: null,
+  suggestedQuestions: [],
+  expiresAt: null,
+  maxTotalMinutes: 15,
+  maxSessionMinutes: 5,
+  showPoweredBy: true,
+  usageResetAt: null,
+};
+
+export function normalizeDemoSlug(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+}
+
+export function validateDemoSlug(raw: string): { ok: true; slug: string } | { ok: false; error: string } {
+  const slug = normalizeDemoSlug(raw);
+  if (slug.length < 4) {
+    return { ok: false, error: "Ссылка должна содержать минимум 4 символа (латиница, цифры или дефис)." };
+  }
+  if (!/^[a-z0-9](?:[a-z0-9-]{2,46}[a-z0-9])$/.test(slug)) {
+    return { ok: false, error: "Используйте только латинские буквы, цифры и дефис." };
+  }
+  if (RESERVED_DEMO_SLUGS.has(slug)) {
+    return { ok: false, error: `Адрес «${slug}» зарезервирован системой.` };
+  }
+  return { ok: true, slug };
+}
+
+const SLUG_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+
+export function generateRandomDemoSlug(length = 9): string {
+  const chars: string[] = [];
+  if (typeof globalThis.crypto?.getRandomValues === "function") {
+    const bytes = new Uint8Array(length);
+    globalThis.crypto.getRandomValues(bytes);
+    for (let i = 0; i < length; i += 1) {
+      chars.push(SLUG_ALPHABET[bytes[i]! % SLUG_ALPHABET.length]!);
+    }
+  } else {
+    for (let i = 0; i < length; i += 1) {
+      chars.push(SLUG_ALPHABET[Math.floor(Math.random() * SLUG_ALPHABET.length)]!);
+    }
+  }
+  return chars.join("");
+}
 
 export type VoiceSessionRecord = {
   id: string;
   agent_id: string;
   user_id: string;
   visitor_id: string;
+  source: VoiceSessionSource;
   origin_host: string | null;
   page_url: string | null;
   language_detected: string | null;
@@ -253,6 +356,7 @@ export type VoiceAgentConfig = {
   sc_per_minute: number;
   crm_leads_enabled: boolean;
   notify_on_lead: boolean;
+  demo: VoiceDemoConfig;
 };
 
 export type VoiceAgentRecord = {
@@ -268,6 +372,7 @@ export type VoiceAgentRecord = {
   notify_email_address: string | null;
   created_at: string;
   config: VoiceAgentConfig;
+  demo_used_seconds?: number;
 };
 
 export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
@@ -305,6 +410,7 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   sc_per_minute: 10,
   crm_leads_enabled: true,
   notify_on_lead: true,
+  demo: DEFAULT_VOICE_DEMO_CONFIG,
 };
 
 export type VoiceSpeechPresetId = "friendly" | "business" | "calm" | "energetic";
@@ -426,6 +532,22 @@ export const voiceConfigInputSchema = z.object({
   sc_per_minute: z.number().int().min(1).max(1000).optional(),
   crm_leads_enabled: z.boolean().optional(),
   notify_on_lead: z.boolean().optional(),
+  demo: z
+    .object({
+      enabled: z.boolean().optional(),
+      slug: z.string().trim().max(64).optional(),
+      theme: z.enum(["dark", "light"]).optional(),
+      accentColor: z.string().trim().regex(HEX_COLOR, "Некорректный HEX-цвет акцента демо.").optional(),
+      brandName: z.string().trim().max(120).optional(),
+      logoUrl: z.string().trim().max(600).nullable().optional(),
+      suggestedQuestions: z.array(z.string().trim().min(1).max(120)).max(4).optional(),
+      expiresAt: z.string().trim().max(64).nullable().optional(),
+      maxTotalMinutes: z.number().int().min(1).max(10000).nullable().optional(),
+      maxSessionMinutes: z.number().int().min(1).max(30).nullable().optional(),
+      showPoweredBy: z.boolean().optional(),
+      usageResetAt: z.string().trim().max(64).nullable().optional(),
+    })
+    .optional(),
 });
 
 export const voiceAgentCreateSchema = z.object({
@@ -511,7 +633,104 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     sc_per_minute: clampInt(source.sc_per_minute, DEFAULT_VOICE_CONFIG.sc_per_minute, 1, 1000),
     crm_leads_enabled: source.crm_leads_enabled !== false,
     notify_on_lead: source.notify_on_lead !== false,
+    demo: readVoiceDemoConfig(source),
   };
+}
+
+export function readVoiceDemoConfig(rowOrRaw: unknown): VoiceDemoConfig {
+  const source = rowOrRaw && typeof rowOrRaw === "object" && !Array.isArray(rowOrRaw)
+    ? (rowOrRaw as Record<string, unknown>)
+    : {};
+
+  // Поддерживаем как { demo: VoiceDemoConfig } (из клиента / JSON), так и колонки БД (demo_enabled, demo_slug, demo_config)
+  const nestedDemo =
+    source.demo && typeof source.demo === "object" && !Array.isArray(source.demo)
+      ? (source.demo as Record<string, unknown>)
+      : null;
+  const dbConfig =
+    source.demo_config && typeof source.demo_config === "object" && !Array.isArray(source.demo_config)
+      ? (source.demo_config as Record<string, unknown>)
+      : null;
+
+  const raw = nestedDemo ?? dbConfig ?? {};
+  const enabled =
+    nestedDemo !== null
+      ? raw.enabled === true
+      : typeof source.demo_enabled === "boolean"
+        ? source.demo_enabled
+        : raw.enabled === true;
+
+  const rawSlug =
+    nestedDemo !== null
+      ? raw.slug
+      : typeof source.demo_slug === "string"
+        ? source.demo_slug
+        : raw.slug;
+
+  const slug = typeof rawSlug === "string" ? normalizeDemoSlug(rawSlug) : "";
+  const theme: VoiceDemoTheme = raw.theme === "light" ? "light" : "dark";
+  const accentColor = readHexColor(raw.accentColor, DEFAULT_VOICE_DEMO_CONFIG.accentColor);
+  const brandName = readStringAllowEmpty(raw.brandName, DEFAULT_VOICE_DEMO_CONFIG.brandName, 120);
+  const logoUrl = readSafeLogoUrl(raw.logoUrl);
+
+  const suggestedQuestions: string[] = [];
+  const seenQuestions = new Set<string>();
+  if (Array.isArray(raw.suggestedQuestions)) {
+    for (const item of raw.suggestedQuestions) {
+      if (typeof item !== "string") continue;
+      const trimmed = item.trim().slice(0, 120);
+      const key = trimmed.toLowerCase();
+      if (!trimmed || seenQuestions.has(key)) continue;
+      seenQuestions.add(key);
+      suggestedQuestions.push(trimmed);
+      if (suggestedQuestions.length >= 4) break;
+    }
+  }
+
+  const expiresAt = readOptionalIsoTimestamp(raw.expiresAt);
+  const usageResetAt = readOptionalIsoTimestamp(raw.usageResetAt);
+  const maxTotalMinutes =
+    raw.maxTotalMinutes === null
+      ? null
+      : raw.maxTotalMinutes === undefined
+        ? DEFAULT_VOICE_DEMO_CONFIG.maxTotalMinutes
+        : clampInt(raw.maxTotalMinutes, DEFAULT_VOICE_DEMO_CONFIG.maxTotalMinutes ?? 15, 1, 10000);
+  const maxSessionMinutes =
+    raw.maxSessionMinutes === null
+      ? null
+      : raw.maxSessionMinutes === undefined
+        ? DEFAULT_VOICE_DEMO_CONFIG.maxSessionMinutes
+        : clampInt(raw.maxSessionMinutes, DEFAULT_VOICE_DEMO_CONFIG.maxSessionMinutes ?? 5, 1, 30);
+
+  return {
+    enabled,
+    slug,
+    theme,
+    accentColor,
+    brandName,
+    logoUrl,
+    suggestedQuestions,
+    expiresAt,
+    maxTotalMinutes,
+    maxSessionMinutes,
+    showPoweredBy: raw.showPoweredBy !== false,
+    usageResetAt,
+  };
+}
+
+function readSafeLogoUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim().slice(0, 600);
+  if (!trimmed) return null;
+  return /^https?:\/\//i.test(trimmed) ? trimmed : null;
+}
+
+function readOptionalIsoTimestamp(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim().slice(0, 64);
+  if (!trimmed) return null;
+  const ts = Date.parse(trimmed);
+  return Number.isFinite(ts) ? new Date(ts).toISOString() : null;
 }
 
 function readThinkingFillers(value: unknown): VoiceThinkingFillersConfig {

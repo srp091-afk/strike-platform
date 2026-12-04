@@ -65,19 +65,34 @@ export async function listVoiceAgentSessions(agentId: string, limit = 50): Promi
     return null;
   }
 
-  const [configRes, sessionsRes, wallet] = await Promise.all([
+  const primarySessionsQuery = admin
+    .from("voice_sessions")
+    .select(
+      "id, agent_id, user_id, visitor_id, source, origin_host, page_url, language_detected, status, started_at, ended_at, duration_seconds, turns_count, tokens_used, tts_chars_used, sc_spent, lead_captured, lead_submission_id, transcript",
+    )
+    .eq("agent_id", agentId)
+    .eq("user_id", userId)
+    .order("started_at", { ascending: false })
+    .limit(Math.min(200, Math.max(1, limit)));
+
+  const [configRes, primarySessionsRes, wallet] = await Promise.all([
     admin.from("voice_agent_configs").select("daily_minutes_limit, max_session_seconds").eq("agent_id", agentId).maybeSingle(),
-    admin
-      .from("voice_sessions")
-      .select(
-        "id, agent_id, user_id, visitor_id, origin_host, page_url, language_detected, status, started_at, ended_at, duration_seconds, turns_count, tokens_used, tts_chars_used, sc_spent, lead_captured, lead_submission_id, transcript",
-      )
-      .eq("agent_id", agentId)
-      .eq("user_id", userId)
-      .order("started_at", { ascending: false })
-      .limit(Math.min(200, Math.max(1, limit))),
+    primarySessionsQuery,
     readStrikeWallet(userId),
   ]);
+
+  const sessionsRes =
+    primarySessionsRes.error && /source|schema cache/i.test(primarySessionsRes.error.message)
+      ? await admin
+          .from("voice_sessions")
+          .select(
+            "id, agent_id, user_id, visitor_id, origin_host, page_url, language_detected, status, started_at, ended_at, duration_seconds, turns_count, tokens_used, tts_chars_used, sc_spent, lead_captured, lead_submission_id, transcript",
+          )
+          .eq("agent_id", agentId)
+          .eq("user_id", userId)
+          .order("started_at", { ascending: false })
+          .limit(Math.min(200, Math.max(1, limit)))
+      : primarySessionsRes;
 
   if (sessionsRes.error) {
     throw new Error(sessionsRes.error.message);
@@ -87,26 +102,30 @@ export async function listVoiceAgentSessions(agentId: string, limit = 50): Promi
   const maxSessionSeconds = Math.max(30, Number(configRes.data?.max_session_seconds ?? 300));
   const todaySeconds = await getDailyVoiceSecondsUsed(agentId, maxSessionSeconds);
 
-  const sessions: VoiceSessionRecord[] = (sessionsRes.data ?? []).map((row) => ({
-    id: String(row.id),
-    agent_id: String(row.agent_id),
-    user_id: String(row.user_id),
-    visitor_id: String(row.visitor_id ?? ""),
-    origin_host: typeof row.origin_host === "string" && row.origin_host ? row.origin_host : null,
-    page_url: typeof row.page_url === "string" && row.page_url ? row.page_url : null,
-    language_detected: typeof row.language_detected === "string" && row.language_detected ? row.language_detected : null,
-    status: readStatus(row.status),
-    started_at: String(row.started_at),
-    ended_at: typeof row.ended_at === "string" ? row.ended_at : null,
-    duration_seconds: Math.max(0, Number(row.duration_seconds ?? 0)),
-    turns_count: Math.max(0, Number(row.turns_count ?? 0)),
-    tokens_used: Math.max(0, Number(row.tokens_used ?? 0)),
-    tts_chars_used: Math.max(0, Number(row.tts_chars_used ?? 0)),
-    sc_spent: Math.max(0, Number(row.sc_spent ?? 0)),
-    lead_captured: row.lead_captured === true,
-    lead_submission_id: typeof row.lead_submission_id === "string" ? row.lead_submission_id : null,
-    transcript: readTranscript(row.transcript),
-  }));
+  const sessions: VoiceSessionRecord[] = (sessionsRes.data ?? []).map((row) => {
+    const raw = row as Record<string, unknown>;
+    return {
+      id: String(raw.id),
+      agent_id: String(raw.agent_id),
+      user_id: String(raw.user_id),
+      visitor_id: String(raw.visitor_id ?? ""),
+      source: raw.source === "demo" ? "demo" : "widget",
+      origin_host: typeof raw.origin_host === "string" && raw.origin_host ? raw.origin_host : null,
+      page_url: typeof raw.page_url === "string" && raw.page_url ? raw.page_url : null,
+      language_detected: typeof raw.language_detected === "string" && raw.language_detected ? raw.language_detected : null,
+      status: readStatus(raw.status),
+      started_at: String(raw.started_at),
+      ended_at: typeof raw.ended_at === "string" ? raw.ended_at : null,
+      duration_seconds: Math.max(0, Number(raw.duration_seconds ?? 0)),
+      turns_count: Math.max(0, Number(raw.turns_count ?? 0)),
+      tokens_used: Math.max(0, Number(raw.tokens_used ?? 0)),
+      tts_chars_used: Math.max(0, Number(raw.tts_chars_used ?? 0)),
+      sc_spent: Math.max(0, Number(raw.sc_spent ?? 0)),
+      lead_captured: raw.lead_captured === true,
+      lead_submission_id: typeof raw.lead_submission_id === "string" ? raw.lead_submission_id : null,
+      transcript: readTranscript(raw.transcript),
+    };
+  });
 
   const totalScSpent = sessions.reduce((acc, item) => acc + item.sc_spent, 0);
   const leadsCaptured = sessions.reduce((acc, item) => acc + (item.lead_captured ? 1 : 0), 0);

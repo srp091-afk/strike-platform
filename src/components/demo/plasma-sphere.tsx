@@ -3,9 +3,102 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Points, PointMaterial } from "@react-three/drei";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { AdditiveBlending, BackSide, CanvasTexture, Color, type Group, type ShaderMaterial } from "three";
+import {
+  AdditiveBlending,
+  BackSide,
+  CanvasTexture,
+  Color,
+  NormalBlending,
+  type Group,
+  type ShaderMaterial,
+} from "three";
 
 export type PlasmaState = "idle" | "listening" | "thinking" | "speaking";
+export type PlasmaTheme = "dark" | "light";
+
+const HEX_PATTERN = /^#[0-9a-fA-F]{6}$/;
+
+export type SpherePalette = {
+  deep: Color;
+  mid: Color;
+  hot: Color;
+  bright: Color;
+  halo: Color;
+  waves: Color;
+  sparksHex: string;
+  bokehHex: string;
+  haloOpacity: number;
+  waveOpacity: number;
+  sparksOpacity: number;
+  bokehOpacity: number;
+  fallbackGradient: string;
+};
+
+/**
+ * Вычисляет палитру шейдеров и частиц из одного HEX-акцента и адаптирует
+ * контраст / яркость под тёмную или светлую тему (без выгорания в белый).
+ */
+export function buildSpherePalette(accentColor: string | undefined, theme: PlasmaTheme): SpherePalette {
+  const safeHex = typeof accentColor === "string" && HEX_PATTERN.test(accentColor.trim()) ? accentColor.trim() : "#ff1f45";
+  const base = new Color(safeHex);
+  const hsl = { h: 0, s: 0, l: 0 };
+  base.getHSL(hsl);
+
+  const sat = hsl.s < 0.08 ? 0.08 : Math.min(1, hsl.s);
+  const fromHsl = (s: number, l: number) => new Color().setHSL(hsl.h, Math.min(1, Math.max(0, s)), Math.min(0.95, Math.max(0.03, l)));
+
+  if (theme === "light") {
+    const deep = fromHsl(sat * 0.95, 0.16);
+    const mid = fromHsl(sat * 0.96, 0.36);
+    const hot = fromHsl(sat * 1.0, Math.min(0.54, Math.max(0.4, hsl.l)));
+    const bright = fromHsl(Math.max(0.45, sat * 0.78), 0.78);
+    const halo = fromHsl(sat * 0.92, 0.52);
+    const waves = fromHsl(sat * 0.95, 0.44);
+    const sparks = fromHsl(sat * 0.96, 0.44);
+    const bokeh = fromHsl(sat * 0.9, 0.56);
+
+    return {
+      deep,
+      mid,
+      hot,
+      bright,
+      halo,
+      waves,
+      sparksHex: `#${sparks.getHexString()}`,
+      bokehHex: `#${bokeh.getHexString()}`,
+      haloOpacity: 0.42,
+      waveOpacity: 0.72,
+      sparksOpacity: 0.78,
+      bokehOpacity: 0.24,
+      fallbackGradient: `conic-gradient(from 0deg, #${deep.getHexString()}, #${mid.getHexString()}, #${hot.getHexString()}, #${mid.getHexString()}, #${deep.getHexString()})`,
+    };
+  }
+
+  const deep = fromHsl(sat * 0.95, 0.06);
+  const mid = fromHsl(sat * 0.95, 0.28);
+  const hot = fromHsl(sat * 1.0, Math.min(0.6, Math.max(0.46, hsl.l)));
+  const bright = fromHsl(Math.max(0.35, sat * 0.65), 0.84);
+  const halo = fromHsl(sat, 0.56);
+  const waves = fromHsl(sat, 0.56);
+  const sparks = fromHsl(sat, 0.58);
+  const bokeh = fromHsl(sat, 0.54);
+
+  return {
+    deep,
+    mid,
+    hot,
+    bright,
+    halo,
+    waves,
+    sparksHex: `#${sparks.getHexString()}`,
+    bokehHex: `#${bokeh.getHexString()}`,
+    haloOpacity: 1.0,
+    waveOpacity: 1.0,
+    sparksOpacity: 1.0,
+    bokehOpacity: 0.5,
+    fallbackGradient: `conic-gradient(from 0deg, #${deep.getHexString()}, #${mid.getHexString()}, #${hot.getHexString()}, #${mid.getHexString()}, #${deep.getHexString()})`,
+  };
+}
 
 /** Симплекс-шум 3D (Ashima Arts / Ian McEwan, MIT). */
 const SIMPLEX = /* glsl */ `
@@ -152,12 +245,13 @@ void main() {
 
 const HALO_FRAGMENT = /* glsl */ `
 uniform float uLevel;
+uniform float uAlphaScale;
 uniform vec3 uColor;
 varying vec3 vNormalW;
 varying vec3 vView;
 void main() {
   float rim = pow(max(dot(normalize(vNormalW), normalize(vView)), 0.0), 3.2);
-  float alpha = rim * (0.3 + uLevel * 0.9);
+  float alpha = min(1.0, rim * (0.3 + uLevel * 0.9) * uAlphaScale);
   gl_FragColor = vec4(uColor * (0.9 + uLevel * 1.2), alpha);
 }
 `;
@@ -175,6 +269,7 @@ const WAVES_FRAGMENT = /* glsl */ `
 uniform float uTime;
 uniform float uLevel;
 uniform float uBass;
+uniform float uAlphaScale;
 uniform vec3 uColor;
 varying vec2 vUv;
 
@@ -194,8 +289,8 @@ void main() {
 
   float line = exp(-y * 70.0) * (1.0 - dx) * 0.75;
   float haze = exp(-y * 3.5) * envelope * (0.12 + uLevel * 1.2) * 0.6;
-  float a = body * 0.9 + line + haze;
-  gl_FragColor = vec4(uColor * a, a);
+  float a = min(1.0, (body * 0.9 + line + haze) * uAlphaScale);
+  gl_FragColor = vec4(uColor, a);
 }
 `;
 
@@ -244,7 +339,17 @@ function readAudio(analyser: AnalyserNode | null, data: Uint8Array<ArrayBuffer>,
   return { level: Math.min(1, average(0, data.length) * 2.4), bass, treble };
 }
 
-function Plasma({ state, analyserRef }: { state: PlasmaState; analyserRef: RefObject<AnalyserNode | null> }) {
+function Plasma({
+  state,
+  analyserRef,
+  palette,
+  theme,
+}: {
+  state: PlasmaState;
+  analyserRef: RefObject<AnalyserNode | null>;
+  palette: SpherePalette;
+  theme: PlasmaTheme;
+}) {
   const viewport = useThree((s) => s.viewport);
   const group = useRef<Group>(null);
   const core = useRef<ShaderMaterial>(null);
@@ -269,6 +374,8 @@ function Plasma({ state, analyserRef }: { state: PlasmaState; analyserRef: RefOb
   }, []);
   const bokeh = useOrbitPoints(90, 21, 1.3, 0.9);
 
+  const blendMode = theme === "light" ? NormalBlending : AdditiveBlending;
+
   const coreUniforms = useMemo(
     () => ({
       uTime: { value: 0 },
@@ -276,18 +383,54 @@ function Plasma({ state, analyserRef }: { state: PlasmaState; analyserRef: RefOb
       uBass: { value: 0 },
       uTreble: { value: 0 },
       uTurb: { value: 0 },
-      uDeep: { value: new Color("#150008") },
-      uCrimson: { value: new Color("#7a0624") },
-      uHot: { value: new Color("#ff1f45") },
-      uBright: { value: new Color("#ff9db0") },
+      uDeep: { value: palette.deep.clone() },
+      uCrimson: { value: palette.mid.clone() },
+      uHot: { value: palette.hot.clone() },
+      uBright: { value: palette.bright.clone() },
     }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
-  const haloUniforms = useMemo(() => ({ uLevel: { value: 0 }, uColor: { value: new Color("#ff2d55") } }), []);
+  const haloUniforms = useMemo(
+    () => ({ uLevel: { value: 0 }, uAlphaScale: { value: palette.haloOpacity }, uColor: { value: palette.halo.clone() } }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   const waveUniforms = useMemo(
-    () => ({ uTime: { value: 0 }, uLevel: { value: 0 }, uBass: { value: 0 }, uColor: { value: new Color("#ff3358") } }),
+    () => ({
+      uTime: { value: 0 },
+      uLevel: { value: 0 },
+      uBass: { value: 0 },
+      uAlphaScale: { value: palette.waveOpacity },
+      uColor: { value: palette.waves.clone() },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
+
+  useEffect(() => {
+    const coreMat = core.current;
+    if (coreMat) {
+      coreMat.uniforms.uDeep?.value.copy(palette.deep);
+      coreMat.uniforms.uCrimson?.value.copy(palette.mid);
+      coreMat.uniforms.uHot?.value.copy(palette.hot);
+      coreMat.uniforms.uBright?.value.copy(palette.bright);
+    }
+    const haloMat = halo.current;
+    if (haloMat) {
+      haloMat.uniforms.uColor?.value.copy(palette.halo);
+      if (haloMat.uniforms.uAlphaScale) haloMat.uniforms.uAlphaScale.value = palette.haloOpacity;
+      haloMat.blending = blendMode;
+      haloMat.needsUpdate = true;
+    }
+    const wavesMat = waves.current;
+    if (wavesMat) {
+      wavesMat.uniforms.uColor?.value.copy(palette.waves);
+      if (wavesMat.uniforms.uAlphaScale) wavesMat.uniforms.uAlphaScale.value = palette.waveOpacity;
+      wavesMat.blending = blendMode;
+      wavesMat.needsUpdate = true;
+    }
+  }, [blendMode, palette]);
 
   useFrame((frame, delta) => {
     const s = smooth.current;
@@ -371,7 +514,7 @@ function Plasma({ state, analyserRef }: { state: PlasmaState; analyserRef: RefOb
           uniforms={waveUniforms}
           transparent
           depthWrite={false}
-          blending={AdditiveBlending}
+          blending={blendMode}
         />
       </mesh>
 
@@ -390,7 +533,7 @@ function Plasma({ state, analyserRef }: { state: PlasmaState; analyserRef: RefOb
             transparent
             depthWrite={false}
             side={BackSide}
-            blending={AdditiveBlending}
+            blending={blendMode}
           />
         </mesh>
       </group>
@@ -400,24 +543,25 @@ function Plasma({ state, analyserRef }: { state: PlasmaState; analyserRef: RefOb
           <PointMaterial
             transparent
             map={softDot}
-            color="#ff2a4a"
+            opacity={palette.sparksOpacity}
+            color={palette.sparksHex}
             size={0.045}
             sizeAttenuation
             depthWrite={false}
-            blending={AdditiveBlending}
+            blending={blendMode}
           />
         </Points>
-        {/* Крупные размытые алые частицы по краям — «боке». */}
+        {/* Крупные размытые частицы по краям — «боке». */}
         <Points positions={bokeh} stride={3} frustumCulled={false}>
           <PointMaterial
             transparent
             map={softDot}
-            opacity={0.5}
-            color="#ff1f45"
+            opacity={palette.bokehOpacity}
+            color={palette.bokehHex}
             size={0.38}
             sizeAttenuation
             depthWrite={false}
-            blending={AdditiveBlending}
+            blending={blendMode}
           />
         </Points>
       </group>
@@ -438,11 +582,16 @@ function hasWebGL() {
 export function PlasmaSphere({
   state,
   analyserRef,
+  accentColor = "#ff1f45",
+  theme = "dark",
 }: {
   state: PlasmaState;
   analyserRef: RefObject<AnalyserNode | null>;
+  accentColor?: string;
+  theme?: PlasmaTheme;
 }) {
   const [webgl, setWebgl] = useState<boolean | null>(null);
+  const palette = useMemo(() => buildSpherePalette(accentColor, theme), [accentColor, theme]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -452,7 +601,10 @@ export function PlasmaSphere({
   return (
     <div aria-hidden className="relative h-full max-h-[26rem] min-h-40 w-full max-w-6xl [mask-image:radial-gradient(ellipse_at_center,black_60%,transparent_98%)]">
       {webgl === false ? (
-        <div className="absolute inset-x-[20%] inset-y-[8%] rounded-full bg-[conic-gradient(from_0deg,#150008,#8c0428,#ff2d55,#8c0428,#150008)] opacity-80 blur-2xl" />
+        <div
+          className="absolute inset-x-[20%] inset-y-[8%] rounded-full opacity-80 blur-2xl"
+          style={{ background: palette.fallbackGradient }}
+        />
       ) : null}
       {webgl ? (
         <Canvas
@@ -460,7 +612,7 @@ export function PlasmaSphere({
           dpr={[1, 2]}
           gl={{ alpha: true, antialias: true, powerPreference: "high-performance" }}
         >
-          <Plasma state={state} analyserRef={analyserRef} />
+          <Plasma state={state} analyserRef={analyserRef} palette={palette} theme={theme} />
         </Canvas>
       ) : null}
     </div>

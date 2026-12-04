@@ -15,6 +15,9 @@ export type VoiceSessionTokenPayload = {
   org: string;
   iat: number;
   exp: number;
+  src?: "widget" | "demo";
+  dslug?: string;
+  max?: number;
 };
 
 let cachedFallbackSecret: Buffer | null = null;
@@ -178,6 +181,9 @@ export function signVoiceSessionToken(input: {
   agentId: string;
   originHost: string;
   ttlSeconds?: number;
+  source?: "widget" | "demo";
+  demoSlug?: string | null;
+  maxSessionSeconds?: number;
 }): { token: string; expiresAt: number } {
   const now = Date.now();
   const ttlSec = Math.min(MAX_TOKEN_TTL_SEC, Math.max(30, Math.round(input.ttlSeconds ?? DEFAULT_TOKEN_TTL_SEC)));
@@ -189,6 +195,11 @@ export function signVoiceSessionToken(input: {
     org: input.originHost.toLowerCase(),
     iat: now,
     exp,
+    ...(input.source ? { src: input.source } : {}),
+    ...(input.demoSlug ? { dslug: input.demoSlug } : {}),
+    ...(typeof input.maxSessionSeconds === "number" && Number.isFinite(input.maxSessionSeconds)
+      ? { max: Math.max(15, Math.round(input.maxSessionSeconds)) }
+      : {}),
   };
 
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
@@ -248,7 +259,24 @@ export function verifyVoiceSessionToken(token: string | null | undefined):
     return { ok: false, status: 401, error: "Время голосовой сессии истекло." };
   }
 
-  return { ok: true, payload: { sid, aid, org, iat, exp } };
+  const src = record.src === "demo" ? "demo" : record.src === "widget" ? "widget" : undefined;
+  const dslug = typeof record.dslug === "string" && record.dslug.trim() ? record.dslug.trim() : undefined;
+  const maxRaw = Number(record.max);
+  const max = Number.isFinite(maxRaw) && maxRaw > 0 ? Math.round(maxRaw) : undefined;
+
+  return {
+    ok: true,
+    payload: {
+      sid,
+      aid,
+      org,
+      iat,
+      exp,
+      ...(src ? { src } : {}),
+      ...(dslug ? { dslug } : {}),
+      ...(max ? { max } : {}),
+    },
+  };
 }
 
 export function extractBearerToken(request: Request): string | null {

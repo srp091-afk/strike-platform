@@ -5,15 +5,19 @@ import { revalidatePath } from "next/cache";
 import { assertCanCreateAgent } from "@/lib/access";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+import { getDemoVoiceSecondsUsed, isDemoSlugAvailable } from "@/lib/voice/demo";
 import {
   DEFAULT_VOICE_CONFIG,
   DEFAULT_VOICE_SYSTEM_PROMPT,
+  generateRandomDemoSlug,
   normalizeVoiceModel,
   readVoiceConfig,
+  validateDemoSlug,
   voiceAgentCreateSchema,
   voiceAgentUpdateSchema,
   type VoiceAgentConfig,
   type VoiceAgentRecord,
+  type VoiceDemoConfig,
 } from "@/lib/voice/types";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -30,9 +34,71 @@ function isMissingVoiceMigration(message: string) {
   return /agent_type|voice_agent_configs|schema cache/i.test(message);
 }
 
+function isMissingDemoMigration(message: string) {
+  return /demo_slug|demo_enabled|demo_config/i.test(message);
+}
+
+function isDuplicateDemoSlugError(error: { code?: string; message?: string } | null | undefined) {
+  if (!error) return false;
+  return error.code === "23505" || /demo_slug/i.test(error.message ?? "");
+}
+
+function toVoiceConfigDbPayload(config: VoiceAgentConfig): Record<string, unknown> {
+  const { demo, ...rest } = config;
+  const demoJson = {
+    theme: demo.theme,
+    accentColor: demo.accentColor,
+    brandName: demo.brandName,
+    logoUrl: demo.logoUrl,
+    suggestedQuestions: demo.suggestedQuestions,
+    expiresAt: demo.expiresAt,
+    maxTotalMinutes: demo.maxTotalMinutes,
+    maxSessionMinutes: demo.maxSessionMinutes,
+    showPoweredBy: demo.showPoweredBy,
+    usageResetAt: demo.usageResetAt,
+  };
+  return {
+    ...rest,
+    demo_enabled: demo.enabled,
+    demo_slug: demo.slug || null,
+    demo_config: demoJson,
+  };
+}
+
+async function resolveDemoSlugForSave(
+  demo: VoiceDemoConfig,
+  excludeAgentId?: string | null,
+): Promise<VoiceDemoConfig> {
+  if (demo.slug) {
+    const checked = validateDemoSlug(demo.slug);
+    if (!checked.ok) {
+      throw new VoiceAgentError(checked.error, 400);
+    }
+    const available = await isDemoSlugAvailable(checked.slug, excludeAgentId);
+    if (!available) {
+      throw new VoiceAgentError("Эта демо-ссылка уже занята другим агентом. Выберите другое имя.", 409);
+    }
+    return { ...demo, slug: checked.slug };
+  }
+
+  if (!demo.enabled) {
+    return demo;
+  }
+
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const candidate = generateRandomDemoSlug(9);
+    const available = await isDemoSlugAvailable(candidate, excludeAgentId);
+    if (available) {
+      return { ...demo, slug: candidate };
+    }
+  }
+  throw new VoiceAgentError("Не удалось подобрать уникальную демо-ссылку. Попробуйте ещё раз.", 500);
+}
+
 function mapVoiceAgentRow(
   agentRow: Record<string, unknown>,
   configRow: Record<string, unknown> | null,
+  demoUsedSeconds = 0,
 ): VoiceAgentRecord {
   return {
     id: String(agentRow.id),
@@ -48,6 +114,7 @@ function mapVoiceAgentRow(
       typeof agentRow.notify_email_address === "string" && agentRow.notify_email_address ? agentRow.notify_email_address : null,
     created_at: typeof agentRow.created_at === "string" ? agentRow.created_at : new Date().toISOString(),
     config: readVoiceConfig(configRow),
+    demo_used_seconds: demoUsedSeconds,
   };
 }
 
@@ -85,10 +152,14 @@ export async function getVoiceAgentById(agentId: string): Promise<VoiceAgentReco
     throw new VoiceAgentError(configResult.error.message, 500);
   }
 
-  return mapVoiceAgentRow(
+  const mapped = mapVoiceAgentRow(
     agentResult.data as Record<string, unknown>,
     (configResult.data as Record<string, unknown> | null) ?? null,
   );
+  const demoUsedSeconds = mapped.config.demo.slug
+    ? await getDemoVoiceSecondsUsed(agentId, mapped.config.demo)
+    : 0;
+  return { ...mapped, demo_used_seconds: demoUsedSeconds };
 }
 
 /** Создаёт нового голосового агента в agents + voice_agent_configs. */
@@ -103,11 +174,15 @@ export async function createVoiceAgent(rawInput: unknown): Promise<VoiceAgentRec
 
   const input = parsed.data;
   const admin = createSupabaseAdminClient();
-  const mergedConfig: VoiceAgentConfig = readVoiceConfig({
+  const rawMerged = readVoiceConfig({
     ...DEFAULT_VOICE_CONFIG,
     ...(input.config ?? {}),
     sc_per_minute: DEFAULT_VOICE_CONFIG.sc_per_minute,
   });
+  const mergedConfig: VoiceAgentConfig = {
+    ...rawMerged,
+    demo: await resolveDemoSlugForSave(rawMerged.demo),
+  };
 
   const insertAgent = await admin
     .from("agents")
@@ -137,27 +212,47 @@ export async function createVoiceAgent(rawInput: unknown): Promise<VoiceAgentRec
   }
 
   const agentId = String(insertAgent.data.id);
+  const insertPayload = toVoiceConfigDbPayload(mergedConfig);
   let insertConfig = await admin
     .from("voice_agent_configs")
-    .insert({ agent_id: agentId, ...mergedConfig })
+    .insert({ agent_id: agentId, ...insertPayload })
     .select("*")
     .single();
 
-  if (insertConfig.error && /thinking_fillers/i.test(insertConfig.error.message)) {
-    if (mergedConfig.thinking_fillers.enabled) {
+  if (insertConfig.error && (isMissingDemoMigration(insertConfig.error.message) || /thinking_fillers/i.test(insertConfig.error.message))) {
+    if (isMissingDemoMigration(insertConfig.error.message) && mergedConfig.demo.enabled) {
+      await admin.from("agents").delete().eq("id", agentId).eq("user_id", userId);
+      throw new VoiceAgentError(
+        "Примените миграцию 20261204_voice_agent_demo_links.sql, чтобы включать публичные демо-ссылки.",
+        503,
+      );
+    }
+    if (/thinking_fillers/i.test(insertConfig.error.message) && mergedConfig.thinking_fillers.enabled) {
       await admin.from("agents").delete().eq("id", agentId).eq("user_id", userId);
       throw new VoiceAgentError(
         "Примените миграцию 20261204_voice_thinking_fillers.sql, чтобы сохранять настройки заполнения пауз.",
         503,
       );
     }
-    const configWithoutFillers = { ...mergedConfig } as Record<string, unknown>;
-    delete configWithoutFillers.thinking_fillers;
+    const fallbackPayload = { ...insertPayload };
+    if (/thinking_fillers/i.test(insertConfig.error.message)) {
+      delete fallbackPayload.thinking_fillers;
+    }
+    if (isMissingDemoMigration(insertConfig.error.message)) {
+      delete fallbackPayload.demo_enabled;
+      delete fallbackPayload.demo_slug;
+      delete fallbackPayload.demo_config;
+    }
     insertConfig = await admin
       .from("voice_agent_configs")
-      .insert({ agent_id: agentId, ...configWithoutFillers })
+      .insert({ agent_id: agentId, ...fallbackPayload })
       .select("*")
       .single();
+  }
+
+  if (insertConfig.error && isDuplicateDemoSlugError(insertConfig.error)) {
+    await admin.from("agents").delete().eq("id", agentId).eq("user_id", userId);
+    throw new VoiceAgentError("Эта демо-ссылка уже занята другим агентом. Выберите другое имя.", 409);
   }
 
   if (insertConfig.error || !insertConfig.data) {
@@ -171,10 +266,14 @@ export async function createVoiceAgent(rawInput: unknown): Promise<VoiceAgentRec
 
   revalidatePath("/agents");
   revalidatePath("/dashboard");
+  if (mergedConfig.demo.slug) {
+    revalidatePath(`/demo/${mergedConfig.demo.slug}`);
+  }
 
   return mapVoiceAgentRow(
     insertAgent.data as Record<string, unknown>,
     insertConfig.data as Record<string, unknown>,
+    0,
   );
 }
 
@@ -230,32 +329,55 @@ export async function updateVoiceAgent(agentId: string, rawInput: unknown): Prom
     agentRow = updated.data as Record<string, unknown>;
   }
 
-  const nextConfig = readVoiceConfig({
+  const rawNextConfig = readVoiceConfig({
     ...existing.config,
     ...(input.config ?? {}),
+    demo: input.config?.demo ? { ...existing.config.demo, ...input.config.demo } : existing.config.demo,
     sc_per_minute: existing.config.sc_per_minute,
   });
+  const nextConfig: VoiceAgentConfig = {
+    ...rawNextConfig,
+    demo: await resolveDemoSlugForSave(rawNextConfig.demo, agentId),
+  };
 
+  const upsertPayload = toVoiceConfigDbPayload(nextConfig);
   let upsertedConfig = await admin
     .from("voice_agent_configs")
-    .upsert({ agent_id: agentId, ...nextConfig }, { onConflict: "agent_id" })
+    .upsert({ agent_id: agentId, ...upsertPayload }, { onConflict: "agent_id" })
     .select("*")
     .single();
 
-  if (upsertedConfig.error && /thinking_fillers/i.test(upsertedConfig.error.message)) {
-    if (nextConfig.thinking_fillers.enabled) {
+  if (upsertedConfig.error && (isMissingDemoMigration(upsertedConfig.error.message) || /thinking_fillers/i.test(upsertedConfig.error.message))) {
+    if (isMissingDemoMigration(upsertedConfig.error.message) && nextConfig.demo.enabled) {
+      throw new VoiceAgentError(
+        "Примените миграцию 20261204_voice_agent_demo_links.sql, чтобы включать публичные демо-ссылки.",
+        503,
+      );
+    }
+    if (/thinking_fillers/i.test(upsertedConfig.error.message) && nextConfig.thinking_fillers.enabled) {
       throw new VoiceAgentError(
         "Примените миграцию 20261204_voice_thinking_fillers.sql, чтобы сохранять настройки заполнения пауз.",
         503,
       );
     }
-    const configWithoutFillers = { ...nextConfig } as Record<string, unknown>;
-    delete configWithoutFillers.thinking_fillers;
+    const fallbackPayload = { ...upsertPayload };
+    if (/thinking_fillers/i.test(upsertedConfig.error.message)) {
+      delete fallbackPayload.thinking_fillers;
+    }
+    if (isMissingDemoMigration(upsertedConfig.error.message)) {
+      delete fallbackPayload.demo_enabled;
+      delete fallbackPayload.demo_slug;
+      delete fallbackPayload.demo_config;
+    }
     upsertedConfig = await admin
       .from("voice_agent_configs")
-      .upsert({ agent_id: agentId, ...configWithoutFillers }, { onConflict: "agent_id" })
+      .upsert({ agent_id: agentId, ...fallbackPayload }, { onConflict: "agent_id" })
       .select("*")
       .single();
+  }
+
+  if (upsertedConfig.error && isDuplicateDemoSlugError(upsertedConfig.error)) {
+    throw new VoiceAgentError("Эта демо-ссылка уже занята другим агентом. Выберите другое имя.", 409);
   }
 
   if (upsertedConfig.error || !upsertedConfig.data) {
@@ -264,6 +386,16 @@ export async function updateVoiceAgent(agentId: string, rawInput: unknown): Prom
 
   revalidatePath("/agents");
   revalidatePath(`/agents/${agentId}`);
+  if (existing.config.demo.slug) {
+    revalidatePath(`/demo/${existing.config.demo.slug}`);
+  }
+  if (nextConfig.demo.slug && nextConfig.demo.slug !== existing.config.demo.slug) {
+    revalidatePath(`/demo/${nextConfig.demo.slug}`);
+  }
+
+  const demoUsedSeconds = nextConfig.demo.slug
+    ? await getDemoVoiceSecondsUsed(agentId, nextConfig.demo)
+    : 0;
 
   if (!agentRow) {
     const reloaded = await getVoiceAgentById(agentId);
@@ -271,7 +403,7 @@ export async function updateVoiceAgent(agentId: string, rawInput: unknown): Prom
     return reloaded;
   }
 
-  return mapVoiceAgentRow(agentRow, upsertedConfig.data as Record<string, unknown>);
+  return mapVoiceAgentRow(agentRow, upsertedConfig.data as Record<string, unknown>, demoUsedSeconds);
 }
 
 /** Удаляет голосового агента (каскадно удалятся voice_agent_configs, voice_sessions и файлы БЗ). */

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toaster";
+import { VoiceDemoCard } from "@/components/voice/voice-demo-card";
 import { VoiceSpherePlayer } from "@/components/voice/voice-sphere-player";
 import {
   matchVoiceSpeechPreset,
@@ -34,6 +35,7 @@ const PREVIEW_ALIGN: Record<VoiceWidgetPosition, string> = {
 
 export function VoiceWidgetBuilder({
   agentId,
+  demoUsedSeconds = 0,
   hasUnsavedChanges,
   saving,
   config,
@@ -41,6 +43,7 @@ export function VoiceWidgetBuilder({
   onSaveAgent,
 }: {
   agentId: string | null;
+  demoUsedSeconds?: number;
   hasUnsavedChanges: boolean;
   saving: boolean;
   config: VoiceAgentConfig;
@@ -116,8 +119,16 @@ export function VoiceWidgetBuilder({
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_390px] lg:items-start">
-      {/* Левая колонка: настройки конструктора и безопасности */}
+      {/* Левая колонка: демо-ссылка, настройки конструктора и безопасности */}
       <div className="grid min-w-0 gap-4">
+        <VoiceDemoCard
+          agentId={agentId}
+          demo={config.demo}
+          demoUsedSeconds={demoUsedSeconds}
+          hasUnsavedChanges={hasUnsavedChanges}
+          onChange={(patch) => onChange({ demo: { ...config.demo, ...patch } })}
+        />
+
         <section className={cardClass}>
           <div className="flex items-center justify-between gap-3">
             <div>

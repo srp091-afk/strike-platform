@@ -13,7 +13,7 @@ export async function POST(request: NextRequest) {
   } | null;
 
   const fallbackToken = typeof body?.sessionToken === "string" ? body.sessionToken : null;
-  const auth = await authorizePublicVoiceSession(request, fallbackToken);
+  const auth = await authorizePublicVoiceSession(request, fallbackToken, { allowClosing: true });
   if (!auth.ok) return auth.response;
 
   const status =

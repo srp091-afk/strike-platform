@@ -153,6 +153,9 @@ export async function createPublicVoiceSession(input: {
   visitorId: string;
   originHost: string;
   pageUrl?: string | null;
+  source?: "widget" | "demo";
+  demoSlug?: string | null;
+  maxSessionSecondsOverride?: number;
 }) {
   const allowance = await checkVoiceStartAllowance({
     agentId: input.agent.id,
@@ -168,24 +171,46 @@ export async function createPublicVoiceSession(input: {
     };
   }
 
+  const effectiveMaxSessionSeconds =
+    typeof input.maxSessionSecondsOverride === "number" && Number.isFinite(input.maxSessionSecondsOverride)
+      ? Math.min(allowance.effectiveMaxSessionSeconds, Math.max(15, Math.round(input.maxSessionSecondsOverride)))
+      : allowance.effectiveMaxSessionSeconds;
+
   const admin = createSupabaseAdminClient();
   const visitorId = input.visitorId.trim().slice(0, 80) || crypto.randomUUID();
   const pageUrl = typeof input.pageUrl === "string" && input.pageUrl.trim() ? input.pageUrl.trim().slice(0, 500) : null;
+  const sessionSource = input.source === "demo" ? "demo" : "widget";
+  const demoSlug = input.demoSlug ? input.demoSlug.trim().slice(0, 64) : null;
 
-  const { data, error } = await admin
+  const baseRow = {
+    agent_id: input.agent.id,
+    user_id: input.agent.userId,
+    visitor_id: visitorId,
+    origin_host: input.originHost.slice(0, 255),
+    page_url: pageUrl,
+    status: "active",
+    transcript: [],
+  };
+
+  let insertResult = await admin
     .from("voice_sessions")
     .insert({
-      agent_id: input.agent.id,
-      user_id: input.agent.userId,
-      visitor_id: visitorId,
-      origin_host: input.originHost.slice(0, 255),
-      page_url: pageUrl,
-      status: "active",
-      transcript: [],
+      ...baseRow,
+      source: sessionSource,
+      demo_slug: demoSlug,
     })
     .select("id, started_at")
     .single();
 
+  if (insertResult.error && /source|demo_slug|schema cache/i.test(insertResult.error.message)) {
+    insertResult = await admin
+      .from("voice_sessions")
+      .insert(baseRow)
+      .select("id, started_at")
+      .single();
+  }
+
+  const { data, error } = insertResult;
   if (error || !data) {
     return {
       ok: false as const,
@@ -199,7 +224,10 @@ export async function createPublicVoiceSession(input: {
     sessionId,
     agentId: input.agent.id,
     originHost: input.originHost,
-    ttlSeconds: allowance.effectiveMaxSessionSeconds + 30,
+    ttlSeconds: effectiveMaxSessionSeconds + 30,
+    source: sessionSource,
+    demoSlug,
+    maxSessionSeconds: effectiveMaxSessionSeconds,
   });
 
   return {
@@ -207,7 +235,7 @@ export async function createPublicVoiceSession(input: {
     sessionId,
     sessionToken: token,
     expiresAt,
-    widgetConfig: toPublicWidgetConfig(input.agent, allowance.effectiveMaxSessionSeconds),
+    widgetConfig: toPublicWidgetConfig(input.agent, effectiveMaxSessionSeconds),
   };
 }
 

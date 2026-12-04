@@ -144,6 +144,7 @@ export function VoiceAgentDialog({
   const [siteUrl, setSiteUrl] = useState("");
   const [parsingSite, setParsingSite] = useState(false);
   const [customFillersText, setCustomFillersText] = useState("");
+  const [demoUsedSeconds, setDemoUsedSeconds] = useState(0);
   const [voicePickerOpen, setVoicePickerOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
 
@@ -199,6 +200,7 @@ export function VoiceAgentDialog({
         setDraft(loaded);
         setBaseline(loaded);
         setCustomFillersText(loaded.config.thinking_fillers.custom_phrases.join(", "));
+        setDemoUsedSeconds(data.agent.demo_used_seconds ?? 0);
         setPersistedId(data.agent.id);
       } catch {
         if (!cancelled) setLoadError("Не удалось загрузить голосового агента.");
@@ -351,6 +353,7 @@ export function VoiceAgentDialog({
       setDraft(savedDraft);
       setBaseline(savedDraft);
       setCustomFillersText(savedDraft.config.thinking_fillers.custom_phrases.join(", "));
+      setDemoUsedSeconds(data.agent.demo_used_seconds ?? 0);
       void swrMutate("/api/agents");
       onSaved();
       if (showToast) toast.success(persistedId ? "Голосовой агент обновлён" : "Голосовой агент создан");
@@ -1214,6 +1217,7 @@ export function VoiceAgentDialog({
                   <TabsContent value="widget">
                     <VoiceWidgetBuilder
                       agentId={persistedId}
+                      demoUsedSeconds={demoUsedSeconds}
                       hasUnsavedChanges={dirty}
                       saving={saving}
                       config={draft.config}

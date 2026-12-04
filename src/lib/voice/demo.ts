@@ -1,0 +1,244 @@
+import "server-only";
+
+import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+import { loadPublicVoiceAgent, type LoadedVoiceAgent } from "@/lib/voice/pipeline";
+import {
+  matchVoiceSpeechPreset,
+  normalizeDemoSlug,
+  validateDemoSlug,
+  type VoiceDemoConfig,
+  type VoiceDemoTheme,
+  type VoiceSpeechPresetId,
+  type VoiceThinkingFillersConfig,
+} from "@/lib/voice/types";
+
+export type DemoUnavailableReason = "not_found" | "disabled" | "expired" | "limit_reached";
+
+export type PublicDemoPayload = {
+  slug: string;
+  theme: VoiceDemoTheme;
+  accentColor: string;
+  brandName: string;
+  logoUrl: string | null;
+  suggestedQuestions: string[];
+  showPoweredBy: boolean;
+  greetingText: string;
+  language: string;
+  allowInterruptions: boolean;
+  silenceTimeoutMs: number;
+  idleTimeoutSec: number;
+  maxSessionSeconds: number;
+  remainingTotalSeconds: number | null;
+  thinkingFillers: VoiceThinkingFillersConfig;
+  speechPreset: VoiceSpeechPresetId | null;
+};
+
+export type DemoAvailabilityResult =
+  | {
+      ok: true;
+      agent: LoadedVoiceAgent;
+      usedSeconds: number;
+      remainingTotalSeconds: number | null;
+      effectiveMaxSessionSeconds: number;
+      publicDemo: PublicDemoPayload;
+    }
+  | {
+      ok: false;
+      reason: DemoUnavailableReason;
+      status: number;
+      error: string;
+      theme: VoiceDemoTheme;
+      accentColor: string;
+      brandName: string;
+      logoUrl: string | null;
+      showPoweredBy: boolean;
+    };
+
+/** Подсчитывает суммарно израсходованные секунды по всем демо-сессиям агента с момента usageResetAt. */
+export async function getDemoVoiceSecondsUsed(
+  agentId: string,
+  demo: Pick<VoiceDemoConfig, "usageResetAt" | "maxSessionMinutes">,
+): Promise<number> {
+  const admin = createSupabaseAdminClient();
+  let query = admin
+    .from("voice_sessions")
+    .select("duration_seconds, started_at, status")
+    .eq("agent_id", agentId)
+    .eq("source", "demo");
+
+  if (demo.usageResetAt) {
+    query = query.gte("started_at", demo.usageResetAt);
+  }
+
+  const { data, error } = await query;
+  if (error || !data) {
+    return 0;
+  }
+
+  const nowMs = Date.now();
+  const maxSessionSec = Math.max(60, (demo.maxSessionMinutes ?? 5) * 60);
+
+  let total = 0;
+  for (const row of data) {
+    const duration = Number(row.duration_seconds ?? 0);
+    const safeDuration = Number.isFinite(duration) ? Math.max(0, duration) : 0;
+    if (row.status === "active" && typeof row.started_at === "string") {
+      const startedMs = Date.parse(row.started_at);
+      if (Number.isFinite(startedMs)) {
+        const elapsed = Math.max(0, Math.round((nowMs - startedMs) / 1000));
+        total += Math.max(safeDuration, Math.min(maxSessionSec, elapsed));
+        continue;
+      }
+    }
+    total += safeDuration;
+  }
+
+  return Math.max(0, Math.round(total));
+}
+
+/** Проверяет, свободен ли demo_slug в БД. */
+export async function isDemoSlugAvailable(slug: string, excludeAgentId?: string | null): Promise<boolean> {
+  const normalized = normalizeDemoSlug(slug);
+  if (!normalized) return false;
+  const admin = createSupabaseAdminClient();
+
+  let query = admin
+    .from("voice_agent_configs")
+    .select("agent_id")
+    .ilike("demo_slug", normalized)
+    .limit(1);
+
+  if (excludeAgentId) {
+    query = query.neq("agent_id", excludeAgentId);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    // Если колонка demo_slug ещё не добавлена миграцией — не блокируем базовое сохранение агента.
+    if (/demo_slug|schema cache/i.test(error.message)) {
+      return true;
+    }
+    return false;
+  }
+  return !data || data.length === 0;
+}
+
+/** Загружает голосового агента по публичному demo_slug (без приватного вывода наружу). */
+export async function loadVoiceAgentByDemoSlug(rawSlug: string): Promise<LoadedVoiceAgent | null> {
+  const checked = validateDemoSlug(rawSlug);
+  if (!checked.ok) return null;
+
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await admin
+    .from("voice_agent_configs")
+    .select("agent_id")
+    .ilike("demo_slug", checked.slug)
+    .maybeSingle();
+
+  if (error || !data?.agent_id) {
+    return null;
+  }
+
+  const agent = await loadPublicVoiceAgent(String(data.agent_id));
+  if (!agent || agent.config.demo.slug !== checked.slug) {
+    return null;
+  }
+  return agent;
+}
+
+/** Проверяет доступность демо-страницы и лимиты на сервере. Возвращает строго публичный payload без системных инструкций/ключей. */
+export async function evaluateDemoAvailability(agent: LoadedVoiceAgent | null): Promise<DemoAvailabilityResult> {
+  if (!agent) {
+    return {
+      ok: false,
+      reason: "not_found",
+      status: 404,
+      error: "Демо-страница не найдена.",
+      theme: "dark",
+      accentColor: "#E11D48",
+      brandName: "",
+      logoUrl: null,
+      showPoweredBy: true,
+    };
+  }
+
+  const { config } = agent;
+  const { demo } = config;
+  const brandName = demo.brandName || agent.name;
+  const baseMeta = {
+    theme: demo.theme,
+    accentColor: demo.accentColor,
+    brandName,
+    logoUrl: demo.logoUrl,
+    showPoweredBy: demo.showPoweredBy !== false,
+  };
+
+  if (!agent.isActive || !demo.enabled || !demo.slug) {
+    return {
+      ok: false,
+      reason: "disabled",
+      status: 404,
+      error: "Публичное демо отключено владельцем.",
+      ...baseMeta,
+    };
+  }
+
+  if (demo.expiresAt) {
+    const expiresMs = Date.parse(demo.expiresAt);
+    if (Number.isFinite(expiresMs) && expiresMs <= Date.now()) {
+      return {
+        ok: false,
+        reason: "expired",
+        status: 403,
+        error: "Срок действия демо-ссылки истёк.",
+        ...baseMeta,
+      };
+    }
+  }
+
+  const usedSeconds = await getDemoVoiceSecondsUsed(agent.id, demo);
+  const maxTotalSeconds = demo.maxTotalMinutes ? demo.maxTotalMinutes * 60 : null;
+
+  if (maxTotalSeconds !== null && usedSeconds >= maxTotalSeconds) {
+    return {
+      ok: false,
+      reason: "limit_reached",
+      status: 403,
+      error: "Лимит времени этого демо исчерпан.",
+      ...baseMeta,
+    };
+  }
+
+  const remainingTotalSeconds = maxTotalSeconds !== null ? Math.max(0, maxTotalSeconds - usedSeconds) : null;
+  const demoSessionCap = demo.maxSessionMinutes ? demo.maxSessionMinutes * 60 : config.max_session_seconds;
+  const effectiveMaxSessionSeconds = Math.max(
+    15,
+    Math.min(config.max_session_seconds, demoSessionCap, remainingTotalSeconds ?? Number.POSITIVE_INFINITY),
+  );
+
+  return {
+    ok: true,
+    agent,
+    usedSeconds,
+    remainingTotalSeconds,
+    effectiveMaxSessionSeconds,
+    publicDemo: {
+      slug: demo.slug,
+      theme: demo.theme,
+      accentColor: demo.accentColor,
+      brandName,
+      logoUrl: demo.logoUrl,
+      suggestedQuestions: demo.suggestedQuestions,
+      showPoweredBy: demo.showPoweredBy !== false,
+      greetingText: config.greeting_text,
+      language: config.language,
+      allowInterruptions: config.allow_interruptions,
+      silenceTimeoutMs: config.silence_timeout_ms,
+      idleTimeoutSec: config.idle_timeout_sec,
+      maxSessionSeconds: effectiveMaxSessionSeconds,
+      remainingTotalSeconds,
+      thinkingFillers: config.thinking_fillers,
+      speechPreset: matchVoiceSpeechPreset(config),
+    },
+  };
+}
