@@ -359,6 +359,57 @@ export const VOICE_BACKCHANNEL_STYLES: ReadonlyArray<{
   { value: "calm", label: "Спокойный" },
 ];
 
+export type VoiceSilenceReengageMode = "smart" | "phrases";
+export type VoiceSilenceReengageStyle = "auto" | "friendly" | "business" | "calm";
+export type VoiceSilenceReengageAttempts = 1 | 2 | 3;
+
+export type VoiceSilenceReengageConfig = {
+  enabled: boolean;
+  delay_sec: number;
+  max_attempts: VoiceSilenceReengageAttempts;
+  mode: VoiceSilenceReengageMode;
+  style: VoiceSilenceReengageStyle;
+  custom_phrases: string[];
+};
+
+export const DEFAULT_VOICE_SILENCE_REENGAGE: VoiceSilenceReengageConfig = {
+  enabled: false,
+  delay_sec: 8,
+  max_attempts: 2,
+  mode: "smart",
+  style: "auto",
+  custom_phrases: [],
+};
+
+export const VOICE_SILENCE_REENGAGE_ATTEMPTS: readonly VoiceSilenceReengageAttempts[] = [1, 2, 3];
+
+export const VOICE_SILENCE_REENGAGE_MODES: ReadonlyArray<{
+  value: VoiceSilenceReengageMode;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: "smart",
+    label: "По контексту (LLM)",
+    description: "Естественная реплика с учётом диалога и имени клиента («Андрей, вы тут?»).",
+  },
+  {
+    value: "phrases",
+    label: "Быстрые фразы",
+    description: "Мгновенные заготовленные реплики без лишнего запроса к LLM.",
+  },
+];
+
+export const VOICE_SILENCE_REENGAGE_STYLES: ReadonlyArray<{
+  value: VoiceSilenceReengageStyle;
+  label: string;
+}> = [
+  { value: "auto", label: "Авто (под стиль голоса)" },
+  { value: "friendly", label: "Приятельский" },
+  { value: "business", label: "Деловой" },
+  { value: "calm", label: "Спокойный" },
+];
+
 export type VoiceAgentConfig = {
   language: string;
   multilingual: boolean;
@@ -377,6 +428,7 @@ export type VoiceAgentConfig = {
   idle_timeout_sec: number;
   thinking_fillers: VoiceThinkingFillersConfig;
   backchanneling: VoiceBackchannelingConfig;
+  silence_reengage: VoiceSilenceReengageConfig;
   widget_enabled: boolean;
   widget_title: string;
   widget_subtitle: string;
@@ -432,6 +484,7 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   idle_timeout_sec: 30,
   thinking_fillers: DEFAULT_VOICE_THINKING_FILLERS,
   backchanneling: DEFAULT_VOICE_BACKCHANNELING,
+  silence_reengage: DEFAULT_VOICE_SILENCE_REENGAGE,
   widget_enabled: true,
   widget_title: "Голосовой ассистент",
   widget_subtitle: "Говорите или напишите вопрос",
@@ -562,6 +615,16 @@ export const voiceConfigInputSchema = z.object({
       custom_phrases: z.array(z.string().trim().min(1).max(80)).max(10).optional(),
     })
     .optional(),
+  silence_reengage: z
+    .object({
+      enabled: z.boolean().optional(),
+      delay_sec: z.number().int().min(4).max(20).optional(),
+      max_attempts: z.number().int().min(1).max(3).optional(),
+      mode: z.enum(["smart", "phrases"]).optional(),
+      style: z.enum(["auto", "friendly", "business", "calm"]).optional(),
+      custom_phrases: z.array(z.string().trim().min(1).max(120)).max(10).optional(),
+    })
+    .optional(),
   widget_enabled: z.boolean().optional(),
   widget_title: z.string().trim().min(1).max(120).optional(),
   widget_subtitle: z.string().trim().max(200).optional(),
@@ -664,6 +727,7 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     idle_timeout_sec: clampInt(source.idle_timeout_sec, DEFAULT_VOICE_CONFIG.idle_timeout_sec, 10, 180),
     thinking_fillers: readThinkingFillers(source.thinking_fillers),
     backchanneling: readBackchanneling(source.backchanneling),
+    silence_reengage: readSilenceReengage(source.silence_reengage),
     widget_enabled: source.widget_enabled !== false,
     widget_title: readString(source.widget_title, DEFAULT_VOICE_CONFIG.widget_title, 120),
     widget_subtitle: readStringAllowEmpty(source.widget_subtitle, DEFAULT_VOICE_CONFIG.widget_subtitle, 200),
@@ -824,6 +888,31 @@ function readBackchanneling(value: unknown): VoiceBackchannelingConfig {
     }
   }
   return { enabled, frequency, style, custom_phrases: phrases };
+}
+
+function readSilenceReengage(value: unknown): VoiceSilenceReengageConfig {
+  const raw = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const enabled = raw.enabled === true;
+  const delay_sec = clampInt(raw.delay_sec, DEFAULT_VOICE_SILENCE_REENGAGE.delay_sec, 4, 20);
+  const attemptsNum = clampInt(raw.max_attempts, DEFAULT_VOICE_SILENCE_REENGAGE.max_attempts, 1, 3);
+  const max_attempts: VoiceSilenceReengageAttempts = attemptsNum === 1 ? 1 : attemptsNum === 3 ? 3 : 2;
+  const mode: VoiceSilenceReengageMode = raw.mode === "phrases" ? "phrases" : "smart";
+  const style: VoiceSilenceReengageStyle =
+    raw.style === "friendly" || raw.style === "business" || raw.style === "calm" ? raw.style : "auto";
+  const phrases: string[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(raw.custom_phrases)) {
+    for (const item of raw.custom_phrases) {
+      if (typeof item !== "string") continue;
+      const trimmed = item.trim().slice(0, 120);
+      const key = trimmed.toLowerCase();
+      if (!trimmed || seen.has(key)) continue;
+      seen.add(key);
+      phrases.push(trimmed);
+      if (phrases.length >= 10) break;
+    }
+  }
+  return { enabled, delay_sec, max_attempts, mode, style, custom_phrases: phrases };
 }
 
 export function normalizeVoiceModel(value: unknown): AgentModel {

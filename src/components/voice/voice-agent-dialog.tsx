@@ -19,7 +19,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toaster";
 import { activeAccountHeader } from "@/lib/active-account";
 import { AGENT_MODELS, DEFAULT_AGENT_MODEL, type AgentModel } from "@/lib/agent-models";
-import { parseCustomFillerPhrases, resolveBackchannelPhrases, resolveThinkingFillerPhrases } from "@/lib/voice/fillers";
+import {
+  parseCustomFillerPhrases,
+  resolveBackchannelPhrases,
+  resolveSilenceReengagePhrases,
+  resolveThinkingFillerPhrases,
+} from "@/lib/voice/fillers";
 import {
   DEFAULT_VOICE_CONFIG,
   DEFAULT_VOICE_SYSTEM_PROMPT,
@@ -31,6 +36,9 @@ import {
   VOICE_BACKCHANNEL_STYLES,
   VOICE_ENGINES,
   VOICE_LANGUAGES,
+  VOICE_SILENCE_REENGAGE_ATTEMPTS,
+  VOICE_SILENCE_REENGAGE_MODES,
+  VOICE_SILENCE_REENGAGE_STYLES,
   VOICE_SPEECH_PRESETS,
   VOICE_STYLE_LABELS,
   VOICE_THINKING_FILLER_MODES,
@@ -39,6 +47,7 @@ import {
   type VoiceAgentRecord,
   type VoiceBackchannelingConfig,
   type VoiceOption,
+  type VoiceSilenceReengageConfig,
   type VoiceThinkingFillersConfig,
 } from "@/lib/voice/types";
 
@@ -148,6 +157,7 @@ export function VoiceAgentDialog({
   const [parsingSite, setParsingSite] = useState(false);
   const [customFillersText, setCustomFillersText] = useState("");
   const [customBackchannelText, setCustomBackchannelText] = useState("");
+  const [customReengageText, setCustomReengageText] = useState("");
   const [demoUsedSeconds, setDemoUsedSeconds] = useState(0);
   const [voicePickerOpen, setVoicePickerOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
@@ -205,6 +215,7 @@ export function VoiceAgentDialog({
         setBaseline(loaded);
         setCustomFillersText(loaded.config.thinking_fillers.custom_phrases.join(", "));
         setCustomBackchannelText(loaded.config.backchanneling.custom_phrases.join(", "));
+        setCustomReengageText(loaded.config.silence_reengage.custom_phrases.join(", "));
         setDemoUsedSeconds(data.agent.demo_used_seconds ?? 0);
         setPersistedId(data.agent.id);
       } catch {
@@ -270,6 +281,16 @@ export function VoiceAgentDialog({
       config: {
         ...current.config,
         backchanneling: { ...current.config.backchanneling, ...patch },
+      },
+    }));
+  }
+
+  function patchSilenceReengage(patch: Partial<VoiceSilenceReengageConfig>) {
+    setDraft((current) => ({
+      ...current,
+      config: {
+        ...current.config,
+        silence_reengage: { ...current.config.silence_reengage, ...patch },
       },
     }));
   }
@@ -369,6 +390,7 @@ export function VoiceAgentDialog({
       setBaseline(savedDraft);
       setCustomFillersText(savedDraft.config.thinking_fillers.custom_phrases.join(", "));
       setCustomBackchannelText(savedDraft.config.backchanneling.custom_phrases.join(", "));
+      setCustomReengageText(savedDraft.config.silence_reengage.custom_phrases.join(", "));
       setDemoUsedSeconds(data.agent.demo_used_seconds ?? 0);
       void swrMutate("/api/agents");
       onSaved();
@@ -1255,6 +1277,171 @@ export function VoiceAgentDialog({
                                 className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-xs text-white outline-none transition-colors placeholder:text-zinc-500 hover:border-zinc-700 focus:border-white"
                               />
                             </label>
+                          </div>
+                        ) : null}
+                      </div>
+
+                      <div className="grid gap-4 border-t border-zinc-800 pt-5">
+                        <div className="flex items-center justify-between gap-4">
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <p className="text-sm font-medium text-white">Напоминать о себе при тишине</p>
+                              <ParamTooltip
+                                label="Напоминать о себе при тишине"
+                                text="Если собеседник молчит дольше заданной паузы, агент мягко уточнит, на связи ли он («Вы тут?», «Я всё ещё жду ваш ответ»). Работает до срабатывания финального таймаута завершения разговора."
+                              />
+                            </div>
+                            <p className="text-xs text-zinc-400">
+                              Мягкая проверка связи при затянувшейся паузе клиента до обрыва звонка по общему таймауту.
+                            </p>
+                          </div>
+                          <Switch
+                            checked={draft.config.silence_reengage.enabled}
+                            onCheckedChange={(enabled) => patchSilenceReengage({ enabled })}
+                            aria-label="Напоминать о себе при тишине"
+                          />
+                        </div>
+
+                        {draft.config.silence_reengage.enabled ? (
+                          <div className="grid gap-4 rounded-xl border border-zinc-800 bg-black p-4">
+                            <RangeSetting
+                              label="Пауза тишины до напоминания"
+                              minLabel="Переспрашивает раньше"
+                              maxLabel="Ждёт дольше"
+                              value={draft.config.silence_reengage.delay_sec}
+                              min={4}
+                              max={20}
+                              step={1}
+                              format={(v) => `${v} сек`}
+                              onChange={(delay_sec) => patchSilenceReengage({ delay_sec })}
+                            />
+
+                            {draft.config.silence_reengage.delay_sec >= draft.config.idle_timeout_sec ? (
+                              <div className="flex items-start gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/80 px-3.5 py-2.5 text-xs leading-5 text-amber-950">
+                                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" strokeWidth={2} />
+                                <p className="text-neutral-800">
+                                  Пауза до напоминания ({draft.config.silence_reengage.delay_sec} сек) не должна превышать
+                                  общий таймаут ожидания ({draft.config.idle_timeout_sec} сек) — уменьшите её или увеличьте таймаут завершения, иначе звонок закроется раньше.
+                                </p>
+                              </div>
+                            ) : null}
+
+                            <div className="grid gap-2">
+                              <span className={labelClass}>Максимум напоминаний подряд</span>
+                              <div className="grid grid-cols-3 gap-2">
+                                {VOICE_SILENCE_REENGAGE_ATTEMPTS.map((count) => {
+                                  const active = draft.config.silence_reengage.max_attempts === count;
+                                  return (
+                                    <button
+                                      key={count}
+                                      type="button"
+                                      onClick={() => patchSilenceReengage({ max_attempts: count })}
+                                      className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                                        active
+                                          ? "border-rose-500 bg-rose-50/90 text-[#D10A38] shadow-xs"
+                                          : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-white"
+                                      }`}
+                                    >
+                                      {count}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="grid gap-2">
+                              <span className={labelClass}>Как формировать фразу</span>
+                              <div className="grid gap-2 sm:grid-cols-2">
+                                {VOICE_SILENCE_REENGAGE_MODES.map((item) => {
+                                  const active = draft.config.silence_reengage.mode === item.value;
+                                  return (
+                                    <button
+                                      key={item.value}
+                                      type="button"
+                                      onClick={() => patchSilenceReengage({ mode: item.value })}
+                                      className={`flex flex-col items-start rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                                        active
+                                          ? "border-rose-500 bg-rose-50/90 text-neutral-950 shadow-xs"
+                                          : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700"
+                                      }`}
+                                    >
+                                      <span
+                                        className={
+                                          active
+                                            ? "text-xs font-semibold text-[#D10A38]"
+                                            : "text-xs font-medium text-white"
+                                        }
+                                      >
+                                        {item.label}
+                                      </span>
+                                      <span
+                                        className={
+                                          active
+                                            ? "mt-1 text-[11px] leading-4 text-neutral-700"
+                                            : "mt-1 text-[11px] leading-4 text-zinc-400"
+                                        }
+                                      >
+                                        {item.description}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            {draft.config.silence_reengage.mode === "phrases" ? (
+                              <div className="grid gap-3 border-t border-zinc-800 pt-3">
+                                <div className="grid gap-2">
+                                  <span className={labelClass}>Стиль фраз</span>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {VOICE_SILENCE_REENGAGE_STYLES.map((item) => {
+                                      const active = draft.config.silence_reengage.style === item.value;
+                                      return (
+                                        <button
+                                          key={item.value}
+                                          type="button"
+                                          onClick={() => patchSilenceReengage({ style: item.value })}
+                                          className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                                            active
+                                              ? "border-[#cf0234] bg-[#cf0234] text-[#ffffff]"
+                                              : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-white"
+                                          }`}
+                                        >
+                                          {item.label}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                  <p className="text-[11px] text-zinc-400">
+                                    Примеры фраз:{" "}
+                                    {resolveSilenceReengagePhrases({
+                                      reengage: draft.config.silence_reengage,
+                                      speechPreset: activeSpeechPreset,
+                                      language: draft.config.language,
+                                    }).join(" · ")}
+                                  </p>
+                                </div>
+
+                                <label className="grid gap-1.5">
+                                  <span className={labelClass}>Свои фразы (через запятую, необязательно)</span>
+                                  <input
+                                    type="text"
+                                    value={customReengageText}
+                                    maxLength={500}
+                                    placeholder="Например: {name}, вы тут?, Алло, вы на связи?"
+                                    onChange={(event) => {
+                                      const raw = event.target.value;
+                                      setCustomReengageText(raw);
+                                      patchSilenceReengage({ custom_phrases: parseCustomFillerPhrases(raw) });
+                                    }}
+                                    className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3.5 py-2.5 text-xs text-white outline-none transition-colors placeholder:text-zinc-500 hover:border-zinc-700 focus:border-white"
+                                  />
+                                  <span className="text-[11px] text-zinc-400">
+                                    Можно использовать <code className="text-zinc-200">{`{name}`}</code>, если имя клиента известно — например: <code className="text-zinc-200">{`{name}`}, вы тут?</code>
+                                  </span>
+                                </label>
+                              </div>
+                            ) : null}
                           </div>
                         ) : null}
                       </div>

@@ -474,6 +474,7 @@ export function VoiceWidgetBuilder({
                     speechPreset: matchVoiceSpeechPreset(config),
                     thinkingFillers: config.thinking_fillers,
                     backchanneling: config.backchanneling,
+                    silenceReengage: config.silence_reengage,
                   }}
                 />
               </div>

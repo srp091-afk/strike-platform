@@ -16,7 +16,7 @@ const MAX_MESSAGES = 16;
 const MAX_MESSAGE_CHARS = 2000;
 const RATE_MAX_REQUESTS = 60;
 
-function readMessages(value: unknown): VoiceChatHistoryItem[] | null {
+function readMessages(value: unknown, allowCheckIn = false): VoiceChatHistoryItem[] | null {
   if (!Array.isArray(value)) return null;
   const messages: VoiceChatHistoryItem[] = [];
   for (const item of value.slice(-MAX_MESSAGES)) {
@@ -26,6 +26,7 @@ function readMessages(value: unknown): VoiceChatHistoryItem[] | null {
     const text = content.trim().slice(0, MAX_MESSAGE_CHARS);
     if (text) messages.push({ role, content: text });
   }
+  if (allowCheckIn) return messages;
   return messages.length > 0 && messages[messages.length - 1]!.role === "user" ? messages : null;
 }
 
@@ -42,15 +43,21 @@ export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => null)) as {
     messages?: unknown;
     source?: unknown;
+    silenceCheckIn?: unknown;
+    attempt?: unknown;
+    silenceSec?: unknown;
   } | null;
 
-  const messages = readMessages(body?.messages);
+  const isCheckIn = body?.silenceCheckIn === true;
+  const messages = readMessages(body?.messages, isCheckIn);
   if (!messages) {
     return Response.json({ error: "Нужна история сообщений, последнее — от пользователя." }, { status: 400 });
   }
 
   const inputSource = body?.source === "text" ? "text" : "voice";
-  const lastUserText = messages[messages.length - 1]!.content;
+  const lastUserText = isCheckIn ? "" : messages[messages.length - 1]!.content;
+  const attempt = Math.min(3, Math.max(1, Math.round(Number(body?.attempt) || 1)));
+  const silenceSec = Math.min(180, Math.max(1, Math.round(Number(body?.silenceSec) || 8)));
   const { agent, session } = auth.context;
 
   try {
@@ -60,21 +67,24 @@ export async function POST(request: NextRequest) {
       messages,
       lastUserText,
       signal: request.signal,
+      silenceCheckIn: isCheckIn ? { attempt, silenceSec } : undefined,
     });
 
     const userTs = new Date().toISOString();
     after(async () => {
       const done = await collectFullText();
       const entries = [
-        { role: "user" as const, text: lastUserText, source: inputSource as "voice" | "text", ts: userTs },
+        ...(isCheckIn ? [] : [{ role: "user" as const, text: lastUserText, source: inputSource as "voice" | "text", ts: userTs }]),
         ...(done.text
           ? [{ role: "assistant" as const, text: done.text, source: "voice" as const, ts: new Date().toISOString() }]
           : []),
       ];
+      if (entries.length === 0) return;
+
       const updated = await appendVoiceTranscriptEntries({
         sessionId: session.id,
         entries,
-        turnsIncrement: 1,
+        turnsIncrement: isCheckIn ? 0 : 1,
         tokensIncrement: done.tokens,
       });
 
@@ -84,7 +94,7 @@ export async function POST(request: NextRequest) {
         agentName: agent.name,
         scPerMinute: agent.config.sc_per_minute,
         durationSeconds: updated?.durationSeconds ?? 1,
-        turnsCount: updated?.turnsCount ?? session.turnsCount + 1,
+        turnsCount: updated?.turnsCount ?? session.turnsCount + (isCheckIn ? 0 : 1),
       });
 
       if (billing.exhausted) {

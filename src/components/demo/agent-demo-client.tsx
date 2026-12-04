@@ -9,8 +9,11 @@ import { cn } from "@/lib/utils";
 import type { PublicDemoPayload } from "@/lib/voice/demo";
 import {
   BACKCHANNEL_TIMING_MS,
+  extractClientNameFromHistory,
+  formatSilenceReengagePhrase,
   pickNextFillerPhrase,
   resolveBackchannelPhrases,
+  resolveSilenceReengagePhrases,
   resolveThinkingFillerPhrases,
   THINKING_FILLER_DELAY_MS,
 } from "@/lib/voice/fillers";
@@ -85,6 +88,7 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
   const [idleNotice, setIdleNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [limitReached, setLimitReached] = useState(false);
+  const [checkInAttempts, setCheckInAttempts] = useState(0);
 
   const supported = useSyncExternalStore(subscribeNoop, getClientMediaSupport, () => true);
 
@@ -123,6 +127,11 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
   const backchannelUrlRef = useRef<string | null>(null);
   const lastBackchannelAtRef = useRef(0);
   const lastBackchannelPhraseRef = useRef<string | null>(null);
+
+  const userIdleSinceRef = useRef<number | null>(null);
+  const isCheckInTurnRef = useRef(false);
+  const checkInAbortRef = useRef<AbortController | null>(null);
+  const lastCheckInPhraseRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (demo.brandName) {
@@ -190,10 +199,17 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
     }
   }, []);
 
+  const cancelCheckIn = useCallback(() => {
+    checkInAbortRef.current?.abort();
+    checkInAbortRef.current = null;
+    isCheckInTurnRef.current = false;
+  }, []);
+
   const stopSpeaking = useCallback(() => {
     cancelFillerRef.current?.();
     cancelFillerRef.current = null;
     cancelBackchannel();
+    cancelCheckIn();
     epochRef.current += 1;
     ttsAbortRef.current?.abort();
     ttsAbortRef.current = null;
@@ -212,11 +228,14 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
     finishPlayRef.current = null;
     playingRef.current = false;
     setIsSpeaking(false);
-  }, [cancelBackchannel]);
+  }, [cancelBackchannel, cancelCheckIn]);
 
   const releaseMic = useCallback(() => {
     micOnRef.current = false;
     cancelBackchannel();
+    cancelCheckIn();
+    userIdleSinceRef.current = null;
+    setCheckInAttempts(0);
     if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
     sessionRecRef.current?.stop(false);
     micStreamRef.current?.getTracks().forEach((track) => track.stop());
@@ -226,7 +245,7 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
     micCtxRef.current = null;
     setIsRecording(false);
     setInterim("");
-  }, [cancelBackchannel]);
+  }, [cancelBackchannel, cancelCheckIn]);
 
   const endRemoteSession = useCallback((status: "completed" | "limit_reached" = "completed", beacon = false) => {
     const token = sessionTokenRef.current;
@@ -435,10 +454,13 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
     async (text: string, source: "voice" | "text") => {
       const trimmed = text.trim();
       if (!trimmed || limitReached) return;
-      if (!demo.allowInterruptions && (isReplying || isSpeaking)) return;
+      if (!demo.allowInterruptions && !isCheckInTurnRef.current && (isReplying || isSpeaking)) return;
 
       cancelBackchannel();
-      if (demo.allowInterruptions) interruptAgent();
+      cancelCheckIn();
+      userIdleSinceRef.current = null;
+      setCheckInAttempts(0);
+      if (demo.allowInterruptions || isCheckInTurnRef.current) interruptAgent();
 
       const controller = new AbortController();
       chatAbortRef.current = controller;
@@ -567,6 +589,7 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
     },
     [
       cancelBackchannel,
+      cancelCheckIn,
       demo.allowInterruptions,
       demo.language,
       demo.speechPreset,
@@ -587,6 +610,9 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
   const transcribeAudio = useCallback(
     async (blob: Blob) => {
       cancelBackchannel();
+      cancelCheckIn();
+      userIdleSinceRef.current = null;
+      setCheckInAttempts(0);
       setIsReplying(true);
       let recognized = "";
       try {
@@ -622,7 +648,7 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
         setIsReplying(false);
       }
     },
-    [cancelBackchannel, ensureSession, releaseMic, sendToAgent, stopSpeaking],
+    [cancelBackchannel, cancelCheckIn, ensureSession, releaseMic, sendToAgent, stopSpeaking],
   );
 
   const startListening = useCallback(() => {
@@ -687,7 +713,11 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
       const now = performance.now();
 
       if (rms > 0.028) {
-        if (spokeAt === 0) setInterim("Говорите…");
+        if (spokeAt === 0) {
+          userIdleSinceRef.current = null;
+          setCheckInAttempts(0);
+          setInterim("Говорите…");
+        }
         spokeAt = now;
         silentAt = 0;
         return;
@@ -710,9 +740,10 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
     startListeningRef.current = startListening;
   }, [startListening]);
 
-  // Перебивание (Barge-In) во время ответа агента
+  // Перебивание (Barge-In) во время ответа агента или напоминания
   useEffect(() => {
-    if (!demo.allowInterruptions || !isRecording || (!isSpeaking && !isReplying) || limitReached) {
+    const canInterrupt = demo.allowInterruptions || isCheckInTurnRef.current;
+    if (!canInterrupt || !isRecording || (!isSpeaking && !isReplying) || limitReached) {
       return;
     }
     const analyser = micAnalyserRef.current;
@@ -852,32 +883,189 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
     userSpeaking,
   ]);
 
-  // Таймаут полной тишины (idle_timeout_sec)
+  const triggerSilenceCheckIn = useCallback(
+    async (attempt: number, silenceSec: number) => {
+      if (limitReached || !micOnRef.current) return;
+      const reengage = demo.silenceReengage;
+      if (!reengage.enabled) return;
+
+      const controller = new AbortController();
+      checkInAbortRef.current = controller;
+      isCheckInTurnRef.current = true;
+      setIsReplying(true);
+
+      try {
+        const token = await ensureSession();
+        if (!token || controller.signal.aborted || !micOnRef.current) return;
+
+        if (reengage.mode === "phrases") {
+          const templates = resolveSilenceReengagePhrases({
+            reengage,
+            speechPreset: demo.speechPreset,
+            language: demo.language,
+          });
+          const pickedTemplate = pickNextFillerPhrase(templates, lastCheckInPhraseRef.current);
+          if (!pickedTemplate) return;
+
+          const clientName = extractClientNameFromHistory(historyRef.current);
+          const phrase = formatSilenceReengagePhrase(pickedTemplate, clientName);
+          if (!phrase) return;
+
+          const blob = await fetchFillerBlob(phrase, token, controller.signal);
+          if (!blob || controller.signal.aborted || !micOnRef.current) return;
+
+          lastCheckInPhraseRef.current = pickedTemplate;
+          historyRef.current = [...historyRef.current, { role: "assistant", content: phrase }];
+          setLastReply(phrase);
+          queueRef.current.push(Promise.resolve(URL.createObjectURL(blob)));
+          setIsSpeaking(true);
+          void playQueue();
+          return;
+        }
+
+        const response = await fetch("/api/voice/public/chat", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            messages: historyRef.current,
+            silenceCheckIn: true,
+            attempt,
+            silenceSec,
+          }),
+          signal: controller.signal,
+        });
+
+        if (!response.ok || !response.body || controller.signal.aborted) return;
+
+        const reply: ChatMessage = { role: "assistant", content: "" };
+        historyRef.current = [...historyRef.current, reply];
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let sentenceBuffer = "";
+
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done || controller.signal.aborted) break;
+          const chunk = decoder.decode(value, { stream: true });
+          if (!chunk) continue;
+          reply.content += chunk;
+          setLastReply(reply.content);
+
+          const taken = takeSentences(sentenceBuffer + chunk);
+          sentenceBuffer = taken.rest;
+          if (taken.sentences.length > 0) {
+            for (const sentence of taken.sentences) enqueueSpeech(sentence, token);
+          }
+        }
+
+        const tail = sentenceBuffer.trim();
+        if (tail && !controller.signal.aborted && micOnRef.current) {
+          enqueueSpeech(tail, token);
+        }
+        if (!reply.content.trim()) {
+          historyRef.current = historyRef.current.filter((item) => item !== reply);
+        } else {
+          lastCheckInPhraseRef.current = reply.content.trim();
+        }
+      } catch {
+        // Игнорируем ошибку генерации/озвучки напоминания, чтобы не ломать диалог
+      } finally {
+        if (checkInAbortRef.current === controller) checkInAbortRef.current = null;
+        setIsReplying(false);
+      }
+    },
+    [
+      demo.language,
+      demo.silenceReengage,
+      demo.speechPreset,
+      enqueueSpeech,
+      ensureSession,
+      fetchFillerBlob,
+      limitReached,
+      playQueue,
+    ],
+  );
+
+  // Единый контур тишины: напоминания о себе + общий idle_timeout_sec по тишине пользователя
   useEffect(() => {
     if (!isRecording || isSpeaking || isReplying || userSpeaking || limitReached) {
       return;
     }
-    const timeoutMs = Math.max(10, demo.idleTimeoutSec) * 1000;
-    const timer = window.setTimeout(() => {
+
+    isCheckInTurnRef.current = false;
+    if (userIdleSinceRef.current === null) {
+      userIdleSinceRef.current = performance.now();
+    }
+
+    const idleTimeoutSec = Math.max(10, demo.idleTimeoutSec);
+    const totalIdleMs = idleTimeoutSec * 1000;
+    const elapsedIdleMs = Math.max(0, performance.now() - userIdleSinceRef.current);
+    const remainingIdleMs = Math.max(0, totalIdleMs - elapsedIdleMs);
+
+    const idleTimer = window.setTimeout(() => {
       releaseMic();
       endRemoteSession("completed");
       setIdleNotice("Разговор завершён из-за тишины. Нажмите на микрофон, чтобы продолжить.");
-    }, timeoutMs);
-    return () => window.clearTimeout(timer);
-  }, [demo.idleTimeoutSec, endRemoteSession, isRecording, isReplying, isSpeaking, limitReached, releaseMic, userSpeaking]);
+    }, remainingIdleMs);
+
+    const reengage = demo.silenceReengage;
+    let checkInTimer: number | null = null;
+
+    if (
+      reengage.enabled &&
+      checkInAttempts < reengage.max_attempts &&
+      reengage.delay_sec < idleTimeoutSec
+    ) {
+      const delayMs = reengage.delay_sec * 1000;
+      if (delayMs + 1500 < remainingIdleMs) {
+        checkInTimer = window.setTimeout(() => {
+          const nextAttempt = checkInAttempts + 1;
+          setCheckInAttempts(nextAttempt);
+          const silenceSec = Math.max(
+            reengage.delay_sec,
+            Math.round((performance.now() - (userIdleSinceRef.current ?? performance.now())) / 1000),
+          );
+          void triggerSilenceCheckIn(nextAttempt, silenceSec);
+        }, delayMs);
+      }
+    }
+
+    return () => {
+      window.clearTimeout(idleTimer);
+      if (checkInTimer !== null) window.clearTimeout(checkInTimer);
+    };
+  }, [
+    checkInAttempts,
+    demo.idleTimeoutSec,
+    demo.silenceReengage,
+    endRemoteSession,
+    isRecording,
+    isReplying,
+    isSpeaking,
+    limitReached,
+    releaseMic,
+    triggerSilenceCheckIn,
+    userSpeaking,
+  ]);
 
   function toggleMic() {
     if (limitReached || !supported) return;
     ensureAudio();
 
     if (isRecording && (isSpeaking || isReplying)) {
-      if (demo.allowInterruptions) interruptAgent();
+      if (demo.allowInterruptions || isCheckInTurnRef.current) interruptAgent();
       return;
     }
     if (isRecording) {
       releaseMic();
       return;
     }
+
+    userIdleSinceRef.current = null;
+    setCheckInAttempts(0);
 
     setIdleNotice(null);
     setError(null);

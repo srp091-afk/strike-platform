@@ -20,6 +20,7 @@ import {
   readVoiceConfig,
   type VoiceAgentConfig,
   type VoiceBackchannelingConfig,
+  type VoiceSilenceReengageConfig,
   type VoiceSpeechPresetId,
   type VoiceThinkingFillersConfig,
   type VoiceTranscriptEntry,
@@ -38,6 +39,7 @@ export type PublicVoiceWidgetConfig = {
   speech_preset: VoiceSpeechPresetId | null;
   thinking_fillers: VoiceThinkingFillersConfig;
   backchanneling: VoiceBackchannelingConfig;
+  silence_reengage: VoiceSilenceReengageConfig;
   greeting_text: string;
   allow_interruptions: boolean;
   silence_timeout_ms: number;
@@ -83,6 +85,7 @@ export function toPublicWidgetConfig(agent: LoadedVoiceAgent, maxSessionSecondsO
     speech_preset: matchVoiceSpeechPreset(config),
     thinking_fillers: config.thinking_fillers,
     backchanneling: config.backchanneling,
+    silence_reengage: config.silence_reengage,
     greeting_text: config.greeting_text,
     allow_interruptions: config.allow_interruptions,
     silence_timeout_ms: config.silence_timeout_ms,
@@ -455,21 +458,37 @@ export async function streamVoiceAgentReply(input: {
   messages: VoiceChatHistoryItem[];
   lastUserText: string;
   signal: AbortSignal;
+  silenceCheckIn?: { attempt: number; silenceSec: number };
 }): Promise<{
   stream: ReadableStream<Uint8Array>;
   collectFullText: () => Promise<{ text: string; tokens: number }>;
 }> {
-  const leadCaptureEnabled = input.agent.config.crm_leads_enabled || input.agent.config.notify_on_lead;
+  const isCheckIn = Boolean(input.silenceCheckIn);
+  const leadCaptureEnabled = !isCheckIn && (input.agent.config.crm_leads_enabled || input.agent.config.notify_on_lead);
+  const checkInInstruction = input.silenceCheckIn
+    ? `СИТУАЦИЯ ТИШИНЫ: Пользователь молчит уже ${input.silenceCheckIn.silenceSec} секунд (попытка ${input.silenceCheckIn.attempt}). Скажи ОДНУ очень короткую естественную фразу (3–8 слов), чтобы проверить, на связи ли он. Если в диалоге звучало имя клиента — обратись по имени. Не повторяй предыдущее напоминание дословно и не задавай длинных вопросов.`
+    : "";
+
   const baseSystem = buildVoiceOralSystemPrompt({
-    basePrompt: input.agent.systemPrompt,
+    basePrompt: [input.agent.systemPrompt, checkInInstruction].filter(Boolean).join("\n\n"),
     config: input.agent.config,
     leadCaptureEnabled,
   });
-  const systemWithRag = await withKnowledge(baseSystem, input.agent.id, input.lastUserText);
+  const systemWithRag = isCheckIn
+    ? baseSystem
+    : await withKnowledge(baseSystem, input.agent.id, input.lastUserText);
 
   const client = getOpenAI();
   const model = input.agent.model;
   const temperature = model.includes("gpt-6") ? 1 : Math.min(2, Math.max(0, input.agent.temperature));
+
+  const modelMessages: VoiceChatHistoryItem[] = [...input.messages];
+  if (isCheckIn && (modelMessages.length === 0 || modelMessages[modelMessages.length - 1]!.role !== "user")) {
+    modelMessages.push({
+      role: "user",
+      content: `[пауза тишины: собеседник молчит ${input.silenceCheckIn!.silenceSec} сек]`,
+    });
+  }
 
   let fullText = "";
   let totalTokens = 0;
@@ -481,7 +500,7 @@ export async function streamVoiceAgentReply(input: {
   const encoder = new TextEncoder();
   const transcriptForLead: VoiceTranscriptEntry[] = [
     ...input.session.transcript,
-    { role: "user", text: input.lastUserText, source: "voice", ts: new Date().toISOString() },
+    ...(input.lastUserText ? [{ role: "user" as const, text: input.lastUserText, source: "voice" as const, ts: new Date().toISOString() }] : []),
   ];
 
   if (model.includes("gpt-6")) {
@@ -493,7 +512,7 @@ export async function streamVoiceAgentReply(input: {
         store: true,
         input: [
           { role: "system", content: systemWithRag },
-          ...input.messages.map((item) => ({ role: item.role, content: item.content })),
+          ...modelMessages.map((item) => ({ role: item.role, content: item.content })),
         ],
         ...(tools ? { tools, tool_choice: "auto" as const } : {}),
       },
@@ -596,7 +615,7 @@ export async function streamVoiceAgentReply(input: {
 
   const baseMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
     { role: "system", content: systemWithRag },
-    ...input.messages.map((item): OpenAI.Chat.ChatCompletionMessageParam => ({
+    ...modelMessages.map((item): OpenAI.Chat.ChatCompletionMessageParam => ({
       role: item.role,
       content: item.content,
     })),
@@ -608,7 +627,7 @@ export async function streamVoiceAgentReply(input: {
     {
       model,
       temperature,
-      max_tokens: 240,
+      max_tokens: isCheckIn ? 48 : 240,
       stream: true,
       stream_options: { include_usage: true },
       messages: baseMessages,

@@ -9,6 +9,7 @@ import {
   type VoiceBackchannelingConfig,
   type VoiceDemoConfig,
   type VoiceDemoTheme,
+  type VoiceSilenceReengageConfig,
   type VoiceSpeechPresetId,
   type VoiceThinkingFillersConfig,
 } from "@/lib/voice/types";
@@ -32,6 +33,7 @@ export type PublicDemoPayload = {
   remainingTotalSeconds: number | null;
   thinkingFillers: VoiceThinkingFillersConfig;
   backchanneling: VoiceBackchannelingConfig;
+  silenceReengage: VoiceSilenceReengageConfig;
   speechPreset: VoiceSpeechPresetId | null;
 };
 
@@ -241,6 +243,7 @@ export async function evaluateDemoAvailability(agent: LoadedVoiceAgent | null): 
       remainingTotalSeconds,
       thinkingFillers: config.thinking_fillers,
       backchanneling: config.backchanneling,
+      silenceReengage: config.silence_reengage,
       speechPreset: matchVoiceSpeechPreset(config),
     },
   };

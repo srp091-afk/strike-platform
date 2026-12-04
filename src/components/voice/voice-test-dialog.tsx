@@ -138,6 +138,7 @@ export function VoiceTestDialog({
                 speechPreset: matchVoiceSpeechPreset(agent.config),
                 thinkingFillers: agent.config.thinking_fillers,
                 backchanneling: agent.config.backchanneling,
+                silenceReengage: agent.config.silence_reengage,
               }}
             />
           </div>

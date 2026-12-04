@@ -35,7 +35,7 @@ function isMissingVoiceMigration(message: string) {
 }
 
 function isMissingOptionalConfigColumn(message: string) {
-  return isMissingDemoMigration(message) || /thinking_fillers|backchanneling/i.test(message);
+  return isMissingDemoMigration(message) || /thinking_fillers|backchanneling|silence_reengage/i.test(message);
 }
 
 function buildFallbackConfigPayload(
@@ -61,10 +61,17 @@ function buildFallbackConfigPayload(
       503,
     );
   }
+  if (/silence_reengage/i.test(errorMessage) && config.silence_reengage.enabled) {
+    throw new VoiceAgentError(
+      "Примените миграцию 20261204_voice_silence_reengage.sql, чтобы сохранять настройки напоминаний при тишине.",
+      503,
+    );
+  }
 
   const next = { ...payload };
   if (/thinking_fillers/i.test(errorMessage)) delete next.thinking_fillers;
   if (/backchanneling/i.test(errorMessage)) delete next.backchanneling;
+  if (/silence_reengage/i.test(errorMessage)) delete next.silence_reengage;
   if (isMissingDemoMigration(errorMessage)) {
     delete next.demo_enabled;
     delete next.demo_slug;
@@ -258,7 +265,7 @@ export async function createVoiceAgent(rawInput: unknown): Promise<VoiceAgentRec
     .select("*")
     .single();
 
-  for (let pass = 0; pass < 3 && insertConfig.error && isMissingOptionalConfigColumn(insertConfig.error.message); pass += 1) {
+  for (let pass = 0; pass < 4 && insertConfig.error && isMissingOptionalConfigColumn(insertConfig.error.message); pass += 1) {
     try {
       insertPayload = buildFallbackConfigPayload(insertPayload, mergedConfig, insertConfig.error.message);
     } catch (error) {
@@ -369,7 +376,7 @@ export async function updateVoiceAgent(agentId: string, rawInput: unknown): Prom
     .select("*")
     .single();
 
-  for (let pass = 0; pass < 3 && upsertedConfig.error && isMissingOptionalConfigColumn(upsertedConfig.error.message); pass += 1) {
+  for (let pass = 0; pass < 4 && upsertedConfig.error && isMissingOptionalConfigColumn(upsertedConfig.error.message); pass += 1) {
     upsertPayload = buildFallbackConfigPayload(upsertPayload, nextConfig, upsertedConfig.error.message);
     upsertedConfig = await admin
       .from("voice_agent_configs")

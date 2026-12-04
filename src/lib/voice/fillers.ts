@@ -1,6 +1,7 @@
 import type {
   VoiceBackchannelFrequency,
   VoiceBackchannelingConfig,
+  VoiceSilenceReengageConfig,
   VoiceSpeechPresetId,
   VoiceThinkingFillerMode,
   VoiceThinkingFillerStyle,
@@ -116,6 +117,54 @@ const BACKCHANNEL_BANKS: Record<string, StyleBank> = {
   },
 };
 
+const SILENCE_REENGAGE_BANKS: Record<string, StyleBank> = {
+  ru: {
+    friendly: ["Вы тут?", "Алло, вы на связи?", "Я ещё здесь, жду ваш ответ…"],
+    business: ["Вы на связи?", "Подскажите, вы меня слышите?", "Я всё ещё жду ваш ответ…"],
+    calm: ["Вы здесь?", "Не торопитесь, я на связи…", "Подскажите, вы меня слышите?"],
+  },
+  en: {
+    friendly: ["Are you still there?", "Hello, can you hear me?", "I’m still here, waiting for your reply…"],
+    business: ["Are you still on the line?", "Could you confirm you can hear me?", "I’m still waiting for your response…"],
+    calm: ["Are you still there?", "No rush, I’m still here…", "Can you hear me okay?"],
+  },
+  uk: {
+    friendly: ["Ви тут?", "Алло, ви на зв’язку?", "Я ще тут, чекаю на вашу відповідь…"],
+    business: ["Ви на зв’язку?", "Підкажіть, ви мене чуєте?", "Я все ще чекаю на вашу відповідь…"],
+    calm: ["Ви тут?", "Не поспішайте, я на зв’язку…", "Підкажіть, ви мене чуєте?"],
+  },
+  de: {
+    friendly: ["Sind Sie noch da?", "Hallo, hören Sie mich?", "Ich bin noch hier und warte auf Ihre Antwort…"],
+    business: ["Sind Sie noch in der Leitung?", "Können Sie mich gut verstehen?", "Ich warte noch auf Ihre Rückmeldung…"],
+    calm: ["Sind Sie noch da?", "Kein Stress, ich bin noch dran…", "Hören Sie mich?"],
+  },
+  es: {
+    friendly: ["¿Sigues ahí?", "¿Hola, me escuchas?", "Sigo por aquí esperando tu respuesta…"],
+    business: ["¿Sigue en línea?", "¿Me confirma si me escucha?", "Sigo atento a su respuesta…"],
+    calm: ["¿Sigue ahí?", "Tómese su tiempo, sigo en línea…", "¿Me escucha bien?"],
+  },
+  fr: {
+    friendly: ["Vous êtes toujours là ?", "Allô, vous m’entendez ?", "Je suis toujours là, j’attends votre réponse…"],
+    business: ["Êtes-vous toujours en ligne ?", "Pouvez-vous confirmer que vous m’entendez ?", "J’attends toujours votre réponse…"],
+    calm: ["Vous êtes là ?", "Prenez votre temps, je reste en ligne…", "Vous m’entendez bien ?"],
+  },
+  tr: {
+    friendly: ["Orada mısınız?", "Alo, beni duyuyor musunuz?", "Buradayım, yanıtınızı bekliyorum…"],
+    business: ["Hatta mısınız?", "Sesimi duyabiliyor musunuz?", "Yanıtınızı bekliyorum…"],
+    calm: ["Orada mısınız?", "Acele etmeyin, buradayım…", "Beni duyabiliyor musunuz?"],
+  },
+  ka: {
+    friendly: ["აქ ხართ?", "ალო, გესმით ჩემი?", "აქ ვარ, გელოდებით…"],
+    business: ["ხაზზე ხართ?", "მითხარით, გესმით ჩემი?", "პასუხს ველოდები…"],
+    calm: ["აქ ხართ?", "ნუ ჩქარობთ, ხაზზე ვარ…", "გესმით ჩემი?"],
+  },
+  kk: {
+    friendly: ["Осындасыз ба?", "Алло, байланыстасыз ба?", "Мен осындамын, жауабыңызды күтіп тұрмын…"],
+    business: ["Байланыстасыз ба?", "Мені естіп тұрсыз ба?", "Жауабыңызды күтіп отырмын…"],
+    calm: ["Осындасыз ба?", "Асықпаңыз, мен байланыстамын…", "Даусым естіліп тұр ма?"],
+  },
+};
+
 export function resolveEffectiveFillerStyle(
   style: VoiceThinkingFillerStyle,
   speechPreset: VoiceSpeechPresetId | null,
@@ -164,6 +213,97 @@ export function resolveBackchannelPhrases(input: {
   const bank = BACKCHANNEL_BANKS[lang] ?? BACKCHANNEL_BANKS.ru!;
   const style = resolveEffectiveFillerStyle(input.backchanneling.style, input.speechPreset);
   return [...bank[style]];
+}
+
+export function resolveSilenceReengagePhrases(input: {
+  reengage: VoiceSilenceReengageConfig;
+  speechPreset: VoiceSpeechPresetId | null;
+  language: string;
+  lastUserText?: string;
+}): string[] {
+  if (input.reengage.custom_phrases.length > 0) {
+    return input.reengage.custom_phrases;
+  }
+  const lang = resolveFillerLanguage(input.language, input.lastUserText);
+  const bank = SILENCE_REENGAGE_BANKS[lang] ?? SILENCE_REENGAGE_BANKS.ru!;
+  const style = resolveEffectiveFillerStyle(input.reengage.style, input.speechPreset);
+  return [...bank[style]];
+}
+
+const NAME_STOP_WORDS = new Set([
+  "тут",
+  "здесь",
+  "готов",
+  "готова",
+  "хочу",
+  "нужно",
+  "клиент",
+  "человек",
+  "просто",
+  "очень",
+  "сейчас",
+  "компания",
+  "here",
+  "ready",
+  "calling",
+  "looking",
+  "still",
+  "just",
+  "client",
+  "fine",
+]);
+
+const NAME_INTRO_PATTERNS: readonly RegExp[] = [
+  /(?:меня\s+зовут|мо[её]\s+имя|зовите\s+меня)\s+([А-ЯЁA-Z][а-яёa-z-]{1,22})/i,
+  /(?:^|[.!?,]\s*)(?:это|я(?:\s*[—-])?)\s+([А-ЯЁ][а-яё-]{2,20})(?=$|[.!?,]\s*|\s)/,
+  /(?:my\s+name\s+is|call\s+me|i['’]?m|this\s+is)\s+([A-Z][a-z-]{1,22})/,
+];
+
+/** Извлекает имя собеседника из истории диалога по естественному представлению. */
+export function extractClientNameFromHistory(
+  messages: ReadonlyArray<{ role: "user" | "assistant"; content: string }>,
+): string | null {
+  for (let idx = messages.length - 1; idx >= 0; idx -= 1) {
+    const item = messages[idx]!;
+    if (item.role !== "user") continue;
+    for (const pattern of NAME_INTRO_PATTERNS) {
+      const match = item.content.match(pattern);
+      const raw = match?.[1]?.trim();
+      if (!raw || raw.length < 2) continue;
+      if (NAME_STOP_WORDS.has(raw.toLowerCase())) continue;
+      return raw.charAt(0).toUpperCase() + raw.slice(1);
+    }
+  }
+  return null;
+}
+
+/** Подставляет имя клиента в шаблон фразы или аккуратно убирает `{name}` без лишних запятых/пробелов. */
+export function formatSilenceReengagePhrase(template: string, clientName: string | null): string {
+  const cleanTemplate = template.trim();
+  if (!cleanTemplate) return "";
+
+  if (/\{name\}/i.test(cleanTemplate)) {
+    if (clientName) {
+      return cleanTemplate.replace(/\{name\}/gi, clientName).replace(/\s{2,}/g, " ").trim();
+    }
+    const stripped = cleanTemplate
+      .replace(/,\s*\{name\}\s*,/gi, ",")
+      .replace(/\{name\}\s*[,—–:-]?\s*/gi, "")
+      .replace(/\s{2,}/g, " ")
+      .replace(/^[,.\s—–-]+/, "")
+      .trim();
+    if (!stripped) return "Вы на связи?";
+    return stripped.charAt(0).toUpperCase() + stripped.slice(1);
+  }
+
+  if (
+    clientName &&
+    /^(?:Вы\s|Подскажите|Я\s(?:ещё|всё)\s|Are you|Can you|Could you)/i.test(cleanTemplate)
+  ) {
+    return `${clientName}, ${cleanTemplate.charAt(0).toLowerCase()}${cleanTemplate.slice(1)}`;
+  }
+
+  return cleanTemplate;
 }
 
 export function pickNextFillerPhrase(phrases: readonly string[], lastPhrase: string | null): string | null {
