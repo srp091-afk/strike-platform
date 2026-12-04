@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { FileText, Trash2 } from "lucide-react";
 
+import { StrikePoweredBadge } from "@/components/shared/strike-powered-badge";
 import { IconSwitch } from "@/components/sites/studio-controls";
 import { emptyFooter, footerLink, type QuizFooterConfig, type QuizFooterLink, type QuizSchema, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
 
@@ -53,16 +54,12 @@ export function PoweredByStrikeBadge({
   const tone = toneOf(preset);
   const dark = preset === "dark_premium";
   const link = (
-    <a
+    <StrikePoweredBadge
+      theme={dark ? "dark" : "light"}
       href={STRIKE_URL}
-      target="_blank"
-      rel="noopener noreferrer"
-      data-tone={dark ? "dark" : "light"}
-      className={`strike-badge pointer-events-auto relative inline-flex max-w-full items-center overflow-hidden whitespace-nowrap rounded-full border border-solid px-2.5 py-1 text-[11px] backdrop-blur-md opacity-80 transition-all hover:opacity-100 ${dark ? "border-white/15 hover:border-white/25" : "border-black/10 hover:border-black/15"}`}
-      style={{ background: tone.veil, color: tone.fg }}
-    >
-      <span className="relative z-[1]">Powered by <span className="font-semibold tracking-tight">STRIKE</span></span>
-    </a>
+      background={tone.veil}
+      color={tone.fg}
+    />
   );
   if (!floating) return link;
   const dock = embedded

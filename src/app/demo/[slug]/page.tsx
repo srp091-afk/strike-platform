@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 
 import { AgentDemoClient } from "@/components/demo/agent-demo-client";
+import { DemoBrandHeader } from "@/components/demo/demo-brand-header";
 import { DemoPoweredBadge } from "@/components/demo/demo-powered-badge";
 import { evaluateDemoAvailability, loadVoiceAgentByDemoSlug, type DemoUnavailableReason } from "@/lib/voice/demo";
 
@@ -64,27 +65,17 @@ async function AgentDemoSlugContent({ params }: { params: Promise<{ slug: string
     <div
       className={
         isLight
-          ? "fixed inset-0 z-30 flex flex-col items-center justify-between bg-gradient-to-b from-[#ffffff] to-[#f8fafc] px-4 py-10 text-[#0f172a]"
-          : "fixed inset-0 z-30 flex flex-col items-center justify-between bg-[#050507] px-4 py-10 text-white"
+          ? "fixed inset-0 z-30 flex flex-col items-center justify-between bg-gradient-to-b from-[#ffffff] to-[#f8fafc] px-4 pt-20 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-[#0f172a]"
+          : "fixed inset-0 z-30 flex flex-col items-center justify-between bg-[#050507] px-4 pt-20 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-white"
       }
     >
-      <div className="flex min-h-10 items-center justify-center">
-        {availability.logoUrl || availability.brandName ? (
-          <div className="flex items-center gap-3">
-            {availability.logoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={availability.logoUrl}
-                alt={availability.brandName || "Логотип"}
-                className="max-h-9 w-auto max-w-[140px] rounded-md object-contain"
-              />
-            ) : null}
-            {availability.brandName ? (
-              <span className="text-base font-semibold tracking-tight">{availability.brandName}</span>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+      <DemoBrandHeader
+        logoUrl={availability.logoUrl}
+        brandName={availability.brandName}
+        theme={availability.theme}
+      />
+
+      <div aria-hidden />
 
       <div
         className={
@@ -103,7 +94,13 @@ async function AgentDemoSlugContent({ params }: { params: Promise<{ slug: string
         >
           <Icon className="size-5" />
         </div>
-        <h1 className={isLight ? "mt-4 text-lg font-semibold text-slate-900" : "mt-4 text-lg font-semibold text-white"}>
+        <h1
+          className={
+            isLight
+              ? "mt-4 font-sans text-lg font-semibold tracking-normal text-slate-900"
+              : "mt-4 font-sans text-lg font-semibold tracking-normal text-white"
+          }
+        >
           {copy.title}
         </h1>
         <p className={isLight ? "mt-2 text-sm leading-6 text-slate-600" : "mt-2 text-sm leading-6 text-zinc-400"}>
@@ -112,9 +109,7 @@ async function AgentDemoSlugContent({ params }: { params: Promise<{ slug: string
       </div>
 
       <div>
-        {availability.showPoweredBy ? (
-          <DemoPoweredBadge theme={availability.theme} accentColor={availability.accentColor} />
-        ) : null}
+        {availability.showPoweredBy ? <DemoPoweredBadge theme={availability.theme} /> : null}
       </div>
     </div>
   );

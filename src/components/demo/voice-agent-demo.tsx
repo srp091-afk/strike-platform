@@ -4,6 +4,7 @@ import { ArrowUp, Globe, Mic, MicOff } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
+import { DemoPoweredBadge } from "@/components/demo/demo-powered-badge";
 import type { PlasmaState } from "@/components/demo/plasma-sphere";
 import { demoAuthHeaders } from "@/lib/demo-token-client";
 import { cn } from "@/lib/utils";
@@ -705,7 +706,7 @@ export function VoiceAgentDemo() {
             : "";
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col items-center overflow-hidden bg-black px-4 pt-2 pb-10 text-white">
+    <div className="fixed inset-0 z-30 flex flex-col items-center overflow-hidden bg-black px-4 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-white">
       {debug ? (
         <button
           type="button"
@@ -734,7 +735,7 @@ export function VoiceAgentDemo() {
         </div>
       </div>
 
-      <div className="flex w-full max-w-3xl shrink-0 flex-col items-center gap-3.5">
+      <div className="flex w-full max-w-3xl shrink-0 flex-col items-center gap-3">
         <p className="flex items-center gap-1.5 text-xs tracking-wide text-zinc-500">
           <Globe className="size-3.5" strokeWidth={1.5} />
           Говорю на любом языке
@@ -815,6 +816,10 @@ export function VoiceAgentDemo() {
               Нажмите, чтобы начать диалог
             </span>
           ) : null}
+        </div>
+
+        <div className="pt-0.5">
+          <DemoPoweredBadge theme="dark" />
         </div>
       </div>
     </div>

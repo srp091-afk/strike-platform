@@ -3,6 +3,7 @@
 import { ArrowUp, Globe, Mic, MicOff } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 
+import { DemoBrandHeader } from "@/components/demo/demo-brand-header";
 import { DemoPoweredBadge } from "@/components/demo/demo-powered-badge";
 import { PlasmaSphere, type PlasmaState } from "@/components/demo/plasma-sphere";
 import { cn } from "@/lib/utils";
@@ -1146,33 +1147,20 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
             ? "Слушаю…"
             : idleNotice || lastReply;
 
+  const hasHeader = Boolean(demo.logoUrl || demo.brandName.trim());
+
   return (
     <div
       className={cn(
-        "fixed inset-0 z-30 flex flex-col items-center overflow-hidden px-4 pt-5 pb-6",
+        "fixed inset-0 z-30 flex flex-col items-center overflow-hidden px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]",
+        hasHeader ? "pt-16 sm:pt-20" : "pt-4",
         isLight
           ? "bg-gradient-to-b from-[#ffffff] to-[#f8fafc] text-[#0f172a]"
           : "bg-[#050507] text-white",
       )}
     >
-      {/* Шапка клиента */}
-      {demo.logoUrl || demo.brandName ? (
-        <header className="relative z-10 flex max-w-2xl shrink-0 items-center justify-center gap-3 px-3 py-1">
-          {demo.logoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={demo.logoUrl}
-              alt={demo.brandName || "Логотип компании"}
-              className="max-h-9 w-auto max-w-[140px] rounded-md object-contain"
-            />
-          ) : null}
-          {demo.brandName ? (
-            <h1 className={cn("truncate text-base font-semibold tracking-tight sm:text-lg", isLight ? "text-slate-900" : "text-white")}>
-              {demo.brandName}
-            </h1>
-          ) : null}
-        </header>
-      ) : null}
+      {/* Шапка клиента в левом верхнем углу */}
+      <DemoBrandHeader logoUrl={demo.logoUrl} brandName={demo.brandName} theme={demo.theme} />
 
       {/* Центральная сцена со сферой */}
       <div className="relative flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-2">
@@ -1206,7 +1194,7 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
       </div>
 
       {/* Нижняя панель управления */}
-      <div className="flex w-full max-w-3xl shrink-0 flex-col items-center gap-3.5">
+      <div className="flex w-full max-w-3xl shrink-0 flex-col items-center gap-3">
         <p className={cn("flex items-center gap-1.5 text-xs tracking-wide", isLight ? "text-slate-500" : "text-zinc-500")}>
           <Globe className="size-3.5" strokeWidth={1.5} />
           Говорю на любом языке
@@ -1323,8 +1311,8 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
         </div>
 
         {demo.showPoweredBy ? (
-          <div className="pt-1">
-            <DemoPoweredBadge theme={demo.theme} accentColor={demo.accentColor} />
+          <div className="pt-0.5">
+            <DemoPoweredBadge theme={demo.theme} />
           </div>
         ) : null}
       </div>
