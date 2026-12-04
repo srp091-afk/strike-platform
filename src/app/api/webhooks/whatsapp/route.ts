@@ -354,7 +354,10 @@ async function processIncomingAi(job: IncomingJob) {
           .select("id")
           .maybeSingle();
         try {
-          outboundId = await sendTextMessage(job.credentials.idInstance, job.from, chunk);
+          outboundId = await sendChunkWithRetry(
+            () => sendTextMessage(job.credentials.idInstance, job.from, chunk),
+            "evolution",
+          );
           delivered = true;
           if (placeholder.data?.id && outboundId) {
             await supabase.from("messages").update({ external_message_id: outboundId }).eq("id", placeholder.data.id);
@@ -367,7 +370,7 @@ async function processIncomingAi(job: IncomingJob) {
         }
       } else {
         try {
-          outboundId = await sendGreenMessage(job.from, chunk, job.credentials);
+          outboundId = await sendChunkWithRetry(() => sendGreenMessage(job.from, chunk, job.credentials), "green");
           delivered = true;
         } catch (error) {
           console.error("[whatsapp webhook] send", error instanceof Error ? error.message : error);
@@ -405,6 +408,27 @@ async function processIncomingAi(job: IncomingJob) {
     if (repliedOk) await markAgentReplied(supabase, job.conversationId);
   } finally {
     await releaseProcessingLock(supabase, job.conversationId);
+  }
+}
+
+const TRANSIENT_SEND_RETRY_MS = 1500;
+
+function isRetryableSendError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  const statusMatch = message.match(/\b(4\d\d)\b/);
+  if (!statusMatch) return true;
+  const status = Number(statusMatch[1]);
+  return status === 408 || status === 429;
+}
+
+async function sendChunkWithRetry(send: () => Promise<string | null>, transport: string) {
+  try {
+    return await send();
+  } catch (error) {
+    if (!isRetryableSendError(error)) throw error;
+    console.warn(`[whatsapp webhook] ${transport} send retry`, error instanceof Error ? error.message : error);
+    await sleep(TRANSIENT_SEND_RETRY_MS);
+    return send();
   }
 }
 

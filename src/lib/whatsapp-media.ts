@@ -140,7 +140,7 @@ function defaultFileName(kind: EvolutionMediaKind, mimeType: string) {
 type EvolutionMediaKind = EvolutionInboundMedia["kind"];
 
 export function visionModel(agentModel: string) {
-  if (/gpt-4o|gpt-4\.1|gpt-5|gpt-4-turbo/i.test(agentModel)) return agentModel;
+  if (/gpt-4o|gpt-4\.1|gpt-5|gpt-6|gpt-4-turbo/i.test(agentModel)) return agentModel;
   return "gpt-4o";
 }
 
