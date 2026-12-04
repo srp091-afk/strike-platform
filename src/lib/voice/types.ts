@@ -345,8 +345,8 @@ export const VOICE_BACKCHANNEL_FREQUENCIES: ReadonlyArray<{
   triggerMs: number;
   cooldownMs: number;
 }> = [
-  { value: "rare", label: "Редко", hint: "от ~5.5 сек · раз в ~12 сек", triggerMs: 5500, cooldownMs: 12000 },
-  { value: "moderate", label: "Умеренно", hint: "от ~3.5 сек · раз в ~8 сек", triggerMs: 3500, cooldownMs: 8000 },
+  { value: "rare", label: "Редко", hint: "от ~4.5 сек · раз в ~11 сек", triggerMs: 4500, cooldownMs: 11000 },
+  { value: "moderate", label: "Умеренно", hint: "от ~3 сек · раз в ~7 сек", triggerMs: 3000, cooldownMs: 7000 },
 ];
 
 export const VOICE_BACKCHANNEL_STYLES: ReadonlyArray<{
@@ -480,7 +480,7 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   voice_similarity: 0.85,
   voice_style: 0.12,
   allow_interruptions: true,
-  silence_timeout_ms: 1300,
+  silence_timeout_ms: 850,
   idle_timeout_sec: 30,
   thinking_fillers: DEFAULT_VOICE_THINKING_FILLERS,
   backchanneling: DEFAULT_VOICE_BACKCHANNELING,

@@ -583,27 +583,33 @@ export type VoicePreviewResult =
   | { ok: true; audio: ArrayBuffer; contentType: string }
   | { ok: false; status: number; error: string };
 
+export type VoiceStreamResult =
+  | { ok: true; stream: ReadableStream<Uint8Array>; contentType: string; modelUsed: string; ttsMs: number }
+  | { ok: false; status: number; error: string };
+
 const OPENAI_VOICE_IDS = ["alloy", "ash", "coral", "sage", "verse"] as const;
 type OpenAIVoiceId = (typeof OPENAI_VOICE_IDS)[number];
 
 const ELEVENLABS_MODEL_FALLBACKS: Record<string, readonly string[]> = {
-  eleven_v4_turbo: ["eleven_v3_conversational", "eleven_v3", "eleven_flash_v2_5", "eleven_multilingual_v2"],
-  eleven_v4: ["eleven_v3", "eleven_multilingual_v2", "eleven_flash_v2_5"],
-  eleven_v3_conversational: ["eleven_v3", "eleven_flash_v2_5", "eleven_multilingual_v2"],
+  eleven_v4_turbo: ["eleven_flash_v2_5", "eleven_v3_conversational", "eleven_v3", "eleven_multilingual_v2"],
+  eleven_v4: ["eleven_v3", "eleven_flash_v2_5", "eleven_multilingual_v2"],
+  eleven_v3_conversational: ["eleven_flash_v2_5", "eleven_v3", "eleven_multilingual_v2"],
   eleven_v3: ["eleven_flash_v2_5", "eleven_multilingual_v2"],
   eleven_flash_v2_5: ["eleven_multilingual_v2"],
   eleven_multilingual_v2: ["eleven_flash_v2_5"],
   eleven_turbo_v2_5: ["eleven_flash_v2_5", "eleven_multilingual_v2"],
 };
 
-function candidateElevenLabsModels(requestedModel: string): string[] {
-  const fallbacks = ELEVENLABS_MODEL_FALLBACKS[requestedModel] ?? [
+function candidateElevenLabsModels(requestedModel: string, prioritizeFlash = false): string[] {
+  const baseFallbacks = ELEVENLABS_MODEL_FALLBACKS[requestedModel] ?? [
+    "eleven_flash_v2_5",
     "eleven_v3_conversational",
     "eleven_v3",
-    "eleven_flash_v2_5",
     "eleven_multilingual_v2",
   ];
-  const ordered = [...new Set([requestedModel, ...fallbacks])];
+  const ordered = prioritizeFlash
+    ? [...new Set(["eleven_flash_v2_5", requestedModel, ...baseFallbacks])]
+    : [...new Set([requestedModel, ...baseFallbacks])];
   const now = Date.now();
   const active = ordered.filter((modelId) => {
     const failedAt = unsupportedElevenLabsModels.get(modelId);
@@ -615,6 +621,30 @@ function candidateElevenLabsModels(requestedModel: string): string[] {
     return false;
   });
   return active.length > 0 ? active : [ordered[ordered.length - 1] ?? DEFAULT_VOICE_TTS_MODEL];
+}
+
+function linkTtsAbortSignal(parent?: AbortSignal, timeoutMs = 9500) {
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  if (parent) {
+    if (parent.aborted) controller.abort();
+    else parent.addEventListener("abort", onParentAbort, { once: true });
+  }
+  let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => controller.abort(), timeoutMs);
+  const clearTimer = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  return {
+    signal: controller.signal,
+    clearTimer,
+    cleanup: () => {
+      clearTimer();
+      if (parent) parent.removeEventListener("abort", onParentAbort);
+    },
+  };
 }
 
 function snapV3Stability(value: number): number {
@@ -649,6 +679,172 @@ function buildElevenLabsVoiceSettings(modelId: string, input: VoicePreviewInput,
     speed,
     use_speaker_boost: true,
   };
+}
+
+/**
+ * Потоковый синтез речи с минимальной задержкой первого байта (/stream для ElevenLabs),
+ * переадресацией AbortSignal и fallback на быстрые модели без буферизации всего аудио.
+ */
+export async function synthesizeVoiceStream(
+  input: VoicePreviewInput & { signal?: AbortSignal; lowLatency?: boolean; filler?: boolean },
+): Promise<VoiceStreamResult> {
+  const startedAt = performance.now();
+  const voiceId = input.voiceId.trim();
+  if (!SAFE_VOICE_ID.test(voiceId)) {
+    return { ok: false, status: 400, error: "Некорректный идентификатор голоса." };
+  }
+
+  const limit = Math.min(600, Math.max(50, Math.round(input.maxChars ?? 600)));
+  const text = input.text.trim().slice(0, limit);
+  if (!text) {
+    return { ok: false, status: 400, error: "Укажите текст для озвучивания." };
+  }
+
+  const { signal, clearTimer, cleanup } = linkTtsAbortSignal(input.signal, 9500);
+  let returnedStream = false;
+
+  if (input.provider === "openai") {
+    if (!process.env.OPENAI_API_KEY?.trim()) {
+      cleanup();
+      return { ok: false, status: 503, error: "OPENAI_API_KEY не задан на сервере." };
+    }
+    try {
+      const allowedVoice: OpenAIVoiceId = OPENAI_VOICE_IDS.includes(voiceId as OpenAIVoiceId)
+        ? (voiceId as OpenAIVoiceId)
+        : "alloy";
+      const speech = await getOpenAI().audio.speech.create(
+        {
+          model: "tts-1",
+          voice: allowedVoice,
+          input: text,
+          speed: clamp(input.speechRate ?? 1, 0.7, 1.3),
+          response_format: "mp3",
+        },
+        { signal },
+      );
+      const stream =
+        speech.body ??
+        new ReadableStream<Uint8Array>({
+          async start(controller) {
+            try {
+              const buf = new Uint8Array(await speech.arrayBuffer());
+              controller.enqueue(buf);
+            } finally {
+              controller.close();
+            }
+          },
+        });
+      clearTimer();
+      returnedStream = true;
+      return {
+        ok: true,
+        stream,
+        contentType: "audio/mpeg",
+        modelUsed: "tts-1",
+        ttsMs: Math.round(performance.now() - startedAt),
+      };
+    } catch (error) {
+      cleanup();
+      if (!input.signal?.aborted) {
+        console.error("[voice stream openai]", error instanceof Error ? error.message : error);
+      }
+      return { ok: false, status: 502, error: "Не удалось озвучить фразу через OpenAI." };
+    }
+  }
+
+  const apiKey = process.env.ELEVENLABS_API_KEY?.trim();
+  if (!apiKey) {
+    cleanup();
+    return {
+      ok: false,
+      status: 503,
+      error: "ELEVENLABS_API_KEY не задан на сервере — озвучка недоступна.",
+    };
+  }
+
+  const requestedModel = normalizeVoiceTtsModel(input.ttsModel || DEFAULT_VOICE_TTS_MODEL);
+  const candidates = candidateElevenLabsModels(requestedModel, Boolean(input.filler && input.lowLatency !== false));
+
+  try {
+    for (let index = 0; index < candidates.length; index += 1) {
+      const modelId = candidates[index]!;
+      const hasNext = index < candidates.length - 1;
+      const supportsLatencyParam =
+        modelId === "eleven_flash_v2_5" || modelId === "eleven_multilingual_v2" || modelId === "eleven_turbo_v2_5";
+      const params = new URLSearchParams({ output_format: "mp3_44100_64" });
+      if (supportsLatencyParam) {
+        params.set("optimize_streaming_latency", "3");
+      }
+
+      for (const minimal of [false, true]) {
+        if (input.signal?.aborted) {
+          return { ok: false, status: 499, error: "Запрос отменён." };
+        }
+        const response = await fetch(
+          `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?${params.toString()}`,
+          {
+            method: "POST",
+            headers: {
+              "xi-api-key": apiKey,
+              "Content-Type": "application/json",
+              Accept: "audio/mpeg",
+            },
+            body: JSON.stringify({
+              text,
+              model_id: modelId,
+              voice_settings: buildElevenLabsVoiceSettings(modelId, input, minimal),
+            }),
+            signal,
+          },
+        );
+
+        if (response.ok && response.body) {
+          clearTimer();
+          returnedStream = true;
+          return {
+            ok: true,
+            stream: response.body,
+            contentType: "audio/mpeg",
+            modelUsed: modelId,
+            ttsMs: Math.round(performance.now() - startedAt),
+          };
+        }
+
+        const details = (await response.text().catch(() => "")).slice(0, 280);
+        const isModelError = /model|not_found|does not exist|unsupported|invalid_model|deprecated/i.test(details);
+
+        if ((response.status === 404 || /voice_not_found|voice .* not found/i.test(details)) && !isModelError) {
+          return { ok: false, status: 404, error: "Голос с таким Voice ID не найден в ElevenLabs." };
+        }
+
+        if (
+          !minimal &&
+          (response.status === 400 || response.status === 422) &&
+          /stability|voice_settings|style|speed|speaker_boost|optimize_streaming_latency/i.test(details)
+        ) {
+          continue;
+        }
+
+        if (hasNext && (response.status === 400 || response.status === 404 || response.status === 422) && isModelError) {
+          unsupportedElevenLabsModels.set(modelId, Date.now());
+          console.warn(`[voice stream elevenlabs] модель ${modelId} недоступна (${response.status}), fallback`);
+          break;
+        }
+
+        console.error("[voice stream elevenlabs]", modelId, response.status, details);
+        return { ok: false, status: 502, error: "Не удалось озвучить фразу." };
+      }
+    }
+
+    return { ok: false, status: 502, error: "Не удалось озвучить фразу." };
+  } catch (error) {
+    if (!input.signal?.aborted) {
+      console.error("[voice stream elevenlabs]", error instanceof Error ? error.message : error);
+    }
+    return { ok: false, status: 502, error: "Ошибка соединения с голосовым сервисом." };
+  } finally {
+    if (!returnedStream) cleanup();
+  }
 }
 
 /**

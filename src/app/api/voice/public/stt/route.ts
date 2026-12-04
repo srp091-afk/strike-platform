@@ -8,7 +8,9 @@ import { authorizePublicVoiceSession } from "@/lib/voice/public-auth";
 export const maxDuration = 30;
 
 const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
+const MIN_AUDIO_BYTES = 800;
 const RATE_MAX_REQUESTS = 80;
+const STT_TIMEOUT_MS = 12_000;
 
 const HALLUCINATION =
   /^(?:\W*(?:продолжение следует|субтитры\b.*|редактор субтитров.*|спасибо за просмотр|thanks? for watching|thank you for watching|subtitles by.*|amara\.org.*)\W*)$/i;
@@ -22,14 +24,32 @@ const EXTENSIONS: Record<string, string> = {
   "audio/x-wav": "wav",
 };
 
+function linkSttAbortSignal(parent: AbortSignal, timeoutMs: number) {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (parent.aborted) controller.abort();
+  else parent.addEventListener("abort", onAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      parent.removeEventListener("abort", onAbort);
+    },
+  };
+}
+
 export async function POST(request: NextRequest) {
   await connection();
+  const reqStart = performance.now();
 
   if (isRateLimited("voice-public-stt", clientIp(request), RATE_MAX_REQUESTS)) {
     return Response.json({ error: "Слишком много запросов. Попробуйте позже." }, { status: 429 });
   }
 
+  const authStart = performance.now();
   const auth = await authorizePublicVoiceSession(request);
+  const authMs = Math.round(performance.now() - authStart);
   if (!auth.ok) return auth.response;
 
   const form = await request.formData().catch(() => null);
@@ -47,25 +67,54 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Неподдерживаемый формат аудио." }, { status: 415 });
   }
 
+  if (audio.size < MIN_AUDIO_BYTES) {
+    const totalMs = Math.round(performance.now() - reqStart);
+    return Response.json(
+      { text: "" },
+      {
+        headers: {
+          "Cache-Control": "no-store",
+          "Server-Timing": `auth;dur=${authMs}, stt;dur=0, total;dur=${totalMs}`,
+        },
+      },
+    );
+  }
+
   const { config } = auth.context.agent;
   const whisperLanguage =
     !config.multilingual && config.language !== "auto" ? config.language : undefined;
 
+  const { signal, cleanup } = linkSttAbortSignal(request.signal, STT_TIMEOUT_MS);
+  const sttStart = performance.now();
   try {
     const file = await toFile(Buffer.from(await audio.arrayBuffer()), `speech.${extension}`, { type: mime });
-    const result = await getOpenAI().audio.transcriptions.create({
-      file,
-      model: "whisper-1",
-      temperature: 0,
-      ...(whisperLanguage ? { language: whisperLanguage } : {}),
-    });
+    const result = await getOpenAI().audio.transcriptions.create(
+      {
+        file,
+        model: "whisper-1",
+        temperature: 0,
+        ...(whisperLanguage ? { language: whisperLanguage } : {}),
+      },
+      { signal },
+    );
+    const sttMs = Math.round(performance.now() - sttStart);
+    const totalMs = Math.round(performance.now() - reqStart);
     const text = result.text.trim();
     return Response.json(
       { text: HALLUCINATION.test(text) ? "" : text },
-      { headers: { "Cache-Control": "no-store" } },
+      {
+        headers: {
+          "Cache-Control": "no-store",
+          "Server-Timing": `auth;dur=${authMs}, stt;dur=${sttMs}, total;dur=${totalMs}`,
+        },
+      },
     );
   } catch (error) {
-    console.error("[voice public stt]", error instanceof Error ? error.message : error);
+    if (!request.signal.aborted) {
+      console.error("[voice public stt]", error instanceof Error ? error.message : error);
+    }
     return Response.json({ error: "Не удалось распознать речь." }, { status: 502 });
+  } finally {
+    cleanup();
   }
 }

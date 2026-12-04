@@ -14,8 +14,8 @@ export const THINKING_FILLER_DELAY_MS: Record<VoiceThinkingFillerMode, number> =
 };
 
 export const BACKCHANNEL_TIMING_MS: Record<VoiceBackchannelFrequency, { triggerMs: number; cooldownMs: number }> = {
-  rare: { triggerMs: 5500, cooldownMs: 12000 },
-  moderate: { triggerMs: 3500, cooldownMs: 8000 },
+  rare: { triggerMs: 4500, cooldownMs: 11000 },
+  moderate: { triggerMs: 3000, cooldownMs: 7000 },
 };
 
 type ConcreteFillerStyle = Exclude<VoiceThinkingFillerStyle, "auto">;

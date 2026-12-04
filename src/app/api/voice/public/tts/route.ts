@@ -3,7 +3,7 @@ import { after, connection, type NextRequest } from "next/server";
 import { clientIp, isRateLimited } from "@/lib/demo-rate-limit";
 import { appendVoiceTranscriptEntries } from "@/lib/voice/pipeline";
 import { authorizePublicVoiceSession } from "@/lib/voice/public-auth";
-import { synthesizeVoicePreview } from "@/lib/voice/voices";
+import { synthesizeVoiceStream } from "@/lib/voice/voices";
 
 export const maxDuration = 30;
 
@@ -12,12 +12,15 @@ const RATE_MAX_REQUESTS = 160;
 
 export async function POST(request: NextRequest) {
   await connection();
+  const reqStart = performance.now();
 
   if (isRateLimited("voice-public-tts", clientIp(request), RATE_MAX_REQUESTS)) {
     return Response.json({ error: "Слишком много запросов. Попробуйте позже." }, { status: 429 });
   }
 
+  const authStart = performance.now();
   const auth = await authorizePublicVoiceSession(request);
+  const authMs = Math.round(performance.now() - authStart);
   if (!auth.ok) return auth.response;
 
   const body = (await request.json().catch(() => null)) as { text?: unknown; filler?: unknown } | null;
@@ -31,7 +34,7 @@ export async function POST(request: NextRequest) {
   const { agent, session } = auth.context;
   const { config } = agent;
 
-  const result = await synthesizeVoicePreview({
+  const result = await synthesizeVoiceStream({
     provider: config.voice_provider,
     voiceId: config.voice_id,
     text,
@@ -41,6 +44,9 @@ export async function POST(request: NextRequest) {
     similarity: config.voice_similarity,
     style: config.voice_style,
     maxChars,
+    signal: request.signal,
+    filler: isFiller,
+    lowLatency: isFiller,
   });
 
   if (!result.ok) {
@@ -57,10 +63,13 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  return new Response(result.audio, {
+  const totalMs = Math.round(performance.now() - reqStart);
+  return new Response(result.stream, {
     headers: {
       "Content-Type": result.contentType,
       "Cache-Control": "no-store",
+      "X-Voice-TTS-Model": result.modelUsed,
+      "Server-Timing": `auth;dur=${authMs}, tts;dur=${result.ttsMs}, total;dur=${totalMs}`,
     },
   });
 }

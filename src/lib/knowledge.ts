@@ -12,6 +12,9 @@ const CHUNK_OVERLAP = 200;
 const MAX_CHUNKS = 100;
 const MATCH_THRESHOLD = 0.3;
 const MATCH_COUNT = 4;
+const KNOWLEDGE_PRESENCE_TTL_MS = 30_000;
+
+const knowledgePresenceCache = new Map<string, { hasChunks: boolean; checkedAt: number }>();
 
 const KNOWLEDGE_CONTEXT =
   "Контекст из базы знаний компании: \n\n {chunks} \n\n Используй эту информацию для точных ответов на вопросы пользователя.";
@@ -46,15 +49,62 @@ export async function indexKnowledgeFile(input: {
       throw new Error(error.message);
     }
   }
+  knowledgePresenceCache.set(input.agentId, { hasChunks: true, checkedAt: Date.now() });
+}
+
+async function hasAgentKnowledgeChunks(agentId: string): Promise<boolean> {
+  const cached = knowledgePresenceCache.get(agentId);
+  const now = Date.now();
+  if (cached && now - cached.checkedAt < KNOWLEDGE_PRESENCE_TTL_MS) {
+    return cached.hasChunks;
+  }
+
+  try {
+    const admin = createSupabaseAdminClient();
+    const { data, error } = await admin.from("knowledge_chunks").select("id").eq("agent_id", agentId).limit(1);
+    if (error) {
+      return !/knowledge_chunks|schema cache/i.test(error.message);
+    }
+    const hasChunks = Array.isArray(data) && data.length > 0;
+    knowledgePresenceCache.set(agentId, { hasChunks, checkedAt: now });
+    return hasChunks;
+  } catch {
+    return true;
+  }
+}
+
+function linkKnowledgeAbortSignal(parent?: AbortSignal, timeoutMs?: number) {
+  if (!parent && !timeoutMs) return { signal: undefined, cleanup: () => undefined };
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  if (parent) {
+    if (parent.aborted) controller.abort();
+    else parent.addEventListener("abort", onParentAbort, { once: true });
+  }
+  const timer = timeoutMs ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      if (timer) clearTimeout(timer);
+      if (parent) parent.removeEventListener("abort", onParentAbort);
+    },
+  };
 }
 
 /** Добавляет найденные фрагменты в системный промпт. Пустой поиск и ошибка базы не ломают ответ. */
-export async function withKnowledge(systemPrompt: string, agentId: string, question: string) {
+export async function withKnowledge(
+  systemPrompt: string,
+  agentId: string,
+  question: string,
+  options?: { timeoutMs?: number; signal?: AbortSignal },
+) {
   const query = question.trim();
   if (!agentId || !query) return systemPrompt;
+  const { signal, cleanup } = linkKnowledgeAbortSignal(options?.signal, options?.timeoutMs);
   try {
-    const [embedding] = await embedTexts([query.slice(0, 8000)]);
-    if (!embedding) return systemPrompt;
+    if (!(await hasAgentKnowledgeChunks(agentId))) return systemPrompt;
+    const [embedding] = await embedTexts([query.slice(0, 8000)], signal);
+    if (!embedding || signal?.aborted) return systemPrompt;
     const admin = createSupabaseAdminClient();
     const { data, error } = await admin.rpc("match_knowledge_chunks", {
       query_embedding: vectorLiteral(embedding),
@@ -74,8 +124,12 @@ export async function withKnowledge(systemPrompt: string, agentId: string, quest
     if (chunks.length === 0) return systemPrompt;
     return `${systemPrompt}\n\n${KNOWLEDGE_CONTEXT.replace("{chunks}", chunks.join("\n\n"))}`;
   } catch (error) {
-    console.error("[knowledge]", error instanceof Error ? error.message : error);
+    if (!signal?.aborted) {
+      console.error("[knowledge]", error instanceof Error ? error.message : error);
+    }
     return systemPrompt;
+  } finally {
+    cleanup();
   }
 }
 
@@ -140,11 +194,14 @@ function extractSpreadsheet(buffer: Buffer) {
     .join("\n\n");
 }
 
-async function embedTexts(input: string[]) {
+async function embedTexts(input: string[], signal?: AbortSignal) {
   const vectors: number[][] = [];
   for (let index = 0; index < input.length; index += 64) {
     const batch = input.slice(index, index + 64);
-    const response = await getOpenAI().embeddings.create({ model: EMBEDDING_MODEL, input: batch });
+    const response = await getOpenAI().embeddings.create(
+      { model: EMBEDDING_MODEL, input: batch },
+      signal ? { signal } : undefined,
+    );
     const ordered = [...response.data].sort((left, right) => left.index - right.index);
     vectors.push(...ordered.map((item) => item.embedding));
   }

@@ -110,13 +110,16 @@ export async function loadPublicVoiceAgent(agentId: string): Promise<LoadedVoice
   if (!UUID_PATTERN.test(agentId)) return null;
   const admin = createSupabaseAdminClient();
 
-  const primary = await admin
-    .from("agents")
-    .select(
-      "id, user_id, agent_type, name, system_prompt, model, temperature, is_active, telegram_chat_id, notify_email_enabled, notify_email_address",
-    )
-    .eq("id", agentId)
-    .maybeSingle();
+  const [primary, configResult] = await Promise.all([
+    admin
+      .from("agents")
+      .select(
+        "id, user_id, agent_type, name, system_prompt, model, temperature, is_active, telegram_chat_id, notify_email_enabled, notify_email_address",
+      )
+      .eq("id", agentId)
+      .maybeSingle(),
+    admin.from("voice_agent_configs").select("*").eq("agent_id", agentId).maybeSingle(),
+  ]);
 
   const agentResult =
     primary.error && /telegram_chat_id|notify_email/i.test(primary.error.message)
@@ -129,8 +132,6 @@ export async function loadPublicVoiceAgent(agentId: string): Promise<LoadedVoice
 
   if (agentResult.error || !agentResult.data) return null;
   if (agentResult.data.agent_type !== "voice") return null;
-
-  const configResult = await admin.from("voice_agent_configs").select("*").eq("agent_id", agentId).maybeSingle();
   if (configResult.error) return null;
 
   const row = agentResult.data as Record<string, unknown>;
@@ -459,9 +460,11 @@ export async function streamVoiceAgentReply(input: {
   lastUserText: string;
   signal: AbortSignal;
   silenceCheckIn?: { attempt: number; silenceSec: number };
+  ndjson?: boolean;
 }): Promise<{
   stream: ReadableStream<Uint8Array>;
-  collectFullText: () => Promise<{ text: string; tokens: number }>;
+  ragMs: number;
+  collectFullText: () => Promise<{ text: string; tokens: number; ttftMs: number }>;
 }> {
   const isCheckIn = Boolean(input.silenceCheckIn);
   const leadCaptureEnabled = !isCheckIn && (input.agent.config.crm_leads_enabled || input.agent.config.notify_on_lead);
@@ -474,9 +477,14 @@ export async function streamVoiceAgentReply(input: {
     config: input.agent.config,
     leadCaptureEnabled,
   });
+  const ragStartedAt = performance.now();
   const systemWithRag = isCheckIn
     ? baseSystem
-    : await withKnowledge(baseSystem, input.agent.id, input.lastUserText);
+    : await withKnowledge(baseSystem, input.agent.id, input.lastUserText, {
+        timeoutMs: 2500,
+        signal: input.signal,
+      });
+  const ragMs = Math.round(performance.now() - ragStartedAt);
 
   const client = getOpenAI();
   const model = input.agent.model;
@@ -492,12 +500,23 @@ export async function streamVoiceAgentReply(input: {
 
   let fullText = "";
   let totalTokens = 0;
-  let resolveDone!: (result: { text: string; tokens: number }) => void;
-  const donePromise = new Promise<{ text: string; tokens: number }>((resolve) => {
+  let ttftMs = 0;
+  const llmStartAt = performance.now();
+  let resolveDone!: (result: { text: string; tokens: number; ttftMs: number }) => void;
+  const donePromise = new Promise<{ text: string; tokens: number; ttftMs: number }>((resolve) => {
     resolveDone = resolve;
   });
 
   const encoder = new TextEncoder();
+  const useNdjson = input.ndjson === true;
+  const encodeDelta = (text: string) =>
+    encoder.encode(useNdjson ? `${JSON.stringify({ type: "delta", text })}\n` : text);
+  const encodeDone = () =>
+    encoder.encode(
+      `${JSON.stringify({ type: "done", text: fullText.trim(), tokens: totalTokens, ttftMs, ragMs })}\n`,
+    );
+  const encodeError = (errorMessage: string) =>
+    encoder.encode(`${JSON.stringify({ type: "error", error: errorMessage })}\n`);
   const transcriptForLead: VoiceTranscriptEntry[] = [
     ...input.session.transcript,
     ...(input.lastUserText ? [{ role: "user" as const, text: input.lastUserText, source: "voice" as const, ts: new Date().toISOString() }] : []),
@@ -510,6 +529,7 @@ export async function streamVoiceAgentReply(input: {
         model,
         stream: true,
         store: true,
+        max_output_tokens: isCheckIn ? 64 : 260,
         input: [
           { role: "system", content: systemWithRag },
           ...modelMessages.map((item) => ({ role: item.role, content: item.content })),
@@ -521,6 +541,7 @@ export async function streamVoiceAgentReply(input: {
 
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
+        let hadError = false;
         try {
           let responseId = "";
           const toolCalls: Array<{ callId: string; name: string; args: string }> = [];
@@ -531,8 +552,9 @@ export async function streamVoiceAgentReply(input: {
             } else if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
               const clean = event.delta.replace(/[*`#]/g, "");
               if (clean) {
+                if (ttftMs === 0) ttftMs = Math.round(performance.now() - llmStartAt);
                 fullText += clean;
-                controller.enqueue(encoder.encode(clean));
+                controller.enqueue(encodeDelta(clean));
               }
             } else if (
               event.type === "response.output_item.done" &&
@@ -576,6 +598,7 @@ export async function streamVoiceAgentReply(input: {
               {
                 model,
                 stream: true,
+                max_output_tokens: 240,
                 previous_response_id: responseId,
                 input: outputs,
                 ...(tools ? { tools, tool_choice: "none" as const } : {}),
@@ -587,30 +610,37 @@ export async function streamVoiceAgentReply(input: {
               if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
                 const clean = event.delta.replace(/[*`#]/g, "");
                 if (clean) {
+                  if (ttftMs === 0) ttftMs = Math.round(performance.now() - llmStartAt);
                   fullText += clean;
-                  controller.enqueue(encoder.encode(clean));
+                  controller.enqueue(encodeDelta(clean));
                 }
               } else if (event.type === "response.completed" && event.response?.usage) {
                 totalTokens += Number(event.response.usage.total_tokens ?? 0);
               }
             }
           }
+          if (useNdjson && !input.signal.aborted) {
+            controller.enqueue(encodeDone());
+          }
         } catch (error) {
+          hadError = true;
           if (!input.signal.aborted) {
             console.error("[voice chat responses]", error instanceof Error ? error.message : error);
+            if (useNdjson) controller.enqueue(encodeError("Не удалось завершить ответ агента."));
           }
         } finally {
+          void hadError;
           controller.close();
-          resolveDone({ text: fullText.trim(), tokens: totalTokens });
+          resolveDone({ text: fullText.trim(), tokens: totalTokens, ttftMs });
         }
       },
       cancel() {
         responseStream.controller.abort();
-        resolveDone({ text: fullText.trim(), tokens: totalTokens });
+        resolveDone({ text: fullText.trim(), tokens: totalTokens, ttftMs });
       },
     });
 
-    return { stream, collectFullText: () => donePromise };
+    return { stream, ragMs, collectFullText: () => donePromise };
   }
 
   const baseMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [
@@ -627,7 +657,7 @@ export async function streamVoiceAgentReply(input: {
     {
       model,
       temperature,
-      max_tokens: isCheckIn ? 48 : 240,
+      max_tokens: isCheckIn ? 48 : 220,
       stream: true,
       stream_options: { include_usage: true },
       messages: baseMessages,
@@ -646,8 +676,9 @@ export async function streamVoiceAgentReply(input: {
           if (delta?.content) {
             const clean = delta.content.replace(/[*`#]/g, "");
             if (clean) {
+              if (ttftMs === 0) ttftMs = Math.round(performance.now() - llmStartAt);
               fullText += clean;
-              controller.enqueue(encoder.encode(clean));
+              controller.enqueue(encodeDelta(clean));
             }
           }
 
@@ -714,28 +745,33 @@ export async function streamVoiceAgentReply(input: {
           for await (const part of second) {
             const deltaText = part.choices[0]?.delta?.content?.replace(/[*`#]/g, "");
             if (deltaText) {
+              if (ttftMs === 0) ttftMs = Math.round(performance.now() - llmStartAt);
               fullText += deltaText;
-              controller.enqueue(encoder.encode(deltaText));
+              controller.enqueue(encodeDelta(deltaText));
             }
             if (part.usage?.total_tokens) {
               totalTokens += Number(part.usage.total_tokens);
             }
           }
         }
+        if (useNdjson && !input.signal.aborted) {
+          controller.enqueue(encodeDone());
+        }
       } catch (error) {
         if (!input.signal.aborted) {
           console.error("[voice chat stream]", error instanceof Error ? error.message : error);
+          if (useNdjson) controller.enqueue(encodeError("Не удалось завершить ответ агента."));
         }
       } finally {
         controller.close();
-        resolveDone({ text: fullText.trim(), tokens: totalTokens });
+        resolveDone({ text: fullText.trim(), tokens: totalTokens, ttftMs });
       }
     },
     cancel() {
       completion.controller.abort();
-      resolveDone({ text: fullText.trim(), tokens: totalTokens });
+      resolveDone({ text: fullText.trim(), tokens: totalTokens, ttftMs });
     },
   });
 
-  return { stream, collectFullText: () => donePromise };
+  return { stream, ragMs, collectFullText: () => donePromise };
 }

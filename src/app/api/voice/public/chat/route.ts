@@ -32,12 +32,15 @@ function readMessages(value: unknown, allowCheckIn = false): VoiceChatHistoryIte
 
 export async function POST(request: NextRequest) {
   await connection();
+  const reqStart = performance.now();
 
   if (isRateLimited("voice-public-chat", clientIp(request), RATE_MAX_REQUESTS)) {
     return Response.json({ error: "Слишком много запросов. Попробуйте позже." }, { status: 429 });
   }
 
+  const authStart = performance.now();
   const auth = await authorizePublicVoiceSession(request);
+  const authMs = Math.round(performance.now() - authStart);
   if (!auth.ok) return auth.response;
 
   const body = (await request.json().catch(() => null)) as {
@@ -46,6 +49,7 @@ export async function POST(request: NextRequest) {
     silenceCheckIn?: unknown;
     attempt?: unknown;
     silenceSec?: unknown;
+    stream?: unknown;
   } | null;
 
   const isCheckIn = body?.silenceCheckIn === true;
@@ -54,6 +58,8 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "Нужна история сообщений, последнее — от пользователя." }, { status: 400 });
   }
 
+  const wantsNdjson =
+    body?.stream === true || Boolean(request.headers.get("accept")?.toLowerCase().includes("application/x-ndjson"));
   const inputSource = body?.source === "text" ? "text" : "voice";
   const lastUserText = isCheckIn ? "" : messages[messages.length - 1]!.content;
   const attempt = Math.min(3, Math.max(1, Math.round(Number(body?.attempt) || 1)));
@@ -61,14 +67,18 @@ export async function POST(request: NextRequest) {
   const { agent, session } = auth.context;
 
   try {
-    const { stream, collectFullText } = await streamVoiceAgentReply({
+    const llmInitStart = performance.now();
+    const { stream, ragMs, collectFullText } = await streamVoiceAgentReply({
       agent,
       session,
       messages,
       lastUserText,
       signal: request.signal,
       silenceCheckIn: isCheckIn ? { attempt, silenceSec } : undefined,
+      ndjson: wantsNdjson,
     });
+    const llmInitMs = Math.max(0, Math.round(performance.now() - llmInitStart - ragMs));
+    const totalInitMs = Math.round(performance.now() - reqStart);
 
     const userTs = new Date().toISOString();
     after(async () => {
@@ -112,8 +122,10 @@ export async function POST(request: NextRequest) {
 
     return new Response(stream, {
       headers: {
-        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Type": wantsNdjson ? "application/x-ndjson; charset=utf-8" : "text/plain; charset=utf-8",
         "Cache-Control": "no-store, no-transform",
+        "X-Accel-Buffering": "no",
+        "Server-Timing": `auth;dur=${authMs}, rag;dur=${ragMs}, llm_init;dur=${llmInitMs}, total;dur=${totalInitMs}`,
       },
     });
   } catch (error) {

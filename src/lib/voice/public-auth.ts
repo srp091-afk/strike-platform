@@ -56,26 +56,26 @@ export async function authorizePublicVoiceSession(
       return { ok: false, response: Response.json({ error: "Демо доступно только на домене STRIKE." }, { status: 403 }) };
     }
 
-    if (!options?.allowClosing) {
-      const availability = await evaluateDemoAvailability(agent);
-      if (!availability.ok) {
-        return {
-          ok: false,
-          response: Response.json({ error: availability.error, reason: availability.reason }, { status: availability.status }),
-        };
-      }
-    }
-
     const maxDemoSession = Math.min(
       agent.config.max_session_seconds,
       verified.payload.max ?? agent.config.max_session_seconds,
     );
 
-    const verifiedSession = await verifyActiveVoiceSession(verified.payload.sid, agent.id, {
-      maxSessionSeconds: options?.allowClosing ? undefined : maxDemoSession,
-      agentName: agent.name,
-      scPerMinute: agent.config.sc_per_minute,
-    });
+    const [availability, verifiedSession] = await Promise.all([
+      options?.allowClosing ? Promise.resolve({ ok: true as const }) : evaluateDemoAvailability(agent),
+      verifyActiveVoiceSession(verified.payload.sid, agent.id, {
+        maxSessionSeconds: options?.allowClosing ? undefined : maxDemoSession,
+        agentName: agent.name,
+        scPerMinute: agent.config.sc_per_minute,
+      }),
+    ]);
+
+    if (!availability.ok) {
+      return {
+        ok: false,
+        response: Response.json({ error: availability.error, reason: availability.reason }, { status: availability.status }),
+      };
+    }
 
     if (!verifiedSession) {
       return { ok: false, response: Response.json({ error: "Голосовая сессия завершена или не найдена." }, { status: 401 }) };

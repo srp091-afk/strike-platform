@@ -1,0 +1,775 @@
+export type VoiceEngineStatus = "idle" | "listening" | "thinking" | "speaking";
+
+export type VoiceChatChunkEvent =
+  | { type: "delta"; text: string }
+  | { type: "done"; text?: string; tokens?: number; ttftMs?: number; ragMs?: number }
+  | { type: "error"; error: string };
+
+export const VOICE_TIMEOUTS_MS = {
+  session: 10_000,
+  stt: 10_000,
+  chatTtft: 12_000,
+  tts: 10_000,
+  recorderStop: 1_500,
+  clipPlayback: 35_000,
+} as const;
+
+const SENTENCE_PREFIX_ABBREVIATIONS = new Set([
+  "г",
+  "гг",
+  "ул",
+  "пр",
+  "д",
+  "кв",
+  "оф",
+  "стр",
+  "им",
+  "пл",
+  "пер",
+  "корп",
+  "эт",
+  "тел",
+  "напр",
+  "т.д",
+  "т.п",
+  "т.е",
+  "т.к",
+  "руб",
+  "коп",
+  "тыс",
+  "млн",
+  "млрд",
+  "mr",
+  "mrs",
+  "ms",
+  "dr",
+  "prof",
+  "st",
+]);
+
+function clamp(value: number, min: number, max: number) {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+export function linkAbortSignal(parent?: AbortSignal, timeoutMs?: number) {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onParentAbort = () => controller.abort();
+  if (parent) {
+    if (parent.aborted) controller.abort();
+    else parent.addEventListener("abort", onParentAbort, { once: true });
+  }
+
+  let timer: ReturnType<typeof setTimeout> | null =
+    typeof timeoutMs === "number" && timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  const clearTimer = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  return {
+    controller,
+    signal: controller.signal,
+    isTimedOut: () => timedOut,
+    clearTimer,
+    cleanup: () => {
+      clearTimer();
+      if (parent) parent.removeEventListener("abort", onParentAbort);
+    },
+  };
+}
+
+/**
+ * Потоково нарезает дельты LLM на законченные предложения (или естественные клаузы)
+ * без разрыва десятичных дробей, URL и сокращений.
+ */
+export class SentenceStreamSplitter {
+  private buffer = "";
+  private emittedCount = 0;
+  private readonly minSentenceChars: number;
+  private readonly firstClauseChars: number;
+  private readonly nextClauseChars: number;
+
+  constructor(options?: {
+    minSentenceChars?: number;
+    firstClauseChars?: number;
+    nextClauseChars?: number;
+  }) {
+    this.minSentenceChars = options?.minSentenceChars ?? 12;
+    this.firstClauseChars = options?.firstClauseChars ?? 36;
+    this.nextClauseChars = options?.nextClauseChars ?? 45;
+  }
+
+  push(delta: string): string[] {
+    if (!delta) return [];
+    this.buffer += delta;
+    const out: string[] = [];
+    let start = 0;
+    let pending = "";
+
+    for (const match of this.buffer.matchAll(/([.!?…]+(?:[»"')\]])?|[;:,—])\s/gu)) {
+      const idx = match.index ?? 0;
+      const token = match[1] ?? "";
+      const end = idx + match[0].length;
+      const soft = /^[;:,—]$/.test(token);
+
+      if (!soft && token.startsWith(".")) {
+        const segment = this.buffer.slice(start, idx);
+        const beforeRaw = segment.split(/\s+/).pop() ?? "";
+        const lowerRaw = beforeRaw.toLowerCase();
+        if (lowerRaw.includes("://") || lowerRaw.includes("@") || lowerRaw.startsWith("www.")) {
+          continue;
+        }
+        const cleanWord = lowerRaw.replace(/^[«"'„“(]+|[»"')\].,:;!?]+$/g, "");
+        if (SENTENCE_PREFIX_ABBREVIATIONS.has(cleanWord)) {
+          continue;
+        }
+        // Не рвём нумерованные пункты в начале строки ("1. Первый"), но закрываем "ул. Ленина 15. Следующее..."
+        if (/^\d+$/.test(cleanWord) && (pending + segment).trim() === beforeRaw) {
+          continue;
+        }
+        const nextChar = this.buffer[end] ?? "";
+        if (nextChar && !/^[A-ZА-ЯЁ0-9«"'„“(\p{Extended_Pictographic}]/u.test(nextChar)) {
+          continue;
+        }
+      }
+
+      pending += this.buffer.slice(start, end);
+      start = end;
+
+      const trimmed = pending.trim();
+      const threshold = soft
+        ? this.emittedCount === 0
+          ? this.firstClauseChars
+          : this.nextClauseChars
+        : this.minSentenceChars;
+
+      if (trimmed.length >= threshold) {
+        out.push(trimmed);
+        this.emittedCount += 1;
+        pending = "";
+      }
+    }
+
+    this.buffer = pending + this.buffer.slice(start);
+    return out;
+  }
+
+  flush(): string[] {
+    const tail = this.buffer.trim();
+    this.buffer = "";
+    if (!tail) return [];
+    this.emittedCount += 1;
+    return [tail];
+  }
+
+  reset() {
+    this.buffer = "";
+    this.emittedCount = 0;
+  }
+}
+
+/**
+ * Разбирает чанковый поток NDJSON (или plain-text fallback) от `/api/voice/public/chat`.
+ */
+export class NdjsonChatStreamParser {
+  private readonly mode: "ndjson" | "plain";
+  private lineBuffer = "";
+
+  constructor(mode: "ndjson" | "plain" = "ndjson") {
+    this.mode = mode;
+  }
+
+  push(chunk: string): VoiceChatChunkEvent[] {
+    if (!chunk) return [];
+    if (this.mode === "plain") {
+      return [{ type: "delta", text: chunk }];
+    }
+
+    this.lineBuffer += chunk;
+    const events: VoiceChatChunkEvent[] = [];
+
+    let newlineIndex = this.lineBuffer.indexOf("\n");
+    while (newlineIndex !== -1) {
+      const line = this.lineBuffer.slice(0, newlineIndex).trim();
+      this.lineBuffer = this.lineBuffer.slice(newlineIndex + 1);
+      if (line) {
+        const parsed = this.parseLine(line);
+        if (parsed) events.push(parsed);
+      }
+      newlineIndex = this.lineBuffer.indexOf("\n");
+    }
+
+    return events;
+  }
+
+  flush(): VoiceChatChunkEvent[] {
+    const rest = this.lineBuffer.trim();
+    this.lineBuffer = "";
+    if (!rest) return [];
+    if (this.mode === "plain") {
+      return [{ type: "delta", text: rest }];
+    }
+    const parsed = this.parseLine(rest);
+    return parsed ? [parsed] : [];
+  }
+
+  private parseLine(line: string): VoiceChatChunkEvent | null {
+    try {
+      const data = JSON.parse(line) as {
+        type?: unknown;
+        text?: unknown;
+        tokens?: unknown;
+        ttftMs?: unknown;
+        ragMs?: unknown;
+        error?: unknown;
+      };
+      if (data.type === "delta" && typeof data.text === "string" && data.text.length > 0) {
+        return { type: "delta", text: data.text };
+      }
+      if (data.type === "done") {
+        return {
+          type: "done",
+          text: typeof data.text === "string" ? data.text : undefined,
+          tokens: typeof data.tokens === "number" ? data.tokens : undefined,
+          ttftMs: typeof data.ttftMs === "number" ? data.ttftMs : undefined,
+          ragMs: typeof data.ragMs === "number" ? data.ragMs : undefined,
+        };
+      }
+      if (data.type === "error" && typeof data.error === "string") {
+        return { type: "error", error: data.error };
+      }
+      return null;
+    } catch {
+      return { type: "delta", text: line };
+    }
+  }
+}
+
+export type VadListeningAction =
+  | "calibrating"
+  | "none"
+  | "speech_start"
+  | "voice"
+  | "commit"
+  | "discard"
+  | "idle_restart";
+
+/**
+ * Адаптивный VAD с первичной калибровкой фонового шума комнаты (~500 мс),
+ * фильтрацией коротких щелчков и отдельным порогом для перебивания (barge-in).
+ */
+export class AdaptiveVad {
+  private readonly calibrationMs: number;
+  private readonly minSpeechFloor: number;
+  private readonly speechMultiplier: number;
+  private readonly minVoiceMs: number;
+  private readonly idleRestartMs: number;
+  private readonly silenceTimeoutMs: number;
+  private readonly bargeInFloor: number;
+  private readonly bargeInMultiplier: number;
+  private readonly bargeInHoldMs: number;
+
+  private calibratedMs = 0;
+  private calibrationSum = 0;
+  private calibrationWeight = 0;
+  private noiseFloor = 0.012;
+
+  private elapsedListeningMs = 0;
+  private voicedMs = 0;
+  private peakRms = 0;
+  private silenceMs = 0;
+  private speaking = false;
+  private bargeInHold = 0;
+
+  constructor(options?: {
+    calibrationMs?: number;
+    minSpeechFloor?: number;
+    speechMultiplier?: number;
+    minVoiceMs?: number;
+    idleRestartMs?: number;
+    silenceTimeoutMs?: number;
+    bargeInFloor?: number;
+    bargeInMultiplier?: number;
+    bargeInHoldMs?: number;
+  }) {
+    this.calibrationMs = options?.calibrationMs ?? 500;
+    this.minSpeechFloor = options?.minSpeechFloor ?? 0.018;
+    this.speechMultiplier = options?.speechMultiplier ?? 2.4;
+    this.minVoiceMs = options?.minVoiceMs ?? 350;
+    this.idleRestartMs = options?.idleRestartMs ?? 6000;
+    this.silenceTimeoutMs = Math.max(450, options?.silenceTimeoutMs ?? 850);
+    this.bargeInFloor = options?.bargeInFloor ?? 0.028;
+    this.bargeInMultiplier = options?.bargeInMultiplier ?? 3.0;
+    this.bargeInHoldMs = options?.bargeInHoldMs ?? 220;
+  }
+
+  getThresholds() {
+    const speechThreshold = clamp(
+      Math.max(this.minSpeechFloor, this.noiseFloor * this.speechMultiplier),
+      this.minSpeechFloor,
+      0.085,
+    );
+    const bargeInThreshold = clamp(
+      Math.max(this.bargeInFloor, this.noiseFloor * this.bargeInMultiplier),
+      this.bargeInFloor,
+      0.11,
+    );
+    return {
+      noiseFloor: this.noiseFloor,
+      speechThreshold,
+      bargeInThreshold,
+      isCalibrated: this.calibratedMs >= this.calibrationMs,
+    };
+  }
+
+  isUserSpeaking() {
+    return this.speaking;
+  }
+
+  seedVoiceStart() {
+    this.speaking = true;
+    this.voicedMs = Math.max(this.voicedMs, this.minVoiceMs);
+    this.silenceMs = 0;
+    this.peakRms = Math.max(this.peakRms, this.getThresholds().speechThreshold * 1.25);
+  }
+
+  resetSession() {
+    this.calibratedMs = 0;
+    this.calibrationSum = 0;
+    this.calibrationWeight = 0;
+    this.noiseFloor = 0.012;
+    this.bargeInHold = 0;
+    this.resetUtterance();
+  }
+
+  resetUtterance() {
+    this.elapsedListeningMs = 0;
+    this.voicedMs = 0;
+    this.peakRms = 0;
+    this.silenceMs = 0;
+    this.speaking = false;
+  }
+
+  resetBargeIn() {
+    this.bargeInHold = 0;
+  }
+
+  calibrate(rms: number, dtMs: number): boolean {
+    if (this.calibratedMs >= this.calibrationMs) return true;
+    const safeDt = Math.max(1, dtMs);
+    this.calibratedMs += safeDt;
+    this.calibrationSum += rms * safeDt;
+    this.calibrationWeight += safeDt;
+    this.noiseFloor = clamp(this.calibrationSum / this.calibrationWeight, 0.004, 0.045);
+    return this.calibratedMs >= this.calibrationMs;
+  }
+
+  processListeningTick(rms: number, dtMs: number): VadListeningAction {
+    const safeDt = Math.max(1, dtMs);
+    if (!this.calibrate(rms, safeDt)) {
+      return "calibrating";
+    }
+
+    this.elapsedListeningMs += safeDt;
+    const { speechThreshold } = this.getThresholds();
+
+    if (rms > speechThreshold) {
+      this.voicedMs += safeDt;
+      this.peakRms = Math.max(this.peakRms, rms);
+      this.silenceMs = 0;
+      if (!this.speaking && this.voicedMs >= 180) {
+        this.speaking = true;
+        return "speech_start";
+      }
+      return this.speaking ? "voice" : "none";
+    }
+
+    // Медленная подстройка шума только в спокойной тишине
+    if (!this.speaking && this.voicedMs === 0) {
+      this.noiseFloor = clamp(this.noiseFloor + (rms - this.noiseFloor) * 0.04, 0.004, 0.045);
+    }
+
+    this.silenceMs += safeDt;
+    if (!this.speaking) {
+      if (this.voicedMs > 0 && this.silenceMs >= 550) {
+        this.voicedMs = 0;
+        this.peakRms = 0;
+      }
+      if (this.elapsedListeningMs >= this.idleRestartMs) {
+        return "idle_restart";
+      }
+      return "none";
+    }
+
+    if (this.silenceMs >= this.silenceTimeoutMs) {
+      const hasValidEnergy = this.voicedMs >= this.minVoiceMs && this.peakRms >= speechThreshold * 1.15;
+      return hasValidEnergy ? "commit" : "discard";
+    }
+
+    return "none";
+  }
+
+  processBargeInTick(rms: number, dtMs: number): boolean {
+    const safeDt = Math.max(1, dtMs);
+    this.calibrate(rms, safeDt);
+    const { bargeInThreshold } = this.getThresholds();
+    if (rms > bargeInThreshold) {
+      this.bargeInHold += safeDt;
+      if (this.bargeInHold >= this.bargeInHoldMs) {
+        this.bargeInHold = 0;
+        return true;
+      }
+      return false;
+    }
+    this.bargeInHold = Math.max(0, this.bargeInHold - safeDt * 0.5);
+    return false;
+  }
+}
+
+/**
+ * Трекер длинного монолога клиента для поддакивания (backchanneling).
+ * Естественные микропаузы дыхания короче breathToleranceMs (650 мс) не сбрасывают накопленную речь.
+ */
+export class BackchannelTracker {
+  private readonly breathToleranceMs: number;
+  private accumulatedSpeechMs = 0;
+  private pauseMs = 0;
+  private lastFiredAtMs = 0;
+
+  constructor(breathToleranceMs = 650) {
+    this.breathToleranceMs = breathToleranceMs;
+  }
+
+  getAccumulatedSpeechMs() {
+    return this.accumulatedSpeechMs;
+  }
+
+  update(input: {
+    isVoiceActive: boolean;
+    dtMs: number;
+    nowMs: number;
+    silenceTimeoutMs: number;
+    triggerMs: number;
+    cooldownMs: number;
+  }): boolean {
+    const safeDt = Math.max(0, input.dtMs);
+    if (input.isVoiceActive) {
+      this.accumulatedSpeechMs += safeDt;
+      this.pauseMs = 0;
+    } else {
+      this.pauseMs += safeDt;
+      const resetPauseMs = Math.max(this.breathToleranceMs, input.silenceTimeoutMs);
+      if (this.pauseMs > resetPauseMs) {
+        this.accumulatedSpeechMs = 0;
+        return false;
+      }
+    }
+
+    if (this.accumulatedSpeechMs < input.triggerMs) {
+      return false;
+    }
+    if (this.lastFiredAtMs > 0 && input.nowMs - this.lastFiredAtMs < input.cooldownMs) {
+      return false;
+    }
+
+    this.lastFiredAtMs = input.nowMs;
+    this.accumulatedSpeechMs = 0;
+    return true;
+  }
+
+  resetTurn() {
+    this.accumulatedSpeechMs = 0;
+    this.pauseMs = 0;
+  }
+
+  resetAll() {
+    this.resetTurn();
+    this.lastFiredAtMs = 0;
+  }
+}
+
+/**
+ * Упорядоченная очередь воспроизведения аудио-чанков с эпохами, прерыванием
+ * и гарантированным сбросом состояния при любых ошибках/блокировках.
+ */
+export class AudioPlaybackQueue<TClip> {
+  private queue: Array<Promise<TClip | null>> = [];
+  private playing = false;
+  private speaking = false;
+  private epoch = 0;
+  private activePlaybackAbort: AbortController | null = null;
+  private readonly playClip: (clip: TClip, signal: AbortSignal) => Promise<void>;
+  private readonly disposeClip: (clip: TClip) => void;
+  private readonly onSpeakingChange: (speaking: boolean) => void;
+  private readonly onFirstClipStarted?: () => void;
+
+  constructor(options: {
+    playClip: (clip: TClip, signal: AbortSignal) => Promise<void>;
+    disposeClip: (clip: TClip) => void;
+    onSpeakingChange: (speaking: boolean) => void;
+    onFirstClipStarted?: () => void;
+  }) {
+    this.playClip = options.playClip;
+    this.disposeClip = options.disposeClip;
+    this.onSpeakingChange = options.onSpeakingChange;
+    this.onFirstClipStarted = options.onFirstClipStarted;
+  }
+
+  getEpoch() {
+    return this.epoch;
+  }
+
+  isPlaying() {
+    return this.playing;
+  }
+
+  isSpeaking() {
+    return this.speaking;
+  }
+
+  pendingCount() {
+    return this.queue.length;
+  }
+
+  enqueue(clipPromise: Promise<TClip | null>) {
+    this.queue.push(clipPromise);
+    void this.drain();
+  }
+
+  stop() {
+    this.epoch += 1;
+    this.activePlaybackAbort?.abort();
+    this.activePlaybackAbort = null;
+
+    const remaining = this.queue;
+    this.queue = [];
+    for (const item of remaining) {
+      void item
+        .then((clip) => {
+          if (clip !== null) this.disposeClip(clip);
+        })
+        .catch(() => undefined);
+    }
+
+    this.playing = false;
+    if (this.speaking) {
+      this.speaking = false;
+      this.onSpeakingChange(false);
+    }
+  }
+
+  private async drain() {
+    if (this.playing) return;
+    this.playing = true;
+    const currentEpoch = this.epoch;
+    let firstStartedInDrain = false;
+
+    try {
+      while (this.queue.length > 0) {
+        const nextPromise = this.queue.shift()!;
+        let clip: TClip | null = null;
+        try {
+          clip = await nextPromise;
+        } catch {
+          clip = null;
+        }
+
+        if (currentEpoch !== this.epoch) {
+          if (clip !== null) this.disposeClip(clip);
+          return;
+        }
+        if (clip === null) continue;
+
+        if (!this.speaking) {
+          this.speaking = true;
+          this.onSpeakingChange(true);
+        }
+        if (!firstStartedInDrain) {
+          firstStartedInDrain = true;
+          this.onFirstClipStarted?.();
+        }
+
+        const clipAbort = new AbortController();
+        this.activePlaybackAbort = clipAbort;
+        try {
+          await this.playClip(clip, clipAbort.signal);
+        } catch {
+          // Ошибка воспроизведения одного чанка не должна вешать очередь
+        } finally {
+          if (this.activePlaybackAbort === clipAbort) {
+            this.activePlaybackAbort = null;
+          }
+          this.disposeClip(clip);
+        }
+
+        if (currentEpoch !== this.epoch) return;
+      }
+    } finally {
+      if (currentEpoch === this.epoch) {
+        this.playing = false;
+        if (this.speaking) {
+          this.speaking = false;
+          this.onSpeakingChange(false);
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Координатор жизненного цикла голосового хода:
+ * гарантирует отмену всех активных fetch/audio при barge-in и возврат из thinking при любых сбоях.
+ */
+export class VoiceTurnCoordinator {
+  private status: VoiceEngineStatus = "idle";
+  private readonly onStatusChange?: (status: VoiceEngineStatus) => void;
+
+  private sttAbort: AbortController | null = null;
+  private chatAbort: AbortController | null = null;
+  private ttsAbort: AbortController | null = null;
+  private fillerAbort: AbortController | null = null;
+  private activeTurnId = 0;
+
+  constructor(onStatusChange?: (status: VoiceEngineStatus) => void) {
+    this.onStatusChange = onStatusChange;
+  }
+
+  getStatus() {
+    return this.status;
+  }
+
+  setStatus(next: VoiceEngineStatus) {
+    if (this.status === next) return;
+    this.status = next;
+    this.onStatusChange?.(next);
+  }
+
+  getTtsSignal(): AbortSignal {
+    if (!this.ttsAbort || this.ttsAbort.signal.aborted) {
+      this.ttsAbort = new AbortController();
+    }
+    return this.ttsAbort.signal;
+  }
+
+  registerFillerAbort(controller: AbortController | null) {
+    if (this.fillerAbort && this.fillerAbort !== controller) {
+      this.fillerAbort.abort();
+    }
+    this.fillerAbort = controller;
+  }
+
+  abortAllInFlight() {
+    this.activeTurnId += 1;
+    this.sttAbort?.abort();
+    this.sttAbort = null;
+    this.chatAbort?.abort();
+    this.chatAbort = null;
+    this.ttsAbort?.abort();
+    this.ttsAbort = null;
+    this.fillerAbort?.abort();
+    this.fillerAbort = null;
+  }
+
+  interrupt(options: { stopPlayback: () => void; resumeListening: boolean }) {
+    this.abortAllInFlight();
+    options.stopPlayback();
+    this.setStatus(options.resumeListening ? "listening" : "idle");
+  }
+
+  async runVoicePipeline<TClip>(input: {
+    hasMic: () => boolean;
+    recognize: (signal: AbortSignal) => Promise<string>;
+    streamChatAndSynthesize: (
+      recognizedText: string,
+      controllers: { chatSignal: AbortSignal; getTtsSignal: () => AbortSignal },
+    ) => Promise<void>;
+    queue: AudioPlaybackQueue<TClip>;
+    onError: (message: string) => void;
+    sttTimeoutMs?: number;
+  }) {
+    const turnId = ++this.activeTurnId;
+    this.setStatus("thinking");
+
+    const sttLinked = linkAbortSignal(undefined, input.sttTimeoutMs ?? VOICE_TIMEOUTS_MS.stt);
+    this.sttAbort = sttLinked.controller;
+
+    let recognized = "";
+    try {
+      recognized = (await input.recognize(sttLinked.signal)).trim();
+    } catch (error) {
+      if (turnId !== this.activeTurnId) return;
+      if (sttLinked.isTimedOut()) {
+        input.onError("Распознавание речи заняло слишком много времени. Попробуйте ещё раз.");
+      } else if (!sttLinked.signal.aborted) {
+        input.onError(error instanceof Error ? error.message : "Не удалось распознать речь.");
+      }
+      this.setStatus(input.hasMic() ? "listening" : "idle");
+      return;
+    } finally {
+      sttLinked.cleanup();
+      if (this.sttAbort === sttLinked.controller) this.sttAbort = null;
+    }
+
+    if (turnId !== this.activeTurnId || !recognized || !input.hasMic()) {
+      if (turnId === this.activeTurnId) {
+        this.setStatus(input.hasMic() ? "listening" : "idle");
+      }
+      return;
+    }
+
+    await this.runChatOnlyPipeline({
+      turnId,
+      hasMic: input.hasMic,
+      streamChatAndSynthesize: (controllers) => input.streamChatAndSynthesize(recognized, controllers),
+      queue: input.queue,
+      onError: input.onError,
+    });
+  }
+
+  async runChatOnlyPipeline<TClip>(input: {
+    turnId?: number;
+    hasMic: () => boolean;
+    streamChatAndSynthesize: (controllers: { chatSignal: AbortSignal; getTtsSignal: () => AbortSignal }) => Promise<void>;
+    queue: AudioPlaybackQueue<TClip>;
+    onError: (message: string) => void;
+  }) {
+    const turnId = input.turnId ?? ++this.activeTurnId;
+    this.setStatus("thinking");
+
+    const chatAbort = new AbortController();
+    this.chatAbort = chatAbort;
+
+    try {
+      await input.streamChatAndSynthesize({
+        chatSignal: chatAbort.signal,
+        getTtsSignal: () => this.getTtsSignal(),
+      });
+    } catch (error) {
+      if (turnId === this.activeTurnId && !chatAbort.signal.aborted) {
+        input.onError(error instanceof Error ? error.message : "Ошибка соединения с агентом.");
+      }
+    } finally {
+      if (this.chatAbort === chatAbort) this.chatAbort = null;
+      this.fillerAbort?.abort();
+      this.fillerAbort = null;
+      if (turnId === this.activeTurnId) {
+        if (input.queue.isSpeaking() || input.queue.isPlaying() || input.queue.pendingCount() > 0) {
+          this.setStatus("speaking");
+        } else {
+          this.setStatus(input.hasMic() ? "listening" : "idle");
+        }
+      }
+    }
+  }
+}
