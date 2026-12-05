@@ -9,9 +9,49 @@ import type {
 } from "@/lib/voice/types";
 
 export const THINKING_FILLER_DELAY_MS: Record<VoiceThinkingFillerMode, number> = {
-  long: 2300,
-  moderate: 1500,
+  long: 5500,
+  moderate: 3800,
 };
+
+export const THINKING_FILLER_MIN_CHAT_WAIT_MS: Record<VoiceThinkingFillerMode, number> = {
+  long: 4500,
+  moderate: 3000,
+};
+
+/**
+ * Рассчитывает задержку до запуска фразы раздумья с учётом уже потраченного времени STT,
+ * чтобы филлер появлялся только при реальной долгой паузе ответа, а не за 0.5–1 с до него.
+ */
+export function computeThinkingFillerWaitMs(mode: VoiceThinkingFillerMode, sttMs = 0): number {
+  const safeStt = Number.isFinite(sttMs) ? Math.max(0, Math.min(1200, Math.round(sttMs))) : 0;
+  return Math.max(THINKING_FILLER_MIN_CHAT_WAIT_MS[mode], THINKING_FILLER_DELAY_MS[mode] - safeStt);
+}
+
+const PHATIC_TOKEN =
+  "(?:привет(?:ик)?|здравствуйте|здрасьте|добрый\\s+(?:день|вечер|утро)|алло|да|нет|ага|угу|понятно|ясно|хорошо|ладно|окей|ок|спасибо|благодарю|пока|до\\s+свидания|до\\s+связи|всего\\s+доброго|hi|hello|hey|yes|no|yeah|ok|okay|sure|thanks|thank\\s+you|bye|goodbye)";
+
+const PHATIC_UTTERANCE_RE = new RegExp(`^${PHATIC_TOKEN}(?:[,\\s]+${PHATIC_TOKEN})*[.!?,…\\s]*$`, "i");
+
+/**
+ * Отсеивает короткие фатические реплики, приветствия и прощания, где фраза раздумья звучит нелепо.
+ */
+export function shouldAllowThinkingFillerForUtterance(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  if (PHATIC_UTTERANCE_RE.test(clean)) return false;
+
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (
+    words.length <= 2 &&
+    clean.length < 14 &&
+    !clean.includes("?") &&
+    !/(?:цен|стои|скольк|тариф|срок|адрес|график|запис|price|cost|how\s+much)/i.test(clean)
+  ) {
+    return false;
+  }
+
+  return true;
+}
 
 export const BACKCHANNEL_TIMING_MS: Record<VoiceBackchannelFrequency, { triggerMs: number; cooldownMs: number }> = {
   rare: { triggerMs: 4500, cooldownMs: 11000 },
@@ -86,9 +126,9 @@ const FILLER_BANKS: Record<string, StyleBank> = {
 
 const BACKCHANNEL_BANKS: Record<string, StyleBank> = {
   ru: {
-    friendly: ["Ага, слушаю.", "Да, понятно.", "Да-да, слушаю.", "Да, конечно."],
-    business: ["Да, слушаю.", "Хорошо, слушаю.", "Да, понятно.", "Слушаю вас."],
-    calm: ["Да, хорошо.", "Слушаю вас.", "Хорошо, слушаю.", "Да, понятно."],
+    friendly: ["Ага, слушаю.", "Да, понятно.", "Да-да, слушаю.", "Да, слушаю."],
+    business: ["Да, слушаю.", "Слушаю вас.", "Да, понятно.", "Да, хорошо."],
+    calm: ["Да, хорошо.", "Слушаю вас.", "Да, слушаю.", "Да, понятно."],
   },
   en: {
     friendly: ["Sure, listening.", "Got it, go ahead.", "Right, I hear you."],

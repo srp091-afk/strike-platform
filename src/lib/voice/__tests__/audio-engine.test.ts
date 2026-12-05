@@ -12,11 +12,19 @@ import {
   VoiceTurnCoordinator,
   buildElevenLabsVoiceSettings,
   computeVoiceClipGainTrim,
+  findVoiceClipTrimBounds,
   getBackchannelVoiceThreshold,
   selectElevenLabsCandidateModels,
   validateVoiceAudioBlobMeta,
 } from "../audio-engine";
-import { BACKCHANNEL_TIMING_MS, resolveBackchannelPhrases, resolveThinkingFillerPhrases, THINKING_FILLER_DELAY_MS } from "../fillers";
+import {
+  BACKCHANNEL_TIMING_MS,
+  THINKING_FILLER_DELAY_MS,
+  computeThinkingFillerWaitMs,
+  resolveBackchannelPhrases,
+  resolveThinkingFillerPhrases,
+  shouldAllowThinkingFillerForUtterance,
+} from "../fillers";
 import {
   DEFAULT_VOICE_BACKCHANNELING,
   DEFAULT_VOICE_THINKING_FILLERS,
@@ -256,13 +264,13 @@ async function runTests() {
     pass("interruptAgent() aborts STT/Chat/TTS/Filler & clears AudioPlaybackQueue");
   }
 
-  // 4. BackchannelTracker tolerates 350ms breath pauses and fires at 3000ms (moderate) & 4500ms (rare)
+  // 4. BackchannelTracker tolerates 360ms breath pauses, NEVER fires over active speech, and triggers inside 120-340ms pause
   {
     const tracker = new BackchannelTracker(650);
     let now = 1000;
     let firedCount = 0;
 
-    // 1600ms речи + 350ms пауза дыхания + 1500ms речи = 3100ms (>= 3000ms trigger)
+    // 1600ms речи + 360ms пауза дыхания + 1600ms речи -> во время активной речи НЕ перебивает!
     for (let i = 0; i < 40; i += 1) {
       now += 40;
       if (tracker.update({ isVoiceActive: true, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 })) {
@@ -270,26 +278,44 @@ async function runTests() {
       }
     }
     assert.equal(firedCount, 0);
-    // 350ms пауза дыхания (< 650ms и < 850ms)
+    // 360ms пауза дыхания (< 650ms и < 850ms)
     for (let i = 0; i < 9; i += 1) {
       now += 40;
-      tracker.update({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 });
+      if (tracker.update({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 })) {
+        firedCount += 1;
+      }
     }
+    assert.equal(firedCount, 0);
     assert.equal(tracker.getAccumulatedSpeechMs(), 1600);
 
-    // Ещё 1500ms речи -> триггер!
+    // Ещё 1600ms речи -> во время активной речи (isVoiceActive=true) НЕ срабатывает!
     for (let i = 0; i < 40; i += 1) {
       now += 40;
       if (tracker.update({ isVoiceActive: true, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 })) {
         firedCount += 1;
       }
     }
+    assert.equal(firedCount, 0);
+
+    // Естественная микропауза 120ms -> триггер точно в начале паузы!
+    for (let i = 0; i < 3; i += 1) {
+      now += 40;
+      if (tracker.update({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 })) {
+        firedCount += 1;
+      }
+    }
     assert.equal(firedCount, 1);
 
-    // Во время кулдауна (7000ms) не должно срабатывать повторно
+    // Во время кулдауна (7000ms) не должно срабатывать повторно ни в речи, ни в паузе
     for (let i = 0; i < 90; i += 1) {
       now += 40;
       if (tracker.update({ isVoiceActive: true, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 })) {
+        firedCount += 1;
+      }
+    }
+    for (let i = 0; i < 4; i += 1) {
+      now += 40;
+      if (tracker.update({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 })) {
         firedCount += 1;
       }
     }
@@ -301,7 +327,7 @@ async function runTests() {
       tracker.update({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 });
     }
     assert.equal(tracker.getAccumulatedSpeechMs(), 0);
-    pass("BackchannelTracker breath tolerance, trigger, cooldown, and silence reset");
+    pass("BackchannelTracker breath tolerance, micro-pause trigger, cooldown, and silence reset");
   }
 
   // 5. AdaptiveVad noise floor calibration, spurious click rejection, and barge-in with tiny dip tolerance
@@ -394,8 +420,18 @@ async function runTests() {
     assert.equal(first.length, 1);
     assert.equal(first[0], "Конечно, давайте посмотрим варианты,");
 
-    assert.equal(THINKING_FILLER_DELAY_MS.moderate, 1500);
-    assert.equal(THINKING_FILLER_DELAY_MS.long, 2300);
+    assert.equal(THINKING_FILLER_DELAY_MS.moderate, 3800);
+    assert.equal(THINKING_FILLER_DELAY_MS.long, 5500);
+    assert.equal(computeThinkingFillerWaitMs("long", 800), 4700);
+    assert.equal(computeThinkingFillerWaitMs("long", 1500), 4500);
+    assert.equal(computeThinkingFillerWaitMs("moderate", 500), 3300);
+
+    assert.equal(shouldAllowThinkingFillerForUtterance("Привет"), false);
+    assert.equal(shouldAllowThinkingFillerForUtterance("Да"), false);
+    assert.equal(shouldAllowThinkingFillerForUtterance("Спасибо, до свидания!"), false);
+    assert.equal(shouldAllowThinkingFillerForUtterance("Хорошо"), false);
+    assert.equal(shouldAllowThinkingFillerForUtterance("Цена?"), true);
+    assert.equal(shouldAllowThinkingFillerForUtterance("Сколько стоит ремонт квартиры в Тбилиси?"), true);
 
     const ruPhrases = resolveThinkingFillerPhrases({
       fillers: { ...DEFAULT_VOICE_THINKING_FILLERS, enabled: true, style: "friendly" },
@@ -403,7 +439,7 @@ async function runTests() {
       language: "ru",
     });
     assert.ok(ruPhrases.every((p) => !/понял/i.test(p)));
-    pass("ThinkingFillerGate cooldown, early first-clause split, and natural filler bank");
+    pass("ThinkingFillerGate cooldown, long delay guard, phatic filter, and natural filler bank");
   }
 
   // 7. Zero-lag validated backchannel audio + clean non-garbled Russian interjections
@@ -440,19 +476,21 @@ async function runTests() {
       onSpeakingChange: () => undefined,
     });
 
-    // Симулируем 14 секунд длинного монолога с паузами дыхания по 320 мс -> поддакивание срабатывает 2 раза
+    // Симулируем 14 секунд длинного монолога с паузами дыхания по 240 мс -> поддакивание срабатывает 2 раза внутри пауз
     let now = 1000;
     let bcFired = 0;
     for (let sec = 0; sec < 14; sec += 1) {
-      for (let t = 0; t < 17; t += 1) {
+      for (let t = 0; t < 19; t += 1) {
         now += 40;
         if (tracker.update({ isVoiceActive: true, dtMs: 40, nowMs: now, silenceTimeoutMs: 500, triggerMs: 3000, cooldownMs: 7000 })) {
           bcFired += 1;
         }
       }
-      for (let p = 0; p < 8; p += 1) {
+      for (let p = 0; p < 6; p += 1) {
         now += 40;
-        tracker.update({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 500, triggerMs: 3000, cooldownMs: 7000 });
+        if (tracker.update({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 500, triggerMs: 3000, cooldownMs: 7000 })) {
+          bcFired += 1;
+        }
       }
     }
     assert.equal(bcFired, 2);
@@ -548,18 +586,18 @@ async function runTests() {
     pass("AdaptiveVad commits ~500ms under post-speech AGC hum and 40ms pop");
   }
 
-  // 10. Realistic 3-minute monologue with inter-word consonant dips, ready guard, seedSpeech, and moderate/rare cadence
+  // 10. Realistic 3-minute monologue: fires ONLY inside micro-pauses (never over speech), respects ready & seedSpeech
   {
     const simulateMonologue = (frequency: "moderate" | "rare") => {
       const timing = BACKCHANNEL_TIMING_MS[frequency];
       const tracker = new BackchannelTracker();
       let now = 10_000;
       let fired = 0;
+      let firedDuringSpeech = 0;
 
-      // 180 секунд живой речи: 1500 мс фразы (с провалами по 120 мс между словами) + 400 мс вдох
+      // 180 секунд живой речи: 3 словесных блока (360мс речь + 80мс межсловесный провал) + 240мс вдох
       const endAt = now + 180_000;
       while (now < endAt) {
-        // 3 словесных блока по 360 мс активной речи + 120 мс микропаузы между словами
         for (let word = 0; word < 3; word += 1) {
           for (let i = 0; i < 9; i += 1) {
             now += 40;
@@ -574,10 +612,29 @@ async function runTests() {
               })
             ) {
               fired += 1;
+              firedDuringSpeech += 1;
             }
           }
-          for (let i = 0; i < 3; i += 1) {
+          for (let i = 0; i < 2; i += 1) {
             now += 40;
+            if (
+              tracker.update({
+                isVoiceActive: false,
+                dtMs: 40,
+                nowMs: now,
+                silenceTimeoutMs: 850,
+                triggerMs: timing.triggerMs,
+                cooldownMs: timing.cooldownMs,
+              })
+            ) {
+              fired += 1;
+            }
+          }
+        }
+        // 240 мс пауза дыхания (внутри окна 120–340 мс)
+        for (let i = 0; i < 6; i += 1) {
+          now += 40;
+          if (
             tracker.update({
               isVoiceActive: false,
               dtMs: 40,
@@ -585,22 +642,13 @@ async function runTests() {
               silenceTimeoutMs: 850,
               triggerMs: timing.triggerMs,
               cooldownMs: timing.cooldownMs,
-            });
+            })
+          ) {
+            fired += 1;
           }
         }
-        // 400 мс пауза дыхания
-        for (let i = 0; i < 10; i += 1) {
-          now += 40;
-          tracker.update({
-            isVoiceActive: false,
-            dtMs: 40,
-            nowMs: now,
-            silenceTimeoutMs: 850,
-            triggerMs: timing.triggerMs,
-            cooldownMs: timing.cooldownMs,
-          });
-        }
       }
+      assert.equal(firedDuringSpeech, 0, "Backchannel must never fire while user is actively speaking");
       return fired;
     };
 
@@ -609,27 +657,45 @@ async function runTests() {
     assert.ok(moderateCount >= 14 && moderateCount <= 24, `Expected 14-24 moderate backchannels in 3m, got ${moderateCount}`);
     assert.ok(rareCount >= 8 && rareCount <= 16, `Expected 8-16 rare backchannels in 3m, got ${rareCount}`);
 
-    // ready: false не сжигает накопленное время и кулдаун
+    // ready: false в паузе не сжигает накопленное время и кулдаун
     const readyTracker = new BackchannelTracker();
     let t = 5_000;
     for (let i = 0; i < 80; i += 1) {
       t += 40;
-      const firedNotReady = readyTracker.update({
-        isVoiceActive: true,
-        dtMs: 40,
-        nowMs: t,
-        silenceTimeoutMs: 850,
-        triggerMs: 3000,
-        cooldownMs: 7000,
-        ready: false,
-      });
-      assert.equal(firedNotReady, false);
+      assert.equal(
+        readyTracker.update({
+          isVoiceActive: true,
+          dtMs: 40,
+          nowMs: t,
+          silenceTimeoutMs: 850,
+          triggerMs: 3000,
+          cooldownMs: 7000,
+          ready: false,
+        }),
+        false,
+      );
     }
     assert.ok(readyTracker.getAccumulatedSpeechMs() >= 3000);
+    // Набираем 120мс паузу при ready=false -> не срабатывает, на 160мс при ready=true -> срабатывает!
+    for (let i = 0; i < 3; i += 1) {
+      t += 40;
+      assert.equal(
+        readyTracker.update({
+          isVoiceActive: false,
+          dtMs: 40,
+          nowMs: t,
+          silenceTimeoutMs: 850,
+          triggerMs: 3000,
+          cooldownMs: 7000,
+          ready: false,
+        }),
+        false,
+      );
+    }
     t += 40;
     assert.equal(
       readyTracker.update({
-        isVoiceActive: true,
+        isVoiceActive: false,
         dtMs: 40,
         nowMs: t,
         silenceTimeoutMs: 850,
@@ -645,7 +711,7 @@ async function runTests() {
     readyTracker.seedSpeech(2600);
     assert.equal(readyTracker.getAccumulatedSpeechMs(), 2600);
     assert.ok(getBackchannelVoiceThreshold({ noiseFloor: 0.012, speechThreshold: 0.0288 }) < 0.0288);
-    pass("BackchannelTracker 3-minute live cadence, micro-gap bridge, ready guard, and seedSpeech");
+    pass("BackchannelTracker 3-minute live pause-window cadence, ready guard, and seedSpeech");
   }
 
   // 11. Voice consistency across main speech & fillers/backchannels + RMS gain trim
@@ -722,6 +788,24 @@ async function runTests() {
       );
     }
     pass("Gender-neutral Russian backchannels and multi-word thinking fillers");
+  }
+
+  // 13. findVoiceClipTrimBounds trims leading/trailing MP3 silence cleanly
+  {
+    const sampleRate = 1000;
+    const samples = new Float32Array(1200);
+    // 100ms leading silence, 600ms speech, 500ms trailing silence
+    for (let i = 100; i < 700; i += 1) {
+      samples[i] = 0.08;
+    }
+    const bounds = findVoiceClipTrimBounds(samples, sampleRate);
+    assert.ok(bounds.trimStartSec >= 0.085 && bounds.trimStartSec <= 0.095, `Unexpected trimStartSec: ${bounds.trimStartSec}`);
+    assert.ok(bounds.trimDurationSec >= 0.63 && bounds.trimDurationSec <= 0.66, `Unexpected trimDurationSec: ${bounds.trimDurationSec}`);
+
+    const silentBounds = findVoiceClipTrimBounds(new Float32Array(500), sampleRate);
+    assert.equal(silentBounds.trimStartSec, 0);
+    assert.equal(silentBounds.trimDurationSec, 0.5);
+    pass("findVoiceClipTrimBounds removes leading/trailing silence and handles silent buffers");
   }
 
   console.log(`\nALL ${passed} VOICE ENGINE TESTS PASSED`);

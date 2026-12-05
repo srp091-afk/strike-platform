@@ -307,8 +307,8 @@ export const VOICE_THINKING_FILLER_MODES: ReadonlyArray<{
   hint: string;
   delayMs: number;
 }> = [
-  { value: "long", label: "Только на долгих паузах", hint: "~2.3 сек", delayMs: 2300 },
-  { value: "moderate", label: "Умеренно", hint: "~1.5 сек", delayMs: 1500 },
+  { value: "long", label: "Только на долгих паузах", hint: "~5.5 сек", delayMs: 5500 },
+  { value: "moderate", label: "Умеренно", hint: "~3.8 сек", delayMs: 3800 },
 ];
 
 export const VOICE_THINKING_FILLER_STYLES: ReadonlyArray<{

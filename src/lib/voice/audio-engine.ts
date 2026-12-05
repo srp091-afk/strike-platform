@@ -573,6 +573,56 @@ export function getBackchannelVoiceThreshold(thresholds: { noiseFloor: number; s
   return Math.max(thresholds.noiseFloor * 1.6, thresholds.speechThreshold * 0.72);
 }
 
+/**
+ * Находит границы реальной речи в аудиоклипе (обрезая ведущую и хвостовую MP3-тишину),
+ * чтобы поддакивание стартовало мгновенно в микропаузе без паузы перед звуком.
+ */
+export function findVoiceClipTrimBounds(
+  samples: Float32Array,
+  sampleRate: number,
+  options?: { startThreshold?: number; endThreshold?: number; leadPadSec?: number; tailPadSec?: number },
+): { trimStartSec: number; trimDurationSec: number } {
+  if (samples.length === 0 || !Number.isFinite(sampleRate) || sampleRate <= 0) {
+    return { trimStartSec: 0, trimDurationSec: 0 };
+  }
+
+  const totalDurationSec = samples.length / sampleRate;
+  const startThreshold = options?.startThreshold ?? 0.008;
+  const endThreshold = options?.endThreshold ?? 0.006;
+  const leadPadSec = options?.leadPadSec ?? 0.01;
+  const tailPadSec = options?.tailPadSec ?? 0.035;
+
+  let firstIdx = -1;
+  for (let i = 0; i < samples.length; i += 1) {
+    if (Math.abs(samples[i]!) >= startThreshold) {
+      firstIdx = i;
+      break;
+    }
+  }
+
+  if (firstIdx === -1) {
+    return { trimStartSec: 0, trimDurationSec: totalDurationSec };
+  }
+
+  let lastIdx = firstIdx;
+  for (let i = samples.length - 1; i >= firstIdx; i -= 1) {
+    if (Math.abs(samples[i]!) >= endThreshold) {
+      lastIdx = i;
+      break;
+    }
+  }
+
+  const trimStartSec = Math.max(0, firstIdx / sampleRate - leadPadSec);
+  const trimEndSec = Math.min(totalDurationSec, (lastIdx + 1) / sampleRate + tailPadSec);
+  const trimDurationSec = trimEndSec - trimStartSec;
+
+  if (!Number.isFinite(trimDurationSec) || trimDurationSec < 0.18) {
+    return { trimStartSec: 0, trimDurationSec: totalDurationSec };
+  }
+
+  return { trimStartSec, trimDurationSec };
+}
+
 const ELEVENLABS_MODEL_FALLBACKS: Record<string, readonly string[]> = {
   eleven_v4_turbo: ["eleven_flash_v2_5", "eleven_v3_conversational", "eleven_v3", "eleven_multilingual_v2"],
   eleven_v4: ["eleven_v3", "eleven_flash_v2_5", "eleven_multilingual_v2"],
@@ -657,13 +707,16 @@ export function buildElevenLabsVoiceSettings(
 
 /**
  * Трекер длинного монолога клиента для поддакивания (backchanneling).
- * Мост микропауз (до 240 мс между словами) и допуск пауз дыхания (до breathToleranceMs)
- * сохраняют накопление речи в живом разговоре, а готовность кэша (ready) не даёт сжечь кулдаун впустую.
+ * Мост микропауз (до 200 мс между словами) и допуск пауз дыхания (до breathToleranceMs)
+ * сохраняют накопление речи в живом разговоре; само поддакивание срабатывает ТОЛЬКО внутри
+ * естественной микропаузы (120–340 мс), никогда не наезжая поверх активной речи.
  */
 export class BackchannelTracker {
   private readonly breathToleranceMs: number;
   private readonly microGapBridgeMs: number;
   private readonly minVoicedRatio: number;
+  private readonly pauseTriggerMinMs: number;
+  private readonly pauseTriggerMaxMs: number;
   private accumulatedSpeechMs = 0;
   private voicedMs = 0;
   private pauseMs = 0;
@@ -672,16 +725,26 @@ export class BackchannelTracker {
   constructor(
     options:
       | number
-      | { breathToleranceMs?: number; microGapBridgeMs?: number; minVoicedRatio?: number } = 800,
+      | {
+          breathToleranceMs?: number;
+          microGapBridgeMs?: number;
+          minVoicedRatio?: number;
+          pauseTriggerMinMs?: number;
+          pauseTriggerMaxMs?: number;
+        } = 800,
   ) {
     if (typeof options === "number") {
       this.breathToleranceMs = options;
-      this.microGapBridgeMs = 240;
+      this.microGapBridgeMs = 200;
       this.minVoicedRatio = 0.42;
+      this.pauseTriggerMinMs = 120;
+      this.pauseTriggerMaxMs = 340;
     } else {
       this.breathToleranceMs = options.breathToleranceMs ?? 800;
-      this.microGapBridgeMs = options.microGapBridgeMs ?? 240;
+      this.microGapBridgeMs = options.microGapBridgeMs ?? 200;
       this.minVoicedRatio = options.minVoicedRatio ?? 0.42;
+      this.pauseTriggerMinMs = options.pauseTriggerMinMs ?? 120;
+      this.pauseTriggerMaxMs = options.pauseTriggerMaxMs ?? 340;
     }
   }
 
@@ -714,13 +777,22 @@ export class BackchannelTracker {
       this.accumulatedSpeechMs += safeDt;
       this.voicedMs += safeDt;
       this.pauseMs = 0;
-    } else {
-      this.pauseMs += safeDt;
-      const resetPauseMs = Math.max(this.breathToleranceMs, input.silenceTimeoutMs);
-      if (this.pauseMs > resetPauseMs) {
-        this.accumulatedSpeechMs = 0;
-        this.voicedMs = 0;
-      }
+      return false;
+    }
+
+    this.pauseMs += safeDt;
+    const resetPauseMs = Math.max(this.breathToleranceMs, input.silenceTimeoutMs);
+    if (this.pauseMs > resetPauseMs) {
+      this.accumulatedSpeechMs = 0;
+      this.voicedMs = 0;
+      return false;
+    }
+
+    const effectiveMaxPauseMs = Math.min(
+      this.pauseTriggerMaxMs,
+      Math.max(this.pauseTriggerMinMs + 40, input.silenceTimeoutMs - 140),
+    );
+    if (this.pauseMs < this.pauseTriggerMinMs || this.pauseMs > effectiveMaxPauseMs) {
       return false;
     }
 

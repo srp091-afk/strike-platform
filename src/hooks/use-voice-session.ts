@@ -14,6 +14,7 @@ import {
   VOICE_TIMEOUTS_MS,
   VoiceTurnCoordinator,
   computeGainTrimForRms,
+  findVoiceClipTrimBounds,
   getBackchannelVoiceThreshold,
   linkAbortSignal,
   measureVoiceActiveRms,
@@ -21,13 +22,14 @@ import {
 } from "@/lib/voice/audio-engine";
 import {
   BACKCHANNEL_TIMING_MS,
-  THINKING_FILLER_DELAY_MS,
+  computeThinkingFillerWaitMs,
   extractClientNameFromHistory,
   formatSilenceReengagePhrase,
   pickNextFillerPhrase,
   resolveBackchannelPhrases,
   resolveSilenceReengagePhrases,
   resolveThinkingFillerPhrases,
+  shouldAllowThinkingFillerForUtterance,
 } from "@/lib/voice/fillers";
 import type {
   VoiceBackchannelingConfig,
@@ -64,6 +66,9 @@ type CachedAudioClip = {
   durationSec: number | null;
   activeRms: number | null;
   gainTrim: number;
+  audioBuffer: AudioBuffer | null;
+  trimStartSec: number;
+  trimDurationSec: number | null;
 };
 
 type QueuedPlaybackClip = {
@@ -203,6 +208,8 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const preloadInFlightRef = useRef(false);
 
   const backchannelAudioRef = useRef<HTMLAudioElement | null>(null);
+  const backchannelSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const backchannelShotGainRef = useRef<GainNode | null>(null);
   const backchannelAbortRef = useRef<AbortController | null>(null);
   const backchannelPlayingRef = useRef(false);
   const backchannelGuardUntilRef = useRef(0);
@@ -223,7 +230,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const vadRef = useRef<AdaptiveVad>(new AdaptiveVad({ silenceTimeoutMs: config.silenceTimeoutMs }));
   const backchannelTrackerRef = useRef<BackchannelTracker>(new BackchannelTracker());
   const thinkingFillerGateRef = useRef<ThinkingFillerGate>(
-    new ThinkingFillerGate({ probability: 0.45, cooldownTurns: 1, cooldownMs: 12_000 }),
+    new ThinkingFillerGate({ probability: 0.75, cooldownTurns: 2, cooldownMs: 25_000 }),
   );
 
   useEffect(() => {
@@ -412,6 +419,32 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     backchannelAbortRef.current = null;
     backchannelPlayingRef.current = false;
     backchannelGuardUntilRef.current = 0;
+
+    const activeSource = backchannelSourceRef.current;
+    backchannelSourceRef.current = null;
+    if (activeSource) {
+      activeSource.onended = null;
+      try {
+        activeSource.stop();
+      } catch {
+        // already stopped
+      }
+      try {
+        activeSource.disconnect();
+      } catch {
+        // ignore disconnect errors
+      }
+    }
+    const activeShotGain = backchannelShotGainRef.current;
+    backchannelShotGainRef.current = null;
+    if (activeShotGain) {
+      try {
+        activeShotGain.disconnect();
+      } catch {
+        // ignore disconnect errors
+      }
+    }
+
     const bcAudio = backchannelAudioRef.current;
     if (bcAudio) {
       bcAudio.onplaying = null;
@@ -625,20 +658,31 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         let durationSec: number | null = null;
         let activeRms: number | null = null;
         let gainTrim = 1.0;
+        let audioBuffer: AudioBuffer | null = null;
+        let trimStartSec = 0;
+        let trimDurationSec: number | null = null;
         if (audioCtxRef.current) {
           try {
             const decoded = await audioCtxRef.current.decodeAudioData(await blob.slice().arrayBuffer());
             durationSec = decoded.duration;
+            audioBuffer = decoded;
             if (decoded.numberOfChannels > 0) {
-              activeRms = measureVoiceActiveRms(decoded.getChannelData(0));
+              const ch0 = decoded.getChannelData(0);
+              activeRms = measureVoiceActiveRms(ch0);
               gainTrim = computeGainTrimForRms(activeRms, {
                 targetRms: mainVoiceActiveRmsRef.current ?? VOICE_PLAYBACK_GAIN.targetRms,
               });
+              const bounds = findVoiceClipTrimBounds(ch0, decoded.sampleRate);
+              trimStartSec = bounds.trimStartSec;
+              trimDurationSec = bounds.trimDurationSec;
             }
           } catch {
             durationSec = null;
             activeRms = null;
             gainTrim = 1.0;
+            audioBuffer = null;
+            trimStartSec = 0;
+            trimDurationSec = null;
           }
         }
         if (!validateVoiceAudioBlobMeta({ byteLength: blob.size, contentType: mime, durationSec })) {
@@ -660,6 +704,9 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           durationSec,
           activeRms,
           gainTrim,
+          audioBuffer,
+          trimStartSec,
+          trimDurationSec,
         };
         fillerCacheRef.current.set(cacheKey, entry);
         return entry;
@@ -910,7 +957,11 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       const chatStartAt = perfRef.current.chatStartAt;
 
       const fillerCfg = cfg.thinkingFillers;
-      if (fillerCfg.enabled && thinkingFillerGateRef.current.beginTurn(performance.now())) {
+      if (
+        fillerCfg.enabled &&
+        shouldAllowThinkingFillerForUtterance(trimmed) &&
+        thinkingFillerGateRef.current.beginTurn(performance.now())
+      ) {
         const phrases = resolveThinkingFillerPhrases({
           fillers: fillerCfg,
           speechPreset: cfg.speechPreset,
@@ -919,7 +970,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         });
         const phrase = pickNextFillerPhrase(phrases, lastFillerRef.current);
         if (phrase) {
-          const delayMs = THINKING_FILLER_DELAY_MS[fillerCfg.mode];
+          const delayMs = computeThinkingFillerWaitMs(fillerCfg.mode, perfRef.current?.sttMs ?? 0);
           const fillerAbort = new AbortController();
           coordinatorRef.current?.registerFillerAbort(fillerAbort);
           let cancelled = false;
@@ -935,7 +986,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             : setTimeout(() => {
                 if (cancelled || controllers.chatSignal.aborted || gotFirstToken || ttsEnqueued > 0) return;
                 fetchPromise = fetchFillerBlob(phrase, token, fillerAbort.signal);
-              }, Math.max(200, delayMs - 550));
+              }, Math.max(500, delayMs - 900));
 
           cancelPendingFiller = () => {
             if (cancelled) return;
@@ -1401,7 +1452,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     const clip = fillerCacheRef.current.get(getFillerCacheKey(phrase));
     ensureAudio();
     const bcAudio = backchannelAudioRef.current;
-    if (!clip || !bcAudio) return false;
+    if (!clip) return false;
 
     lastBackchannelPhraseRef.current = phrase;
     backchannelPlayingRef.current = true;
@@ -1412,8 +1463,72 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           })
         : clip.gainTrim;
     const targetGain = VOICE_PLAYBACK_GAIN.main * VOICE_PLAYBACK_GAIN.backchannelRelative * effectiveTrim;
-    if (bcAudioConnectedRef.current && audioCtxRef.current && bcGainRef.current) {
-      bcGainRef.current.gain.setValueAtTime(targetGain, audioCtxRef.current.currentTime);
+
+    const context = audioCtxRef.current;
+    const limiter = limiterRef.current;
+    if (context && limiter && clip.audioBuffer) {
+      void context.resume();
+      const source = context.createBufferSource();
+      source.buffer = clip.audioBuffer;
+      const shotGain = context.createGain();
+      const nowTime = context.currentTime;
+      shotGain.gain.setValueAtTime(Math.max(0.001, targetGain * 0.12), nowTime);
+      shotGain.gain.linearRampToValueAtTime(targetGain, nowTime + VOICE_PLAYBACK_GAIN.fadeInSec);
+      source.connect(shotGain);
+      shotGain.connect(limiter);
+
+      backchannelSourceRef.current = source;
+      backchannelShotGainRef.current = shotGain;
+
+      let finished = false;
+      const finishBufferBc = () => {
+        if (finished) return;
+        finished = true;
+        if (backchannelWatchdogRef.current) {
+          clearTimeout(backchannelWatchdogRef.current);
+          backchannelWatchdogRef.current = null;
+        }
+        source.onended = null;
+        if (backchannelSourceRef.current === source) backchannelSourceRef.current = null;
+        if (backchannelShotGainRef.current === shotGain) backchannelShotGainRef.current = null;
+        try {
+          source.disconnect();
+        } catch {
+          // ignore
+        }
+        try {
+          shotGain.disconnect();
+        } catch {
+          // ignore
+        }
+        backchannelGuardUntilRef.current = performance.now() + 150;
+        backchannelPlayingRef.current = false;
+      };
+
+      if (backchannelWatchdogRef.current) {
+        clearTimeout(backchannelWatchdogRef.current);
+      }
+      const playDurationSec = clip.trimDurationSec ?? clip.durationSec ?? 1.5;
+      backchannelWatchdogRef.current = setTimeout(
+        finishBufferBc,
+        Math.max(3000, Math.round((playDurationSec + 1.5) * 1000)),
+      );
+      source.onended = finishBufferBc;
+      try {
+        source.start(0, clip.trimStartSec, clip.trimDurationSec ?? undefined);
+        return true;
+      } catch {
+        finishBufferBc();
+      }
+    }
+
+    if (!bcAudio) {
+      backchannelPlayingRef.current = false;
+      return false;
+    }
+
+    if (bcAudioConnectedRef.current && context && bcGainRef.current) {
+      bcGainRef.current.gain.setValueAtTime(targetGain, context.currentTime);
       bcAudio.volume = 1;
     } else {
       bcAudio.volume = Math.min(1, VOICE_PLAYBACK_GAIN.backchannelRelative * effectiveTrim);
@@ -1430,7 +1545,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       bcAudio.onplaying = null;
       bcAudio.onended = null;
       bcAudio.onerror = null;
-      backchannelGuardUntilRef.current = performance.now() + 250;
+      backchannelGuardUntilRef.current = performance.now() + 200;
       backchannelPlayingRef.current = false;
     };
 
