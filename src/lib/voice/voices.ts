@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getOpenAI } from "@/lib/openai";
+import { buildElevenLabsVoiceSettings, selectElevenLabsCandidateModels } from "@/lib/voice/audio-engine";
 import {
   DEFAULT_VOICE_TTS_MODEL,
   normalizeVoiceTtsModel,
@@ -8,6 +9,8 @@ import {
   type VoiceProvider,
   type VoiceStyleTag,
 } from "@/lib/voice/types";
+
+export { buildElevenLabsVoiceSettings, selectElevenLabsCandidateModels };
 
 /** Расширенный каталог мультиязычных голосов ElevenLabs и OpenAI. Работает даже если ключ в env не задан. */
 export const CURATED_ELEVENLABS_VOICES: VoiceOption[] = [
@@ -734,39 +737,6 @@ export type VoiceStreamResult =
 const OPENAI_VOICE_IDS = ["alloy", "ash", "coral", "sage", "verse"] as const;
 type OpenAIVoiceId = (typeof OPENAI_VOICE_IDS)[number];
 
-const ELEVENLABS_MODEL_FALLBACKS: Record<string, readonly string[]> = {
-  eleven_v4_turbo: ["eleven_flash_v2_5", "eleven_v3_conversational", "eleven_v3", "eleven_multilingual_v2"],
-  eleven_v4: ["eleven_v3", "eleven_flash_v2_5", "eleven_multilingual_v2"],
-  eleven_v3_conversational: ["eleven_flash_v2_5", "eleven_v3", "eleven_multilingual_v2"],
-  eleven_v3: ["eleven_flash_v2_5", "eleven_multilingual_v2"],
-  eleven_flash_v2_5: ["eleven_multilingual_v2"],
-  eleven_multilingual_v2: ["eleven_flash_v2_5"],
-  eleven_turbo_v2_5: ["eleven_flash_v2_5", "eleven_multilingual_v2"],
-};
-
-function candidateElevenLabsModels(requestedModel: string, prioritizeFlash = false): string[] {
-  const baseFallbacks = ELEVENLABS_MODEL_FALLBACKS[requestedModel] ?? [
-    "eleven_flash_v2_5",
-    "eleven_v3_conversational",
-    "eleven_v3",
-    "eleven_multilingual_v2",
-  ];
-  const ordered = prioritizeFlash
-    ? [...new Set(["eleven_flash_v2_5", requestedModel, ...baseFallbacks])]
-    : [...new Set([requestedModel, ...baseFallbacks])];
-  const now = Date.now();
-  const active = ordered.filter((modelId) => {
-    const failedAt = unsupportedElevenLabsModels.get(modelId);
-    if (!failedAt) return true;
-    if (now - failedAt >= UNSUPPORTED_MODEL_TTL_MS) {
-      unsupportedElevenLabsModels.delete(modelId);
-      return true;
-    }
-    return false;
-  });
-  return active.length > 0 ? active : [ordered[ordered.length - 1] ?? DEFAULT_VOICE_TTS_MODEL];
-}
-
 function linkTtsAbortSignal(parent?: AbortSignal, timeoutMs = 9500) {
   const controller = new AbortController();
   const onParentAbort = () => controller.abort();
@@ -788,45 +758,6 @@ function linkTtsAbortSignal(parent?: AbortSignal, timeoutMs = 9500) {
       clearTimer();
       if (parent) parent.removeEventListener("abort", onParentAbort);
     },
-  };
-}
-
-function snapV3Stability(value: number): number {
-  if (value < 0.25) return 0;
-  if (value < 0.75) return 0.5;
-  return 1;
-}
-
-function buildElevenLabsVoiceSettings(
-  modelId: string,
-  input: VoicePreviewInput & { filler?: boolean },
-  minimal: boolean,
-) {
-  const isFiller = input.filler === true;
-  const stability = isFiller ? Math.max(0.65, clamp(input.stability ?? 0.55, 0, 1)) : clamp(input.stability ?? 0.55, 0, 1);
-  const similarity = isFiller ? clamp(input.similarity ?? 0.8, 0.65, 0.82) : clamp(input.similarity ?? 0.85, 0, 1);
-  const style = isFiller ? 0 : clamp(input.style ?? 0.15, 0, 1);
-  const speed = isFiller ? clamp(input.speechRate ?? 1.0, 0.92, 1.05) : clamp(input.speechRate ?? 1.0, 0.7, 1.2);
-  const isV3Base = modelId === "eleven_v3";
-
-  if (minimal) {
-    return {
-      stability: isV3Base ? snapV3Stability(stability) : stability,
-    };
-  }
-  if (isV3Base) {
-    return {
-      stability: snapV3Stability(stability),
-      similarity_boost: similarity,
-      speed,
-    };
-  }
-  return {
-    stability,
-    similarity_boost: similarity,
-    style,
-    speed,
-    use_speaker_boost: true,
   };
 }
 
@@ -912,7 +843,12 @@ export async function synthesizeVoiceStream(
   }
 
   const requestedModel = normalizeVoiceTtsModel(input.ttsModel || DEFAULT_VOICE_TTS_MODEL);
-  const candidates = candidateElevenLabsModels(requestedModel, Boolean(input.filler && input.lowLatency !== false));
+  const candidates = selectElevenLabsCandidateModels(
+    requestedModel,
+    input.lowLatency === true,
+    unsupportedElevenLabsModels,
+    UNSUPPORTED_MODEL_TTL_MS,
+  );
 
   try {
     for (let index = 0; index < candidates.length; index += 1) {
@@ -922,9 +858,9 @@ export async function synthesizeVoiceStream(
       const supportsLatencyParam =
         !isFiller &&
         (modelId === "eleven_flash_v2_5" || modelId === "eleven_multilingual_v2" || modelId === "eleven_turbo_v2_5");
-      const params = new URLSearchParams({ output_format: isFiller ? "mp3_44100_128" : "mp3_44100_64" });
+      const params = new URLSearchParams({ output_format: "mp3_44100_128" });
       if (supportsLatencyParam) {
-        params.set("optimize_streaming_latency", "3");
+        params.set("optimize_streaming_latency", "2");
       }
 
       for (const minimal of [false, true]) {

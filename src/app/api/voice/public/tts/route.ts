@@ -46,7 +46,7 @@ export async function POST(request: NextRequest) {
     maxChars,
     signal: request.signal,
     filler: isFiller,
-    lowLatency: isFiller,
+    lowLatency: false,
   });
 
   if (!result.ok) {

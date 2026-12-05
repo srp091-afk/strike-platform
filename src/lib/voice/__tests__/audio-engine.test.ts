@@ -8,11 +8,20 @@ import {
   SentenceStreamSplitter,
   ThinkingFillerGate,
   UtteranceContinuationBuffer,
+  VOICE_PLAYBACK_GAIN,
   VoiceTurnCoordinator,
+  buildElevenLabsVoiceSettings,
+  computeVoiceClipGainTrim,
+  getBackchannelVoiceThreshold,
+  selectElevenLabsCandidateModels,
   validateVoiceAudioBlobMeta,
 } from "../audio-engine";
-import { resolveBackchannelPhrases, resolveThinkingFillerPhrases, THINKING_FILLER_DELAY_MS } from "../fillers";
-import { DEFAULT_VOICE_BACKCHANNELING, DEFAULT_VOICE_THINKING_FILLERS } from "../types";
+import { BACKCHANNEL_TIMING_MS, resolveBackchannelPhrases, resolveThinkingFillerPhrases, THINKING_FILLER_DELAY_MS } from "../fillers";
+import {
+  DEFAULT_VOICE_BACKCHANNELING,
+  DEFAULT_VOICE_THINKING_FILLERS,
+  VOICE_SPEECH_PRESETS,
+} from "../types";
 
 function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -537,6 +546,182 @@ async function runTests() {
     assert.equal(committed, true);
     assert.ok(elapsedSilenceMs >= 480 && elapsedSilenceMs <= 560, `Expected ~500ms commit, got ${elapsedSilenceMs}ms`);
     pass("AdaptiveVad commits ~500ms under post-speech AGC hum and 40ms pop");
+  }
+
+  // 10. Realistic 3-minute monologue with inter-word consonant dips, ready guard, seedSpeech, and moderate/rare cadence
+  {
+    const simulateMonologue = (frequency: "moderate" | "rare") => {
+      const timing = BACKCHANNEL_TIMING_MS[frequency];
+      const tracker = new BackchannelTracker();
+      let now = 10_000;
+      let fired = 0;
+
+      // 180 секунд живой речи: 1500 мс фразы (с провалами по 120 мс между словами) + 400 мс вдох
+      const endAt = now + 180_000;
+      while (now < endAt) {
+        // 3 словесных блока по 360 мс активной речи + 120 мс микропаузы между словами
+        for (let word = 0; word < 3; word += 1) {
+          for (let i = 0; i < 9; i += 1) {
+            now += 40;
+            if (
+              tracker.update({
+                isVoiceActive: true,
+                dtMs: 40,
+                nowMs: now,
+                silenceTimeoutMs: 850,
+                triggerMs: timing.triggerMs,
+                cooldownMs: timing.cooldownMs,
+              })
+            ) {
+              fired += 1;
+            }
+          }
+          for (let i = 0; i < 3; i += 1) {
+            now += 40;
+            tracker.update({
+              isVoiceActive: false,
+              dtMs: 40,
+              nowMs: now,
+              silenceTimeoutMs: 850,
+              triggerMs: timing.triggerMs,
+              cooldownMs: timing.cooldownMs,
+            });
+          }
+        }
+        // 400 мс пауза дыхания
+        for (let i = 0; i < 10; i += 1) {
+          now += 40;
+          tracker.update({
+            isVoiceActive: false,
+            dtMs: 40,
+            nowMs: now,
+            silenceTimeoutMs: 850,
+            triggerMs: timing.triggerMs,
+            cooldownMs: timing.cooldownMs,
+          });
+        }
+      }
+      return fired;
+    };
+
+    const moderateCount = simulateMonologue("moderate");
+    const rareCount = simulateMonologue("rare");
+    assert.ok(moderateCount >= 14 && moderateCount <= 24, `Expected 14-24 moderate backchannels in 3m, got ${moderateCount}`);
+    assert.ok(rareCount >= 8 && rareCount <= 16, `Expected 8-16 rare backchannels in 3m, got ${rareCount}`);
+
+    // ready: false не сжигает накопленное время и кулдаун
+    const readyTracker = new BackchannelTracker();
+    let t = 5_000;
+    for (let i = 0; i < 80; i += 1) {
+      t += 40;
+      const firedNotReady = readyTracker.update({
+        isVoiceActive: true,
+        dtMs: 40,
+        nowMs: t,
+        silenceTimeoutMs: 850,
+        triggerMs: 3000,
+        cooldownMs: 7000,
+        ready: false,
+      });
+      assert.equal(firedNotReady, false);
+    }
+    assert.ok(readyTracker.getAccumulatedSpeechMs() >= 3000);
+    t += 40;
+    assert.equal(
+      readyTracker.update({
+        isVoiceActive: true,
+        dtMs: 40,
+        nowMs: t,
+        silenceTimeoutMs: 850,
+        triggerMs: 3000,
+        cooldownMs: 7000,
+        ready: true,
+      }),
+      true,
+    );
+
+    // seedSpeech сохраняет прогресс при склейке монолога
+    readyTracker.resetAll();
+    readyTracker.seedSpeech(2600);
+    assert.equal(readyTracker.getAccumulatedSpeechMs(), 2600);
+    assert.ok(getBackchannelVoiceThreshold({ noiseFloor: 0.012, speechThreshold: 0.0288 }) < 0.0288);
+    pass("BackchannelTracker 3-minute live cadence, micro-gap bridge, ready guard, and seedSpeech");
+  }
+
+  // 11. Voice consistency across main speech & fillers/backchannels + RMS gain trim
+  {
+    for (const preset of VOICE_SPEECH_PRESETS) {
+      for (const model of ["eleven_v4_turbo", "eleven_v3_conversational", "eleven_multilingual_v2", "eleven_v3"]) {
+        assert.deepEqual(
+          selectElevenLabsCandidateModels(model, false),
+          selectElevenLabsCandidateModels(model, false),
+        );
+        const mainSettings = buildElevenLabsVoiceSettings(
+          model,
+          {
+            stability: preset.voice_stability,
+            similarity: preset.voice_similarity,
+            style: preset.voice_style,
+            speechRate: preset.speech_rate,
+            filler: false,
+          },
+          false,
+        );
+        const fillerSettings = buildElevenLabsVoiceSettings(
+          model,
+          {
+            stability: preset.voice_stability,
+            similarity: preset.voice_similarity,
+            style: preset.voice_style,
+            speechRate: preset.speech_rate,
+            filler: true,
+          },
+          false,
+        );
+        assert.deepEqual(
+          fillerSettings,
+          mainSettings,
+          `Voice settings mismatch for preset=${preset.id} model=${model}`,
+        );
+      }
+    }
+
+    assert.ok(
+      VOICE_PLAYBACK_GAIN.backchannelRelative >= 0.85 && VOICE_PLAYBACK_GAIN.backchannelRelative <= 1.0,
+      `Expected backchannelRelative in [0.85, 1.0], got ${VOICE_PLAYBACK_GAIN.backchannelRelative}`,
+    );
+    assert.equal(VOICE_PLAYBACK_GAIN.thinkingFillerRelative, 1.0);
+
+    const quiet = new Float32Array(2000).fill(VOICE_PLAYBACK_GAIN.targetRms * 0.5);
+    const loud = new Float32Array(2000).fill(VOICE_PLAYBACK_GAIN.targetRms * 2.0);
+    const matched = new Float32Array(2000).fill(VOICE_PLAYBACK_GAIN.targetRms);
+    assert.equal(computeVoiceClipGainTrim(quiet), VOICE_PLAYBACK_GAIN.maxRmsGainTrim);
+    assert.equal(computeVoiceClipGainTrim(loud), VOICE_PLAYBACK_GAIN.minRmsGainTrim);
+    assert.ok(Math.abs(computeVoiceClipGainTrim(matched) - 1.0) < 0.01);
+    pass("Unified ElevenLabs model/settings, playback gain balance, and RMS gain trim");
+  }
+
+  // 12. Gender-neutral Russian backchannel phrases & multi-word thinking fillers
+  {
+    for (const style of ["friendly", "business", "calm"] as const) {
+      const bc = resolveBackchannelPhrases({
+        backchanneling: { ...DEFAULT_VOICE_BACKCHANNELING, enabled: true, style },
+        speechPreset: null,
+        language: "ru",
+      });
+      assert.ok(bc.every((p) => !/понял/i.test(p)), `Gendered backchannel found: ${bc.join(", ")}`);
+
+      const fillers = resolveThinkingFillerPhrases({
+        fillers: { ...DEFAULT_VOICE_THINKING_FILLERS, enabled: true, style },
+        speechPreset: null,
+        language: "ru",
+      });
+      assert.ok(
+        fillers.every((p) => p.split(/\s+/).length >= 2 && !/^[а-яё]+…$/i.test(p)),
+        `Expected multi-word thinking filler phrases, got: ${fillers.join(", ")}`,
+      );
+    }
+    pass("Gender-neutral Russian backchannels and multi-word thinking fillers");
   }
 
   console.log(`\nALL ${passed} VOICE ENGINE TESTS PASSED`);

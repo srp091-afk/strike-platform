@@ -496,21 +496,205 @@ export class AdaptiveVad {
 }
 
 /**
+ * Единые уровни громкости, фейд-ин и нормализация RMS между основным голосом,
+ * фразами раздумья и поддакиваниями для ровного «живого» звучания без скачков.
+ */
+export const VOICE_PLAYBACK_GAIN = {
+  main: 1.8,
+  thinkingFillerRelative: 1.0,
+  backchannelRelative: 0.9,
+  fadeInSec: 0.018,
+  targetRms: 0.036,
+  minRmsGainTrim: 0.72,
+  maxRmsGainTrim: 1.35,
+} as const;
+
+/**
+ * Измеряет активный RMS аудиоклипа (без пауз тишины) для выравнивания громкости между репликами.
+ */
+export function measureVoiceActiveRms(samples: Float32Array, activeFloor = 0.012): number | null {
+  if (samples.length === 0) return null;
+  let activeSum = 0;
+  let activeCount = 0;
+  let totalSum = 0;
+
+  for (let i = 0; i < samples.length; i += 1) {
+    const s = samples[i]!;
+    if (!Number.isFinite(s)) continue;
+    const sq = s * s;
+    totalSum += sq;
+    if (Math.abs(s) >= activeFloor) {
+      activeSum += sq;
+      activeCount += 1;
+    }
+  }
+
+  const activeRms =
+    activeCount >= Math.min(64, Math.floor(samples.length * 0.05))
+      ? Math.sqrt(activeSum / activeCount)
+      : Math.sqrt(totalSum / samples.length);
+
+  if (!Number.isFinite(activeRms) || activeRms <= 0.005) {
+    return null;
+  }
+  return activeRms;
+}
+
+/**
+ * Вычисляет мягкую подстройку громкости (gain trim) по активному RMS аудиоклипа,
+ * чтобы короткие филлеры и поддакивания не звучали тише или громче основной речи.
+ */
+export function computeGainTrimForRms(
+  activeRms: number | null,
+  options?: { targetRms?: number; minTrim?: number; maxTrim?: number },
+): number {
+  if (activeRms === null || !Number.isFinite(activeRms) || activeRms <= 0.005) {
+    return 1.0;
+  }
+  const targetRms = options?.targetRms ?? VOICE_PLAYBACK_GAIN.targetRms;
+  const minTrim = options?.minTrim ?? VOICE_PLAYBACK_GAIN.minRmsGainTrim;
+  const maxTrim = options?.maxTrim ?? VOICE_PLAYBACK_GAIN.maxRmsGainTrim;
+  return clamp(targetRms / activeRms, minTrim, maxTrim);
+}
+
+export function computeVoiceClipGainTrim(
+  samples: Float32Array,
+  options?: { targetRms?: number; minTrim?: number; maxTrim?: number; activeFloor?: number },
+): number {
+  const activeRms = measureVoiceActiveRms(samples, options?.activeFloor ?? 0.012);
+  return computeGainTrimForRms(activeRms, options);
+}
+
+/**
+ * Порог активности речи для трекера поддакивания, пока VAD уже подтвердил монолог:
+ * мягче стартового порога, чтобы согласные и переходы между словами не вычитались из речи.
+ */
+export function getBackchannelVoiceThreshold(thresholds: { noiseFloor: number; speechThreshold: number }): number {
+  return Math.max(thresholds.noiseFloor * 1.6, thresholds.speechThreshold * 0.72);
+}
+
+const ELEVENLABS_MODEL_FALLBACKS: Record<string, readonly string[]> = {
+  eleven_v4_turbo: ["eleven_flash_v2_5", "eleven_v3_conversational", "eleven_v3", "eleven_multilingual_v2"],
+  eleven_v4: ["eleven_v3", "eleven_flash_v2_5", "eleven_multilingual_v2"],
+  eleven_v3_conversational: ["eleven_flash_v2_5", "eleven_v3", "eleven_multilingual_v2"],
+  eleven_v3: ["eleven_flash_v2_5", "eleven_multilingual_v2"],
+  eleven_flash_v2_5: ["eleven_multilingual_v2"],
+  eleven_multilingual_v2: ["eleven_flash_v2_5"],
+  eleven_turbo_v2_5: ["eleven_flash_v2_5", "eleven_multilingual_v2"],
+};
+
+export function selectElevenLabsCandidateModels(
+  requestedModel: string,
+  prioritizeFlash = false,
+  unsupportedModels?: Map<string, number>,
+  unsupportedTtlMs = 30 * 60 * 1000,
+): string[] {
+  const baseFallbacks = ELEVENLABS_MODEL_FALLBACKS[requestedModel] ?? [
+    "eleven_flash_v2_5",
+    "eleven_v3_conversational",
+    "eleven_v3",
+    "eleven_multilingual_v2",
+  ];
+  const ordered = prioritizeFlash
+    ? [...new Set(["eleven_flash_v2_5", requestedModel, ...baseFallbacks])]
+    : [...new Set([requestedModel, ...baseFallbacks])];
+  if (!unsupportedModels) return ordered;
+
+  const now = Date.now();
+  const active = ordered.filter((modelId) => {
+    const failedAt = unsupportedModels.get(modelId);
+    if (!failedAt) return true;
+    if (now - failedAt >= unsupportedTtlMs) {
+      unsupportedModels.delete(modelId);
+      return true;
+    }
+    return false;
+  });
+  return active.length > 0 ? active : [ordered[ordered.length - 1] ?? "eleven_v4_turbo"];
+}
+
+function snapV3Stability(value: number): number {
+  if (value < 0.25) return 0;
+  if (value < 0.75) return 0.5;
+  return 1;
+}
+
+export function buildElevenLabsVoiceSettings(
+  modelId: string,
+  input: { stability?: number; similarity?: number; style?: number; speechRate?: number; filler?: boolean },
+  minimal: boolean,
+) {
+  const isFiller = input.filler === true;
+  const baseStability = clamp(input.stability ?? 0.55, 0, 1);
+  const stability = isFiller ? Math.max(0.32, baseStability) : baseStability;
+  const similarity = clamp(input.similarity ?? 0.85, 0, 1);
+  const baseStyle = clamp(input.style ?? 0.15, 0, 1);
+  const style = isFiller ? Math.min(0.42, baseStyle) : baseStyle;
+  const baseSpeed = clamp(input.speechRate ?? 1.0, 0.7, 1.2);
+  const speed = isFiller ? clamp(baseSpeed, 0.85, 1.15) : baseSpeed;
+  const isV3Base = modelId === "eleven_v3";
+
+  if (minimal) {
+    return {
+      stability: isV3Base ? snapV3Stability(stability) : stability,
+    };
+  }
+  if (isV3Base) {
+    return {
+      stability: snapV3Stability(stability),
+      similarity_boost: similarity,
+      speed,
+    };
+  }
+  return {
+    stability,
+    similarity_boost: similarity,
+    style,
+    speed,
+    use_speaker_boost: true,
+  };
+}
+
+/**
  * Трекер длинного монолога клиента для поддакивания (backchanneling).
- * Естественные микропаузы дыхания короче breathToleranceMs (650 мс) не сбрасывают накопленную речь.
+ * Мост микропауз (до 240 мс между словами) и допуск пауз дыхания (до breathToleranceMs)
+ * сохраняют накопление речи в живом разговоре, а готовность кэша (ready) не даёт сжечь кулдаун впустую.
  */
 export class BackchannelTracker {
   private readonly breathToleranceMs: number;
+  private readonly microGapBridgeMs: number;
+  private readonly minVoicedRatio: number;
   private accumulatedSpeechMs = 0;
+  private voicedMs = 0;
   private pauseMs = 0;
   private lastFiredAtMs = 0;
 
-  constructor(breathToleranceMs = 650) {
-    this.breathToleranceMs = breathToleranceMs;
+  constructor(
+    options:
+      | number
+      | { breathToleranceMs?: number; microGapBridgeMs?: number; minVoicedRatio?: number } = 800,
+  ) {
+    if (typeof options === "number") {
+      this.breathToleranceMs = options;
+      this.microGapBridgeMs = 240;
+      this.minVoicedRatio = 0.42;
+    } else {
+      this.breathToleranceMs = options.breathToleranceMs ?? 800;
+      this.microGapBridgeMs = options.microGapBridgeMs ?? 240;
+      this.minVoicedRatio = options.minVoicedRatio ?? 0.42;
+    }
   }
 
   getAccumulatedSpeechMs() {
     return this.accumulatedSpeechMs;
+  }
+
+  seedSpeech(ms: number) {
+    const safeMs = Math.max(0, ms);
+    if (safeMs === 0) return;
+    this.accumulatedSpeechMs += safeMs;
+    this.voicedMs += safeMs;
+    this.pauseMs = 0;
   }
 
   update(input: {
@@ -520,21 +704,33 @@ export class BackchannelTracker {
     silenceTimeoutMs: number;
     triggerMs: number;
     cooldownMs: number;
+    ready?: boolean;
   }): boolean {
     const safeDt = Math.max(0, input.dtMs);
     if (input.isVoiceActive) {
+      if (this.accumulatedSpeechMs > 0 && this.pauseMs > 0 && this.pauseMs <= this.microGapBridgeMs) {
+        this.accumulatedSpeechMs += this.pauseMs;
+      }
       this.accumulatedSpeechMs += safeDt;
+      this.voicedMs += safeDt;
       this.pauseMs = 0;
     } else {
       this.pauseMs += safeDt;
       const resetPauseMs = Math.max(this.breathToleranceMs, input.silenceTimeoutMs);
       if (this.pauseMs > resetPauseMs) {
         this.accumulatedSpeechMs = 0;
-        return false;
+        this.voicedMs = 0;
       }
+      return false;
     }
 
     if (this.accumulatedSpeechMs < input.triggerMs) {
+      return false;
+    }
+    if (this.voicedMs < input.triggerMs * this.minVoicedRatio) {
+      return false;
+    }
+    if (input.ready === false) {
       return false;
     }
     if (this.lastFiredAtMs > 0 && input.nowMs - this.lastFiredAtMs < input.cooldownMs) {
@@ -543,11 +739,13 @@ export class BackchannelTracker {
 
     this.lastFiredAtMs = input.nowMs;
     this.accumulatedSpeechMs = 0;
+    this.voicedMs = 0;
     return true;
   }
 
   resetTurn() {
     this.accumulatedSpeechMs = 0;
+    this.voicedMs = 0;
     this.pauseMs = 0;
   }
 
@@ -747,7 +945,7 @@ export function validateVoiceAudioBlobMeta(meta: {
     return false;
   }
   if (typeof meta.durationSec === "number") {
-    if (!Number.isFinite(meta.durationSec) || meta.durationSec < 0.18 || meta.durationSec > 3.5) {
+    if (!Number.isFinite(meta.durationSec) || meta.durationSec < 0.18 || meta.durationSec > 4.0) {
       return false;
     }
   }
