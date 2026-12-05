@@ -43,6 +43,7 @@ import { lockBodyScroll } from "@/lib/scroll-lock";
 import {
   parseCustomFillerPhrases,
   resolveBackchannelPhrases,
+  resolveKnownVoiceGender,
   resolveSilenceReengagePhrases,
   resolveThinkingFillerPhrases,
 } from "@/lib/voice/fillers";
@@ -504,11 +505,19 @@ export function VoiceAgentDialog({
     }
     setParsingSite(true);
     try {
+      const selectedVoice = voices.find((v) => v.id === draft.config.voice_id);
+      const voiceGender = selectedVoice?.gender ?? resolveKnownVoiceGender(draft.config.voice_id);
       const response = await fetch("/api/agents/parse-website", {
         method: "POST",
         credentials: "same-origin",
         headers: accountHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ url: trimmed, agentType: "voice" }),
+        body: JSON.stringify({
+          url: trimmed,
+          agentType: "voice",
+          voiceId: draft.config.voice_id,
+          voiceGender,
+          agentName: draft.name.trim(),
+        }),
       });
       const data = (await response.json().catch(() => null)) as {
         prompt?: string;

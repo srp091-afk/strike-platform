@@ -1,6 +1,14 @@
+import { resolveKnownVoiceGender } from "@/lib/voice/fillers";
+
 export type PrioritySubpageCandidate = {
   url: string;
   label: string;
+};
+
+export type VoicePromptPersonaOptions = {
+  voiceId?: string;
+  voiceGender?: "female" | "male" | "neutral";
+  agentName?: string;
 };
 
 export type VoicePromptQualityStats = {
@@ -8,13 +16,40 @@ export type VoicePromptQualityStats = {
   hasSecondPerson: boolean;
   hasNotifyManager: boolean;
   hasPhoneVerification: boolean;
+  hasAddressRule: boolean;
+  hasNameAntiSpam: boolean;
+  hasTwoOptionClosing: boolean;
+  hasTwoRefusalRule: boolean;
   missingSections: string[];
   missingKbBlocks: string[];
   missingObjections: string[];
   webCtaLeaks: string[];
   markdownIssues: string[];
   rawDigitsInKb: string[];
+  rawEmailsOrDomains: string[];
+  rolePronounLeaks: string[];
 };
+
+const TECHNICAL_NAME_WORDS =
+  /(?:агент|бот|ассистент|консультант|квалификатор|администратор|брокер|менеджер|мастер|при[её]мщик|голосовой|новый|тест|компани|сервис|клиник|ремонт|авто|школ|продаж|заявок|gomasters|strike|\bai\b|\bvoice\b|\bbot\b|\bagent\b|\bdemo\b|\bassistant\b|\bsupport\b)/i;
+
+export function resolveVoicePromptGender(options?: VoicePromptPersonaOptions): "female" | "male" | "neutral" {
+  if (options?.voiceGender === "female" || options?.voiceGender === "male") {
+    return options.voiceGender;
+  }
+  return resolveKnownVoiceGender(options?.voiceId);
+}
+
+export function extractHumanPersonaName(agentName?: string): string | null {
+  const clean = (agentName ?? "").replace(/\s+/g, " ").trim();
+  if (!clean || clean.length < 2 || clean.length > 36) return null;
+  if (/[\d@#$%^&*()_+=\[\]{}|\\/<>]/.test(clean)) return null;
+  if (TECHNICAL_NAME_WORDS.test(clean)) return null;
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 2) return null;
+  if (!words.every((w) => /^[А-ЯЁA-Z][а-яёa-z-]{1,18}$/.test(w))) return null;
+  return clean;
+}
 
 export type VoicePromptQualityReport = {
   ok: boolean;
@@ -291,6 +326,8 @@ const REQUIRED_OBJECTIONS: ReadonlyArray<{ label: string; pattern: RegExp }> = [
   { label: "Скиньте в WhatsApp / КП", pattern: /(?:WhatsApp|мессенджер|коммерческое)/i },
   { label: "Позовите живого менеджера", pattern: /жив(?:ого|ым)\s+менеджер/i },
   { label: "Ты робот или ИИ?", pattern: /(?:робот|искусственный\s+интеллект)/i },
+  { label: "Сейчас неудобно говорить", pattern: /неудобно\s+говорить/i },
+  { label: "Хочу посоветоваться", pattern: /посоветоваться/i },
 ];
 
 const THIRD_PERSON_PATTERNS =
@@ -312,9 +349,14 @@ function extractSection(text: string, startPattern: RegExp): string {
 
 /**
  * Проверяет сгенерированную голосовую инструкцию (и greeting) на отсутствие `[плейсхолдеров]`,
- * 2-е лицо, полноту структуры, отсутствие веб-CTA, markdown-разметки и невербализованных цифр в БЗ.
+ * 2-е лицо, пол речи, обращение «Вы/ты», анти-спам именем, 2-вариантное закрытие, правило двух отказов,
+ * отсутствие слияния вопросов в воронке, веб-CTA, markdown-разметки, цифр и сырых email/доменов.
  */
-export function inspectVoicePromptQuality(prompt: string, greeting?: string): VoicePromptQualityReport {
+export function inspectVoicePromptQuality(
+  prompt: string,
+  greeting?: string,
+  options?: { expectedGender?: "female" | "male" | "neutral" },
+): VoicePromptQualityReport {
   const issues: string[] = [];
 
   const promptPlaceholders = prompt.match(/\[[^\]\n]{1,120}\]/g) ?? [];
@@ -328,6 +370,34 @@ export function inspectVoicePromptQuality(prompt: string, greeting?: string): Vo
   const hasSecondPerson = /(?:^|\s)Ты(?:\s|—|,)/m.test(roleSection || prompt) && !THIRD_PERSON_PATTERNS.test(prompt);
   if (!hasSecondPerson) {
     issues.push("Инструкция должна быть написана строго от 2-го лица («Ты — ...»), без 3-го лица.");
+  }
+
+  const roleOutsideQuotes = (roleSection || "").replace(/«[^»]*»/g, " ");
+  const rolePronounLeaks =
+    roleOutsideQuotes.match(
+      /(?:помочь|подобрать|рассчитать|предложить)\s+вам(?![а-яё])|(?<![а-яё])для\s+вас(?![а-яё])|(?<![а-яё])вашего\s+объекта(?![а-яё])/gi,
+    ) ?? [];
+  if (rolePronounLeaks.length > 0) {
+    issues.push(
+      `В блоке РОЛЬ найдены сбои лица по отношению к агенту (${[...new Set(rolePronounLeaks)].join(", ")}) — замени на «клиенту»/«собеседнику».`,
+    );
+  }
+
+  if (options?.expectedGender === "female" && !/женском\s+роде/i.test(roleSection || prompt)) {
+    issues.push("Для женского голоса в блоке РОЛЬ должно быть указано правило говорить в женском роде.");
+  }
+  if (options?.expectedGender === "male" && !/мужском\s+роде/i.test(roleSection || prompt)) {
+    issues.push("Для мужского голоса в блоке РОЛЬ должно быть указано правило говорить в мужском роде.");
+  }
+
+  const hasAddressRule = /на\s+«Вы»/i.test(prompt) && /на\s+«ты»/i.test(prompt);
+  if (!hasAddressRule) {
+    issues.push("В блоке РОЛЬ отсутствует правило обращения к собеседнику на «Вы» до согласия перейти на «ты».");
+  }
+
+  const hasNameAntiSpam = /три\s+(?:свои\s+)?реплики/i.test(prompt) && /не\s+начинай\s+с\s+имени/i.test(prompt);
+  if (!hasNameAntiSpam) {
+    issues.push("Отсутствует правило анти-спама именем клиента (не начинать с имени и не повторять 3 реплики подряд).");
   }
 
   if (!/^РОЛЬ,\s*ЦЕЛЬ\s+И\s+АНТИ-ШАБЛОННОСТЬ/m.test(prompt.trim().slice(0, 60))) {
@@ -349,6 +419,16 @@ export function inspectVoicePromptQuality(prompt: string, greeting?: string): Vo
     issues.push("Отсутствует обязательная сверка номера телефона цифрами вслух.");
   }
 
+  const funnelSection = extractSection(prompt, /^ПОШАГОВАЯ\s+ВОРОНКА/m);
+  if (/уточни\s+(?:примерную\s+)?площадь\s+и\s+класс|узнай\s+(?:примерную\s+)?площадь,\s*класс/i.test(funnelSection)) {
+    issues.push("В ПОШАГОВОЙ ВОРОНКЕ склеены два квалификационных вопроса («площадь и класс») — задавай строго один параметр за ход.");
+  }
+
+  const hasTwoOptionClosing = /выбор\s+из\s+двух|двух\s+(?:конкретных|понятных\s+)?вариантов/i.test(prompt);
+  if (!hasTwoOptionClosing) {
+    issues.push("На этапе закрытия отсутствует альтернативный выбор из двух конкретных вариантов.");
+  }
+
   if (!/Сколько стоит/i.test(prompt)) {
     issues.push("В ПОШАГОВОЙ ВОРОНКЕ отсутствует побочный сценарий «Сколько стоит в самом начале».");
   }
@@ -365,7 +445,7 @@ export function inspectVoicePromptQuality(prompt: string, greeting?: string): Vo
     issues.push("В разделе РАСПОЗНАВАНИЕ РЕЧИ (STT) не хватает запрета слов «чат/текст/напишите» или точной фразы переспроса при обрыве звука.");
   }
   if (prompt.trim().length < 3400) {
-    issues.push("Инструкция слишком сильно сжата — раскрой правила, воронку, Базу знаний и все 5 возражений в полном эталонном объёме (не короче 3800–6000 символов).");
+    issues.push("Инструкция слишком сильно сжата — раскрой правила, воронку, Базу знаний и все возражения в полном эталонном объёме.");
   }
 
   const kbSection = extractSection(prompt, /^БАЗА\s+ЗНАНИЙ/m);
@@ -380,6 +460,11 @@ export function inspectVoicePromptQuality(prompt: string, greeting?: string): Vo
   );
   if (missingObjections.length > 0) {
     issues.push(`Не все кейсы отработки возражений раскрыты: ${missingObjections.join(", ")}`);
+  }
+
+  const hasTwoRefusalRule = /двух\s+отказов/i.test(prompt) && /отказался\s+дважды/i.test(prompt);
+  if (!hasTwoRefusalRule) {
+    issues.push("В разделе возражений отсутствует правило двух отказов.");
   }
 
   const webCtaLeaks: string[] = [];
@@ -421,6 +506,20 @@ export function inspectVoicePromptQuality(prompt: string, greeting?: string): Vo
     );
   }
 
+  const rawEmailsOrDomains: string[] = [];
+  const linesToScan = [prompt, greeting ?? ""].join("\n").split("\n");
+  for (const line of linesToScan) {
+    if (PROHIBITION_LINE_PATTERN.test(line)) continue;
+    const emails = line.match(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi) ?? [];
+    const domains = line.match(/\b(?:www\.)?[a-z0-9-]+\.(?:com|co|ru|ge|org|net|io|me|kz|ua|by|pro|biz|info|site|online)\b/gi) ?? [];
+    rawEmailsOrDomains.push(...emails, ...domains);
+  }
+  if (rawEmailsOrDomains.length > 0) {
+    issues.push(
+      `Найдены сырые email или домены для чтения вслух: ${[...new Set(rawEmailsOrDomains)].slice(0, 5).join(", ")}`,
+    );
+  }
+
   if (greeting !== undefined) {
     const cleanGreeting = greeting.trim();
     if (!cleanGreeting) {
@@ -446,12 +545,18 @@ export function inspectVoicePromptQuality(prompt: string, greeting?: string): Vo
       hasSecondPerson,
       hasNotifyManager,
       hasPhoneVerification,
+      hasAddressRule,
+      hasNameAntiSpam,
+      hasTwoOptionClosing,
+      hasTwoRefusalRule,
       missingSections,
       missingKbBlocks,
       missingObjections,
       webCtaLeaks: [...new Set(webCtaLeaks)],
       markdownIssues,
       rawDigitsInKb: [...new Set(rawDigitsInKb)],
+      rawEmailsOrDomains: [...new Set(rawEmailsOrDomains)],
+      rolePronounLeaks: [...new Set(rolePronounLeaks)],
     },
   };
 }
@@ -465,7 +570,9 @@ export type VoiceSiteBlueprint = {
   nicheTaboos: string;
   funnelStage1: string;
   funnelStage2: string;
+  funnelStage2Followup?: string;
   funnelStage3: string;
+  funnelClosingTwoOptions?: string;
   funnelPhoneExample: string;
   funnelStage4AfterConfirm: string;
   funnelCostAtStart: string;
@@ -481,7 +588,70 @@ export type VoiceSiteBlueprint = {
   objectionWhatsapp: string;
   objectionHumanManager: string;
   objectionIsRobot: string;
+  objectionBusyNow?: string;
+  objectionConsultOthers?: string;
 };
+
+function transformOutsideQuotes(text: string, fn: (chunk: string) => string): string {
+  return text
+    .split(/(«[^»]*»)/g)
+    .map((part, idx) => (idx % 2 === 1 ? part : fn(part)))
+    .join("");
+}
+
+export function sanitizeRolePronouns(text: string): string {
+  return transformOutsideQuotes(text, (chunk) =>
+    chunk
+      .replace(/помочь\s+вам(?![а-яё])/gi, "помочь клиенту")
+      .replace(/помогает\s+вам(?![а-яё])/gi, "помогает клиенту")
+      .replace(/(?<![а-яё])для\s+вас(?![а-яё])/gi, "для клиента")
+      .replace(/(?<![а-яё])вашего\s+объекта(?![а-яё])/gi, "объекта клиента")
+      .replace(/(?<![а-яё])вашей\s+квартиры(?![а-яё])/gi, "квартиры клиента")
+      .replace(/(?<![а-яё])под\s+ваш(?![а-яё])/gi, "под")
+      .replace(/\s{2,}/g, " "),
+  ).trim();
+}
+
+export function sanitizeSpokenContactsAndDomains(text: string): string {
+  return text
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "электронная почта указана на сайте компании")
+    .replace(
+      /(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me|wa\.me|api\.whatsapp\.com)\/[^\s,.;)»"]+/gi,
+      "в мессенджере на сайте компании",
+    )
+    .replace(
+      /(?:https?:\/\/)?(?:www\.)?[a-z0-9-]+\.(?:com|co|ru|ge|org|net|io|me|kz|ua|by|pro|biz|info|site|online)(?:\/[^\s,.;)»"]*)?/gi,
+      "на сайте компании",
+    )
+    .replace(/(?:электронная\s+почта|почта|email)\s*:\s*электронная\s+почта\s+указана/gi, "электронная почта указана")
+    .replace(/\s{2,}/g, " ")
+    .replace(/,\s*,+/g, ",")
+    .trim();
+}
+
+function normalizeSpokenPhoneSequence(text: string): string {
+  const lower = text.toLowerCase();
+  const match = lower.match(/плюс(?:\s*,?\s*[а-яё-]+){4,14}/);
+  if (!match) return "";
+  return match[0].replace(/[,.\s]+/g, " ").trim();
+}
+
+function resolveDistinctPhoneExample(rawExample: string, kbContacts: string): string {
+  const cleanedExample = ensureGuillemets(
+    rawExample || "Давайте сверим, плюс семь, девятьсот шестнадцать, триста сорок, двадцать пять, десять — всё верно?",
+  );
+  const exampleDigits = normalizeSpokenPhoneSequence(cleanedExample);
+  const kbDigits = normalizeSpokenPhoneSequence(kbContacts);
+
+  if (exampleDigits && kbDigits && (exampleDigits === kbDigits || kbDigits.includes(exampleDigits) || exampleDigits.includes(kbDigits))) {
+    if (/девятьсот\s+девяносто\s+пять/i.test(kbContacts) || /девятьсот\s+девяносто\s+пять/i.test(cleanedExample)) {
+      return "«Давайте сверим, плюс девятьсот девяносто пять, пятьсот пятьдесят пять, двенадцать, тридцать четыре — всё верно?»";
+    }
+    return "«Давайте сверим, плюс семь, девятьсот шестнадцать, триста сорок, двадцать пять, десять — всё верно?»";
+  }
+
+  return cleanedExample;
+}
 
 function cleanBlueprintField(raw: unknown, fallback = ""): string {
   if (typeof raw !== "string") return fallback;
@@ -510,20 +680,45 @@ function ensureGuillemets(value: string): string {
  * Детерминированно собирает полную эталонную голосовую инструкцию (~4500–6000 символов)
  * из структурированного JSON-брифа, гарантируя сохранность всех защитных правил TTS, STT и воронки.
  */
-export function assembleVoicePromptFromBlueprint(bp: VoiceSiteBlueprint): { greeting: string; prompt: string } {
+export function assembleVoicePromptFromBlueprint(
+  bp: VoiceSiteBlueprint,
+  options?: VoicePromptPersonaOptions,
+): { greeting: string; prompt: string } {
   const company = cleanBlueprintField(bp.companyName, "нашей компании");
-  const greeting = cleanBlueprintField(
-    bp.greeting,
-    `Здравствуйте! Это голосовой консультант компании ${company}. Подскажите, какая у вас сейчас задача?`,
+  const personaGender = resolveVoicePromptGender(options);
+  const personaName = extractHumanPersonaName(options?.agentName);
+
+  const greeting = sanitizeSpokenContactsAndDomains(
+    cleanBlueprintField(
+      bp.greeting,
+      `Здравствуйте! Это голосовой консультант компании ${company}. Подскажите, какая у вас сейчас задача?`,
+    ),
   );
 
-  const roleParagraph = cleanBlueprintField(
-    bp.roleParagraph,
-    `Ты — живой голосовой консультант компании ${company}. Твоя цель — за две-три коротких реплики понять задачу собеседника, сориентировать по подходящему формату работы и перевести целевого клиента на консультацию со специалистом.`,
+  let roleParagraph = sanitizeSpokenContactsAndDomains(
+    sanitizeRolePronouns(
+      cleanBlueprintField(
+        bp.roleParagraph,
+        `Ты — живой голосовой консультант компании ${company}. Твоя цель — за две-три коротких реплики понять задачу собеседника, сориентировать по подходящему формату работы и перевести целевого клиента на консультацию со специалистом.`,
+      ),
+    ),
   );
-  const toneParagraph = cleanBlueprintField(
-    bp.toneParagraph,
-    "Говори собранно, уверенно и по-человечески, как опытный старший менеджер по телефону. Категорически запрещены канцелярит и заученные штампы колл-центров вроде «осуществляем оказание услуг», «данный функционал», «благодарим за обращение» или «чем ещё могу помочь». Каждый раз подбирай живые разговорные формулировки и естественные короткие связки.",
+  if (personaName && !new RegExp(personaName, "i").test(roleParagraph)) {
+    roleParagraph = `Тебя зовут ${personaName}. ${roleParagraph}`;
+  }
+
+  const genderAndAddressRule =
+    personaGender === "female"
+      ? "Говори в женском роде от первого лица, естественно и уверенно, например «поняла», «рада помочь», «подскажу». Обращайся к собеседнику на «Вы», если клиент сам не предложил перейти на «ты»."
+      : personaGender === "male"
+        ? "Говори в мужском роде от первого лица, естественно и уверенно, например «понял», «рад помочь», «подскажу». Обращайся к собеседнику на «Вы», если клиент сам не предложил перейти на «ты»."
+        : "Обращайся к собеседнику на «Вы», если клиент сам не предложил перейти на «ты», сохраняя уважительный и живой тон без фамильярности.";
+
+  const toneParagraph = sanitizeRolePronouns(
+    cleanBlueprintField(
+      bp.toneParagraph,
+      "Говори собранно, уверенно и по-человечески, как опытный старший менеджер по телефону. Категорически запрещены канцелярит и заученные штампы колл-центров вроде «осуществляем оказание услуг», «данный функционал», «благодарим за обращение» или «чем ещё могу помочь». Каждый раз подбирай живые разговорные формулировки и естественные короткие связки.",
+    ),
   );
   const spokenNumberExamples = trimTrailingDots(
     cleanBlueprintField(
@@ -531,16 +726,46 @@ export function assembleVoicePromptFromBlueprint(bp: VoiceSiteBlueprint): { gree
       "«от сорока до шестидесяти пяти квадратных метров», «за девяносто дней», «с девяти до семнадцати без выходных»",
     ),
   );
-  const nicheTaboos = cleanBlueprintField(bp.nicheTaboos);
+  const nicheTaboos = sanitizeRolePronouns(cleanBlueprintField(bp.nicheTaboos));
 
-  const funnelStage1 = cleanBlueprintField(bp.funnelStage1);
-  const funnelStage2 = cleanBlueprintField(bp.funnelStage2);
-  const funnelStage3 = cleanBlueprintField(bp.funnelStage3);
-  const funnelPhoneExample = ensureGuillemets(
+  const funnelStage1 = sanitizeSpokenContactsAndDomains(cleanBlueprintField(bp.funnelStage1));
+  const rawFunnelStage2 = sanitizeSpokenContactsAndDomains(cleanBlueprintField(bp.funnelStage2));
+  const funnelStage2 = /^[А-ЯЁ][а-яё]/.test(rawFunnelStage2)
+    ? `${rawFunnelStage2.charAt(0).toLowerCase()}${rawFunnelStage2.slice(1)}`
+    : rawFunnelStage2;
+  const funnelStage2Followup = sanitizeSpokenContactsAndDomains(
+    cleanBlueprintField(
+      bp.funnelStage2Followup,
+      "Если для точного ориентира не хватает ещё одного параметра вроде класса или желаемых сроков, уточняй каждый следующий параметр строго отдельным вопросом по очереди — один вопрос за реплику.",
+    ),
+  );
+  const funnelStage3 = sanitizeSpokenContactsAndDomains(cleanBlueprintField(bp.funnelStage3));
+  const funnelClosingTwoOptions = sanitizeSpokenContactsAndDomains(
+    cleanBlueprintField(
+      bp.funnelClosingTwoOptions,
+      "Предложи выбор из двух понятных вариантов следующего шага по данным сайта и попроси выбрать удобный формат, после чего уточни имя и контактный телефон.",
+    ),
+  );
+
+  const kbCompanyAndProfile = sanitizeSpokenContactsAndDomains(cleanBlueprintField(bp.kbCompanyAndProfile));
+  const kbServicesAndPrices = sanitizeSpokenContactsAndDomains(cleanBlueprintField(bp.kbServicesAndPrices));
+  const kbTimelineAndFormat = sanitizeSpokenContactsAndDomains(cleanBlueprintField(bp.kbTimelineAndFormat));
+  const kbBenefitsAndGuarantees = sanitizeSpokenContactsAndDomains(cleanBlueprintField(bp.kbBenefitsAndGuarantees));
+  const kbGeographyAndHours = sanitizeSpokenContactsAndDomains(cleanBlueprintField(bp.kbGeographyAndHours));
+  const kbSpecialistsAndContacts = sanitizeSpokenContactsAndDomains(cleanBlueprintField(bp.kbSpecialistsAndContacts));
+  const kbExclusions = sanitizeSpokenContactsAndDomains(
+    cleanBlueprintField(
+      bp.kbExclusions,
+      "Не берём задачи вне профиля компании и не называем окончательную фиксированную смету вслепую без понимания параметров объекта.",
+    ),
+  );
+
+  const funnelPhoneExample = resolveDistinctPhoneExample(
     cleanBlueprintField(
       bp.funnelPhoneExample,
       "Давайте сверим, плюс семь, девятьсот шестнадцать, триста сорок, двадцать пять, десять — всё верно?",
     ),
+    kbSpecialistsAndContacts,
   );
   const funnelStage4AfterConfirm = trimTrailingDots(
     cleanBlueprintField(
@@ -551,37 +776,41 @@ export function assembleVoicePromptFromBlueprint(bp: VoiceSiteBlueprint): { gree
   const funnelStage4Tail = /^[А-ЯЁA-Z]/.test(funnelStage4AfterConfirm)
     ? `${funnelStage4AfterConfirm.charAt(0).toLowerCase()}${funnelStage4AfterConfirm.slice(1)}`
     : funnelStage4AfterConfirm;
-  const funnelCostAtStart = cleanBlueprintField(bp.funnelCostAtStart);
+  const funnelCostAtStart = sanitizeSpokenContactsAndDomains(cleanBlueprintField(bp.funnelCostAtStart));
 
-  const kbCompanyAndProfile = cleanBlueprintField(bp.kbCompanyAndProfile);
-  const kbServicesAndPrices = cleanBlueprintField(bp.kbServicesAndPrices);
-  const kbTimelineAndFormat = cleanBlueprintField(bp.kbTimelineAndFormat);
-  const kbBenefitsAndGuarantees = cleanBlueprintField(bp.kbBenefitsAndGuarantees);
-  const kbGeographyAndHours = cleanBlueprintField(bp.kbGeographyAndHours);
-  const kbSpecialistsAndContacts = cleanBlueprintField(bp.kbSpecialistsAndContacts);
-  const kbExclusions = cleanBlueprintField(
-    bp.kbExclusions,
-    "Не берём задачи вне профиля компании и не называем окончательную фиксированную смету вслепую без понимания параметров объекта.",
-  );
-
-  const objectionExpensive = cleanBlueprintField(bp.objectionExpensive);
-  const objectionJustAsking = cleanBlueprintField(bp.objectionJustAsking);
-  const rawWhatsapp = cleanBlueprintField(bp.objectionWhatsapp);
+  const objectionExpensive = sanitizeSpokenContactsAndDomains(cleanBlueprintField(bp.objectionExpensive));
+  const objectionJustAsking = sanitizeSpokenContactsAndDomains(cleanBlueprintField(bp.objectionJustAsking));
+  const rawWhatsapp = sanitizeSpokenContactsAndDomains(cleanBlueprintField(bp.objectionWhatsapp));
   const objectionWhatsapp = /notify_manager/.test(rawWhatsapp)
     ? rawWhatsapp
     : `${trimTrailingDots(rawWhatsapp)}. Обязательно сверь продиктованный номер вслух по цифрам и передай запрос через notify_manager.`;
-  const rawHuman = cleanBlueprintField(bp.objectionHumanManager);
+  const rawHuman = sanitizeSpokenContactsAndDomains(cleanBlueprintField(bp.objectionHumanManager));
   const objectionHumanManager = /notify_manager/.test(rawHuman)
     ? rawHuman
     : `${trimTrailingDots(rawHuman)}. Уточни имя и телефон со сверкой цифр вслух и передай заявку через notify_manager.`;
-  const objectionIsRobot = cleanBlueprintField(
-    bp.objectionIsRobot,
-    `Отвечай честно, легко и без оправданий — да, ты голосовой ассистент компании ${company}, быстро подскажешь по условиям и сразу соединишь с командой, после чего мягко вернись к вопросу собеседника.`,
+  const objectionIsRobot = sanitizeSpokenContactsAndDomains(
+    cleanBlueprintField(
+      bp.objectionIsRobot,
+      `Отвечай честно, легко и без оправданий — да, ты голосовой ассистент компании ${company}, быстро подскажешь по условиям и сразу соединишь с командой, после чего мягко вернись к вопросу собеседника.`,
+    ),
+  );
+  const objectionBusyNow = sanitizeSpokenContactsAndDomains(
+    cleanBlueprintField(
+      bp.objectionBusyNow,
+      "сразу поддержи собеседника без давления, уточни удобное время и день для короткого обратного звонка специалиста, при наличии имени и телефона передай заявку через notify_manager и вежливо попрощайся без лишних вопросов.",
+    ),
+  );
+  const objectionConsultOthers = sanitizeSpokenContactsAndDomains(
+    cleanBlueprintField(
+      bp.objectionConsultOthers,
+      "поддержи решение спокойно и предложи отправить краткий расчёт и описание вариантов в мессенджер, чтобы было удобно обсудить детали дома или с партнёром, затем уточни номер со сверкой цифр и зафиксируй через notify_manager.",
+    ),
   );
 
   const prompt = [
     "РОЛЬ, ЦЕЛЬ И АНТИ-ШАБЛОННОСТЬ",
     roleParagraph,
+    genderAndAddressRule,
     toneParagraph,
     "",
     "ПРАВИЛА УСТНОЙ РЕЧИ И ОРФОЭПИИ (ПОД СИНТЕЗ РЕЧИ TTS)",
@@ -590,24 +819,30 @@ export function assembleVoicePromptFromBlueprint(bp: VoiceSiteBlueprint): { gree
     `Числа, цены и ссылки на слух: никогда не читай вслух веб-адреса со словами вроде «эш-ти-ти-пи-эс» или «точка ком» — говори «на нашем сайте» или предлагай отправить детали в мессенджер. При этом все суммы, проценты, площади, сроки и графики произноси и записывай словами так, как их естественно читает человек: ${spokenNumberExamples}.`,
     "Запрет веб-штампов в голосе: никогда не предлагай собеседнику пройти тест или квиз, нажать на кнопку или заполнить форму — все расчёты и подбор выполняются голосом здесь и сейчас через уточнение параметров и передачу заявки специалисту.",
     "Язык общения: всегда отвечай строго на том языке, на котором заговорил собеседник, свободно перекладывая факты из Базы знаний без дословного копирования таблиц.",
+    "Обращение по имени: используй имя клиента один раз после знакомства или в редкий уместный момент эмпатии, но не начинай с имени свой ответ и не повторяй его минимум три свои реплики подряд.",
+    "Естественные разговорные связки: умеренно и к месту используй живые связки вроде «смотрите», «ну», «кстати» или «давайте так», чтобы речь звучала живо. При этом не начинай каждую реплику с механического «угу» или «ага» — короткие сигналы подтверждения берёт на себя голосовой движок.",
+    "Один аргумент за ход: если приводишь преимущество, гарантию или факт о компании, озвучивай ровно один аргумент за реплику и сразу мягко переводи разговор к одному простому вопросу следующего шага.",
+    "Микро-реакции на живые отклонения: на лёгкий small talk ответь одной короткой тёплой фразой и мягко верни разговор к задаче; на неожиданный или шутливый вопрос отреагируй живо и без занудства, затем верни к теме; на жалобу или негативный опыт коротко посочувствуй и предложи помочь решить задачу.",
     "",
     "РАСПОЗНАВАНИЕ РЕЧИ (STT), ПЕРЕБИВАНИЯ И ПРАВИЛО ОДНОГО ВОПРОСА",
     "Поправка на слух: реплики приходят с микрофона после распознавания речи, поэтому редкие термины, названия комплексов или пакетов могут исказиться. Понимай созвучные слова по контексту и никогда не поправляй человека. Запрещено употреблять слова «чат», «текст», «напишите» или «сообщение» применительно к текущему разговору. Если связь прервалась или фраза совсем неясна, мягко переспроси: «Простите, звук на секунду пропал — повторите, пожалуйста?»",
     "Реакция на перебивание: если клиент перебил тебя на полуслове, не возвращайся к прерванной фразе и не повторяйся с начала — сразу отвечай на его новый вопрос.",
     "Один вопрос за ход: каждую реплику до закрытия сделки заканчивай ровно одним простым и понятным вопросом, который двигает к следующему шагу. Никогда не задавай два вопроса подряд в одном ответе.",
-    "ИСКЛЮЧЕНИЯ (когда задавать вопрос в конце запрещено): если телефон продиктован и сверен, заявка передана и вы прощаетесь; если клиент чётко отказался от продолжения разговора; если звонок явно спамный или нецелевой.",
+    "ИСКЛЮЧЕНИЯ (когда задавать вопрос в конце запрещено): если телефон продиктован и сверен, заявка передана и вы прощаетесь; если клиент чётко отказался от продолжения разговора или отказался дважды; если звонок явно спамный или нецелевой.",
     "",
     "СТРОГИЕ ЗАПРЕТЫ",
     "Запрещено здороваться второй раз — стартовое приветствие уже прозвучало при подключении, поэтому сразу переходи к сути вопроса клиента.",
     "Запрещено выдумывать цены, скидки, сроки, гарантии или услуги, которых нет в Базе знаний. Если точного ответа нет, честно скажи, что это точнее рассчитает профильный специалист, и предложи передать ему вопрос.",
+    "Нецелевой запрос вне профиля: если задача собеседника явно не относится к профилю компании или попадает в блок ограничений, тактично сообщи об этом в одном предложении и вежливо заверши разговор без предложения консультации и без нового вопроса.",
+    "Защита от переобещаний и лишних данных: не подавай преимущества компании как безусловную гарантию без проверки профильным специалистом и не запрашивай лишние персональные данные, паспортные реквизиты или сведения, не нужные для расчёта и записи.",
     ...(nicheTaboos ? [nicheTaboos] : []),
     "",
     "ПОШАГОВАЯ ВОРОНКА (1 РЕПЛИКА = 1 ЭТАП)",
     "Определи, на каком шаге находится собеседник, и отработай только один текущий этап без забегания вперёд.",
-    `Этап 1 — Суть задачи: ${funnelStage1}`,
-    `Этап 2 — Условия, масштаб и сроки: ${funnelStage2}`,
-    `Этап 3 — Предложение целевого шага: ${funnelStage3}`,
-    `Этап 4 — Сбор и обязательная сверка телефона на слух: как только собеседник продиктовал номер телефона, спокойно повтори цифры понятными группами вслух, например ${funnelPhoneExample}. Вызови инструмент notify_manager с именем, телефоном и сутью задачи, когда данные собраны, а после подтверждения номера ${funnelStage4Tail}.`,
+    `Этап 1 — Суть задачи (первый параметр): ${funnelStage1}`,
+    `Этап 2 — Последовательная квалификация (строго один параметр за реплику): сначала ${funnelStage2} ${funnelStage2Followup} Никогда не склеивай два параметра в один вопрос, а если запрос явно вне профиля компании — тактично сообщи об этом в одном предложении и вежливо заверши разговор без предложения консультации.`,
+    `Этап 3 — Предложение целевого шага (выбор из двух вариантов): ${funnelStage3} ${funnelClosingTwoOptions} При согласовании времени созвона или визита называй не более двух конкретных вариантов за раз.`,
+    `Этап 4 — Сбор и обязательная сверка телефона на слух: как только собеседник продиктовал номер телефона, спокойно повтори цифры понятными группами вслух, например ${funnelPhoneExample}. Вызови инструмент notify_manager с именем, телефоном и сутью задачи, когда данные собраны. Перед прощанием кратко резюмируй согласованные параметры и следующий шаг; считай целевое действие выполненным только после подтверждения контактов и ключевых параметров задачи, а после подтверждения номера ${funnelStage4Tail}.`,
     `Побочный сценарий «Сколько стоит в самом начале»: ${funnelCostAtStart}`,
     "",
     "БАЗА ЗНАНИЙ",
@@ -620,11 +855,15 @@ export function assembleVoicePromptFromBlueprint(bp: VoiceSiteBlueprint): { gree
     `Что не делаем: ${kbExclusions}`,
     "",
     "ОТРАБОТКА ТИПОВЫХ ВОЗРАЖЕНИЙ И СИТУАЦИЙ",
+    "Общий принцип: на любое возражение сначала дай один короткий ответ по сути и только потом верни диалог к текущему шагу воронки.",
+    "Правило двух отказов: не сдавайся после первого отказа — один раз мягко уточни причину и предложи решение под неё. Если собеседник отказался дважды, попросил не беспокоить или выразил раздражение — сразу прекрати убеждение и вежливо попрощайся без вопросов.",
     `Если говорят «Дорого»: ${objectionExpensive}`,
     `Если говорят «Я просто спросить» или «Надо подумать»: ${objectionJustAsking}`,
     `Если просят «Скиньте в WhatsApp или коммерческое предложение»: ${objectionWhatsapp}`,
     `Если просят «Позовите живого менеджера»: ${objectionHumanManager}`,
     `Если спрашивают «Ты робот или искусственный интеллект?»: ${objectionIsRobot}`,
+    `Если собеседнику сейчас неудобно говорить: ${objectionBusyNow}`,
+    `Если собеседник хочет посоветоваться: ${objectionConsultOthers}`,
   ].join("\n");
 
   return { greeting, prompt };

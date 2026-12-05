@@ -106,14 +106,24 @@ export async function POST(request: Request) {
     return Response.json({ error: "Некорректный запрос." }, { status: 400 });
   }
 
-  const rawUrl = body && typeof body === "object" && "url" in body && typeof body.url === "string" ? body.url : "";
-  const agentType =
-    body && typeof body === "object" && "agentType" in body && body.agentType === "voice" ? "voice" : "text";
+  const bodyObj = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const rawUrl = typeof bodyObj.url === "string" ? bodyObj.url : "";
+  const agentType = bodyObj.agentType === "voice" ? "voice" : "text";
   const url = publicSiteUrl(rawUrl);
   if (!url) return Response.json({ error: "Введите корректный адрес сайта." }, { status: 400 });
 
   if (agentType === "voice") {
-    const voiceResult = await generateVoicePromptFromSite(url);
+    const voiceId = typeof bodyObj.voiceId === "string" ? bodyObj.voiceId.trim() : undefined;
+    const rawGender = bodyObj.voiceGender;
+    const voiceGender =
+      rawGender === "female" || rawGender === "male" || rawGender === "neutral" ? rawGender : undefined;
+    const agentName = typeof bodyObj.agentName === "string" ? bodyObj.agentName.trim() : undefined;
+
+    const voiceResult = await generateVoicePromptFromSite(url, {
+      voiceId,
+      voiceGender,
+      agentName,
+    });
     if (!voiceResult.ok) {
       return Response.json({ error: voiceResult.error }, { status: voiceResult.status });
     }
