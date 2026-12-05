@@ -510,19 +510,43 @@ export function VoiceAgentDialog({
         headers: accountHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ url: trimmed, agentType: "voice" }),
       });
-      const data = (await response.json().catch(() => null)) as { prompt?: string; error?: string } | null;
+      const data = (await response.json().catch(() => null)) as {
+        prompt?: string;
+        greeting?: string;
+        error?: string;
+      } | null;
       const generated = data?.prompt?.trim() ?? "";
+      const generatedGreeting = data?.greeting?.trim() ?? "";
       if (!response.ok || !generated) {
         toast.error(data?.error ?? "Не удалось разобрать сайт.");
         return;
       }
-      const currentPrompt = draft.system_prompt.trim();
-      const isUntouchedDefault =
-        !currentPrompt ||
-        currentPrompt === DEFAULT_VOICE_SYSTEM_PROMPT.trim() ||
-        VOICE_AGENT_TEMPLATES.some((tpl) => tpl.systemPrompt.trim() === currentPrompt);
-      patchDraft({
-        system_prompt: isUntouchedDefault ? generated : `${currentPrompt}\n\n${generated}`,
+      setDraft((current) => {
+        const currentPrompt = current.system_prompt.trim();
+        const isUntouchedPrompt =
+          !currentPrompt ||
+          currentPrompt === DEFAULT_VOICE_SYSTEM_PROMPT.trim() ||
+          VOICE_AGENT_TEMPLATES.some((tpl) => tpl.systemPrompt.trim() === currentPrompt);
+
+        const currentGreeting = current.config.greeting_text.trim();
+        const isUntouchedGreeting =
+          !currentGreeting ||
+          currentGreeting === DEFAULT_VOICE_CONFIG.greeting_text.trim() ||
+          VOICE_AGENT_TEMPLATES.some((tpl) => tpl.greeting.trim() === currentGreeting) ||
+          currentGreeting.includes("[");
+
+        return {
+          ...current,
+          system_prompt: isUntouchedPrompt ? generated : `${currentPrompt}\n\n${generated}`,
+          ...(generatedGreeting && isUntouchedGreeting
+            ? {
+                config: {
+                  ...current.config,
+                  greeting_text: generatedGreeting,
+                },
+              }
+            : {}),
+        };
       });
       toast.success("Голосовая инструкция сгенерирована по сайту");
     } catch {
