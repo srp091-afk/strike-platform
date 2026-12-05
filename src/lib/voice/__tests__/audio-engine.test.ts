@@ -28,6 +28,7 @@ import {
   resolveThinkingFillerPhrases,
   selectContextualBackchannelPhrase,
   shouldAllowThinkingFillerForUtterance,
+  shouldSkipVoiceRagLookup,
 } from "../fillers";
 import {
   DEFAULT_VOICE_BACKCHANNELING,
@@ -333,7 +334,7 @@ async function runTests() {
       );
     }
 
-    // Естественная пауза 160мс -> срабатывает ровно один раз с контекстом empathy
+    // Естественная пауза 180-200мс -> срабатывает ровно один раз с контекстом empathy
     let decision = null;
     for (let i = 0; i < 5; i += 1) {
       now += 40;
@@ -460,32 +461,41 @@ async function runTests() {
     assert.equal(gate.beginTurn(16_000), false);
     assert.equal(gate.beginTurn(17_000), true);
 
-    // Быстрое разбиение 1-й клаузы (~30 символов) + отсутствие «Ага, понял» в фразах раздумья
+    // Быстрое разбиение 1-й клаузы (~20 символов) + постречевые живые мостики + skip RAG для чисто фатических ходов
     const fastSplitter = new SentenceStreamSplitter();
-    const first = fastSplitter.push("Конечно, давайте посмотрим варианты, я всё подскажу.");
+    const first = fastSplitter.push("Отлично, расскажу подробнее, слушайте.");
     assert.equal(first.length, 1);
-    assert.equal(first[0], "Конечно, давайте посмотрим варианты,");
+    assert.equal(first[0], "Отлично, расскажу подробнее,");
 
-    assert.equal(THINKING_FILLER_DELAY_MS.moderate, 3800);
-    assert.equal(THINKING_FILLER_DELAY_MS.long, 5500);
-    assert.equal(computeThinkingFillerWaitMs("long", 800), 4700);
-    assert.equal(computeThinkingFillerWaitMs("long", 1500), 4500);
-    assert.equal(computeThinkingFillerWaitMs("moderate", 500), 3300);
+    assert.equal(THINKING_FILLER_DELAY_MS.moderate, 1450);
+    assert.equal(THINKING_FILLER_DELAY_MS.long, 2400);
+    assert.equal(computeThinkingFillerWaitMs("long", 800), 1600);
+    assert.equal(computeThinkingFillerWaitMs("long", 1500), 1300);
+    assert.equal(computeThinkingFillerWaitMs("moderate", 500), 950);
+    assert.equal(computeThinkingFillerWaitMs("moderate", 1200), 550);
 
     assert.equal(shouldAllowThinkingFillerForUtterance("Привет"), false);
-    assert.equal(shouldAllowThinkingFillerForUtterance("Да"), false);
     assert.equal(shouldAllowThinkingFillerForUtterance("Спасибо, до свидания!"), false);
-    assert.equal(shouldAllowThinkingFillerForUtterance("Хорошо"), false);
+    assert.equal(shouldAllowThinkingFillerForUtterance("Привет, да, расскажи"), true);
+    assert.equal(shouldAllowThinkingFillerForUtterance("Да, давай"), true);
     assert.equal(shouldAllowThinkingFillerForUtterance("Цена?"), true);
     assert.equal(shouldAllowThinkingFillerForUtterance("Сколько стоит ремонт квартиры в Тбилиси?"), true);
+
+    assert.equal(shouldSkipVoiceRagLookup("Привет"), true);
+    assert.equal(shouldSkipVoiceRagLookup("Да, давай"), true);
+    assert.equal(shouldSkipVoiceRagLookup("Привет, да, расскажи"), true);
+    assert.equal(shouldSkipVoiceRagLookup("Цена?"), false);
+    assert.equal(shouldSkipVoiceRagLookup("Сколько стоит ремонт 150 метров?"), false);
 
     const ruPhrases = resolveThinkingFillerPhrases({
       fillers: { ...DEFAULT_VOICE_THINKING_FILLERS, enabled: true, style: "friendly" },
       speechPreset: "friendly",
       language: "ru",
+      voiceId: "7G0NvIkWRnU0Dqjgz13p",
     });
-    assert.ok(ruPhrases.every((p) => !/понял/i.test(p)));
-    pass("ThinkingFillerGate cooldown, long delay guard, phatic filter, and natural filler bank");
+    assert.ok(ruPhrases.includes("Угу.") && ruPhrases.includes("Так.") && ruPhrases.includes("Поняла."));
+    assert.ok(ruPhrases.every((p) => !p.endsWith("…")));
+    pass("ThinkingFillerGate cooldown, post-speech timing, RAG skip guard, and short bridge bank");
   }
 
   // 7. Validated short crisp backchannel audio + clean non-distorted Russian responses
@@ -724,8 +734,8 @@ async function runTests() {
     assert.equal(simulateMonologue("moderate", false), 0, "Must not fire without transcript");
     const moderateCount = simulateMonologue("moderate", true);
     const rareCount = simulateMonologue("rare", true);
-    assert.ok(moderateCount >= 14 && moderateCount <= 24, `Expected 14-24 moderate backchannels in 3m, got ${moderateCount}`);
-    assert.ok(rareCount >= 8 && rareCount <= 16, `Expected 8-16 rare backchannels in 3m, got ${rareCount}`);
+    assert.ok(moderateCount >= 7 && moderateCount <= 13, `Expected 7-13 moderate backchannels in 3m, got ${moderateCount}`);
+    assert.ok(rareCount >= 4 && rareCount <= 9, `Expected 4-9 rare backchannels in 3m, got ${rareCount}`);
 
     // ready: false в паузе не сжигает накопленное время и кулдаун
     const readyTracker = new BackchannelTracker();
@@ -751,8 +761,8 @@ async function runTests() {
       );
     }
     assert.ok(readyTracker.getAccumulatedSpeechMs() >= 3000);
-    // Набираем 120мс паузу при ready=false -> не срабатывает, на 160мс при ready=true -> срабатывает!
-    for (let i = 0; i < 3; i += 1) {
+    // Набираем 160мс паузу при ready=false -> не срабатывает, на 200мс при ready=true -> срабатывает!
+    for (let i = 0; i < 4; i += 1) {
       t += 40;
       assert.equal(
         readyTracker.update({
@@ -828,10 +838,13 @@ async function runTests() {
     }
 
     assert.ok(
-      VOICE_PLAYBACK_GAIN.backchannelRelative >= 0.85 && VOICE_PLAYBACK_GAIN.backchannelRelative <= 1.0,
-      `Expected backchannelRelative in [0.85, 1.0], got ${VOICE_PLAYBACK_GAIN.backchannelRelative}`,
+      VOICE_PLAYBACK_GAIN.backchannelRelative >= 0.65 && VOICE_PLAYBACK_GAIN.backchannelRelative <= 0.8,
+      `Expected backchannelRelative in [0.65, 0.8], got ${VOICE_PLAYBACK_GAIN.backchannelRelative}`,
     );
-    assert.equal(VOICE_PLAYBACK_GAIN.thinkingFillerRelative, 1.0);
+    assert.ok(
+      VOICE_PLAYBACK_GAIN.thinkingFillerRelative >= 0.9 && VOICE_PLAYBACK_GAIN.thinkingFillerRelative <= 1.0,
+      `Expected thinkingFillerRelative in [0.9, 1.0], got ${VOICE_PLAYBACK_GAIN.thinkingFillerRelative}`,
+    );
 
     const quiet = new Float32Array(2000).fill(VOICE_PLAYBACK_GAIN.targetRms * 0.5);
     const loud = new Float32Array(2000).fill(VOICE_PLAYBACK_GAIN.targetRms * 2.0);
@@ -868,17 +881,37 @@ async function runTests() {
       });
       assert.ok(bcNikolay.includes("Согласен."), `Expected "Согласен." for Nikolay in style=${style}`);
 
-      const fillers = resolveThinkingFillerPhrases({
+      const fillersKate = resolveThinkingFillerPhrases({
+        fillers: { ...DEFAULT_VOICE_THINKING_FILLERS, enabled: true, style },
+        speechPreset: null,
+        language: "ru",
+        voiceId: "7G0NvIkWRnU0Dqjgz13p",
+      });
+      assert.ok(fillersKate.includes("Поняла."), `Expected "Поняла." for Kate in style=${style}`);
+      assert.ok(
+        fillersKate.every((p) => !/понял\./i.test(p) && !p.endsWith("…")),
+        `Unexpected filler for Kate: ${fillersKate.join(", ")}`,
+      );
+
+      const fillersNikolay = resolveThinkingFillerPhrases({
+        fillers: { ...DEFAULT_VOICE_THINKING_FILLERS, enabled: true, style },
+        speechPreset: null,
+        language: "ru",
+        voiceId: "3EuKHIEZbSzrHGNmdYsx",
+      });
+      assert.ok(fillersNikolay.includes("Понял."), `Expected "Понял." for Nikolay in style=${style}`);
+
+      const fillersNeutral = resolveThinkingFillerPhrases({
         fillers: { ...DEFAULT_VOICE_THINKING_FILLERS, enabled: true, style },
         speechPreset: null,
         language: "ru",
       });
       assert.ok(
-        fillers.every((p) => p.split(/\s+/).length >= 2 && !/^[а-яё]+…$/i.test(p)),
-        `Expected multi-word thinking filler phrases, got: ${fillers.join(", ")}`,
+        fillersNeutral.every((p) => !/понял/i.test(p) && !p.endsWith("…")),
+        `Unexpected gendered/ellipsis neutral filler: ${fillersNeutral.join(", ")}`,
       );
     }
-    pass("Voice-gender-adapted Russian backchannels and multi-word thinking fillers");
+    pass("Voice-gender-adapted Russian backchannels and crisp post-speech bridges");
   }
 
   // 13. findVoiceClipTrimBounds trims leading/trailing MP3 silence cleanly including short crisp 160ms clips

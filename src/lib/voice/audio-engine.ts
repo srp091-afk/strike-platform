@@ -108,8 +108,8 @@ export class SentenceStreamSplitter {
     nextClauseChars?: number;
   }) {
     this.minSentenceChars = options?.minSentenceChars ?? 10;
-    this.firstClauseChars = options?.firstClauseChars ?? 30;
-    this.nextClauseChars = options?.nextClauseChars ?? 45;
+    this.firstClauseChars = options?.firstClauseChars ?? 20;
+    this.nextClauseChars = options?.nextClauseChars ?? 36;
   }
 
   push(delta: string): string[] {
@@ -319,7 +319,7 @@ export class AdaptiveVad {
     this.minVoiceMs = options?.minVoiceMs ?? 260;
     this.resumeVoiceHoldMs = options?.resumeVoiceHoldMs ?? 100;
     this.idleRestartMs = options?.idleRestartMs ?? 2400;
-    this.silenceTimeoutMs = Math.max(450, options?.silenceTimeoutMs ?? 850);
+    this.silenceTimeoutMs = Math.max(450, options?.silenceTimeoutMs ?? 650);
     this.bargeInFloor = options?.bargeInFloor ?? 0.028;
     this.bargeInMultiplier = options?.bargeInMultiplier ?? 3.0;
     this.bargeInHoldMs = options?.bargeInHoldMs ?? 220;
@@ -503,8 +503,8 @@ export class AdaptiveVad {
  */
 export const VOICE_PLAYBACK_GAIN = {
   main: 1.8,
-  thinkingFillerRelative: 1.0,
-  backchannelRelative: 0.9,
+  thinkingFillerRelative: 0.94,
+  backchannelRelative: 0.72,
   fadeInSec: 0.018,
   targetRms: 0.036,
   minRmsGainTrim: 0.72,
@@ -749,14 +749,14 @@ export class BackchannelTracker {
       this.breathToleranceMs = options;
       this.microGapBridgeMs = 200;
       this.minVoicedRatio = 0.42;
-      this.pauseTriggerMinMs = 140;
-      this.pauseTriggerMaxMs = 360;
+      this.pauseTriggerMinMs = 180;
+      this.pauseTriggerMaxMs = 340;
     } else {
       this.breathToleranceMs = options.breathToleranceMs ?? 800;
       this.microGapBridgeMs = options.microGapBridgeMs ?? 200;
       this.minVoicedRatio = options.minVoicedRatio ?? 0.42;
-      this.pauseTriggerMinMs = options.pauseTriggerMinMs ?? 140;
-      this.pauseTriggerMaxMs = options.pauseTriggerMaxMs ?? 360;
+      this.pauseTriggerMinMs = options.pauseTriggerMinMs ?? 180;
+      this.pauseTriggerMaxMs = options.pauseTriggerMaxMs ?? 340;
     }
   }
 

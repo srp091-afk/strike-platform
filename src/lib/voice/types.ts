@@ -307,8 +307,8 @@ export const VOICE_THINKING_FILLER_MODES: ReadonlyArray<{
   hint: string;
   delayMs: number;
 }> = [
-  { value: "long", label: "Только на долгих паузах", hint: "~5.5 сек", delayMs: 5500 },
-  { value: "moderate", label: "Умеренно", hint: "~3.8 сек", delayMs: 3800 },
+  { value: "long", label: "Только на долгих паузах", hint: "~2.4 сек", delayMs: 2400 },
+  { value: "moderate", label: "Умеренно", hint: "~1.5 сек", delayMs: 1450 },
 ];
 
 export const VOICE_THINKING_FILLER_STYLES: ReadonlyArray<{
@@ -345,8 +345,8 @@ export const VOICE_BACKCHANNEL_FREQUENCIES: ReadonlyArray<{
   triggerMs: number;
   cooldownMs: number;
 }> = [
-  { value: "rare", label: "Редко", hint: "от ~4.5 сек · раз в ~11 сек", triggerMs: 4500, cooldownMs: 11000 },
-  { value: "moderate", label: "Умеренно", hint: "от ~3 сек · раз в ~7 сек", triggerMs: 3000, cooldownMs: 7000 },
+  { value: "rare", label: "Редко", hint: "от ~9.5 сек · раз в ~20 сек", triggerMs: 9500, cooldownMs: 20000 },
+  { value: "moderate", label: "Умеренно", hint: "от ~6.5 сек · раз в ~14 сек", triggerMs: 6500, cooldownMs: 14000 },
 ];
 
 export const VOICE_BACKCHANNEL_STYLES: ReadonlyArray<{
@@ -480,7 +480,7 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   voice_similarity: 0.8,
   voice_style: 0.22,
   allow_interruptions: true,
-  silence_timeout_ms: 850,
+  silence_timeout_ms: 650,
   idle_timeout_sec: 30,
   thinking_fillers: DEFAULT_VOICE_THINKING_FILLERS,
   backchanneling: DEFAULT_VOICE_BACKCHANNELING,

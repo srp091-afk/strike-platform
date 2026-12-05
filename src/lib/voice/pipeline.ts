@@ -7,6 +7,7 @@ import { withKnowledge } from "@/lib/knowledge";
 import { getOpenAI } from "@/lib/openai";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { checkVoiceStartAllowance, syncVoiceSessionBilling } from "@/lib/voice/billing";
+import { shouldSkipVoiceRagLookup } from "@/lib/voice/fillers";
 import {
   captureVoiceLead,
   VOICE_LEAD_SYSTEM_RULE,
@@ -478,12 +479,13 @@ export async function streamVoiceAgentReply(input: {
     leadCaptureEnabled,
   });
   const ragStartedAt = performance.now();
-  const systemWithRag = isCheckIn
-    ? baseSystem
-    : await withKnowledge(baseSystem, input.agent.id, input.lastUserText, {
-        timeoutMs: 2500,
-        signal: input.signal,
-      });
+  const systemWithRag =
+    isCheckIn || shouldSkipVoiceRagLookup(input.lastUserText)
+      ? baseSystem
+      : await withKnowledge(baseSystem, input.agent.id, input.lastUserText, {
+          timeoutMs: 1400,
+          signal: input.signal,
+        });
   const ragMs = Math.round(performance.now() - ragStartedAt);
 
   const client = getOpenAI();

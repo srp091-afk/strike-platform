@@ -9,43 +9,45 @@ import type {
 } from "@/lib/voice/types";
 
 export const THINKING_FILLER_DELAY_MS: Record<VoiceThinkingFillerMode, number> = {
-  long: 5500,
-  moderate: 3800,
+  long: 2400,
+  moderate: 1450,
 };
 
 export const THINKING_FILLER_MIN_CHAT_WAIT_MS: Record<VoiceThinkingFillerMode, number> = {
-  long: 4500,
-  moderate: 3000,
+  long: 1300,
+  moderate: 550,
 };
 
 /**
- * Рассчитывает задержку до запуска фразы раздумья с учётом уже потраченного времени STT,
- * чтобы филлер появлялся только при реальной долгой паузе ответа, а не за 0.5–1 с до него.
+ * Рассчитывает задержку до запуска короткого мостика ожидания после конца речи клиента
+ * с учётом уже потраченного времени STT, чтобы звучать живо, как в естественном диалоге.
  */
 export function computeThinkingFillerWaitMs(mode: VoiceThinkingFillerMode, sttMs = 0): number {
-  const safeStt = Number.isFinite(sttMs) ? Math.max(0, Math.min(1200, Math.round(sttMs))) : 0;
+  const safeStt = Number.isFinite(sttMs) ? Math.max(0, Math.min(1400, Math.round(sttMs))) : 0;
   return Math.max(THINKING_FILLER_MIN_CHAT_WAIT_MS[mode], THINKING_FILLER_DELAY_MS[mode] - safeStt);
 }
 
-const PHATIC_TOKEN =
-  "(?:привет(?:ик)?|здравствуйте|здрасьте|добрый\\s+(?:день|вечер|утро)|алло|да|нет|ага|угу|понятно|ясно|хорошо|ладно|окей|ок|спасибо|благодарю|пока|до\\s+свидания|до\\s+связи|всего\\s+доброго|hi|hello|hey|yes|no|yeah|ok|okay|sure|thanks|thank\\s+you|bye|goodbye)";
+const BARE_PHATIC_TOKEN =
+  "(?:привет(?:ик)?|здравствуйте|здрасьте|добрый\\s+(?:день|вечер|утро)|алло|спасибо|благодарю|пока|до\\s+свидания|до\\s+связи|всего\\s+доброго|hi|hello|hey|thanks|thank\\s+you|bye|goodbye)";
 
-const PHATIC_UTTERANCE_RE = new RegExp(`^${PHATIC_TOKEN}(?:[,\\s]+${PHATIC_TOKEN})*[.!?,…\\s]*$`, "i");
+const BARE_PHATIC_ONLY_RE = new RegExp(`^${BARE_PHATIC_TOKEN}(?:[,\\s]+${BARE_PHATIC_TOKEN})*[.!?,…\\s]*$`, "i");
 
 /**
- * Отсеивает короткие фатические реплики, приветствия и прощания, где фраза раздумья звучит нелепо.
+ * Отсеивает только совсем голые приветствия, прощания и «спасибо».
+ * Для содержательных реплик и просьб («Привет, да, расскажи», «Да, давай», вопросов)
+ * короткий постречевой мостик («Угу.», «Так.», «Поняла.») звучит естественно.
  */
 export function shouldAllowThinkingFillerForUtterance(text: string): boolean {
   const clean = text.trim();
   if (!clean) return false;
-  if (PHATIC_UTTERANCE_RE.test(clean)) return false;
+  if (BARE_PHATIC_ONLY_RE.test(clean)) return false;
 
   const words = clean.split(/\s+/).filter(Boolean);
   if (
-    words.length <= 2 &&
-    clean.length < 14 &&
+    words.length === 1 &&
+    clean.length < 10 &&
     !clean.includes("?") &&
-    !/(?:цен|стои|скольк|тариф|срок|адрес|график|запис|price|cost|how\s+much)/i.test(clean)
+    !/(?:цен|стои|скольк|тариф|срок|адрес|график|запис|давай|расскаж|price|cost)/i.test(clean)
   ) {
     return false;
   }
@@ -53,9 +55,30 @@ export function shouldAllowThinkingFillerForUtterance(text: string): boolean {
   return true;
 }
 
+const SKIP_RAG_TOKEN =
+  "(?:привет(?:ик)?|здравствуйте|здрасьте|добрый\\s+(?:день|вечер|утро)|алло|да|нет|ага|угу|давай(?:те)?|хорошо|ладно|окей|ок|понятно|ясно|спасибо|благодарю|пока|до\\s+свидания|до\\s+связи|всего\\s+доброго|расскажи(?:те)?|подробнее|продолжай(?:те)?|слушаю|говорите|hi|hello|hey|yes|no|yeah|ok|okay|sure|go\\s+ahead|tell\\s+me|more|thanks|thank\\s+you|bye|goodbye)";
+
+const SKIP_RAG_UTTERANCE_RE = new RegExp(`^${SKIP_RAG_TOKEN}(?:[,\\s]+${SKIP_RAG_TOKEN}){0,3}[.!,…\\s]*$`, "i");
+
+/**
+ * Пропускает RAG-эмбеддинг и RPC-поиск на чисто фатических/разговорных ходах без вопроса и фактов
+ * («Привет», «Да, давай», «Привет, да, расскажи»), экономя ~400–1400 мс перед первым токеном.
+ */
+export function shouldSkipVoiceRagLookup(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return true;
+  if (clean.includes("?") || /\d/.test(clean)) return false;
+  if (/(?:цен|стои|скольк|тариф|срок|адрес|график|запис|ремонт|метр|квадрат|объект|гарант|контакт|услуг|услов|скид|рассроч|price|cost|how\s+much|address|time|book)/i.test(clean)) {
+    return false;
+  }
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length > 4) return false;
+  return SKIP_RAG_UTTERANCE_RE.test(clean);
+}
+
 export const BACKCHANNEL_TIMING_MS: Record<VoiceBackchannelFrequency, { triggerMs: number; cooldownMs: number }> = {
-  rare: { triggerMs: 4500, cooldownMs: 11000 },
-  moderate: { triggerMs: 3000, cooldownMs: 7000 },
+  rare: { triggerMs: 9500, cooldownMs: 20000 },
+  moderate: { triggerMs: 6500, cooldownMs: 14000 },
 };
 
 type ConcreteFillerStyle = Exclude<VoiceThinkingFillerStyle, "auto">;
@@ -63,64 +86,49 @@ type StyleBank = Record<ConcreteFillerStyle, readonly string[]>;
 
 const FILLER_BANKS: Record<string, StyleBank> = {
   ru: {
-    friendly: [
-      "Одну секунду, сейчас гляну.",
-      "Сейчас посмотрю, секунду.",
-      "Минутку, сейчас проверю.",
-      "Так, сейчас посмотрю.",
-    ],
-    business: [
-      "Одну секунду, сейчас уточню.",
-      "Сейчас проверю, минуту.",
-      "Минуту, сейчас посмотрю.",
-      "Одну секунду, проверю.",
-    ],
-    calm: [
-      "Одну секунду, посмотрю.",
-      "Минутку, сейчас посмотрю.",
-      "Сейчас уточню, секунду.",
-      "Одну секунду, уточню.",
-    ],
+    friendly: ["Угу.", "Так.", "Понимаю.", "Понял.", "Хорошо."],
+    business: ["Так.", "Понимаю.", "Понял.", "Хорошо.", "Секунду."],
+    calm: ["Угу.", "Понимаю.", "Так.", "Понял.", "Хорошо."],
   },
   en: {
-    friendly: ["One second…", "Let me check…", "Just a sec…", "Hang on…"],
-    business: ["One moment, let me check…", "Checking now…", "Just a moment…", "Let me verify that…"],
-    calm: ["One moment…", "Let me take a look…", "Just a second…", "Checking for you…"],
+    friendly: ["Got it.", "Right.", "Okay.", "Sure."],
+    business: ["Understood.", "Right.", "One moment.", "Sure."],
+    calm: ["I see.", "Right.", "Okay.", "One moment."],
   },
   uk: {
-    friendly: ["Секунду…", "Зараз гляну…", "Хвилинку, подивлюся…", "Зараз перевірю…"],
-    business: ["Хвилину, уточню…", "Зараз перевірю…", "Одну секунду…", "Зараз уточню…"],
-    calm: ["Секунду…", "Зараз подивлюся…", "Хвилинку…"],
+    friendly: ["Угу.", "Так.", "Розумію.", "Зрозумів.", "Добре."],
+    business: ["Так.", "Розумію.", "Зрозумів.", "Добре.", "Секунду."],
+    calm: ["Угу.", "Розумію.", "Так.", "Зрозумів.", "Добре."],
   },
   de: {
-    friendly: ["Einen Moment…", "Ich schaue kurz nach…", "Alles klar, Sekunde…"],
-    business: ["Einen Augenblick, ich prüfe das…", "Verstanden, ich schaue nach…", "Einen Moment bitte…"],
-    calm: ["Einen Moment…", "Gern, ich schaue nach…", "Sekunde bitte…"],
+    friendly: ["Mhm.", "Verstanden.", "Alles klar."],
+    business: ["Verstanden.", "Einen Moment.", "Alles klar."],
+    calm: ["Verstanden.", "Gern.", "Einen Moment."],
   },
   es: {
-    friendly: ["Un segundo…", "Ya mismo lo veo…", "Vale, déjame revisar…"],
-    business: ["Un momento, lo verifico…", "Entendido, reviso ahora…", "Permítame un segundo…"],
-    calm: ["Un momento…", "Claro, ahora lo miro…", "Un segundito…"],
+    friendly: ["Entendido.", "Vale.", "Un segundo."],
+    business: ["Entendido.", "Un momento.", "De acuerdo."],
+    calm: ["Claro.", "Entendido.", "Un momento."],
   },
   fr: {
-    friendly: ["Une seconde…", "Je regarde tout de suite…", "D’accord, un instant…"],
-    business: ["Un instant, je vérifie…", "Bien compris, je regarde…", "Un moment s’il vous plaît…"],
-    calm: ["Un instant…", "Très bien, je regarde…", "Une petite seconde…"],
+    friendly: ["D’accord.", "Très bien.", "Un instant."],
+    business: ["Compris.", "Très bien.", "Un instant."],
+    calm: ["D’accord.", "Très bien.", "Un moment."],
   },
   tr: {
-    friendly: ["Bir saniye…", "Hemen bakıyorum…", "Anladım, bir dakika…"],
-    business: ["Bir dakika, kontrol ediyorum…", "Anlaşıldı, hemen bakıyorum…", "Bir saniye lütfen…"],
-    calm: ["Bir saniye…", "Tabii, hemen bakıyorum…", "Birazdan söylüyorum…"],
+    friendly: ["Anladım.", "Tamam.", "Bir saniye."],
+    business: ["Anlaşıldı.", "Tabii.", "Bir dakika."],
+    calm: ["Anladım.", "Tabii.", "Bir saniye."],
   },
   ka: {
-    friendly: ["ერთი წამი…", "ახლავე ვნახავ…", "გასაგებია, ერთ წამს…"],
-    business: ["ერთი წუთი, გადავამოწმებ…", "გასაგებია, ახლავე ვნახავ…", "ერთი წამით…"],
-    calm: ["ერთი წამით…", "კარგი, ახლავე ვნახავ…", "ახლავე…"],
+    friendly: ["გასაგებია.", "კარგი.", "ერთ წამს."],
+    business: ["გასაგებია.", "მიღებულია.", "ერთი წამით."],
+    calm: ["კარგი.", "გასაგებია.", "ახლავე."],
   },
   kk: {
-    friendly: ["Бір секунд…", "Қазір қарайын…", "Жарайды, түсіндім…"],
-    business: ["Бір минут, нақтылайын…", "Қазір тексеремін…", "Түсіндім, бір секунд…"],
-    calm: ["Бір секунд…", "Жақсы, қазір қараймын…", "Бір минут…"],
+    friendly: ["Түсіндім.", "Жарайды.", "Бір секунд."],
+    business: ["Түсіндім.", "Жақсы.", "Бір минут."],
+    calm: ["Жақсы.", "Түсіндім.", "Бір секунд."],
   },
 };
 
@@ -193,17 +201,41 @@ export function resolveKnownVoiceGender(voiceId?: string): "female" | "male" | "
 }
 
 function adaptPhraseForVoiceGender(phrase: string, voiceGender?: "female" | "male" | "neutral"): string {
-  if (voiceGender !== "female") return phrase;
   const trimmed = phrase.trim();
-  const ruMatch = trimmed.match(/^(согласен)([.!?,…]*)$/i);
-  if (ruMatch) {
-    const isCapitalized = ruMatch[1]![0] === ruMatch[1]![0]!.toUpperCase();
-    return `${isCapitalized ? "Согласна" : "согласна"}${ruMatch[2] ?? ""}`;
+  if (voiceGender === "female") {
+    const ruAgree = trimmed.match(/^(согласен)([.!?,…]*)$/i);
+    if (ruAgree) {
+      const isCapitalized = ruAgree[1]![0] === ruAgree[1]![0]!.toUpperCase();
+      return `${isCapitalized ? "Согласна" : "согласна"}${ruAgree[2] ?? ""}`;
+    }
+    const ruGot = trimmed.match(/^(понял)([.!?,…]*)$/i);
+    if (ruGot) {
+      const isCapitalized = ruGot[1]![0] === ruGot[1]![0]!.toUpperCase();
+      return `${isCapitalized ? "Поняла" : "поняла"}${ruGot[2] ?? ""}`;
+    }
+    const ukAgree = trimmed.match(/^(згоден)([.!?,…]*)$/i);
+    if (ukAgree) {
+      const isCapitalized = ukAgree[1]![0] === ukAgree[1]![0]!.toUpperCase();
+      return `${isCapitalized ? "Згодна" : "згодна"}${ukAgree[2] ?? ""}`;
+    }
+    const ukGot = trimmed.match(/^(зрозумів)([.!?,…]*)$/i);
+    if (ukGot) {
+      const isCapitalized = ukGot[1]![0] === ukGot[1]![0]!.toUpperCase();
+      return `${isCapitalized ? "Зрозуміла" : "зрозуміла"}${ukGot[2] ?? ""}`;
+    }
+    return phrase;
   }
-  const ukMatch = trimmed.match(/^(згоден)([.!?,…]*)$/i);
-  if (ukMatch) {
-    const isCapitalized = ukMatch[1]![0] === ukMatch[1]![0]!.toUpperCase();
-    return `${isCapitalized ? "Згодна" : "згодна"}${ukMatch[2] ?? ""}`;
+  if (voiceGender === "neutral") {
+    const ruGot = trimmed.match(/^(понял)([.!?,…]*)$/i);
+    if (ruGot) {
+      const isCapitalized = ruGot[1]![0] === ruGot[1]![0]!.toUpperCase();
+      return `${isCapitalized ? "Понимаю" : "понимаю"}${ruGot[2] ?? ""}`;
+    }
+    const ukGot = trimmed.match(/^(зрозумів)([.!?,…]*)$/i);
+    if (ukGot) {
+      const isCapitalized = ukGot[1]![0] === ukGot[1]![0]!.toUpperCase();
+      return `${isCapitalized ? "Розумію" : "розумію"}${ukGot[2] ?? ""}`;
+    }
   }
   return phrase;
 }
@@ -639,14 +671,17 @@ export function resolveThinkingFillerPhrases(input: {
   speechPreset: VoiceSpeechPresetId | null;
   language: string;
   lastUserText?: string;
+  voiceId?: string;
+  voiceGender?: "female" | "male" | "neutral";
 }): string[] {
   if (input.fillers.custom_phrases.length > 0) {
-    return input.fillers.custom_phrases;
+    return [...input.fillers.custom_phrases];
   }
   const lang = resolveFillerLanguage(input.language, input.lastUserText);
   const bank = FILLER_BANKS[lang] ?? FILLER_BANKS.ru!;
   const style = resolveEffectiveFillerStyle(input.fillers.style, input.speechPreset);
-  return [...bank[style]];
+  const effectiveGender = input.voiceGender ?? resolveKnownVoiceGender(input.voiceId);
+  return [...new Set(bank[style].map((phrase) => adaptPhraseForVoiceGender(phrase, effectiveGender)))];
 }
 
 export function resolveBackchannelPhrases(input: {
