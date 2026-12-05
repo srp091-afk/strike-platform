@@ -1289,11 +1289,11 @@ export function VoiceAgentDialog({
                               <p className="text-sm font-medium text-white">Поддакивать во время речи</p>
                               <ParamTooltip
                                 label="Поддакивать во время речи"
-                                text="Агент коротко и тихо подаёт сигнал, что слушает («Ага...», «Понял...»), когда собеседник говорит длинную фразу. Не прерывает речь клиента. Лучше выключать в строгих деловых сценариях или при шумной линии."
+                                text="Агент реагирует короткими откликами по смыслу («Угу.», «Ага.», «Понимаю.», «Согласен.») после завершённой мысли собеседника, не срабатывает на случайных паузах дыхания и мгновенно замолкает, если клиент продолжает говорить."
                               />
                             </div>
                             <p className="text-xs text-zinc-400">
-                              Короткий сигнал во время длинного монолога клиента, не прерывая запись и не попадая в диалог.
+                              Короткие отклики («Угу.», «Ага.», «Понимаю.») по смыслу завершённой фразы, не перебивая рассказ.
                             </p>
                           </div>
                           <Switch
@@ -1372,6 +1372,7 @@ export function VoiceAgentDialog({
                                   backchanneling: draft.config.backchanneling,
                                   speechPreset: activeSpeechPreset,
                                   language: draft.config.language,
+                                  voiceId: draft.config.voice_id,
                                 }).join(" · ")}
                               </p>
                             </div>
@@ -1382,7 +1383,7 @@ export function VoiceAgentDialog({
                                 type="text"
                                 value={customBackchannelText}
                                 maxLength={400}
-                                placeholder="Например: Ага…, Понял…, Да-да…"
+                                placeholder="Например: Угу., Ага., Понимаю., Да."
                                 onChange={(event) => {
                                   const raw = event.target.value;
                                   setCustomBackchannelText(raw);

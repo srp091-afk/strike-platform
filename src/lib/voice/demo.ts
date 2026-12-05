@@ -26,6 +26,8 @@ export type PublicDemoPayload = {
   showPoweredBy: boolean;
   greetingText: string;
   language: string;
+  voiceId: string;
+  ttsModel: string;
   allowInterruptions: boolean;
   silenceTimeoutMs: number;
   idleTimeoutSec: number;
@@ -236,6 +238,8 @@ export async function evaluateDemoAvailability(agent: LoadedVoiceAgent | null): 
       showPoweredBy: demo.showPoweredBy !== false,
       greetingText: config.greeting_text,
       language: config.language,
+      voiceId: config.voice_id,
+      ttsModel: config.tts_model,
       allowInterruptions: config.allow_interruptions,
       silenceTimeoutMs: config.silence_timeout_ms,
       idleTimeoutSec: config.idle_timeout_sec,

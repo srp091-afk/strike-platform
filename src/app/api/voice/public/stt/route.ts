@@ -53,6 +53,7 @@ export async function POST(request: NextRequest) {
   if (!auth.ok) return auth.response;
 
   const form = await request.formData().catch(() => null);
+  const isPartial = form?.get("partial") === "1";
   const audio = form?.get("audio");
   if (!(audio instanceof Blob) || audio.size === 0) {
     return Response.json({ error: "Нужен аудиофайл в поле audio." }, { status: 400 });
@@ -84,7 +85,8 @@ export async function POST(request: NextRequest) {
   const whisperLanguage =
     !config.multilingual && config.language !== "auto" ? config.language : undefined;
 
-  const { signal, cleanup } = linkSttAbortSignal(request.signal, STT_TIMEOUT_MS);
+  const timeoutMs = isPartial ? 4_500 : STT_TIMEOUT_MS;
+  const { signal, cleanup } = linkSttAbortSignal(request.signal, timeoutMs);
   const sttStart = performance.now();
   try {
     const audioBuf = Buffer.from(await audio.arrayBuffer());
@@ -130,6 +132,9 @@ export async function POST(request: NextRequest) {
       },
     );
   } catch (error) {
+    if (isPartial) {
+      return Response.json({ text: "" }, { status: 200, headers: { "Cache-Control": "no-store" } });
+    }
     if (!request.signal.aborted) {
       console.error("[voice public stt]", error instanceof Error ? error.message : error);
     }

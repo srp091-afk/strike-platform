@@ -1,3 +1,5 @@
+import { analyzeBackchannelTranscript, type BackchannelContextKind } from "@/lib/voice/fillers";
+
 export type VoiceEngineStatus = "idle" | "listening" | "thinking" | "speaking";
 
 export type VoiceChatChunkEvent =
@@ -616,7 +618,7 @@ export function findVoiceClipTrimBounds(
   const trimEndSec = Math.min(totalDurationSec, (lastIdx + 1) / sampleRate + tailPadSec);
   const trimDurationSec = trimEndSec - trimStartSec;
 
-  if (!Number.isFinite(trimDurationSec) || trimDurationSec < 0.18) {
+  if (!Number.isFinite(trimDurationSec) || trimDurationSec < 0.12) {
     return { trimStartSec: 0, trimDurationSec: totalDurationSec };
   }
 
@@ -705,11 +707,17 @@ export function buildElevenLabsVoiceSettings(
   };
 }
 
+export type BackchannelDecision = {
+  context: BackchannelContextKind;
+  segment: string;
+  reason: string;
+};
+
 /**
- * Трекер длинного монолога клиента для поддакивания (backchanneling).
- * Мост микропауз (до 200 мс между словами) и допуск пауз дыхания (до breathToleranceMs)
- * сохраняют накопление речи в живом разговоре; само поддакивание срабатывает ТОЛЬКО внутри
- * естественной микропаузы (120–340 мс), никогда не наезжая поверх активной речи.
+ * Трекер живого монолога клиента для поддакивания (backchanneling).
+ * Основной сигнал — смысловая завершённость фрагмента транскрипта (через `analyzeBackchannelTranscript`)
+ * в сочетании с естественной паузой (140–360 мс), без срабатывания вслепую на случайных паузах дыхания
+ * и без наезда поверх активной речи.
  */
 export class BackchannelTracker {
   private readonly breathToleranceMs: number;
@@ -721,6 +729,10 @@ export class BackchannelTracker {
   private voicedMs = 0;
   private pauseMs = 0;
   private lastFiredAtMs = 0;
+  private fullTranscript = "";
+  private transcriptIsFinal = false;
+  private lastTranscriptAtMs = 0;
+  private acknowledgedWordCount = 0;
 
   constructor(
     options:
@@ -737,19 +749,23 @@ export class BackchannelTracker {
       this.breathToleranceMs = options;
       this.microGapBridgeMs = 200;
       this.minVoicedRatio = 0.42;
-      this.pauseTriggerMinMs = 120;
-      this.pauseTriggerMaxMs = 340;
+      this.pauseTriggerMinMs = 140;
+      this.pauseTriggerMaxMs = 360;
     } else {
       this.breathToleranceMs = options.breathToleranceMs ?? 800;
       this.microGapBridgeMs = options.microGapBridgeMs ?? 200;
       this.minVoicedRatio = options.minVoicedRatio ?? 0.42;
-      this.pauseTriggerMinMs = options.pauseTriggerMinMs ?? 120;
-      this.pauseTriggerMaxMs = options.pauseTriggerMaxMs ?? 340;
+      this.pauseTriggerMinMs = options.pauseTriggerMinMs ?? 140;
+      this.pauseTriggerMaxMs = options.pauseTriggerMaxMs ?? 360;
     }
   }
 
   getAccumulatedSpeechMs() {
     return this.accumulatedSpeechMs;
+  }
+
+  getLastTranscriptAtMs() {
+    return this.lastTranscriptAtMs;
   }
 
   seedSpeech(ms: number) {
@@ -758,6 +774,108 @@ export class BackchannelTracker {
     this.accumulatedSpeechMs += safeMs;
     this.voicedMs += safeMs;
     this.pauseMs = 0;
+  }
+
+  updateTranscript(input: { text: string; isFinal?: boolean; nowMs: number }) {
+    const clean = input.text.replace(/\s+/g, " ").trim();
+    if (!clean) return;
+    const words = clean.split(/\s+/).filter(Boolean);
+    if (words.length < this.acknowledgedWordCount) {
+      this.acknowledgedWordCount = Math.max(0, words.length - 1);
+    }
+    if (clean !== this.fullTranscript) {
+      this.fullTranscript = clean;
+      this.lastTranscriptAtMs = input.nowMs;
+    }
+    this.transcriptIsFinal = Boolean(input.isFinal);
+  }
+
+  getTranscriptWordCount(): number {
+    if (!this.fullTranscript) return 0;
+    return this.fullTranscript.split(/\s+/).filter(Boolean).length;
+  }
+
+  getUnacknowledgedSegment(): string {
+    if (!this.fullTranscript) return "";
+    const words = this.fullTranscript.split(/\s+/).filter(Boolean);
+    if (this.acknowledgedWordCount >= words.length) return "";
+    return words.slice(this.acknowledgedWordCount).join(" ").trim();
+  }
+
+  evaluate(input: {
+    isVoiceActive: boolean;
+    dtMs: number;
+    nowMs: number;
+    silenceTimeoutMs: number;
+    triggerMs: number;
+    cooldownMs: number;
+    ready?: boolean;
+  }): BackchannelDecision | null {
+    const safeDt = Math.max(0, input.dtMs);
+    if (input.isVoiceActive) {
+      if (this.accumulatedSpeechMs > 0 && this.pauseMs > 0 && this.pauseMs <= this.microGapBridgeMs) {
+        this.accumulatedSpeechMs += this.pauseMs;
+      }
+      this.accumulatedSpeechMs += safeDt;
+      this.voicedMs += safeDt;
+      this.pauseMs = 0;
+      return null;
+    }
+
+    this.pauseMs += safeDt;
+    const resetPauseMs = Math.max(this.breathToleranceMs, input.silenceTimeoutMs);
+    if (this.pauseMs > resetPauseMs) {
+      this.accumulatedSpeechMs = 0;
+      this.voicedMs = 0;
+      this.fullTranscript = "";
+      this.transcriptIsFinal = false;
+      this.lastTranscriptAtMs = 0;
+      this.acknowledgedWordCount = 0;
+      return null;
+    }
+
+    const effectiveMaxPauseMs = Math.min(
+      this.pauseTriggerMaxMs,
+      Math.max(this.pauseTriggerMinMs + 40, input.silenceTimeoutMs - 140),
+    );
+    if (this.pauseMs < this.pauseTriggerMinMs || this.pauseMs > effectiveMaxPauseMs) {
+      return null;
+    }
+
+    const segment = this.getUnacknowledgedSegment();
+    const analysis = analyzeBackchannelTranscript(segment, { isFinal: this.transcriptIsFinal });
+    if (!analysis.ready) {
+      return null;
+    }
+
+    const effectiveTriggerMs =
+      analysis.reason === "complete_punctuation" || analysis.reason === "complete_final"
+        ? Math.round(input.triggerMs * 0.75)
+        : input.triggerMs;
+
+    if (this.accumulatedSpeechMs < effectiveTriggerMs) {
+      return null;
+    }
+    if (this.voicedMs < effectiveTriggerMs * this.minVoicedRatio) {
+      return null;
+    }
+    if (input.ready === false) {
+      return null;
+    }
+    if (this.lastFiredAtMs > 0 && input.nowMs - this.lastFiredAtMs < input.cooldownMs) {
+      return null;
+    }
+
+    this.lastFiredAtMs = input.nowMs;
+    this.accumulatedSpeechMs = 0;
+    this.voicedMs = 0;
+    this.acknowledgedWordCount = this.getTranscriptWordCount();
+    this.transcriptIsFinal = false;
+    return {
+      context: analysis.context,
+      segment: analysis.segment,
+      reason: analysis.reason,
+    };
   }
 
   update(input: {
@@ -769,56 +887,17 @@ export class BackchannelTracker {
     cooldownMs: number;
     ready?: boolean;
   }): boolean {
-    const safeDt = Math.max(0, input.dtMs);
-    if (input.isVoiceActive) {
-      if (this.accumulatedSpeechMs > 0 && this.pauseMs > 0 && this.pauseMs <= this.microGapBridgeMs) {
-        this.accumulatedSpeechMs += this.pauseMs;
-      }
-      this.accumulatedSpeechMs += safeDt;
-      this.voicedMs += safeDt;
-      this.pauseMs = 0;
-      return false;
-    }
-
-    this.pauseMs += safeDt;
-    const resetPauseMs = Math.max(this.breathToleranceMs, input.silenceTimeoutMs);
-    if (this.pauseMs > resetPauseMs) {
-      this.accumulatedSpeechMs = 0;
-      this.voicedMs = 0;
-      return false;
-    }
-
-    const effectiveMaxPauseMs = Math.min(
-      this.pauseTriggerMaxMs,
-      Math.max(this.pauseTriggerMinMs + 40, input.silenceTimeoutMs - 140),
-    );
-    if (this.pauseMs < this.pauseTriggerMinMs || this.pauseMs > effectiveMaxPauseMs) {
-      return false;
-    }
-
-    if (this.accumulatedSpeechMs < input.triggerMs) {
-      return false;
-    }
-    if (this.voicedMs < input.triggerMs * this.minVoicedRatio) {
-      return false;
-    }
-    if (input.ready === false) {
-      return false;
-    }
-    if (this.lastFiredAtMs > 0 && input.nowMs - this.lastFiredAtMs < input.cooldownMs) {
-      return false;
-    }
-
-    this.lastFiredAtMs = input.nowMs;
-    this.accumulatedSpeechMs = 0;
-    this.voicedMs = 0;
-    return true;
+    return this.evaluate(input) !== null;
   }
 
   resetTurn() {
     this.accumulatedSpeechMs = 0;
     this.voicedMs = 0;
     this.pauseMs = 0;
+    this.fullTranscript = "";
+    this.transcriptIsFinal = false;
+    this.lastTranscriptAtMs = 0;
+    this.acknowledgedWordCount = 0;
   }
 
   resetAll() {
@@ -1017,7 +1096,7 @@ export function validateVoiceAudioBlobMeta(meta: {
     return false;
   }
   if (typeof meta.durationSec === "number") {
-    if (!Number.isFinite(meta.durationSec) || meta.durationSec < 0.18 || meta.durationSec > 4.0) {
+    if (!Number.isFinite(meta.durationSec) || meta.durationSec < 0.14 || meta.durationSec > 4.0) {
       return false;
     }
   }

@@ -52,6 +52,8 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
     idleTimeoutSec: demo.idleTimeoutSec,
     maxSessionSeconds: demo.maxSessionSeconds,
     language: demo.language,
+    voiceId: demo.voiceId,
+    ttsModel: demo.ttsModel,
     speechPreset: demo.speechPreset,
     thinkingFillers: demo.thinkingFillers,
     backchanneling: demo.backchanneling,

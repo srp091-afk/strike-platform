@@ -20,9 +20,13 @@ import {
 import {
   BACKCHANNEL_TIMING_MS,
   THINKING_FILLER_DELAY_MS,
+  analyzeBackchannelTranscript,
+  classifyBackchannelContext,
   computeThinkingFillerWaitMs,
   resolveBackchannelPhrases,
+  resolveKnownVoiceGender,
   resolveThinkingFillerPhrases,
+  selectContextualBackchannelPhrase,
   shouldAllowThinkingFillerForUtterance,
 } from "../fillers";
 import {
@@ -264,70 +268,112 @@ async function runTests() {
     pass("interruptAgent() aborts STT/Chat/TTS/Filler & clears AudioPlaybackQueue");
   }
 
-  // 4. BackchannelTracker tolerates 360ms breath pauses, NEVER fires over active speech, and triggers inside 120-340ms pause
+  // 4. BackchannelTracker requires completed transcript semantics, never fires blindly on silence or active speech
   {
     const tracker = new BackchannelTracker(650);
     let now = 1000;
     let firedCount = 0;
 
-    // 1600ms речи + 360ms пауза дыхания + 1600ms речи -> во время активной речи НЕ перебивает!
-    for (let i = 0; i < 40; i += 1) {
-      now += 40;
-      if (tracker.update({ isVoiceActive: true, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 })) {
-        firedCount += 1;
-      }
-    }
-    assert.equal(firedCount, 0);
-    // 360ms пауза дыхания (< 650ms и < 850ms)
-    for (let i = 0; i < 9; i += 1) {
-      now += 40;
-      if (tracker.update({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 })) {
-        firedCount += 1;
-      }
-    }
-    assert.equal(firedCount, 0);
-    assert.equal(tracker.getAccumulatedSpeechMs(), 1600);
-
-    // Ещё 1600ms речи -> во время активной речи (isVoiceActive=true) НЕ срабатывает!
-    for (let i = 0; i < 40; i += 1) {
-      now += 40;
-      if (tracker.update({ isVoiceActive: true, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 })) {
-        firedCount += 1;
-      }
-    }
-    assert.equal(firedCount, 0);
-
-    // Естественная микропауза 120ms -> триггер точно в начале паузы!
-    for (let i = 0; i < 3; i += 1) {
-      now += 40;
-      if (tracker.update({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 })) {
-        firedCount += 1;
-      }
-    }
-    assert.equal(firedCount, 1);
-
-    // Во время кулдауна (7000ms) не должно срабатывать повторно ни в речи, ни в паузе
+    // 4a. Даже после 3600мс речи БЕЗ транскрипта поддакивание НЕ стреляет на паузах дыхания!
     for (let i = 0; i < 90; i += 1) {
       now += 40;
       if (tracker.update({ isVoiceActive: true, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 })) {
         firedCount += 1;
       }
     }
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < 6; i += 1) {
       now += 40;
       if (tracker.update({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 })) {
         firedCount += 1;
       }
     }
-    assert.equal(firedCount, 1);
+    assert.equal(firedCount, 0);
 
-    // После длинной тишины > silenceTimeoutMs счётчик сбрасывается
+    // 4b. Обрыв фразы на предлоге/союзе («и», «в») или прямой вопрос тоже НЕ триггерят
+    tracker.updateTranscript({
+      text: "Мы вчера пробовали настроить заявку сами и",
+      isFinal: false,
+      nowMs: now,
+    });
+    assert.equal(
+      tracker.evaluate({ isVoiceActive: false, dtMs: 40, nowMs: now + 40, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 }),
+      null,
+    );
+
+    tracker.resetAll();
+    now = 10_000;
+    for (let i = 0; i < 40; i += 1) {
+      now += 40;
+      assert.equal(
+        tracker.evaluate({ isVoiceActive: true, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 }),
+        null,
+      );
+    }
+    // 360мс пауза дыхания сохраняет накопление
+    for (let i = 0; i < 9; i += 1) {
+      now += 40;
+      assert.equal(
+        tracker.evaluate({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 }),
+        null,
+      );
+    }
+    assert.equal(tracker.getAccumulatedSpeechMs(), 1600);
+
+    // Завершённая мысль с переживанием/проблемой -> во время активной речи НЕ срабатывает
+    tracker.updateTranscript({
+      text: "Мы вчера столкнулись с проблемой при запуске новой рекламы в городе.",
+      isFinal: true,
+      nowMs: now,
+    });
+    for (let i = 0; i < 40; i += 1) {
+      now += 40;
+      assert.equal(
+        tracker.evaluate({ isVoiceActive: true, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 }),
+        null,
+      );
+    }
+
+    // Естественная пауза 160мс -> срабатывает ровно один раз с контекстом empathy
+    let decision = null;
+    for (let i = 0; i < 5; i += 1) {
+      now += 40;
+      const res = tracker.evaluate({
+        isVoiceActive: false,
+        dtMs: 40,
+        nowMs: now,
+        silenceTimeoutMs: 850,
+        triggerMs: 3000,
+        cooldownMs: 7000,
+      });
+      if (res) decision = res;
+    }
+    assert.ok(decision !== null);
+    assert.equal(decision.context, "empathy");
+
+    // На уже подтверждённом фрагменте и внутри кулдауна (7000мс) повторно НЕ срабатывает
+    for (let i = 0; i < 90; i += 1) {
+      now += 40;
+      assert.equal(
+        tracker.evaluate({ isVoiceActive: true, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 }),
+        null,
+      );
+    }
+    for (let i = 0; i < 5; i += 1) {
+      now += 40;
+      assert.equal(
+        tracker.evaluate({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 }),
+        null,
+      );
+    }
+
+    // После длинной тишины > silenceTimeoutMs счётчик и транскрипт сбрасываются
     for (let i = 0; i < 25; i += 1) {
       now += 40;
-      tracker.update({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 });
+      tracker.evaluate({ isVoiceActive: false, dtMs: 40, nowMs: now, silenceTimeoutMs: 850, triggerMs: 3000, cooldownMs: 7000 });
     }
     assert.equal(tracker.getAccumulatedSpeechMs(), 0);
-    pass("BackchannelTracker breath tolerance, micro-pause trigger, cooldown, and silence reset");
+    assert.equal(tracker.getUnacknowledgedSegment(), "");
+    pass("BackchannelTracker semantic gating, breath tolerance, watermark, cooldown, and silence reset");
   }
 
   // 5. AdaptiveVad noise floor calibration, spurious click rejection, and barge-in with tiny dip tolerance
@@ -442,30 +488,32 @@ async function runTests() {
     pass("ThinkingFillerGate cooldown, long delay guard, phatic filter, and natural filler bank");
   }
 
-  // 7. Zero-lag validated backchannel audio + clean non-garbled Russian interjections
+  // 7. Validated short crisp backchannel audio + clean non-distorted Russian responses
   {
     assert.equal(validateVoiceAudioBlobMeta({ byteLength: 500, contentType: "audio/mpeg" }), false);
     assert.equal(validateVoiceAudioBlobMeta({ byteLength: 4200, contentType: "text/html" }), false);
     assert.equal(validateVoiceAudioBlobMeta({ byteLength: 4200, contentType: "audio/mpeg", durationSec: 0.08 }), false);
     assert.equal(validateVoiceAudioBlobMeta({ byteLength: 4200, contentType: "audio/mpeg", durationSec: 4.5 }), false);
-    assert.equal(validateVoiceAudioBlobMeta({ byteLength: 4200, contentType: "audio/mpeg", durationSec: 0.72 }), true);
+    assert.equal(validateVoiceAudioBlobMeta({ byteLength: 4200, contentType: "audio/mpeg", durationSec: 0.22 }), true);
 
     for (const style of ["friendly", "business", "calm"] as const) {
       const bcPhrases = resolveBackchannelPhrases({
         backchanneling: { ...DEFAULT_VOICE_BACKCHANNELING, enabled: true, style },
         speechPreset: null,
         language: "ru",
+        voiceId: "7G0NvIkWRnU0Dqjgz13p",
       });
       assert.ok(bcPhrases.length >= 3);
       for (const phrase of bcPhrases) {
-        assert.ok(phrase.length >= 8, `Expected crisp multi-syllable backchannel, got "${phrase}"`);
-        assert.ok(!/^[а-яё]{1,4}…$/i.test(phrase), `Unexpected short interjection grunt: "${phrase}"`);
+        assert.ok(phrase.length >= 3 && phrase.length <= 20, `Expected short natural backchannel, got "${phrase}"`);
+        assert.ok(!/слушаю/i.test(phrase), `Unexpected pushy "слушаю" phrase: "${phrase}"`);
+        assert.ok(!phrase.endsWith("…"), `Unexpected trailing ellipsis distortion: "${phrase}"`);
       }
     }
-    pass("Backchannel audio blob validation and clean Russian phrases");
+    pass("Backchannel audio blob validation and short crisp contextual Russian phrases");
   }
 
-  // 8. Long 12-sec monologue + backchanneling + continuation-safe thinking interrupt preserves full context
+  // 8. Long 14-sec monologue + semantic backchanneling + continuation-safe thinking interrupt preserves full context
   {
     const tracker = new BackchannelTracker(650);
     const continuation = new UtteranceContinuationBuffer();
@@ -476,10 +524,17 @@ async function runTests() {
       onSpeakingChange: () => undefined,
     });
 
-    // Симулируем 14 секунд длинного монолога с паузами дыхания по 240 мс -> поддакивание срабатывает 2 раза внутри пауз
+    // Симулируем 14 секунд длинного монолога с двумя смысловыми частями
     let now = 1000;
     let bcFired = 0;
+    const part1 = "У нас в прошлом месяце возникла проблема с обработкой входящих звонков клиентов.";
+    const part2 = `${part1} Поэтому мы решили автоматизировать первичную консультацию и запись на приём.`;
     for (let sec = 0; sec < 14; sec += 1) {
+      if (sec === 2) {
+        tracker.updateTranscript({ text: part1, isFinal: true, nowMs: now });
+      } else if (sec === 9) {
+        tracker.updateTranscript({ text: part2, isFinal: true, nowMs: now });
+      }
       for (let t = 0; t < 19; t += 1) {
         now += 40;
         if (tracker.update({ isVoiceActive: true, dtMs: 40, nowMs: now, silenceTimeoutMs: 500, triggerMs: 3000, cooldownMs: 7000 })) {
@@ -586,18 +641,32 @@ async function runTests() {
     pass("AdaptiveVad commits ~500ms under post-speech AGC hum and 40ms pop");
   }
 
-  // 10. Realistic 3-minute monologue: fires ONLY inside micro-pauses (never over speech), respects ready & seedSpeech
+  // 10. Realistic 3-minute monologue with semantic transcript segments: never fires without transcript or during speech
   {
-    const simulateMonologue = (frequency: "moderate" | "rare") => {
+    const semanticFragments = [
+      "В прошлом месяце мы столкнулись с проблемой долгого ожидания клиентов на линии.",
+      "Сейчас у нас каждый день поступает около сорока заявок с сайта и телефона.",
+      "Поэтому мы решили подключить голосового помощника для первичной квалификации лидов.",
+    ];
+
+    const simulateMonologue = (frequency: "moderate" | "rare", withTranscript: boolean) => {
       const timing = BACKCHANNEL_TIMING_MS[frequency];
       const tracker = new BackchannelTracker();
       let now = 10_000;
       let fired = 0;
       let firedDuringSpeech = 0;
+      let transcriptText = "";
+      let cycle = 0;
 
       // 180 секунд живой речи: 3 словесных блока (360мс речь + 80мс межсловесный провал) + 240мс вдох
       const endAt = now + 180_000;
       while (now < endAt) {
+        cycle += 1;
+        if (withTranscript && cycle % 2 === 1) {
+          const nextFrag = semanticFragments[cycle % semanticFragments.length]!;
+          transcriptText = transcriptText ? `${transcriptText} ${nextFrag}` : nextFrag;
+          tracker.updateTranscript({ text: transcriptText, isFinal: true, nowMs: now });
+        }
         for (let word = 0; word < 3; word += 1) {
           for (let i = 0; i < 9; i += 1) {
             now += 40;
@@ -631,7 +700,7 @@ async function runTests() {
             }
           }
         }
-        // 240 мс пауза дыхания (внутри окна 120–340 мс)
+        // 240 мс пауза дыхания (внутри окна 140–360 мс)
         for (let i = 0; i < 6; i += 1) {
           now += 40;
           if (
@@ -652,14 +721,20 @@ async function runTests() {
       return fired;
     };
 
-    const moderateCount = simulateMonologue("moderate");
-    const rareCount = simulateMonologue("rare");
+    assert.equal(simulateMonologue("moderate", false), 0, "Must not fire without transcript");
+    const moderateCount = simulateMonologue("moderate", true);
+    const rareCount = simulateMonologue("rare", true);
     assert.ok(moderateCount >= 14 && moderateCount <= 24, `Expected 14-24 moderate backchannels in 3m, got ${moderateCount}`);
     assert.ok(rareCount >= 8 && rareCount <= 16, `Expected 8-16 rare backchannels in 3m, got ${rareCount}`);
 
     // ready: false в паузе не сжигает накопленное время и кулдаун
     const readyTracker = new BackchannelTracker();
     let t = 5_000;
+    readyTracker.updateTranscript({
+      text: "Мы уже пробовали другие сервисы но там не хватало нормальной поддержки.",
+      isFinal: true,
+      nowMs: t,
+    });
     for (let i = 0; i < 80; i += 1) {
       t += 40;
       assert.equal(
@@ -711,7 +786,7 @@ async function runTests() {
     readyTracker.seedSpeech(2600);
     assert.equal(readyTracker.getAccumulatedSpeechMs(), 2600);
     assert.ok(getBackchannelVoiceThreshold({ noiseFloor: 0.012, speechThreshold: 0.0288 }) < 0.0288);
-    pass("BackchannelTracker 3-minute live pause-window cadence, ready guard, and seedSpeech");
+    pass("BackchannelTracker semantic 3-minute live cadence, zero blind triggers, ready guard, and seedSpeech");
   }
 
   // 11. Voice consistency across main speech & fillers/backchannels + RMS gain trim
@@ -767,15 +842,31 @@ async function runTests() {
     pass("Unified ElevenLabs model/settings, playback gain balance, and RMS gain trim");
   }
 
-  // 12. Gender-neutral Russian backchannel phrases & multi-word thinking fillers
+  // 12. Voice-gender-adapted Russian backchannels & multi-word thinking fillers
   {
+    assert.equal(resolveKnownVoiceGender("7G0NvIkWRnU0Dqjgz13p"), "female");
+    assert.equal(resolveKnownVoiceGender("3EuKHIEZbSzrHGNmdYsx"), "male");
+
     for (const style of ["friendly", "business", "calm"] as const) {
-      const bc = resolveBackchannelPhrases({
+      const bcKate = resolveBackchannelPhrases({
         backchanneling: { ...DEFAULT_VOICE_BACKCHANNELING, enabled: true, style },
         speechPreset: null,
         language: "ru",
+        voiceId: "7G0NvIkWRnU0Dqjgz13p",
       });
-      assert.ok(bc.every((p) => !/понял/i.test(p)), `Gendered backchannel found: ${bc.join(", ")}`);
+      assert.ok(bcKate.includes("Согласна."), `Expected "Согласна." for Kate in style=${style}`);
+      assert.ok(
+        bcKate.every((p) => !/понял|слушаю/i.test(p)),
+        `Unexpected phrase in Kate backchannels: ${bcKate.join(", ")}`,
+      );
+
+      const bcNikolay = resolveBackchannelPhrases({
+        backchanneling: { ...DEFAULT_VOICE_BACKCHANNELING, enabled: true, style },
+        speechPreset: null,
+        language: "ru",
+        voiceId: "3EuKHIEZbSzrHGNmdYsx",
+      });
+      assert.ok(bcNikolay.includes("Согласен."), `Expected "Согласен." for Nikolay in style=${style}`);
 
       const fillers = resolveThinkingFillerPhrases({
         fillers: { ...DEFAULT_VOICE_THINKING_FILLERS, enabled: true, style },
@@ -787,10 +878,10 @@ async function runTests() {
         `Expected multi-word thinking filler phrases, got: ${fillers.join(", ")}`,
       );
     }
-    pass("Gender-neutral Russian backchannels and multi-word thinking fillers");
+    pass("Voice-gender-adapted Russian backchannels and multi-word thinking fillers");
   }
 
-  // 13. findVoiceClipTrimBounds trims leading/trailing MP3 silence cleanly
+  // 13. findVoiceClipTrimBounds trims leading/trailing MP3 silence cleanly including short crisp 160ms clips
   {
     const sampleRate = 1000;
     const samples = new Float32Array(1200);
@@ -802,10 +893,95 @@ async function runTests() {
     assert.ok(bounds.trimStartSec >= 0.085 && bounds.trimStartSec <= 0.095, `Unexpected trimStartSec: ${bounds.trimStartSec}`);
     assert.ok(bounds.trimDurationSec >= 0.63 && bounds.trimDurationSec <= 0.66, `Unexpected trimDurationSec: ${bounds.trimDurationSec}`);
 
+    const shortSamples = new Float32Array(500);
+    for (let i = 80; i < 240; i += 1) {
+      shortSamples[i] = 0.09;
+    }
+    const shortBounds = findVoiceClipTrimBounds(shortSamples, sampleRate);
+    assert.ok(shortBounds.trimStartSec >= 0.065 && shortBounds.trimStartSec <= 0.075, `Unexpected short trimStartSec: ${shortBounds.trimStartSec}`);
+    assert.ok(shortBounds.trimDurationSec >= 0.16 && shortBounds.trimDurationSec <= 0.22, `Unexpected short trimDurationSec: ${shortBounds.trimDurationSec}`);
+
     const silentBounds = findVoiceClipTrimBounds(new Float32Array(500), sampleRate);
     assert.equal(silentBounds.trimStartSec, 0);
     assert.equal(silentBounds.trimDurationSec, 0.5);
-    pass("findVoiceClipTrimBounds removes leading/trailing silence and handles silent buffers");
+    pass("findVoiceClipTrimBounds removes leading/trailing silence and handles short/silent buffers");
+  }
+
+  // 14. Semantic completeness analyzer & contextual backchannel phrase selection
+  {
+    assert.equal(analyzeBackchannelTranscript("").ready, false);
+    assert.equal(analyzeBackchannelTranscript("Да хорошо").ready, false);
+    assert.equal(analyzeBackchannelTranscript("Мы вчера долго искали и").reason, "dangling_tail");
+    assert.equal(analyzeBackchannelTranscript("Когда мы приехали на объект,").reason, "dangling_tail");
+    assert.equal(analyzeBackchannelTranscript("Подскажите, сколько это примерно стоит?").reason, "direct_question");
+    assert.equal(analyzeBackchannelTranscript("And then we decided to").reason, "dangling_tail");
+
+    const empathyAnalysis = analyzeBackchannelTranscript(
+      "В прошлом месяце мы столкнулись с проблемой при настройке рекламы на сайте.",
+      { isFinal: true },
+    );
+    assert.equal(empathyAnalysis.ready, true);
+    assert.equal(empathyAnalysis.context, "empathy");
+
+    const statementAnalysis = analyzeBackchannelTranscript(
+      "У нас три филиала в городе и около пятидесяти заявок каждый день без выходных",
+      { isFinal: false },
+    );
+    assert.equal(statementAnalysis.ready, true);
+    assert.equal(statementAnalysis.context, "statement");
+
+    const conclusionAnalysis = analyzeBackchannelTranscript(
+      "Поэтому мне кажется выгоднее автоматизировать ответы клиентам заранее.",
+      { isFinal: true },
+    );
+    assert.equal(conclusionAnalysis.ready, true);
+    assert.equal(conclusionAnalysis.context, "conclusion");
+    assert.equal(classifyBackchannelContext("На самом деле важно, чтобы клиенту отвечали быстро."), "conclusion");
+
+    const kateConclusion = selectContextualBackchannelPhrase({
+      backchanneling: { ...DEFAULT_VOICE_BACKCHANNELING, enabled: true, style: "friendly" },
+      speechPreset: "friendly",
+      language: "ru",
+      voiceId: "7G0NvIkWRnU0Dqjgz13p",
+      context: "conclusion",
+      lastPhrase: "Понимаю.",
+    });
+    assert.equal(kateConclusion, "Согласна.");
+
+    const nikolayConclusion = selectContextualBackchannelPhrase({
+      backchanneling: { ...DEFAULT_VOICE_BACKCHANNELING, enabled: true, style: "friendly" },
+      speechPreset: "friendly",
+      language: "ru",
+      voiceId: "3EuKHIEZbSzrHGNmdYsx",
+      context: "conclusion",
+      lastPhrase: "Понимаю.",
+    });
+    assert.equal(nikolayConclusion, "Согласен.");
+
+    const cachedOnlyFallback = selectContextualBackchannelPhrase({
+      backchanneling: { ...DEFAULT_VOICE_BACKCHANNELING, enabled: true, style: "friendly" },
+      speechPreset: null,
+      language: "ru",
+      context: "empathy",
+      lastPhrase: null,
+      allowedPhrases: ["Ага.", "Да."],
+    });
+    assert.ok(cachedOnlyFallback === "Ага." || cachedOnlyFallback === "Да.");
+
+    const customPick = selectContextualBackchannelPhrase({
+      backchanneling: {
+        ...DEFAULT_VOICE_BACKCHANNELING,
+        enabled: true,
+        custom_phrases: ["Угу.", "Ясно."],
+      },
+      speechPreset: null,
+      language: "ru",
+      context: "empathy",
+      lastPhrase: "Угу.",
+      allowedPhrases: ["Угу.", "Ясно."],
+    });
+    assert.equal(customPick, "Ясно.");
+    pass("Semantic completeness analyzer, context classifier, and contextual backchannel selector");
   }
 
   console.log(`\nALL ${passed} VOICE ENGINE TESTS PASSED`);

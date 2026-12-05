@@ -124,53 +124,447 @@ const FILLER_BANKS: Record<string, StyleBank> = {
   },
 };
 
-const BACKCHANNEL_BANKS: Record<string, StyleBank> = {
+export type BackchannelContextKind = "empathy" | "statement" | "conclusion";
+
+export type BackchannelTranscriptAnalysis = {
+  ready: boolean;
+  reason:
+    | "empty"
+    | "too_short"
+    | "dangling_tail"
+    | "direct_question"
+    | "incomplete_clause"
+    | "complete_punctuation"
+    | "complete_final"
+    | "complete_clause";
+  context: BackchannelContextKind;
+  segment: string;
+  wordCount: number;
+};
+
+const KNOWN_VOICE_GENDERS: Readonly<Record<string, "female" | "male" | "neutral">> = {
+  // Female curated voices
+  ymDCYd8puC7gYjxIamPt: "female",
+  YjESejviApN7SHrbfnA2: "female",
+  AB9XsbSA4eLG12t2myjN: "female",
+  "7G0NvIkWRnU0Dqjgz13p": "female",
+  gedzfqL7OGdPbwm0ynTP: "female",
+  FZGeNF7bE3syeQOynDKC: "female",
+  "21m00Tcm4TlvDq8ikWAM": "female",
+  EXAVITQu4vr4xnSDxMaL: "female",
+  FGY2WhTYpPnrIDTdsKH5: "female",
+  Xb7hH8MSUJpSbSDYk0k2: "female",
+  XrExE9yKIg1WjnnlVkGX: "female",
+  pFZP5JQG7iQjIQuC4Bku: "female",
+  cgSgspJ2msm6clMCkdW9: "female",
+  XB0fDUnXU5powFXDhCwa: "female",
+  AZnzlk1XvdvUeBnXmlld: "female",
+  MF3mGyEYCl7XYWbV9V6O: "female",
+  coral: "female",
+  sage: "female",
+  // Male curated voices
+  "3EuKHIEZbSzrHGNmdYsx": "male",
+  "0BcDz9UPwL3MpsnTeUlO": "male",
+  ogi2DyUAKJb7CEdqqvlU: "male",
+  kwajW3Xh5svCeKU5ky2S: "male",
+  Vl27Cllkuw8BhyPqus2n: "male",
+  rQOBu7YxCDxGiFdTm28w: "male",
+  ErXwobaYiN019PkySvjV: "male",
+  TxGEqnHWrfWFTfGW9XjX: "male",
+  JBFqnCBsd6RMkjVDRZzb: "male",
+  nPczCjzI2devNBz1zQrb: "male",
+  IKne3meq5aSn9XLyUdCD: "male",
+  N2lVS1w4EtoT3dr4eOWO: "male",
+  TX3LPaxmHKxFdv7VOQHJ: "male",
+  onwK4e9ZLuTAKqWW03F9: "male",
+  pNInz6obpgDQGcFmaJgB: "male",
+  cjVigY5qzO86Huf0OWal: "male",
+  bIHbv24MWmeRgasZH58o: "male",
+  ash: "male",
+  verse: "male",
+  // Neutral curated voices
+  SAz9YHcvj6GT2YYXdXww: "neutral",
+  alloy: "neutral",
+};
+
+export function resolveKnownVoiceGender(voiceId?: string): "female" | "male" | "neutral" {
+  if (!voiceId) return "neutral";
+  return KNOWN_VOICE_GENDERS[voiceId.trim()] ?? "neutral";
+}
+
+function adaptPhraseForVoiceGender(phrase: string, voiceGender?: "female" | "male" | "neutral"): string {
+  if (voiceGender !== "female") return phrase;
+  const trimmed = phrase.trim();
+  const ruMatch = trimmed.match(/^(согласен)([.!?,…]*)$/i);
+  if (ruMatch) {
+    const isCapitalized = ruMatch[1]![0] === ruMatch[1]![0]!.toUpperCase();
+    return `${isCapitalized ? "Согласна" : "согласна"}${ruMatch[2] ?? ""}`;
+  }
+  const ukMatch = trimmed.match(/^(згоден)([.!?,…]*)$/i);
+  if (ukMatch) {
+    const isCapitalized = ukMatch[1]![0] === ukMatch[1]![0]!.toUpperCase();
+    return `${isCapitalized ? "Згодна" : "згодна"}${ukMatch[2] ?? ""}`;
+  }
+  return phrase;
+}
+
+type ContextualBackchannelStyleBank = Record<ConcreteFillerStyle, Record<BackchannelContextKind, readonly string[]>>;
+
+const BACKCHANNEL_CONTEXT_BANKS: Record<string, ContextualBackchannelStyleBank> = {
   ru: {
-    friendly: ["Ага, слушаю.", "Да, понятно.", "Да-да, слушаю.", "Да, слушаю."],
-    business: ["Да, слушаю.", "Слушаю вас.", "Да, понятно.", "Да, хорошо."],
-    calm: ["Да, хорошо.", "Слушаю вас.", "Да, слушаю.", "Да, понятно."],
+    friendly: {
+      empathy: ["Понимаю.", "Угу."],
+      statement: ["Ага.", "Угу.", "Да."],
+      conclusion: ["Согласен.", "Понимаю."],
+    },
+    business: {
+      empathy: ["Понимаю.", "Да."],
+      statement: ["Да.", "Ясно.", "Понимаю."],
+      conclusion: ["Согласен.", "Понимаю."],
+    },
+    calm: {
+      empathy: ["Понимаю.", "Угу."],
+      statement: ["Угу.", "Да.", "Ага."],
+      conclusion: ["Понимаю.", "Согласен."],
+    },
   },
   en: {
-    friendly: ["Sure, listening.", "Got it, go ahead.", "Right, I hear you."],
-    business: ["Understood, listening.", "Yes, go ahead.", "I hear you."],
-    calm: ["Yes, go ahead.", "Sure, listening.", "Okay, I hear you."],
+    friendly: {
+      empathy: ["I see.", "Right."],
+      statement: ["Uh-huh.", "Yeah.", "Right."],
+      conclusion: ["Agreed.", "I see."],
+    },
+    business: {
+      empathy: ["I understand.", "I see."],
+      statement: ["Yes.", "Got it.", "Right."],
+      conclusion: ["Agreed.", "Right."],
+    },
+    calm: {
+      empathy: ["I see.", "I understand."],
+      statement: ["Uh-huh.", "Yes.", "Right."],
+      conclusion: ["I see.", "Agreed."],
+    },
   },
   uk: {
-    friendly: ["Ага, слухаю.", "Так, зрозуміло.", "Так-так, слухаю.", "Так, звісно."],
-    business: ["Так, слухаю.", "Добре, слухаю.", "Так, зрозуміло.", "Слухаю вас."],
-    calm: ["Так, добре.", "Слухаю вас.", "Добре, слухаю.", "Так, зрозуміло."],
-  },
-  de: {
-    friendly: ["Mhm…", "Ja, klar…", "Genau…"],
-    business: ["Verstanden…", "Alles klar…", "Ich höre…"],
-    calm: ["Ja…", "Gut…", "Mhm…"],
-  },
-  es: {
-    friendly: ["Ajá…", "Sí, claro…", "Ya…"],
-    business: ["Entendido…", "De acuerdo…", "Le escucho…"],
-    calm: ["Sí…", "Bien…", "Ajá…"],
-  },
-  fr: {
-    friendly: ["Oui…", "D’accord…", "Tout à fait…"],
-    business: ["Compris…", "Très bien…", "Je vous écoute…"],
-    calm: ["Oui…", "Bien sûr…", "Mhm…"],
-  },
-  tr: {
-    friendly: ["Hı-hı…", "Evet…", "Aynen…"],
-    business: ["Anladım…", "Tamam…", "Dinliyorum…"],
-    calm: ["Evet…", "Güzel…", "Hı-hı…"],
-  },
-  ka: {
-    friendly: ["ჰო…", "აჰა…", "კი-კი…"],
-    business: ["გასაგებია…", "მიღებულია…", "გისმენთ…"],
-    calm: ["დიახ…", "კარგი…", "ჰო…"],
-  },
-  kk: {
-    friendly: ["Иә…", "Аха…", "Иә-иә…"],
-    business: ["Түсіндім…", "Қабылдадым…", "Тыңдап тұрмын…"],
-    calm: ["Иә…", "Жақсы…", "Аха…"],
+    friendly: {
+      empathy: ["Розумію.", "Угу."],
+      statement: ["Ага.", "Угу.", "Так."],
+      conclusion: ["Згоден.", "Розумію."],
+    },
+    business: {
+      empathy: ["Розумію.", "Так."],
+      statement: ["Так.", "Ясно.", "Розумію."],
+      conclusion: ["Згоден.", "Розумію."],
+    },
+    calm: {
+      empathy: ["Розумію.", "Угу."],
+      statement: ["Угу.", "Так.", "Ага."],
+      conclusion: ["Розумію.", "Згоден."],
+    },
   },
 };
+
+function mergeStyleBackchannelContexts(bank: Record<BackchannelContextKind, readonly string[]>): readonly string[] {
+  return [...new Set([...bank.statement, ...bank.empathy, ...bank.conclusion])];
+}
+
+const BACKCHANNEL_BANKS: Record<string, StyleBank> = {
+  ru: {
+    friendly: mergeStyleBackchannelContexts(BACKCHANNEL_CONTEXT_BANKS.ru!.friendly),
+    business: mergeStyleBackchannelContexts(BACKCHANNEL_CONTEXT_BANKS.ru!.business),
+    calm: mergeStyleBackchannelContexts(BACKCHANNEL_CONTEXT_BANKS.ru!.calm),
+  },
+  en: {
+    friendly: mergeStyleBackchannelContexts(BACKCHANNEL_CONTEXT_BANKS.en!.friendly),
+    business: mergeStyleBackchannelContexts(BACKCHANNEL_CONTEXT_BANKS.en!.business),
+    calm: mergeStyleBackchannelContexts(BACKCHANNEL_CONTEXT_BANKS.en!.calm),
+  },
+  uk: {
+    friendly: mergeStyleBackchannelContexts(BACKCHANNEL_CONTEXT_BANKS.uk!.friendly),
+    business: mergeStyleBackchannelContexts(BACKCHANNEL_CONTEXT_BANKS.uk!.business),
+    calm: mergeStyleBackchannelContexts(BACKCHANNEL_CONTEXT_BANKS.uk!.calm),
+  },
+  de: {
+    friendly: ["Mhm.", "Ja.", "Genau."],
+    business: ["Verstanden.", "Ja.", "Klar."],
+    calm: ["Ja.", "Gut.", "Mhm."],
+  },
+  es: {
+    friendly: ["Ajá.", "Sí.", "Claro."],
+    business: ["Entendido.", "Sí.", "De acuerdo."],
+    calm: ["Sí.", "Bien.", "Ajá."],
+  },
+  fr: {
+    friendly: ["Oui.", "D’accord.", "Tout à fait."],
+    business: ["Compris.", "Très bien.", "Oui."],
+    calm: ["Oui.", "Bien sûr.", "Mhm."],
+  },
+  tr: {
+    friendly: ["Hı-hı.", "Evet.", "Aynen."],
+    business: ["Anladım.", "Tamam.", "Evet."],
+    calm: ["Evet.", "Güzel.", "Hı-hı."],
+  },
+  ka: {
+    friendly: ["ჰო.", "აჰა.", "კი."],
+    business: ["გასაგებია.", "დიახ.", "კი."],
+    calm: ["დიახ.", "კარგი.", "ჰო."],
+  },
+  kk: {
+    friendly: ["Иә.", "Аха.", "Жарайды."],
+    business: ["Түсіндім.", "Иә.", "Жақсы."],
+    calm: ["Иә.", "Жақсы.", "Аха."],
+  },
+};
+
+const CONCLUSION_CUES: readonly RegExp[] = [
+  /(?:^|[\s,.;!?])(?:поэтому|в итоге|в целом|на самом деле|по сути|получается|выходит|считаю|думаю|кажется|уверен(?:а)?|важно|важнее|главное|лучше|нужно|надо|должн[оаы]|правильно|логично|очевидно|действительно|конечно|безусловно|стоит того|имеет смысл|не имеет смысла)(?=$|[\s,.;!?])/i,
+  /(?:^|[\s,.;!?])(?:выгодн|удобн|эффективн)/i,
+  /(?:^|[\s,.;!?])(?:so overall|in the end|basically|i think|i believe|makes sense|important|better to|should|definitely|obviously|worth it)(?=$|[\s,.;!?])/i,
+];
+
+const EMPATHY_CUES: readonly RegExp[] = [
+  /(?:^|[\s,.;!?])(?:проблем|сложн|трудн|тяжел|неудобн|устал|надоел|пережива|волну|боюсь|страшн|обидн|жаль|к сожалению|случил|произошл|столкнул|пришлось|пытались|пробовали|искали|муча|не получа|не выход|подвел|сорвал|затянул|потерял|ошиб|раньше|недавно|вчера|в прошлом|истори|ситуаци|случай|болит|беспокоит|сломал)/i,
+  /(?:^|[\s,.;!?])(?:problem|issue|difficult|hard to|frustrat|worried|unfortunately|happened|tried to|struggl|failed|lost|broke|recently|yesterday|situation|experience)/i,
+];
+
+export function classifyBackchannelContext(segment: string): BackchannelContextKind {
+  const clean = segment.replace(/\s+/g, " ").trim();
+  if (!clean) return "statement";
+
+  let conclusionScore = 0;
+  for (const pattern of CONCLUSION_CUES) {
+    if (pattern.test(clean)) conclusionScore += 1;
+  }
+
+  let empathyScore = 0;
+  for (const pattern of EMPATHY_CUES) {
+    if (pattern.test(clean)) empathyScore += 1;
+  }
+
+  if (conclusionScore > empathyScore && conclusionScore > 0) {
+    return "conclusion";
+  }
+  if (empathyScore > 0) {
+    return "empathy";
+  }
+  return "statement";
+}
+
+const DIRECT_QUESTION_TRAILING_RE =
+  /(?:подскажите|скажите(?:\s+пожалуйста)?|сколько\s+стоит|какая\s+цена|как\s+можно|когда\s+можно|можете\s+(?:ли|рассказать|подсказать|помочь)|есть\s+ли|работаете\s+ли|у\s+вас\s+есть|вы\s+делаете|а\s+вы\s+можете|что\s+вы\s+посоветуете|как\s+это\s+работает|how\s+much|can\s+you|could\s+you|do\s+you\s+have|what\s+is|tell\s+me)\b/i;
+
+const DANGLING_TAIL_WORDS = new Set([
+  // RU prepositions, conjunctions, relatives, fillers
+  "и",
+  "а",
+  "но",
+  "или",
+  "либо",
+  "да",
+  "что",
+  "чтобы",
+  "чтоб",
+  "если",
+  "когда",
+  "потому",
+  "поскольку",
+  "хотя",
+  "как",
+  "где",
+  "куда",
+  "откуда",
+  "который",
+  "которая",
+  "которое",
+  "которые",
+  "которого",
+  "которой",
+  "которым",
+  "в",
+  "во",
+  "на",
+  "с",
+  "со",
+  "к",
+  "ко",
+  "о",
+  "об",
+  "обо",
+  "от",
+  "до",
+  "по",
+  "из",
+  "изо",
+  "у",
+  "за",
+  "под",
+  "над",
+  "при",
+  "про",
+  "для",
+  "без",
+  "через",
+  "между",
+  "перед",
+  "после",
+  "не",
+  "ни",
+  "бы",
+  "ли",
+  "же",
+  "вот",
+  "ну",
+  "это",
+  "то",
+  "так",
+  "значит",
+  "короче",
+  "типа",
+  "просто",
+  "очень",
+  "ещё",
+  "еще",
+  "уже",
+  "там",
+  "тут",
+  "здесь",
+  "мой",
+  "моя",
+  "моё",
+  "мои",
+  "наш",
+  "наша",
+  "наше",
+  "наши",
+  "ваш",
+  "ваша",
+  "свой",
+  "этот",
+  "эта",
+  "эти",
+  "такой",
+  "такая",
+  "такие",
+  "какой",
+  "какая",
+  "сколько",
+  "почему",
+  "зачем",
+  "например",
+  "допустим",
+  "скажем",
+  "я",
+  // EN dangling tails
+  "and",
+  "or",
+  "but",
+  "so",
+  "because",
+  "if",
+  "when",
+  "while",
+  "that",
+  "which",
+  "who",
+  "where",
+  "to",
+  "in",
+  "on",
+  "at",
+  "for",
+  "of",
+  "with",
+  "from",
+  "by",
+  "about",
+  "into",
+  "the",
+  "a",
+  "an",
+  "my",
+  "our",
+  "your",
+  "this",
+  "these",
+  "very",
+  "just",
+  "like",
+  "um",
+  "uh",
+]);
+
+export function analyzeBackchannelTranscript(
+  segment: string,
+  options?: { isFinal?: boolean },
+): BackchannelTranscriptAnalysis {
+  const clean = segment.replace(/\s+/g, " ").trim();
+  if (!clean) {
+    return { ready: false, reason: "empty", context: "statement", segment: "", wordCount: 0 };
+  }
+
+  const tokens = clean.match(/[a-zа-яёіїєґ0-9]+(?:-[a-zа-яёіїєґ0-9]+)*/gi) ?? [];
+  const context = classifyBackchannelContext(clean);
+  const trailingClause = clean.split(/[.!?]+/).pop()?.trim() ?? clean;
+
+  if (clean.endsWith("?") || DIRECT_QUESTION_TRAILING_RE.test(trailingClause)) {
+    return {
+      ready: false,
+      reason: "direct_question",
+      context,
+      segment: clean,
+      wordCount: tokens.length,
+    };
+  }
+
+  const lastWord = tokens[tokens.length - 1]?.toLowerCase() ?? "";
+  if (/[,:—–-]\s*$/.test(clean) || (lastWord && DANGLING_TAIL_WORDS.has(lastWord))) {
+    return {
+      ready: false,
+      reason: "dangling_tail",
+      context,
+      segment: clean,
+      wordCount: tokens.length,
+    };
+  }
+
+  const hasTerminalPunctuation = /[.!…]+(?:[»"')\]])?$/.test(clean);
+  if (hasTerminalPunctuation || options?.isFinal) {
+    if (tokens.length < 4 || clean.length < 20) {
+      return {
+        ready: false,
+        reason: "too_short",
+        context,
+        segment: clean,
+        wordCount: tokens.length,
+      };
+    }
+    return {
+      ready: true,
+      reason: hasTerminalPunctuation ? "complete_punctuation" : "complete_final",
+      context,
+      segment: clean,
+      wordCount: tokens.length,
+    };
+  }
+
+  if (tokens.length < 6 || clean.length < 32) {
+    return {
+      ready: false,
+      reason: "too_short",
+      context,
+      segment: clean,
+      wordCount: tokens.length,
+    };
+  }
+
+  return {
+    ready: true,
+    reason: "complete_clause",
+    context,
+    segment: clean,
+    wordCount: tokens.length,
+  };
+}
 
 const SILENCE_REENGAGE_BANKS: Record<string, StyleBank> = {
   ru: {
@@ -260,14 +654,68 @@ export function resolveBackchannelPhrases(input: {
   speechPreset: VoiceSpeechPresetId | null;
   language: string;
   lastUserText?: string;
+  voiceId?: string;
+  voiceGender?: "female" | "male" | "neutral";
+  context?: BackchannelContextKind;
 }): string[] {
   if (input.backchanneling.custom_phrases.length > 0) {
-    return input.backchanneling.custom_phrases;
+    return [...input.backchanneling.custom_phrases];
   }
   const lang = resolveFillerLanguage(input.language, input.lastUserText);
-  const bank = BACKCHANNEL_BANKS[lang] ?? BACKCHANNEL_BANKS.ru!;
   const style = resolveEffectiveFillerStyle(input.backchanneling.style, input.speechPreset);
-  return [...bank[style]];
+  const effectiveGender = input.voiceGender ?? resolveKnownVoiceGender(input.voiceId);
+  const contextualBank = BACKCHANNEL_CONTEXT_BANKS[lang];
+  if (contextualBank) {
+    const styleEntry = contextualBank[style];
+    const raw = input.context ? styleEntry[input.context] : mergeStyleBackchannelContexts(styleEntry);
+    return [...new Set(raw.map((phrase) => adaptPhraseForVoiceGender(phrase, effectiveGender)))];
+  }
+  const bank = BACKCHANNEL_BANKS[lang] ?? BACKCHANNEL_BANKS.ru!;
+  return bank[style].map((phrase) => adaptPhraseForVoiceGender(phrase, effectiveGender));
+}
+
+export function selectContextualBackchannelPhrase(input: {
+  backchanneling: VoiceBackchannelingConfig;
+  speechPreset: VoiceSpeechPresetId | null;
+  language: string;
+  context: BackchannelContextKind;
+  lastPhrase: string | null;
+  lastUserText?: string;
+  voiceId?: string;
+  voiceGender?: "female" | "male" | "neutral";
+  allowedPhrases?: readonly string[];
+}): string | null {
+  const preferred = resolveBackchannelPhrases({
+    backchanneling: input.backchanneling,
+    speechPreset: input.speechPreset,
+    language: input.language,
+    lastUserText: input.lastUserText,
+    voiceId: input.voiceId,
+    voiceGender: input.voiceGender,
+    context: input.context,
+  });
+
+  let pool = preferred;
+  if (input.allowedPhrases && input.allowedPhrases.length > 0) {
+    const allowedSet = new Set(input.allowedPhrases);
+    const matchingPreferred = preferred.filter((item) => allowedSet.has(item));
+    if (matchingPreferred.length > 0) {
+      pool = matchingPreferred;
+    } else {
+      const allStyle = resolveBackchannelPhrases({
+        backchanneling: input.backchanneling,
+        speechPreset: input.speechPreset,
+        language: input.language,
+        lastUserText: input.lastUserText,
+        voiceId: input.voiceId,
+        voiceGender: input.voiceGender,
+      });
+      const matchingAll = allStyle.filter((item) => allowedSet.has(item));
+      pool = matchingAll.length > 0 ? matchingAll : [...input.allowedPhrases];
+    }
+  }
+
+  return pickNextFillerPhrase(pool, input.lastPhrase);
 }
 
 export function resolveSilenceReengagePhrases(input: {
