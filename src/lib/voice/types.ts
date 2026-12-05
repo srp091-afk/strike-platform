@@ -3,7 +3,7 @@ import { z } from "zod";
 import { AGENT_MODELS, DEFAULT_AGENT_MODEL, normalizeAgentModel, type AgentModel } from "@/lib/agent-models";
 
 export const VOICE_ENGINES = [
-  { value: "cascade_elevenlabs", label: "Каскад (Whisper + LLM + ElevenLabs)" },
+  { value: "cascade_elevenlabs", label: "Потоковый WebSocket (Realtime STT + LLM + ElevenLabs WS)" },
   { value: "openai_realtime", label: "OpenAI Realtime (WebRTC · скоро)" },
 ] as const;
 

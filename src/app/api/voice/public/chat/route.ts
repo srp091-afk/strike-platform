@@ -50,6 +50,7 @@ export async function POST(request: NextRequest) {
     attempt?: unknown;
     silenceSec?: unknown;
     stream?: unknown;
+    wsTts?: unknown;
   } | null;
 
   const isCheckIn = body?.silenceCheckIn === true;
@@ -96,6 +97,7 @@ export async function POST(request: NextRequest) {
         entries,
         turnsIncrement: isCheckIn ? 0 : 1,
         tokensIncrement: done.tokens,
+        ttsCharsIncrement: body?.wsTts === true ? done.text.length : 0,
       });
 
       const billing = await syncVoiceSessionBilling({

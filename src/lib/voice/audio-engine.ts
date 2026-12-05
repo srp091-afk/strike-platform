@@ -1321,6 +1321,7 @@ export class VoiceTurnCoordinator {
     hasMic: () => boolean;
     streamChatAndSynthesize: (controllers: { chatSignal: AbortSignal; getTtsSignal: () => AbortSignal }) => Promise<void>;
     queue: AudioPlaybackQueue<TClip>;
+    isExternalSpeaking?: () => boolean;
     onError: (message: string) => void;
   }) {
     const turnId = input.turnId ?? ++this.activeTurnId;
@@ -1343,7 +1344,8 @@ export class VoiceTurnCoordinator {
       this.fillerAbort?.abort();
       this.fillerAbort = null;
       if (turnId === this.activeTurnId) {
-        if (input.queue.isSpeaking() || input.queue.isPlaying() || input.queue.pendingCount() > 0) {
+        const externalSpeaking = input.isExternalSpeaking?.() ?? false;
+        if (externalSpeaking || input.queue.isSpeaking() || input.queue.isPlaying() || input.queue.pendingCount() > 0) {
           this.setStatus("speaking");
         } else {
           this.setStatus(input.hasMic() ? "listening" : "idle");
