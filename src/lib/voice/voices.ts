@@ -766,7 +766,7 @@ function linkTtsAbortSignal(parent?: AbortSignal, timeoutMs = 9500) {
  * переадресацией AbortSignal и fallback на быстрые модели без буферизации всего аудио.
  */
 export async function synthesizeVoiceStream(
-  input: VoicePreviewInput & { signal?: AbortSignal; lowLatency?: boolean; filler?: boolean },
+  input: VoicePreviewInput & { signal?: AbortSignal; lowLatency?: boolean; filler?: boolean; previousText?: string },
 ): Promise<VoiceStreamResult> {
   const startedAt = performance.now();
   const voiceId = input.voiceId.trim();
@@ -850,6 +850,8 @@ export async function synthesizeVoiceStream(
     UNSUPPORTED_MODEL_TTL_MS,
   );
 
+  const safePreviousText = typeof input.previousText === "string" ? input.previousText.trim().slice(-280) : "";
+
   try {
     for (let index = 0; index < candidates.length; index += 1) {
       const modelId = candidates[index]!;
@@ -867,6 +869,8 @@ export async function synthesizeVoiceStream(
         if (input.signal?.aborted) {
           return { ok: false, status: 499, error: "Запрос отменён." };
         }
+        const supportsPreviousText =
+          !isFiller && !minimal && Boolean(safePreviousText) && !modelId.startsWith("eleven_v3");
         const response = await fetch(
           `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?${params.toString()}`,
           {
@@ -880,6 +884,7 @@ export async function synthesizeVoiceStream(
               text,
               model_id: modelId,
               voice_settings: buildElevenLabsVoiceSettings(modelId, input, minimal),
+              ...(supportsPreviousText ? { previous_text: safePreviousText } : {}),
             }),
             signal,
           },
@@ -907,7 +912,7 @@ export async function synthesizeVoiceStream(
         if (
           !minimal &&
           (response.status === 400 || response.status === 422) &&
-          /stability|voice_settings|style|speed|speaker_boost|optimize_streaming_latency/i.test(details)
+          /stability|voice_settings|style|speed|speaker_boost|optimize_streaming_latency|previous_text/i.test(details)
         ) {
           continue;
         }

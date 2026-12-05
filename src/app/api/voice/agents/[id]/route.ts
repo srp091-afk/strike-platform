@@ -2,6 +2,7 @@ import { connection } from "next/server";
 
 import { deniedStatus } from "@/lib/account-context";
 import { deleteVoiceAgent, getVoiceAgentById, updateVoiceAgent, VoiceAgentError } from "@/lib/voice/agents";
+import { invalidateVoiceAuthCache } from "@/lib/voice/public-auth";
 
 function errorStatus(error: unknown) {
   if (error instanceof VoiceAgentError) return error.status;
@@ -33,6 +34,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       return Response.json({ error: "Некорректный JSON." }, { status: 400 });
     }
     const agent = await updateVoiceAgent(id, body);
+    invalidateVoiceAuthCache({ agentId: id });
     return Response.json({ agent }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Не удалось обновить голосового агента.";
@@ -45,6 +47,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   try {
     const { id } = await params;
     const deleted = await deleteVoiceAgent(id);
+    invalidateVoiceAuthCache({ agentId: id });
     if (!deleted) {
       return Response.json({ error: "Голосовой агент не найден." }, { status: 404, headers: { "Cache-Control": "no-store" } });
     }

@@ -1,7 +1,7 @@
 import { connection, type NextRequest } from "next/server";
 
 import { closeVoiceSession } from "@/lib/voice/pipeline";
-import { authorizePublicVoiceSession } from "@/lib/voice/public-auth";
+import { authorizePublicVoiceSession, invalidateVoiceAuthCache } from "@/lib/voice/public-auth";
 
 export async function POST(request: NextRequest) {
   await connection();
@@ -32,6 +32,7 @@ export async function POST(request: NextRequest) {
     agentName: auth.context.agent.name,
     scPerMinute: auth.context.agent.config.sc_per_minute,
   });
+  invalidateVoiceAuthCache({ sessionId: auth.context.session.id });
 
   return Response.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
 }

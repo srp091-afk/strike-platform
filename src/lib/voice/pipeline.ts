@@ -426,6 +426,7 @@ export function buildVoiceOralSystemPrompt(input: {
   basePrompt: string;
   config: VoiceAgentConfig;
   leadCaptureEnabled?: boolean;
+  isCheckIn?: boolean;
 }): string {
   const langRule = input.config.multilingual
     ? input.config.language === "auto"
@@ -433,11 +434,15 @@ export function buildVoiceOralSystemPrompt(input: {
       : `Язык: основной язык общения — ${input.config.language}, но если собеседник переходит на другой язык, отвечай на его языке.`
     : `Язык: отвечай строго на языке (${input.config.language === "auto" ? "ru" : input.config.language}).`;
 
+  const dialogRules = input.isCheckIn
+    ? ""
+    : `\n- ВЕДЕНИЕ ДИАЛОГА (не замолкай после ответа): ответив на ЛЮБОЙ вопрос собеседника (о компании, услугах, дизайн-проекте, этапах, сроках, ценах или гарантиях), НИКОГДА не ограничивайся одной справкой — обязательно сразу добавь в конце ОДИН короткий живой вопрос, который двигает к следующему шагу воронки. Вопрос не нужен только при финальном прощании после сверки контактов, прямом отказе клиента или нецелевом запросе.\n- НЕ НАЧИНАЙ ответ с механических поддакиваний («Поняла,», «Понял,», «Угу,», «Ага,», «Так,») — короткие сигналы подтверждения берёт на себя голосовой движок. Сразу переходи к сути ответа.`;
+
   const oralRules = `ПРАВИЛА ГОЛОСОВОГО ОЗВУЧИВАНИЯ:
 - ${langRule}
-- Отвечай кратко и естественно, 1–3 предложения за раз, как в живом телефонном разговоре.
+- Отвечай кратко и естественно, 1–3 предложения за раз, как в живом телефонном разговоре.${dialogRules}
 - НИКАКИХ markdown-символов (*, #, \`), списков, таблиц и эмодзи.
-- Символы валют и знаки вроде % пиши словами («долларов», «рублей», «процентов»).
+- Символы валют, знаки вроде % и техтермины пиши словами, как читает русский голос: «долларов», «рублей», «процентов», вместо «3D» пиши «тридэ», вместо «2D» — «двадэ».
 - Опирайся только на факты из инструкции и контекста базы знаний. Не выдумывай цены и условия.`;
 
   return [input.basePrompt, oralRules, input.leadCaptureEnabled ? VOICE_LEAD_SYSTEM_RULE : ""]
@@ -477,6 +482,7 @@ export async function streamVoiceAgentReply(input: {
     basePrompt: [input.agent.systemPrompt, checkInInstruction].filter(Boolean).join("\n\n"),
     config: input.agent.config,
     leadCaptureEnabled,
+    isCheckIn,
   });
   const ragStartedAt = performance.now();
   const systemWithRag =

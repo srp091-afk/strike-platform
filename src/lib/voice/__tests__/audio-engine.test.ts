@@ -15,6 +15,8 @@ import {
   findVoiceClipTrimBounds,
   getBackchannelVoiceThreshold,
   selectElevenLabsCandidateModels,
+  startsWithVoiceAck,
+  stripRedundantLeadingAck,
   validateVoiceAudioBlobMeta,
 } from "../audio-engine";
 import {
@@ -461,11 +463,18 @@ async function runTests() {
     assert.equal(gate.beginTurn(16_000), false);
     assert.equal(gate.beginTurn(17_000), true);
 
-    // Быстрое разбиение 1-й клаузы (~20 символов) + постречевые живые мостики + skip RAG для чисто фатических ходов
+    // Цельная фраза с запятой не рвётся поперёк интонации на ~20 символах, но длинная >75 символов делится чисто
     const fastSplitter = new SentenceStreamSplitter();
-    const first = fastSplitter.push("Отлично, расскажу подробнее, слушайте.");
-    assert.equal(first.length, 1);
-    assert.equal(first[0], "Отлично, расскажу подробнее,");
+    const shortCommaPush = fastSplitter.push("Отлично, расскажу подробнее, слушайте. ");
+    assert.deepEqual(shortCommaPush, ["Отлично, расскажу подробнее, слушайте."]);
+
+    const longSplitter = new SentenceStreamSplitter();
+    const longClausePush = longSplitter.push(
+      "Мы делаем комплексный ремонт квартир и домов в Тбилиси с фиксированной сметой в договоре, давайте уточним ваш объект.",
+    );
+    assert.equal(longClausePush.length, 1);
+    assert.ok(longClausePush[0]!.endsWith(","));
+    assert.deepEqual(longSplitter.flush(), ["давайте уточним ваш объект."]);
 
     assert.equal(THINKING_FILLER_DELAY_MS.moderate, 1450);
     assert.equal(THINKING_FILLER_DELAY_MS.long, 2400);
@@ -487,15 +496,27 @@ async function runTests() {
     assert.equal(shouldSkipVoiceRagLookup("Цена?"), false);
     assert.equal(shouldSkipVoiceRagLookup("Сколько стоит ремонт 150 метров?"), false);
 
-    const ruPhrases = resolveThinkingFillerPhrases({
+    // Заявление -> в пуле есть «Поняла.»; прямой вопрос -> «Поняла.» исключается
+    const ruStatementPhrases = resolveThinkingFillerPhrases({
       fillers: { ...DEFAULT_VOICE_THINKING_FILLERS, enabled: true, style: "friendly" },
       speechPreset: "friendly",
       language: "ru",
+      lastUserText: "У меня квартира в новостройке, восемьдесят квадратных метров.",
       voiceId: "7G0NvIkWRnU0Dqjgz13p",
     });
-    assert.ok(ruPhrases.includes("Угу.") && ruPhrases.includes("Так.") && ruPhrases.includes("Поняла."));
-    assert.ok(ruPhrases.every((p) => !p.endsWith("…")));
-    pass("ThinkingFillerGate cooldown, post-speech timing, RAG skip guard, and short bridge bank");
+    assert.ok(ruStatementPhrases.includes("Угу.") && ruStatementPhrases.includes("Так.") && ruStatementPhrases.includes("Поняла."));
+    assert.ok(ruStatementPhrases.every((p) => !p.endsWith("…")));
+
+    const ruQuestionPhrases = resolveThinkingFillerPhrases({
+      fillers: { ...DEFAULT_VOICE_THINKING_FILLERS, enabled: true, style: "friendly" },
+      speechPreset: "friendly",
+      language: "ru",
+      lastUserText: "Расскажите подробнее про компанию и как сделать дизайн-проект?",
+      voiceId: "7G0NvIkWRnU0Dqjgz13p",
+    });
+    assert.ok(!ruQuestionPhrases.includes("Поняла."));
+    assert.ok(ruQuestionPhrases.includes("Так."));
+    pass("ThinkingFillerGate cooldown, prosody splitter thresholds, question bridge filtering, RAG skip guard");
   }
 
   // 7. Validated short crisp backchannel audio + clean non-distorted Russian responses
@@ -1015,6 +1036,35 @@ async function runTests() {
     });
     assert.equal(customPick, "Ясно.");
     pass("Semantic completeness analyzer, context classifier, and contextual backchannel selector");
+  }
+
+  // 15. Runtime leading acknowledgement detection & deduplication («Поняла, ...»)
+  {
+    assert.equal(startsWithVoiceAck("Поняла, наша компания занимается ремонтом."), true);
+    assert.equal(startsWithVoiceAck("Угу — давайте уточним площадь."), true);
+    assert.equal(startsWithVoiceAck("Мы занимаемся ремонтом под ключ."), false);
+
+    assert.equal(
+      stripRedundantLeadingAck("Поняла, наша компания занимается ремонтом квартир.", "Поняла."),
+      "Наша компания занимается ремонтом квартир.",
+    );
+    assert.equal(
+      stripRedundantLeadingAck("Поняла! Расскажу про дизайн-проект.", "Так."),
+      "Расскажу про дизайн-проект.",
+    );
+    assert.equal(
+      stripRedundantLeadingAck("Поняла, наша компания занимается ремонтом.", null),
+      "Поняла, наша компания занимается ремонтом.",
+    );
+    assert.equal(
+      stripRedundantLeadingAck("Поняла, ок.", "Поняла."),
+      "Поняла, ок.",
+    );
+    assert.equal(
+      stripRedundantLeadingAck("Мы работаем в Тбилиси с гарантией два года.", "Поняла."),
+      "Мы работаем в Тбилиси с гарантией два года.",
+    );
+    pass("startsWithVoiceAck and stripRedundantLeadingAck eliminate duplicate acknowledgements");
   }
 
   console.log(`\nALL ${passed} VOICE ENGINE TESTS PASSED`);

@@ -666,6 +666,11 @@ export function resolveFillerLanguage(configLanguage: string, lastUserText?: str
   return "ru";
 }
 
+const DIRECT_QUESTION_PROMPT_RE =
+  /^(?:расскаж|подскаж|скаж|скольк|как(?:ой|ая|ие|ое)?|что|где|когда|почему|зачем|можно\s+ли|есть\s+ли|а\s+(?:как|что|сколько|когда)|how|what|when|where|can\s+you|tell\s+me)(?=$|[\s,?.!])|(?:расскажите|подскажите|сколько\s+стоит|как\s+сделать)/i;
+
+const QUESTION_REDUNDANT_ACK_SET = new Set(["поняла.", "понял.", "зрозуміла.", "зрозумів."]);
+
 export function resolveThinkingFillerPhrases(input: {
   fillers: VoiceThinkingFillersConfig;
   speechPreset: VoiceSpeechPresetId | null;
@@ -681,7 +686,14 @@ export function resolveThinkingFillerPhrases(input: {
   const bank = FILLER_BANKS[lang] ?? FILLER_BANKS.ru!;
   const style = resolveEffectiveFillerStyle(input.fillers.style, input.speechPreset);
   const effectiveGender = input.voiceGender ?? resolveKnownVoiceGender(input.voiceId);
-  return [...new Set(bank[style].map((phrase) => adaptPhraseForVoiceGender(phrase, effectiveGender)))];
+  const adapted = [...new Set(bank[style].map((phrase) => adaptPhraseForVoiceGender(phrase, effectiveGender)))];
+  const userText = (input.lastUserText ?? "").trim();
+  const isQuestion = Boolean(userText && (userText.includes("?") || DIRECT_QUESTION_PROMPT_RE.test(userText)));
+  if (!isQuestion) {
+    return adapted;
+  }
+  const filtered = adapted.filter((phrase) => !QUESTION_REDUNDANT_ACK_SET.has(phrase.trim().toLowerCase()));
+  return filtered.length > 0 ? filtered : adapted;
 }
 
 export function resolveBackchannelPhrases(input: {

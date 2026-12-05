@@ -8,7 +8,7 @@ import {
   streamVoiceAgentReply,
   type VoiceChatHistoryItem,
 } from "@/lib/voice/pipeline";
-import { authorizePublicVoiceSession } from "@/lib/voice/public-auth";
+import { authorizePublicVoiceSession, invalidateVoiceAuthCache } from "@/lib/voice/public-auth";
 
 export const maxDuration = 60;
 
@@ -117,6 +117,7 @@ export async function POST(request: NextRequest) {
           agentName: agent.name,
           scPerMinute: agent.config.sc_per_minute,
         });
+        invalidateVoiceAuthCache({ sessionId: session.id });
       }
     });
 

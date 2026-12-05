@@ -25,6 +25,54 @@ export type AuthorizedVoiceSession = {
   payload: VoiceSessionTokenPayload;
 };
 
+const AGENT_CACHE_TTL_MS = 20_000;
+const SESSION_CACHE_TTL_MS = 12_000;
+const MAX_AGENT_CACHE_ENTRIES = 200;
+const MAX_SESSION_CACHE_ENTRIES = 500;
+
+type CachedAgentEntry = {
+  agent: LoadedVoiceAgent;
+  cachedAt: number;
+};
+
+type CachedSessionEntry = {
+  session: ActiveVoiceSession;
+  agentId: string;
+  isDemo: boolean;
+  maxSessionSeconds: number;
+  cachedAt: number;
+};
+
+const agentCache = new Map<string, CachedAgentEntry>();
+const sessionAuthCache = new Map<string, CachedSessionEntry>();
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number) {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) {
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, value);
+}
+
+/** Сбрасывает краткоживущий серверный кэш агента или сессии после закрытия/редактирования. */
+export function invalidateVoiceAuthCache(target: { agentId?: string; sessionId?: string }) {
+  if (target.sessionId) {
+    sessionAuthCache.delete(target.sessionId);
+  }
+  if (target.agentId) {
+    agentCache.delete(target.agentId);
+    for (const [sid, entry] of sessionAuthCache.entries()) {
+      if (entry.agentId === target.agentId) {
+        sessionAuthCache.delete(sid);
+      }
+    }
+  }
+}
+
 export async function authorizePublicVoiceSession(
   request: NextRequest,
   fallbackToken?: string | null,
@@ -36,7 +84,26 @@ export async function authorizePublicVoiceSession(
     return { ok: false, response: Response.json({ error: verified.error }, { status: verified.status }) };
   }
 
-  const agent = await loadPublicVoiceAgent(verified.payload.aid);
+  const now = Date.now();
+  const useCache = !options?.allowClosing;
+  let agent: LoadedVoiceAgent | null = null;
+
+  if (useCache) {
+    const cachedAgent = agentCache.get(verified.payload.aid);
+    if (cachedAgent && now - cachedAgent.cachedAt < AGENT_CACHE_TTL_MS) {
+      agent = cachedAgent.agent;
+    } else if (cachedAgent) {
+      agentCache.delete(verified.payload.aid);
+    }
+  }
+
+  if (!agent) {
+    agent = await loadPublicVoiceAgent(verified.payload.aid);
+    if (agent && useCache) {
+      setBounded(agentCache, verified.payload.aid, { agent, cachedAt: now }, MAX_AGENT_CACHE_ENTRIES);
+    }
+  }
+
   const isDemo = verified.payload.src === "demo";
 
   if (isDemo) {
@@ -61,6 +128,22 @@ export async function authorizePublicVoiceSession(
       verified.payload.max ?? agent.config.max_session_seconds,
     );
 
+    if (useCache) {
+      const cachedSession = sessionAuthCache.get(verified.payload.sid);
+      if (
+        cachedSession &&
+        cachedSession.isDemo &&
+        cachedSession.agentId === agent.id &&
+        now - cachedSession.cachedAt < SESSION_CACHE_TTL_MS
+      ) {
+        const elapsedSec = Math.max(0, Math.round((now - Date.parse(cachedSession.session.startedAt)) / 1000));
+        if (elapsedSec <= maxDemoSession + 10) {
+          return { ok: true, context: { agent, session: cachedSession.session, payload: verified.payload } };
+        }
+        sessionAuthCache.delete(verified.payload.sid);
+      }
+    }
+
     const [availability, verifiedSession] = await Promise.all([
       options?.allowClosing ? Promise.resolve({ ok: true as const }) : evaluateDemoAvailability(agent),
       verifyActiveVoiceSession(verified.payload.sid, agent.id, {
@@ -71,6 +154,7 @@ export async function authorizePublicVoiceSession(
     ]);
 
     if (!availability.ok) {
+      sessionAuthCache.delete(verified.payload.sid);
       return {
         ok: false,
         response: Response.json({ error: availability.error, reason: availability.reason }, { status: availability.status }),
@@ -78,14 +162,31 @@ export async function authorizePublicVoiceSession(
     }
 
     if (!verifiedSession) {
+      sessionAuthCache.delete(verified.payload.sid);
       return { ok: false, response: Response.json({ error: "Голосовая сессия завершена или не найдена." }, { status: 401 }) };
     }
 
     if (verifiedSession.expired) {
+      sessionAuthCache.delete(verified.payload.sid);
       return {
         ok: false,
         response: Response.json({ error: "Достигнут лимит длительности демо-сессии." }, { status: 403 }),
       };
+    }
+
+    if (useCache) {
+      setBounded(
+        sessionAuthCache,
+        verified.payload.sid,
+        {
+          session: verifiedSession.session,
+          agentId: agent.id,
+          isDemo: true,
+          maxSessionSeconds: maxDemoSession,
+          cachedAt: now,
+        },
+        MAX_SESSION_CACHE_ENTRIES,
+      );
     }
 
     return { ok: true, context: { agent, session: verifiedSession.session, payload: verified.payload } };
@@ -104,6 +205,22 @@ export async function authorizePublicVoiceSession(
     return { ok: false, response: Response.json({ error: domainCheck.error }, { status: domainCheck.status }) };
   }
 
+  if (useCache) {
+    const cachedSession = sessionAuthCache.get(verified.payload.sid);
+    if (
+      cachedSession &&
+      !cachedSession.isDemo &&
+      cachedSession.agentId === agent.id &&
+      now - cachedSession.cachedAt < SESSION_CACHE_TTL_MS
+    ) {
+      const elapsedSec = Math.max(0, Math.round((now - Date.parse(cachedSession.session.startedAt)) / 1000));
+      if (elapsedSec <= agent.config.max_session_seconds + 10) {
+        return { ok: true, context: { agent, session: cachedSession.session, payload: verified.payload } };
+      }
+      sessionAuthCache.delete(verified.payload.sid);
+    }
+  }
+
   const verifiedSession = await verifyActiveVoiceSession(verified.payload.sid, agent.id, {
     maxSessionSeconds: agent.config.max_session_seconds,
     agentName: agent.name,
@@ -111,14 +228,31 @@ export async function authorizePublicVoiceSession(
   });
 
   if (!verifiedSession) {
+    sessionAuthCache.delete(verified.payload.sid);
     return { ok: false, response: Response.json({ error: "Голосовая сессия завершена или не найдена." }, { status: 401 }) };
   }
 
   if (verifiedSession.expired) {
+    sessionAuthCache.delete(verified.payload.sid);
     return {
       ok: false,
       response: Response.json({ error: "Достигнут лимит длительности голосовой сессии." }, { status: 403 }),
     };
+  }
+
+  if (useCache) {
+    setBounded(
+      sessionAuthCache,
+      verified.payload.sid,
+      {
+        session: verifiedSession.session,
+        agentId: agent.id,
+        isDemo: false,
+        maxSessionSeconds: agent.config.max_session_seconds,
+        cachedAt: now,
+      },
+      MAX_SESSION_CACHE_ENTRIES,
+    );
   }
 
   return { ok: true, context: { agent, session: verifiedSession.session, payload: verified.payload } };

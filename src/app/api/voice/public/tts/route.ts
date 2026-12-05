@@ -23,13 +23,21 @@ export async function POST(request: NextRequest) {
   const authMs = Math.round(performance.now() - authStart);
   if (!auth.ok) return auth.response;
 
-  const body = (await request.json().catch(() => null)) as { text?: unknown; filler?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as {
+    text?: unknown;
+    filler?: unknown;
+    previousText?: unknown;
+  } | null;
   const isFiller = body?.filler === true;
   const maxChars = isFiller ? 100 : MAX_TEXT_CHARS;
   const text = typeof body?.text === "string" ? body.text.trim().slice(0, maxChars) : "";
   if (!text) {
     return Response.json({ error: "Нужен непустой text." }, { status: 400 });
   }
+  const previousText =
+    !isFiller && typeof body?.previousText === "string" && body.previousText.trim()
+      ? body.previousText.trim().slice(-280)
+      : undefined;
 
   const { agent, session } = auth.context;
   const { config } = agent;
@@ -47,6 +55,7 @@ export async function POST(request: NextRequest) {
     signal: request.signal,
     filler: isFiller,
     lowLatency: false,
+    previousText,
   });
 
   if (!result.ok) {

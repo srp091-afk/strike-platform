@@ -107,9 +107,9 @@ export class SentenceStreamSplitter {
     firstClauseChars?: number;
     nextClauseChars?: number;
   }) {
-    this.minSentenceChars = options?.minSentenceChars ?? 10;
-    this.firstClauseChars = options?.firstClauseChars ?? 20;
-    this.nextClauseChars = options?.nextClauseChars ?? 36;
+    this.minSentenceChars = options?.minSentenceChars ?? 12;
+    this.firstClauseChars = options?.firstClauseChars ?? 75;
+    this.nextClauseChars = options?.nextClauseChars ?? 110;
   }
 
   push(delta: string): string[] {
@@ -179,6 +179,41 @@ export class SentenceStreamSplitter {
     this.buffer = "";
     this.emittedCount = 0;
   }
+}
+
+const VOICE_ACK_TOKEN_PATTERN =
+  "(?:поняла|понял|понимаю|угу|ага|хорошо|ладно|ясно|так|да-да|да|отлично|конечно|принято|зрозуміла|зрозумів|розумію|got\\s+it|understood|okay|right|sure|uh-huh)";
+
+const LEADING_VOICE_ACK_SEPARATOR_RE = new RegExp(
+  `^(${VOICE_ACK_TOKEN_PATTERN})(?:[,!.—–]+\\s+|\\s+[—–-]\\s+)(.+)$`,
+  "i",
+);
+
+const LEADING_VOICE_ACK_ONLY_RE = new RegExp(`^(${VOICE_ACK_TOKEN_PATTERN})[,!.…—–\\s]*$`, "i");
+
+/**
+ * Определяет, начинается ли реплика LLM с короткого вводного поддакивания/подтверждения
+ * («Поняла, ...», «Угу, ...», «Хорошо, ...»), которое может продублировать голосовой мостик.
+ */
+export function startsWithVoiceAck(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  return LEADING_VOICE_ACK_SEPARATOR_RE.test(clean) || LEADING_VOICE_ACK_ONLY_RE.test(clean);
+}
+
+/**
+ * Удаляет дублирующее начальное подтверждение («Поняла, ...», «Угу, ...») из первой озвучиваемой фразы,
+ * если в этом ходу уже прозвучал постречевой мостик (сохраняя смысл при остатке >= 8 символов).
+ */
+export function stripRedundantLeadingAck(text: string, recentAckPhrase?: string | null): string {
+  if (!recentAckPhrase?.trim()) return text;
+  const clean = text.trim();
+  if (!clean) return text;
+  const match = clean.match(LEADING_VOICE_ACK_SEPARATOR_RE);
+  if (!match) return text;
+  const remainder = (match[2] ?? "").replace(/^[\s,—–-]+/, "").trim();
+  if (remainder.length < 8) return text;
+  return remainder.charAt(0).toUpperCase() + remainder.slice(1);
 }
 
 /**
