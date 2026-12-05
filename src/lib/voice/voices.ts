@@ -766,7 +766,13 @@ function linkTtsAbortSignal(parent?: AbortSignal, timeoutMs = 9500) {
  * переадресацией AbortSignal и fallback на быстрые модели без буферизации всего аудио.
  */
 export async function synthesizeVoiceStream(
-  input: VoicePreviewInput & { signal?: AbortSignal; lowLatency?: boolean; filler?: boolean; previousText?: string },
+  input: VoicePreviewInput & {
+    signal?: AbortSignal;
+    lowLatency?: boolean;
+    filler?: boolean;
+    previousText?: string;
+    languageCode?: string;
+  },
 ): Promise<VoiceStreamResult> {
   const startedAt = performance.now();
   const voiceId = input.voiceId.trim();
@@ -851,6 +857,8 @@ export async function synthesizeVoiceStream(
   );
 
   const safePreviousText = typeof input.previousText === "string" ? input.previousText.trim().slice(-280) : "";
+  const rawLangCode = typeof input.languageCode === "string" ? input.languageCode.trim().toLowerCase() : "";
+  const safeLanguageCode = rawLangCode && rawLangCode !== "auto" && /^[a-z]{2}$/.test(rawLangCode) ? rawLangCode : "";
 
   try {
     for (let index = 0; index < candidates.length; index += 1) {
@@ -884,6 +892,7 @@ export async function synthesizeVoiceStream(
               text,
               model_id: modelId,
               voice_settings: buildElevenLabsVoiceSettings(modelId, input, minimal),
+              ...(!minimal && safeLanguageCode ? { language_code: safeLanguageCode } : {}),
               ...(supportsPreviousText ? { previous_text: safePreviousText } : {}),
             }),
             signal,
@@ -912,7 +921,7 @@ export async function synthesizeVoiceStream(
         if (
           !minimal &&
           (response.status === 400 || response.status === 422) &&
-          /stability|voice_settings|style|speed|speaker_boost|optimize_streaming_latency|previous_text/i.test(details)
+          /stability|voice_settings|style|speed|speaker_boost|optimize_streaming_latency|previous_text|language_code/i.test(details)
         ) {
           continue;
         }

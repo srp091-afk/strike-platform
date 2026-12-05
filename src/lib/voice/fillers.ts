@@ -600,9 +600,9 @@ export function analyzeBackchannelTranscript(
 
 const SILENCE_REENGAGE_BANKS: Record<string, StyleBank> = {
   ru: {
-    friendly: ["Вы тут?", "Алло, вы на связи?", "Я ещё здесь, жду ваш ответ…"],
-    business: ["Вы на связи?", "Подскажите, вы меня слышите?", "Я всё ещё жду ваш ответ…"],
-    calm: ["Вы здесь?", "Не торопитесь, я на связи…", "Подскажите, вы меня слышите?"],
+    friendly: ["Меня слышно?", "Вы тут?", "Алло, вы на связи?"],
+    business: ["Меня слышно?", "Вы на связи?", "Подскажите, вы меня слышите?"],
+    calm: ["Меня слышно?", "Вы здесь?", "Не торопитесь, я на связи."],
   },
   en: {
     friendly: ["Are you still there?", "Hello, can you hear me?", "I’m still here, waiting for your reply…"],
@@ -656,14 +656,66 @@ export function resolveEffectiveFillerStyle(
   return "business";
 }
 
-export function resolveFillerLanguage(configLanguage: string, lastUserText?: string): string {
+const NON_ENGLISH_LATIN_LOANWORDS = new Set([
+  "ok",
+  "okay",
+  "whatsapp",
+  "telegram",
+  "viber",
+  "gomasters",
+  "gomaster",
+  "crm",
+  "pdf",
+  "ai",
+  "wifi",
+  "wi",
+  "fi",
+  "loft",
+  "vip",
+  "spa",
+  "sms",
+  "email",
+  "site",
+  "web",
+  "app",
+  "pro",
+  "studio",
+  "design",
+  "manager",
+  "demo",
+  "test",
+  "hi",
+  "hey",
+  "yes",
+  "no",
+]);
+
+function isClearEnglishUtterance(text: string): boolean {
+  if (!text || /[а-яёіїєґ]/i.test(text)) return false;
+  const latinWords = text.toLowerCase().match(/[a-z]{2,}/g) ?? [];
+  if (latinWords.length === 0) return false;
+  const totalLetters = latinWords.reduce((acc, w) => acc + w.length, 0);
+  const meaningfulWords = latinWords.filter((w) => !NON_ENGLISH_LATIN_LOANWORDS.has(w));
+  if (meaningfulWords.length >= 2 && totalLetters >= 8) return true;
+  if (latinWords.length >= 3 && totalLetters >= 10) return true;
+  return false;
+}
+
+/** Определяет язык реплики без ложных переключений на англицизмах («WhatsApp», «GoMasters», «OK», «CRM»). */
+export function detectUtteranceLanguage(text: string, fallbackLang = "ru"): string {
+  const sample = text.trim();
+  const safeFallback = fallbackLang && fallbackLang !== "auto" ? fallbackLang : "ru";
+  if (!sample) return safeFallback;
+  if (/[іїєґ]/i.test(sample)) return "uk";
+  if (/[а-яё]/i.test(sample)) return "ru";
+  if (isClearEnglishUtterance(sample)) return "en";
+  return safeFallback;
+}
+
+export function resolveFillerLanguage(configLanguage: string, lastUserText?: string, fallbackLang = "ru"): string {
   const normalized = configLanguage.trim().toLowerCase();
   if (normalized && normalized !== "auto") return normalized;
-  const sample = (lastUserText ?? "").trim();
-  if (sample && /[a-z]/i.test(sample) && !/[а-яёіїєґ]/i.test(sample)) {
-    return "en";
-  }
-  return "ru";
+  return detectUtteranceLanguage(lastUserText ?? "", fallbackLang);
 }
 
 const DIRECT_QUESTION_PROMPT_RE =
@@ -676,13 +728,14 @@ export function resolveThinkingFillerPhrases(input: {
   speechPreset: VoiceSpeechPresetId | null;
   language: string;
   lastUserText?: string;
+  fallbackLanguage?: string;
   voiceId?: string;
   voiceGender?: "female" | "male" | "neutral";
 }): string[] {
   if (input.fillers.custom_phrases.length > 0) {
     return [...input.fillers.custom_phrases];
   }
-  const lang = resolveFillerLanguage(input.language, input.lastUserText);
+  const lang = resolveFillerLanguage(input.language, input.lastUserText, input.fallbackLanguage ?? "ru");
   const bank = FILLER_BANKS[lang] ?? FILLER_BANKS.ru!;
   const style = resolveEffectiveFillerStyle(input.fillers.style, input.speechPreset);
   const effectiveGender = input.voiceGender ?? resolveKnownVoiceGender(input.voiceId);
@@ -701,6 +754,7 @@ export function resolveBackchannelPhrases(input: {
   speechPreset: VoiceSpeechPresetId | null;
   language: string;
   lastUserText?: string;
+  fallbackLanguage?: string;
   voiceId?: string;
   voiceGender?: "female" | "male" | "neutral";
   context?: BackchannelContextKind;
@@ -708,7 +762,7 @@ export function resolveBackchannelPhrases(input: {
   if (input.backchanneling.custom_phrases.length > 0) {
     return [...input.backchanneling.custom_phrases];
   }
-  const lang = resolveFillerLanguage(input.language, input.lastUserText);
+  const lang = resolveFillerLanguage(input.language, input.lastUserText, input.fallbackLanguage ?? "ru");
   const style = resolveEffectiveFillerStyle(input.backchanneling.style, input.speechPreset);
   const effectiveGender = input.voiceGender ?? resolveKnownVoiceGender(input.voiceId);
   const contextualBank = BACKCHANNEL_CONTEXT_BANKS[lang];
@@ -728,6 +782,7 @@ export function selectContextualBackchannelPhrase(input: {
   context: BackchannelContextKind;
   lastPhrase: string | null;
   lastUserText?: string;
+  fallbackLanguage?: string;
   voiceId?: string;
   voiceGender?: "female" | "male" | "neutral";
   allowedPhrases?: readonly string[];
@@ -737,6 +792,7 @@ export function selectContextualBackchannelPhrase(input: {
     speechPreset: input.speechPreset,
     language: input.language,
     lastUserText: input.lastUserText,
+    fallbackLanguage: input.fallbackLanguage,
     voiceId: input.voiceId,
     voiceGender: input.voiceGender,
     context: input.context,
@@ -754,6 +810,7 @@ export function selectContextualBackchannelPhrase(input: {
         speechPreset: input.speechPreset,
         language: input.language,
         lastUserText: input.lastUserText,
+        fallbackLanguage: input.fallbackLanguage,
         voiceId: input.voiceId,
         voiceGender: input.voiceGender,
       });
@@ -770,11 +827,12 @@ export function resolveSilenceReengagePhrases(input: {
   speechPreset: VoiceSpeechPresetId | null;
   language: string;
   lastUserText?: string;
+  fallbackLanguage?: string;
 }): string[] {
   if (input.reengage.custom_phrases.length > 0) {
     return input.reengage.custom_phrases;
   }
-  const lang = resolveFillerLanguage(input.language, input.lastUserText);
+  const lang = resolveFillerLanguage(input.language, input.lastUserText, input.fallbackLanguage ?? "ru");
   const bank = SILENCE_REENGAGE_BANKS[lang] ?? SILENCE_REENGAGE_BANKS.ru!;
   const style = resolveEffectiveFillerStyle(input.reengage.style, input.speechPreset);
   return [...bank[style]];

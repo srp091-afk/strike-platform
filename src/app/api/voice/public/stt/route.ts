@@ -10,7 +10,7 @@ export const maxDuration = 30;
 const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
 const MIN_AUDIO_BYTES = 800;
 const RATE_MAX_REQUESTS = 80;
-const STT_TIMEOUT_MS = 12_000;
+const STT_TIMEOUT_MS = 25_000;
 
 const HALLUCINATION =
   /^(?:\W*(?:продолжение следует|субтитры\b.*|редактор субтитров.*|спасибо за просмотр|thanks? for watching|thank you for watching|subtitles by.*|amara\.org.*)\W*)$/i;

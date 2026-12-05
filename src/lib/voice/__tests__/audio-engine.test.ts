@@ -25,7 +25,9 @@ import {
   analyzeBackchannelTranscript,
   classifyBackchannelContext,
   computeThinkingFillerWaitMs,
+  detectUtteranceLanguage,
   resolveBackchannelPhrases,
+  resolveFillerLanguage,
   resolveKnownVoiceGender,
   resolveThinkingFillerPhrases,
   selectContextualBackchannelPhrase,
@@ -1065,6 +1067,53 @@ async function runTests() {
       "Мы работаем в Тбилиси с гарантией два года.",
     );
     pass("startsWithVoiceAck and stripRedundantLeadingAck eliminate duplicate acknowledgements");
+  }
+
+  // 16. AdaptiveVad speaker-playback immunity, soft-voice safety, notifyExternalSpeechActivity, and sticky filler language
+  {
+    const vad = new AdaptiveVad({ calibrationMs: 200, silenceTimeoutMs: 650 });
+    for (let i = 0; i < 6; i += 1) {
+      vad.processListeningTick(0.01, 40);
+    }
+    const baseNoise = vad.getThresholds().noiseFloor;
+    assert.ok(baseNoise <= 0.015);
+
+    // Громкое эхо динамиков во время речи агента НЕ должно отравлять noiseFloor
+    for (let i = 0; i < 30; i += 1) {
+      vad.processBargeInTick(0.055, 40);
+    }
+    assert.equal(vad.getThresholds().noiseFloor, baseNoise);
+    assert.equal(vad.processBargeInTick(0.032, 240, { thresholdOverride: 0.024 }), true);
+
+    // Тихий голос ниже порога (0.018) не разгоняет noiseFloor до блокировки, а Web Speech wakeup включает speaking
+    for (let i = 0; i < 20; i += 1) {
+      vad.processListeningTick(0.017, 40);
+    }
+    assert.ok(vad.getThresholds().noiseFloor < 0.015);
+    assert.equal(vad.isUserSpeaking(), false);
+    vad.notifyExternalSpeechActivity();
+    assert.equal(vad.isUserSpeaking(), true);
+
+    // Англицизмы в русской речи не переключают филлеры на английский; явный английский переключает
+    assert.equal(detectUtteranceLanguage("GoMasters", "ru"), "ru");
+    assert.equal(detectUtteranceLanguage("WhatsApp", "ru"), "ru");
+    assert.equal(detectUtteranceLanguage("OK CRM 3D", "ru"), "ru");
+    assert.equal(resolveFillerLanguage("auto", "GoMasters", "ru"), "ru");
+    assert.equal(detectUtteranceLanguage("How long wait engineer?", "ru"), "en");
+    assert.equal(detectUtteranceLanguage("Great, let's continue in English", "ru"), "en");
+    assert.equal(detectUtteranceLanguage("Отлично, продолжаем", "en"), "ru");
+
+    const ruStickFillers = resolveThinkingFillerPhrases({
+      fillers: { ...DEFAULT_VOICE_THINKING_FILLERS, enabled: true, style: "friendly" },
+      speechPreset: "friendly",
+      language: "auto",
+      lastUserText: "WhatsApp",
+      fallbackLanguage: "ru",
+      voiceId: "7G0NvIkWRnU0Dqjgz13p",
+    });
+    assert.ok(ruStickFillers.includes("Так.") || ruStickFillers.includes("Угу."));
+    assert.ok(!ruStickFillers.includes("Got it."));
+    pass("AdaptiveVad noiseFloor immunity, external speech wakeup, and sticky filler language");
   }
 
   console.log(`\nALL ${passed} VOICE ENGINE TESTS PASSED`);

@@ -26,10 +26,12 @@ import {
   BACKCHANNEL_TIMING_MS,
   type BackchannelContextKind,
   computeThinkingFillerWaitMs,
+  detectUtteranceLanguage,
   extractClientNameFromHistory,
   formatSilenceReengagePhrase,
   pickNextFillerPhrase,
   resolveBackchannelPhrases,
+  resolveFillerLanguage,
   resolveSilenceReengagePhrases,
   resolveThinkingFillerPhrases,
   selectContextualBackchannelPhrase,
@@ -335,6 +337,8 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const continuationBufferRef = useRef<UtteranceContinuationBuffer>(new UtteranceContinuationBuffer());
 
   const userIdleSinceRef = useRef<number | null>(null);
+  const lastUserSpeechActivityAtRef = useRef(0);
+  const activeLanguageRef = useRef<string>(resolveFillerLanguage(config.language, config.greetingText, "ru"));
   const lastCheckInPhraseRef = useRef<string | null>(null);
   const perfRef = useRef<PerfMark | null>(null);
 
@@ -347,6 +351,14 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   useEffect(() => {
     vadRef.current.setSilenceTimeoutMs(config.silenceTimeoutMs);
   }, [config.silenceTimeoutMs]);
+
+  useEffect(() => {
+    activeLanguageRef.current = resolveFillerLanguage(
+      config.language,
+      historyRef.current.length === 0 ? config.greetingText : "",
+      activeLanguageRef.current,
+    );
+  }, [config.greetingText, config.language]);
 
   const setReplyingState = useCallback((next: boolean) => {
     isReplyingRef.current = next;
@@ -992,6 +1004,8 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     lastCommittedAtRef.current = 0;
     lastBackchannelAtRef.current = 0;
     lastAckPhraseRef.current = null;
+    lastUserSpeechActivityAtRef.current = 0;
+    activeLanguageRef.current = resolveFillerLanguage(configRef.current.language, configRef.current.greetingText, "ru");
     mainVoiceActiveRmsRef.current = null;
     activeSttPromiseRef.current = null;
     pendingUserMessageRef.current = null;
@@ -1060,10 +1074,11 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     };
   }, [endRemoteSession, releaseMic]);
 
-  const getFillerCacheKey = useCallback((phrase: string) => {
+  const getFillerCacheKey = useCallback((phrase: string, langOverride?: string) => {
     const cfg = configRef.current;
     const scope = cfg.target.kind === "demo" ? cfg.target.slug : cfg.target.agentId;
-    return `${scope}|${cfg.voiceId ?? ""}|${cfg.ttsModel ?? ""}|${cfg.speechPreset ?? ""}|${phrase}`;
+    const langKey = langOverride ?? activeLanguageRef.current;
+    return `${scope}|${langKey}|${cfg.voiceId ?? ""}|${cfg.ttsModel ?? ""}|${cfg.speechPreset ?? ""}|${phrase}`;
   }, []);
 
   const fetchSpeech = useCallback(
@@ -1073,9 +1088,11 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       parentSignal: AbortSignal,
       isFirstChunk = false,
       previousText?: string,
+      languageCode?: string,
     ): Promise<QueuedPlaybackClip | null> => {
       const linked = linkAbortSignal(parentSignal, VOICE_TIMEOUTS_MS.tts);
       const startedAt = performance.now();
+      const effectiveLang = (languageCode ?? activeLanguageRef.current).trim().toLowerCase();
       try {
         const response = await fetch("/api/voice/public/tts", {
           method: "POST",
@@ -1086,6 +1103,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           body: JSON.stringify({
             text: sentence,
             ...(previousText ? { previousText } : {}),
+            ...(effectiveLang && effectiveLang !== "auto" ? { languageCode: effectiveLang } : {}),
           }),
           signal: linked.signal,
         });
@@ -1175,8 +1193,9 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   );
 
   const fetchFillerBlob = useCallback(
-    async (phrase: string, token: string, signal?: AbortSignal): Promise<CachedAudioClip | null> => {
-      const cacheKey = getFillerCacheKey(phrase);
+    async (phrase: string, token: string, signal?: AbortSignal, languageCode?: string): Promise<CachedAudioClip | null> => {
+      const effectiveLang = (languageCode ?? activeLanguageRef.current).trim().toLowerCase();
+      const cacheKey = getFillerCacheKey(phrase, effectiveLang);
       const cached = fillerCacheRef.current.get(cacheKey);
       if (cached) return cached;
 
@@ -1188,7 +1207,11 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({ text: phrase, filler: true }),
+          body: JSON.stringify({
+            text: phrase,
+            filler: true,
+            ...(effectiveLang && effectiveLang !== "auto" ? { languageCode: effectiveLang } : {}),
+          }),
           signal: linked.signal,
         });
         if (!response.ok) return null;
@@ -1277,6 +1300,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       if (preloadInFlightRef.current || token === "preview-session") return;
       const cfg = configRef.current;
 
+      const activeLang = activeLanguageRef.current;
       const phrases: string[] = [];
       if (cfg.backchanneling.enabled) {
         phrases.push(
@@ -1284,6 +1308,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             backchanneling: cfg.backchanneling,
             speechPreset: cfg.speechPreset,
             language: cfg.language,
+            fallbackLanguage: activeLang,
             voiceId: cfg.voiceId,
           }).slice(0, 6),
         );
@@ -1294,12 +1319,15 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             fillers: cfg.thinkingFillers,
             speechPreset: cfg.speechPreset,
             language: cfg.language,
+            fallbackLanguage: activeLang,
             voiceId: cfg.voiceId,
           }).slice(0, 5),
         );
       }
 
-      const missing = [...new Set(phrases)].filter((phrase) => !fillerCacheRef.current.has(getFillerCacheKey(phrase)));
+      const missing = [...new Set(phrases)].filter(
+        (phrase) => !fillerCacheRef.current.has(getFillerCacheKey(phrase, activeLang)),
+      );
       if (missing.length === 0) return;
 
       preloadInFlightRef.current = true;
@@ -1311,7 +1339,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
               await new Promise((resolve) => setTimeout(resolve, 250));
             }
             if (!micOnRef.current || limitReachedRef.current) break;
-            await fetchFillerBlob(phrase, token);
+            await fetchFillerBlob(phrase, token, undefined, activeLang);
             await new Promise((resolve) => setTimeout(resolve, 180));
           }
         } finally {
@@ -1636,6 +1664,9 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       }
       const chatStartAt = perfRef.current.chatStartAt;
 
+      const turnLang = resolveFillerLanguage(cfg.language, trimmed, activeLanguageRef.current);
+      activeLanguageRef.current = turnLang;
+
       const fillerCfg = cfg.thinkingFillers;
       const recentBackchannelPlayed = performance.now() - lastBackchannelAtRef.current < 2500;
       if (
@@ -1649,6 +1680,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           speechPreset: cfg.speechPreset,
           language: cfg.language,
           lastUserText: trimmed,
+          fallbackLanguage: turnLang,
           voiceId: cfg.voiceId,
         });
         const phrase = pickNextFillerPhrase(phrases, lastAckPhraseRef.current ?? lastFillerRef.current);
@@ -1659,16 +1691,16 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           let cancelled = false;
           let playTimer: ReturnType<typeof setTimeout> | null = null;
           let fetchPromise: Promise<CachedAudioClip | null> | null = fillerCacheRef.current.has(
-            getFillerCacheKey(phrase),
+            getFillerCacheKey(phrase, turnLang),
           )
-            ? Promise.resolve(fillerCacheRef.current.get(getFillerCacheKey(phrase))!)
+            ? Promise.resolve(fillerCacheRef.current.get(getFillerCacheKey(phrase, turnLang))!)
             : null;
 
           const prefetchTimer = fetchPromise
             ? null
             : setTimeout(() => {
                 if (cancelled || controllers.chatSignal.aborted || firstMainClipReady) return;
-                fetchPromise = fetchFillerBlob(phrase, token, fillerAbort.signal);
+                fetchPromise = fetchFillerBlob(phrase, token, fillerAbort.signal, turnLang);
               }, Math.max(250, delayMs - 700));
 
           cancelPendingFiller = () => {
@@ -1692,7 +1724,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
               ) {
                 return;
               }
-              const clip = await (fetchPromise ?? fetchFillerBlob(phrase, token, fillerAbort.signal));
+              const clip = await (fetchPromise ?? fetchFillerBlob(phrase, token, fillerAbort.signal, turnLang));
               if (
                 cancelled ||
                 controllers.chatSignal.aborted ||
@@ -1782,7 +1814,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             const ttsSignal = controllers.getTtsSignal();
             const prevContext = previousSpokenText || undefined;
             previousSpokenText = [previousSpokenText, sentenceToSpeak].filter(Boolean).join(" ").slice(-280);
-            const clipPromise = fetchSpeech(sentenceToSpeak, token, ttsSignal, isFirst, prevContext).then((clip) => {
+            const clipPromise = fetchSpeech(sentenceToSpeak, token, ttsSignal, isFirst, prevContext, turnLang).then((clip) => {
               if (isFirst && clip) {
                 firstMainClipReady = true;
                 cancelPendingFiller();
@@ -1844,6 +1876,8 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         }
         if (!reply.content.trim()) {
           historyRef.current = historyRef.current.filter((item) => item !== reply);
+        } else if (cfg.language === "auto") {
+          activeLanguageRef.current = detectUtteranceLanguage(reply.content, activeLanguageRef.current);
         }
       }
     },
@@ -1983,7 +2017,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           return sttPromise;
         },
         streamChatAndSynthesize: async (recognizedText, controllers) => {
-          const mergedText = await continuationBufferRef.current.consumeMerged(recognizedText, 3500);
+          const mergedText = await continuationBufferRef.current.consumeMerged(recognizedText, 8000);
           if (!mergedText || controllers.chatSignal.aborted) return;
           await streamChatTurn(mergedText, "voice", controllers);
         },
@@ -2060,6 +2094,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
 
       if (options?.preSeedVoice) {
         vadRef.current.seedVoiceStart();
+        lastUserSpeechActivityAtRef.current = performance.now();
         if (continuationBufferRef.current.hasPending() && performance.now() - lastCommittedAtRef.current < 3000) {
           const triggerMs = BACKCHANNEL_TIMING_MS[configRef.current.backchanneling.frequency].triggerMs;
           backchannelTrackerRef.current.seedSpeech(
@@ -2148,7 +2183,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           rec.continuous = true;
           rec.interimResults = true;
           rec.maxAlternatives = 1;
-          rec.lang = resolveSpeechRecognitionLang(configRef.current.language);
+          rec.lang = resolveSpeechRecognitionLang(activeLanguageRef.current);
 
           rec.onresult = (event) => {
             if (handledStop || recorderCtrlRef.current !== ctrl) return;
@@ -2172,11 +2207,23 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             const words = combined.split(/\s+/).filter(Boolean);
             const nowMs = performance.now();
 
+            const markSrSpeechActivity = () => {
+              lastUserSpeechActivityAtRef.current = nowMs;
+              userIdleSinceRef.current = null;
+              setCheckInAttempts(0);
+              const wasSpeaking = vadRef.current.isUserSpeaking();
+              vadRef.current.notifyExternalSpeechActivity();
+              if (!wasSpeaking || !userSpeakingRef.current) {
+                setUserSpeakingState(true, "Слушаю…");
+              }
+            };
+
             if (backchannelPlayingRef.current) {
               const tail = words.slice(srBaselineWordsBeforeBcRef.current).join(" ");
               if (tail && !isLikelyBackchannelEcho(tail, lastBackchannelPhraseRef.current)) {
                 fadeOutAndCancelBackchannel(25);
                 srHadResultRef.current = true;
+                markSrSpeechActivity();
                 backchannelTrackerRef.current.updateTranscript({
                   text: combined,
                   isFinal: isSegmentFinal,
@@ -2191,6 +2238,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
               if (tail && !isLikelyBackchannelEcho(tail, lastBackchannelPhraseRef.current)) {
                 backchannelGuardUntilRef.current = 0;
                 srHadResultRef.current = true;
+                markSrSpeechActivity();
                 backchannelTrackerRef.current.updateTranscript({
                   text: combined,
                   isFinal: isSegmentFinal,
@@ -2201,6 +2249,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             }
 
             srHadResultRef.current = true;
+            markSrSpeechActivity();
             backchannelTrackerRef.current.updateTranscript({
               text: combined,
               isFinal: isSegmentFinal,
@@ -2326,10 +2375,18 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           !backchannelPlayingRef.current &&
           recorderCtrlRef.current === activeCtrl
         ) {
+          const nowMs = performance.now();
+          lastUserSpeechActivityAtRef.current = nowMs;
+          userIdleSinceRef.current = null;
+          setCheckInAttempts(0);
+          vadRef.current.notifyExternalSpeechActivity();
+          if (!userSpeakingRef.current) {
+            setUserSpeakingState(true, "Слушаю…");
+          }
           backchannelTrackerRef.current.updateTranscript({
             text,
             isFinal: /[.!…]$/.test(text),
-            nowMs: performance.now(),
+            nowMs,
           });
         }
       } catch {
@@ -2341,7 +2398,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         partialSttInFlightRef.current = false;
       }
     })();
-  }, []);
+  }, [setUserSpeakingState]);
 
   const fireBackchannelClip = useCallback(
     (contextKind: BackchannelContextKind): boolean => {
@@ -2349,13 +2406,15 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       if (!micOnRef.current || isReplyingRef.current || isSpeakingRef.current || backchannelPlayingRef.current) {
         return false;
       }
+      const activeLang = activeLanguageRef.current;
       const phrases = resolveBackchannelPhrases({
         backchanneling: cfg.backchanneling,
         speechPreset: cfg.speechPreset,
         language: cfg.language,
+        fallbackLanguage: activeLang,
         voiceId: cfg.voiceId,
       });
-      const cachedPhrases = phrases.filter((item) => fillerCacheRef.current.has(getFillerCacheKey(item)));
+      const cachedPhrases = phrases.filter((item) => fillerCacheRef.current.has(getFillerCacheKey(item, activeLang)));
       if (cachedPhrases.length === 0) {
         return false;
       }
@@ -2364,6 +2423,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         backchanneling: cfg.backchanneling,
         speechPreset: cfg.speechPreset,
         language: cfg.language,
+        fallbackLanguage: activeLang,
         voiceId: cfg.voiceId,
         context: contextKind,
         lastPhrase: lastAckPhraseRef.current ?? lastBackchannelPhraseRef.current,
@@ -2371,7 +2431,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       });
       if (!phrase) return false;
 
-      const clip = fillerCacheRef.current.get(getFillerCacheKey(phrase));
+      const clip = fillerCacheRef.current.get(getFillerCacheKey(phrase, activeLang));
       ensureAudio();
       const bcAudio = backchannelAudioRef.current;
       if (!clip) return false;
@@ -2566,7 +2626,11 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         const speakerGuardOk = !isSpeakingRef.current || now - lastPlaybackStartAtRef.current >= 320;
         const preview = cfg.target.kind === "widget" && cfg.target.previewMode;
         if (!preview && allowBargeIn && speakerGuardOk && !backchannelPlayingRef.current) {
-          if (vadRef.current.processBargeInTick(rms, dtMs)) {
+          const thresholdOverride =
+            isReplyingRef.current && !isSpeakingRef.current
+              ? Math.max(thresholds.speechThreshold * 1.25, 0.024)
+              : undefined;
+          if (vadRef.current.processBargeInTick(rms, dtMs, thresholdOverride ? { thresholdOverride } : undefined)) {
             interruptAgent({ resumeListening: true, preSeedVoice: true });
           }
         }
@@ -2574,15 +2638,25 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         vadRef.current.resetBargeIn();
         const action = vadRef.current.processListeningTick(rms, dtMs);
         if (action === "speech_start") {
+          lastUserSpeechActivityAtRef.current = now;
           backchannelTrackerRef.current.seedSpeech(140);
           userIdleSinceRef.current = null;
           setCheckInAttempts(0);
           setUserSpeakingState(true, "Слушаю…");
+        } else if (action === "voice") {
+          lastUserSpeechActivityAtRef.current = now;
+          userIdleSinceRef.current = null;
         } else if (action === "commit") {
+          lastUserSpeechActivityAtRef.current = now;
           lastCommittedSpeechMsRef.current = backchannelTrackerRef.current.getAccumulatedSpeechMs();
           lastCommittedAtRef.current = now;
           backchannelTrackerRef.current.resetTurn();
           recorderCtrlRef.current?.stop(true);
+        } else if (action === "idle_restart" && srHadResultRef.current) {
+          lastUserSpeechActivityAtRef.current = now;
+          userIdleSinceRef.current = null;
+          vadRef.current.notifyExternalSpeechActivity();
+          setUserSpeakingState(true, "Слушаю…");
         } else if (action === "discard" || action === "idle_restart") {
           lastCommittedSpeechMsRef.current = 0;
           backchannelTrackerRef.current.resetTurn();
@@ -2595,14 +2669,16 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           !backchannelPlayingRef.current &&
           !(cfg.target.kind === "widget" && cfg.target.previewMode)
         ) {
+          const activeLang = activeLanguageRef.current;
           const timing = BACKCHANNEL_TIMING_MS[cfg.backchanneling.frequency];
           const phrases = resolveBackchannelPhrases({
             backchanneling: cfg.backchanneling,
             speechPreset: cfg.speechPreset,
             language: cfg.language,
+            fallbackLanguage: activeLang,
             voiceId: cfg.voiceId,
           });
-          const hasCached = phrases.some((item) => fillerCacheRef.current.has(getFillerCacheKey(item)));
+          const hasCached = phrases.some((item) => fillerCacheRef.current.has(getFillerCacheKey(item, activeLang)));
           if (!hasCached && sessionTokenRef.current && backchannelTrackerRef.current.getAccumulatedSpeechMs() >= 800) {
             preloadFillersAndBackchannels(sessionTokenRef.current);
           }
@@ -2649,6 +2725,19 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       const reengage = cfg.silenceReengage;
       if (!reengage.enabled) return;
 
+      const recentActivityGuardMs = Math.max(3000, reengage.delay_sec * 1000 - 500);
+      if (
+        userSpeakingRef.current ||
+        vadRef.current.isUserSpeaking() ||
+        isReplyingRef.current ||
+        isSpeakingRef.current ||
+        backchannelTrackerRef.current.getAccumulatedSpeechMs() > 0 ||
+        (lastUserSpeechActivityAtRef.current > 0 &&
+          performance.now() - lastUserSpeechActivityAtRef.current < recentActivityGuardMs)
+      ) {
+        return;
+      }
+
       const queue = playbackQueueRef.current;
       const coordinator = coordinatorRef.current;
       if (!queue || !coordinator) return;
@@ -2664,10 +2753,12 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           if (!token || controllers.chatSignal.aborted || !micOnRef.current) return;
 
           if (reengage.mode === "phrases") {
+            const activeLang = activeLanguageRef.current;
             const templates = resolveSilenceReengagePhrases({
               reengage,
               speechPreset: cfg.speechPreset,
               language: cfg.language,
+              fallbackLanguage: activeLang,
             });
             const pickedTemplate = pickNextFillerPhrase(templates, lastCheckInPhraseRef.current);
             if (!pickedTemplate) return;
@@ -2676,7 +2767,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             const phrase = formatSilenceReengagePhrase(pickedTemplate, clientName);
             if (!phrase) return;
 
-            const clip = await fetchFillerBlob(phrase, token, controllers.chatSignal);
+            const clip = await fetchFillerBlob(phrase, token, controllers.chatSignal, activeLang);
             if (!clip || controllers.chatSignal.aborted || !micOnRef.current) return;
 
             lastCheckInPhraseRef.current = pickedTemplate;
@@ -2782,6 +2873,16 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     const remainingIdleMs = Math.max(0, totalIdleMs - elapsedIdleMs);
 
     const idleTimer = window.setTimeout(() => {
+      if (
+        userSpeakingRef.current ||
+        vadRef.current.isUserSpeaking() ||
+        isReplyingRef.current ||
+        isSpeakingRef.current ||
+        (lastUserSpeechActivityAtRef.current > 0 && performance.now() - lastUserSpeechActivityAtRef.current < 4000)
+      ) {
+        userIdleSinceRef.current = null;
+        return;
+      }
       releaseMic();
       endRemoteSession("completed");
       setIdleNotice("Разговор завершён из-за тишины. Нажмите на микрофон, чтобы продолжить.");
@@ -2798,6 +2899,19 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       const delayMs = reengage.delay_sec * 1000;
       if (delayMs + 1500 < remainingIdleMs) {
         checkInTimer = window.setTimeout(() => {
+          const recentActivityGuardMs = Math.max(3000, delayMs - 500);
+          if (
+            userSpeakingRef.current ||
+            vadRef.current.isUserSpeaking() ||
+            isReplyingRef.current ||
+            isSpeakingRef.current ||
+            backchannelTrackerRef.current.getAccumulatedSpeechMs() > 0 ||
+            (lastUserSpeechActivityAtRef.current > 0 &&
+              performance.now() - lastUserSpeechActivityAtRef.current < recentActivityGuardMs)
+          ) {
+            userIdleSinceRef.current = null;
+            return;
+          }
           const nextAttempt = checkInAttempts + 1;
           setCheckInAttempts(nextAttempt);
           const silenceSec = Math.max(

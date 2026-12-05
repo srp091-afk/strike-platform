@@ -267,6 +267,9 @@ function runTests() {
     assert.ok(!/info@/i.test(assembledKate.prompt));
     assert.ok(/тридэ-визуализацией и двадэ планами/i.test(assembledKate.prompt));
     assert.ok(!/(?<![а-яёa-z0-9])[23]\s*[dд](?![а-яёa-z0-9])/i.test(assembledKate.prompt));
+    assert.ok(/Адаптивный ритм и правило одного вдоха/i.test(assembledKate.prompt));
+    assert.ok(/смена тональности/i.test(assembledKate.prompt));
+    assert.ok(/меню на слух/i.test(assembledKate.prompt));
     // Verify phone example was de-duplicated from KB company number
     assert.ok(/пятьсот пятьдесят пять, двенадцать, тридцать четыре/i.test(assembledKate.prompt));
 

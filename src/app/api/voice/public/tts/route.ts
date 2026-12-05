@@ -27,6 +27,7 @@ export async function POST(request: NextRequest) {
     text?: unknown;
     filler?: unknown;
     previousText?: unknown;
+    languageCode?: unknown;
   } | null;
   const isFiller = body?.filler === true;
   const maxChars = isFiller ? 100 : MAX_TEXT_CHARS;
@@ -41,6 +42,13 @@ export async function POST(request: NextRequest) {
 
   const { agent, session } = auth.context;
   const { config } = agent;
+  const rawBodyLang = typeof body?.languageCode === "string" ? body.languageCode.trim().toLowerCase() : "";
+  const rawConfigLang = config.language.trim().toLowerCase();
+  const languageCode = /^[a-z]{2}$/.test(rawBodyLang)
+    ? rawBodyLang
+    : rawConfigLang !== "auto" && /^[a-z]{2}$/.test(rawConfigLang)
+      ? rawConfigLang
+      : undefined;
 
   const result = await synthesizeVoiceStream({
     provider: config.voice_provider,
@@ -56,6 +64,7 @@ export async function POST(request: NextRequest) {
     filler: isFiller,
     lowLatency: false,
     previousText,
+    languageCode,
   });
 
   if (!result.ok) {

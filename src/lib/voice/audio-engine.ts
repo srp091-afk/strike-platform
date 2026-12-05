@@ -9,7 +9,7 @@ export type VoiceChatChunkEvent =
 
 export const VOICE_TIMEOUTS_MS = {
   session: 10_000,
-  stt: 15_000,
+  stt: 28_000,
   chatTtft: 12_000,
   tts: 10_000,
   recorderStop: 1_500,
@@ -349,11 +349,11 @@ export class AdaptiveVad {
   }) {
     this.calibrationMs = options?.calibrationMs ?? 500;
     this.minSpeechFloor = options?.minSpeechFloor ?? 0.018;
-    this.speechMultiplier = options?.speechMultiplier ?? 2.4;
+    this.speechMultiplier = options?.speechMultiplier ?? 2.15;
     this.speechStartHoldMs = options?.speechStartHoldMs ?? 140;
     this.minVoiceMs = options?.minVoiceMs ?? 260;
     this.resumeVoiceHoldMs = options?.resumeVoiceHoldMs ?? 100;
-    this.idleRestartMs = options?.idleRestartMs ?? 2400;
+    this.idleRestartMs = options?.idleRestartMs ?? 4500;
     this.silenceTimeoutMs = Math.max(450, options?.silenceTimeoutMs ?? 650);
     this.bargeInFloor = options?.bargeInFloor ?? 0.028;
     this.bargeInMultiplier = options?.bargeInMultiplier ?? 3.0;
@@ -368,17 +368,17 @@ export class AdaptiveVad {
     const speechThreshold = clamp(
       Math.max(this.minSpeechFloor, this.noiseFloor * this.speechMultiplier),
       this.minSpeechFloor,
-      0.085,
+      0.074,
     );
     const speechEndThreshold = clamp(
       Math.max(speechThreshold, this.speechEnergyEma * 0.25),
       speechThreshold,
-      0.075,
+      0.064,
     );
     const bargeInThreshold = clamp(
       Math.max(this.bargeInFloor, this.noiseFloor * this.bargeInMultiplier),
       this.bargeInFloor,
-      0.11,
+      0.095,
     );
     return {
       noiseFloor: this.noiseFloor,
@@ -401,6 +401,17 @@ export class AdaptiveVad {
     const { speechThreshold } = this.getThresholds();
     this.peakRms = Math.max(this.peakRms, speechThreshold * 1.25);
     this.speechEnergyEma = Math.max(this.speechEnergyEma, speechThreshold * 1.25);
+  }
+
+  /** Внешнее подтверждение речи (например, от Web Speech API) пробуждает VAD и сбрасывает таймер тишины. */
+  notifyExternalSpeechActivity() {
+    if (!this.speaking) {
+      this.seedVoiceStart();
+      return;
+    }
+    this.voicedMs += 120;
+    this.silenceMs = 0;
+    this.resumeVoiceMs = 0;
   }
 
   resetSession() {
@@ -432,7 +443,7 @@ export class AdaptiveVad {
     this.calibratedMs += safeDt;
     this.calibrationSum += rms * safeDt;
     this.calibrationWeight += safeDt;
-    this.noiseFloor = clamp(this.calibrationSum / this.calibrationWeight, 0.004, 0.045);
+    this.noiseFloor = clamp(this.calibrationSum / this.calibrationWeight, 0.004, 0.036);
     return this.calibratedMs >= this.calibrationMs;
   }
 
@@ -460,9 +471,14 @@ export class AdaptiveVad {
         return "none";
       }
 
-      // Медленная подстройка шума только в спокойной тишине
+      // В тишине быстро снижаем noiseFloor при затухании фона и лишь минимально поднимаем ниже 0.75 * порога,
+      // чтобы тихий голос собеседника не отравлял порог и не сбрасывал длинный монолог.
       if (this.voicedMs === 0) {
-        this.noiseFloor = clamp(this.noiseFloor + (rms - this.noiseFloor) * 0.04, 0.004, 0.045);
+        if (rms < this.noiseFloor) {
+          this.noiseFloor = clamp(this.noiseFloor + (rms - this.noiseFloor) * 0.08, 0.004, 0.036);
+        } else if (rms < speechThreshold * 0.75) {
+          this.noiseFloor = clamp(this.noiseFloor + (rms - this.noiseFloor) * 0.008, 0.004, 0.036);
+        }
       }
 
       this.silenceMs += safeDt;
@@ -515,11 +531,10 @@ export class AdaptiveVad {
     return "none";
   }
 
-  processBargeInTick(rms: number, dtMs: number): boolean {
+  processBargeInTick(rms: number, dtMs: number, options?: { thresholdOverride?: number }): boolean {
     const safeDt = Math.max(1, dtMs);
-    this.calibrate(rms, safeDt);
-    const { bargeInThreshold } = this.getThresholds();
-    if (rms > bargeInThreshold) {
+    const threshold = options?.thresholdOverride ?? this.getThresholds().bargeInThreshold;
+    if (rms > threshold) {
       this.bargeInHold += safeDt;
       if (this.bargeInHold >= this.bargeInHoldMs) {
         this.bargeInHold = 0;
