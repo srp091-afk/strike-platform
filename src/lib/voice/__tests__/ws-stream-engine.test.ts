@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { AudioPlaybackQueue, VoiceTurnCoordinator } from "../audio-engine";
+import { AdaptiveVad, AudioPlaybackQueue, VoiceTurnCoordinator } from "../audio-engine";
 import {
   ElevenLabsMultiStreamTtsClient,
   RealtimeSttWsClient,
@@ -8,6 +8,7 @@ import {
   base64ToFloat32Pcm,
   downsampleFloat32ToPcm16,
   isSttHallucination,
+  looksLikeIncompleteUtterance,
   pcm16ToBase64,
   resolveElevenLabsWsTtsModel,
   type WsLike,
@@ -92,6 +93,12 @@ async function runTests() {
     assert.equal(isSttHallucination("Спасибо за ответ, всё понятно."), false);
     assert.equal(isSttHallucination("Редактор субтитров А.Семкин"), true);
     assert.equal(isSttHallucination("Привет, расскажите про цены."), false);
+
+    assert.equal(looksLikeIncompleteUtterance("Расскажи, как вы работаете и..."), true);
+    assert.equal(looksLikeIncompleteUtterance("Более подробно получается."), true);
+    assert.equal(looksLikeIncompleteUtterance("Привет, да, расскажи."), false);
+    assert.equal(looksLikeIncompleteUtterance("How long wait engineer?"), false);
+    assert.equal(looksLikeIncompleteUtterance("Какая у вас гарантия?"), false);
     pass("PCM resampling, roundtrip codec, hallucination filter, and ElevenLabs WS model mapping");
   }
 
@@ -178,11 +185,12 @@ async function runTests() {
     assert.deepEqual(events.interims, ["Прив", "Привет"]);
     assert.deepEqual(events.finals, [{ itemId: "i1", text: "Привет" }]);
 
-    // Mute блокирует отправку, clearInputBuffer посылает input_audio_buffer.clear
-    const beforeClear = ws1.sent.length;
+    // Mute очищает серверный буфер и блокирует отправку новых фреймов
     stt.setMuted(true);
+    assert.equal(JSON.parse(ws1.sent[ws1.sent.length - 1]!).type, "input_audio_buffer.clear");
+    const sentAfterMute = ws1.sent.length;
     stt.sendPcm16(new Int16Array([1, 2, 3, 4]));
-    assert.equal(ws1.sent.length, beforeClear);
+    assert.equal(ws1.sent.length, sentAfterMute);
     stt.clearInputBuffer();
     assert.equal(JSON.parse(ws1.sent[ws1.sent.length - 1]!).type, "input_audio_buffer.clear");
     stt.setMuted(false);
@@ -308,6 +316,138 @@ async function runTests() {
     });
     assert.equal(coordinator.getStatus(), "listening");
     pass("VoiceTurnCoordinator integrates cleanly with external WS PCM playback & barge-in");
+  }
+
+  // 6. RealtimeSttWsClient echo shield: blocks speaker audio during mute & flushes pre-roll ring on barge-in
+  {
+    const sockets: MockWebSocket[] = [];
+    const finals: string[] = [];
+    let speechStarts = 0;
+
+    const client = new RealtimeSttWsClient({
+      fetchToken: async () => ({
+        token: "ek_echo",
+        url: "wss://api.openai.com/v1/realtime?intent=transcription",
+        sampleRate: 24_000,
+      }),
+      wsFactory: (url, protocols) => {
+        const ws = new MockWebSocket(url, protocols);
+        sockets.push(ws);
+        return ws;
+      },
+      onSpeechStarted: () => {
+        speechStarts += 1;
+      },
+      onFinalTranscript: (ev) => finals.push(ev.text),
+      chunkSamples: 1200, // 50ms @ 24kHz
+    });
+
+    const p = client.connect();
+    await delay(5);
+    sockets[0]!.emitOpen();
+    sockets[0]!.emitJson({ type: "session.created" });
+    assert.equal(await p, true);
+
+    // Во время речи агента STT ставится на mute: эхо НЕ летит в сокет, события от сервера игнорируются
+    client.setMuted(true);
+    const sentAfterMute = sockets[0]!.sent.length;
+    for (let i = 0; i < 6; i += 1) {
+      client.sendPcm16(new Int16Array(1200).fill(500));
+    }
+    assert.equal(sockets[0]!.sent.length, sentAfterMute);
+    sockets[0]!.emitJson({ type: "input_audio_buffer.speech_started" });
+    sockets[0]!.emitJson({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "echo_1",
+      transcript: "Эхо агента",
+    });
+    assert.equal(speechStarts, 0);
+    assert.deepEqual(finals, []);
+
+    // При перебивании unmute(flushPreRollMs: 250) очищает буфер и сразу шлёт последние 5 фреймов предбуфера
+    client.unmute({ flushPreRollMs: 250 });
+    const afterBargeSent = sockets[0]!.sent.slice(sentAfterMute).map((s) => JSON.parse(s).type);
+    assert.equal(afterBargeSent[0], "input_audio_buffer.clear");
+    assert.equal(afterBargeSent.filter((t) => t === "input_audio_buffer.append").length, 5);
+
+    // Обычное завершение речи агента (flushPreRollMs: 0) только очищает буфер без отправки эха
+    client.setMuted(true);
+    client.sendPcm16(new Int16Array(2400).fill(300));
+    const beforeCleanUnmute = sockets[0]!.sent.length;
+    client.unmute({ flushPreRollMs: 0 });
+    const afterCleanSent = sockets[0]!.sent.slice(beforeCleanUnmute).map((s) => JSON.parse(s).type);
+    assert.deepEqual(afterCleanSent, ["input_audio_buffer.clear"]);
+
+    client.close();
+    pass("RealtimeSttWsClient echo shield blocks playback bleed & flushes pre-roll on barge-in");
+  }
+
+  // 7. ElevenLabsMultiStreamTtsClient multilingual single-socket reuse (languageCode: null) + stale-socket auto-retry + is_final
+  {
+    const sockets: MockWebSocket[] = [];
+    const doneContexts: string[] = [];
+    let tokenCalls = 0;
+
+    const tts = new ElevenLabsMultiStreamTtsClient({
+      fetchToken: async () => {
+        tokenCalls += 1;
+        return {
+          token: `multi_tok_${tokenCalls}`,
+          voiceId: "YjESejviApN7SHrbfnA2",
+          modelId: "eleven_flash_v2_5",
+          outputFormat: "pcm_24000",
+          sampleRate: 24_000,
+          voiceSettings: { stability: 0.36, similarity_boost: 0.78, style: 0.32, speed: 1.02 },
+          languageCode: null,
+        };
+      },
+      wsFactory: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+      onContextDone: (cid) => doneContexts.push(cid),
+    });
+
+    const pRu = tts.beginContext("m1", "ru");
+    await delay(5);
+    assert.equal(sockets.length, 1);
+    assert.equal(sockets[0]!.url.includes("language_code="), false);
+    sockets[0]!.emitOpen();
+    assert.equal(await pRu, true);
+    sockets[0]!.emitJson({ context_id: "m1", is_final: true });
+    assert.deepEqual(doneContexts, ["m1"]);
+
+    // Переключение на английский НЕ пересоздаёт сокет для мультиязычного агента!
+    assert.equal(await tts.beginContext("m2", "en"), true);
+    assert.equal(sockets.length, 1);
+    assert.equal(tokenCalls, 1);
+
+    // Имитируем протухший сокет (send бросает ошибку) — beginContext сам переподключается один раз
+    sockets[0]!.send = () => {
+      throw new Error("broken pipe");
+    };
+    const pRetry = tts.beginContext("m3", "en");
+    await delay(10);
+    assert.equal(sockets.length, 2);
+    sockets[1]!.emitOpen();
+    assert.equal(await pRetry, true);
+
+    tts.close();
+    pass("ElevenLabsMultiStreamTtsClient multilingual single-socket reuse, is_final, and stale-socket retry");
+  }
+
+  // 8. AdaptiveVad.updateAmbientNoiseFloor calibrates thresholds in WS mode
+  {
+    const vad = new AdaptiveVad();
+    assert.equal(vad.getThresholds().isCalibrated, false);
+    for (let i = 0; i < 15; i += 1) {
+      vad.updateAmbientNoiseFloor(0.025, 40);
+    }
+    const calibrated = vad.getThresholds();
+    assert.equal(calibrated.isCalibrated, true);
+    assert.ok(calibrated.noiseFloor >= 0.02 && calibrated.bargeInThreshold >= 0.06);
+    pass("AdaptiveVad.updateAmbientNoiseFloor calibrates barge-in thresholds in WS mode");
   }
 
   console.log(`\nALL ${passed} WS STREAM ENGINE TESTS PASSED`);

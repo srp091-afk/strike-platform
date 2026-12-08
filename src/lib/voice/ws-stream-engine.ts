@@ -67,6 +67,21 @@ export function isSttHallucination(text: string): boolean {
   return STT_HALLUCINATION_RE.test(clean);
 }
 
+const INCOMPLETE_TRAILING_WORD_RE =
+  /(?:\.{3}|…|(?:^|[\s,;:—–-])(?:и|а|но|или|что|чтобы|как|если|когда|потому|поэтому|получается|значит|просто|типа|ну|вот|так|о\s+том|с\s+чего|э+|ээ+|м+|мм+|and|but|or|so|because|that|if|when|well|um+|uh+))\s*[.,…—–-]*$/iu;
+
+/**
+ * Определяет, оборвалась ли реплика на полуслове/союзе («как вы работаете и…», «получается.»),
+ * чтобы дать собеседнику короткое окно (380 мс) на продолжение мысли без преждевременного старта LLM.
+ * Законченные фразы и вопросы («Привет, да, расскажи.», «Какая гарантия?») возвращают `false` (0 мс задержки).
+ */
+export function looksLikeIncompleteUtterance(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  if (/[?!]\s*$/.test(clean)) return false;
+  return INCOMPLETE_TRAILING_WORD_RE.test(clean);
+}
+
 /**
  * Передискретизирует Float32 аудио с микрофона (обычно 44.1/48 кГц) в линейный PCM16 24 кГц.
  */
@@ -157,8 +172,8 @@ export class StreamingTtsTextChunker {
 
     for (;;) {
       const isFirst = this.emittedCount === 0;
-      const minPunctChars = isFirst ? 14 : 24;
-      const minSpaceChars = isFirst ? 28 : 42;
+      const minPunctChars = isFirst ? 10 : 22;
+      const minSpaceChars = isFirst ? 22 : 48;
 
       const punctMatch = this.buffer.match(/[.!?…,:;—–]\s/u);
       if (punctMatch && punctMatch.index !== undefined) {
@@ -241,6 +256,7 @@ export class RealtimeSttWsClient {
 
   private pcmAccum = new Int16Array(0);
   private pendingChunks: string[] = [];
+  private mutedRingChunks: string[] = [];
   private interimOrder: string[] = [];
   private interimByItem = new Map<string, string>();
   private completedItemIds = new Set<string>();
@@ -267,7 +283,7 @@ export class RealtimeSttWsClient {
     this.onFinalTranscript = options.onFinalTranscript;
     this.onConnected = options.onConnected;
     this.onFallbackRequired = options.onFallbackRequired;
-    this.chunkSamples = options.chunkSamples ?? 2400; // 100 ms при 24 кГц
+    this.chunkSamples = options.chunkSamples ?? 1200; // 50 ms при 24 кГц
     this.maxReconnects = options.maxReconnects ?? 2;
     this.nowFn = options.nowFn ?? (() => performance.now());
   }
@@ -276,11 +292,59 @@ export class RealtimeSttWsClient {
     return Boolean(this.ws && this.ws.readyState === WS_READY_OPEN && this.sessionReady);
   }
 
+  isMuted(): boolean {
+    return this.muted;
+  }
+
   setMuted(muted: boolean) {
-    this.muted = muted;
     if (muted) {
+      this.muted = true;
       this.pcmAccum = new Int16Array(0);
       this.pendingChunks = [];
+      this.mutedRingChunks = [];
+      this.interimOrder = [];
+      this.interimByItem.clear();
+      if (this.ws && this.ws.readyState === WS_READY_OPEN) {
+        try {
+          this.ws.send(JSON.stringify({ type: "input_audio_buffer.clear" }));
+        } catch {
+          // ignore send errors
+        }
+      }
+      return;
+    }
+    this.unmute({ flushPreRollMs: 0 });
+  }
+
+  /**
+   * Снимает mute с входящего STT-канала: сбрасывает серверный буфер эха и при barge-in
+   * доотправляет последние `flushPreRollMs` мс локального предбуфера, чтобы не съедать первый слог.
+   */
+  unmute(options?: { flushPreRollMs?: number }) {
+    const preRollMs = Math.max(0, options?.flushPreRollMs ?? 0);
+    const savedRing = preRollMs > 0 ? [...this.mutedRingChunks] : [];
+    this.muted = false;
+    this.mutedRingChunks = [];
+    this.pcmAccum = new Int16Array(0);
+    this.pendingChunks = [];
+    this.interimOrder = [];
+    this.interimByItem.clear();
+
+    if (this.ws && this.ws.readyState === WS_READY_OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ type: "input_audio_buffer.clear" }));
+      } catch {
+        // ignore send errors
+      }
+    }
+
+    if (savedRing.length > 0) {
+      const chunkMs = Math.max(10, (this.chunkSamples / 24_000) * 1000);
+      const keepCount = Math.max(1, Math.min(savedRing.length, Math.ceil(preRollMs / chunkMs)));
+      const slice = savedRing.slice(-keepCount);
+      for (const b64 of slice) {
+        this.enqueueOrSendAudioChunk(b64);
+      }
     }
   }
 
@@ -369,17 +433,20 @@ export class RealtimeSttWsClient {
           }
 
           if (eventType === "input_audio_buffer.speech_started") {
+            if (this.muted) return;
             this.onSpeechStarted?.(this.nowFn());
             return;
           }
 
           if (eventType === "input_audio_buffer.speech_stopped") {
+            if (this.muted) return;
             this.lastSpeechStoppedAtMs = this.nowFn();
             this.onSpeechStopped?.(this.lastSpeechStoppedAtMs);
             return;
           }
 
           if (eventType === "conversation.item.input_audio_transcription.delta") {
+            if (this.muted) return;
             const itemId = typeof msg.item_id === "string" ? msg.item_id : "default";
             const delta = typeof msg.delta === "string" ? msg.delta : "";
             if (!delta) return;
@@ -404,6 +471,7 @@ export class RealtimeSttWsClient {
             this.recordCompletedItem(itemId);
             this.interimByItem.delete(itemId);
             this.interimOrder = this.interimOrder.filter((id) => id !== itemId);
+            if (this.muted) return;
 
             const transcript = typeof msg.transcript === "string" ? msg.transcript.trim() : "";
             const sttLatencyMs =
@@ -457,18 +525,25 @@ export class RealtimeSttWsClient {
   }
 
   sendPcm16(pcm: Int16Array) {
-    if (this.disposed || this.muted || pcm.length === 0) return;
+    if (this.disposed || pcm.length === 0) return;
 
     const merged = new Int16Array(this.pcmAccum.length + pcm.length);
     merged.set(this.pcmAccum, 0);
     merged.set(pcm, this.pcmAccum.length);
 
     let offset = 0;
+    const maxRingChunks = Math.max(6, Math.ceil((24_000 * 0.5) / this.chunkSamples));
     while (merged.length - offset >= this.chunkSamples) {
       const slice = merged.subarray(offset, offset + this.chunkSamples);
       offset += this.chunkSamples;
       const b64 = pcm16ToBase64(slice);
-      if (b64) {
+      if (!b64) continue;
+      if (this.muted) {
+        if (this.mutedRingChunks.length >= maxRingChunks) {
+          this.mutedRingChunks.shift();
+        }
+        this.mutedRingChunks.push(b64);
+      } else {
         this.enqueueOrSendAudioChunk(b64);
       }
     }
@@ -484,6 +559,7 @@ export class RealtimeSttWsClient {
     }
     this.pcmAccum = new Int16Array(0);
     this.pendingChunks = [];
+    this.mutedRingChunks = [];
     const active = this.ws;
     this.ws = null;
     if (active) {
@@ -508,7 +584,7 @@ export class RealtimeSttWsClient {
         // fall through to buffer/reconnect
       }
     }
-    if (this.pendingChunks.length >= 15) {
+    if (this.pendingChunks.length >= 30) {
       this.pendingChunks.shift();
     }
     this.pendingChunks.push(base64);
@@ -563,6 +639,7 @@ type TtsContextMeta = {
   receivedAudio: boolean;
   chunkCount: number;
   sampleRate: number;
+  finishTimer: ReturnType<typeof setTimeout> | null;
 };
 
 /**
@@ -587,6 +664,7 @@ export class ElevenLabsMultiStreamTtsClient {
   private ws: WsLike | null = null;
   private tokenInfo: TtsWsTokenPayload | null = null;
   private currentLanguage: string | null = null;
+  private lastActivityAt = 0;
   private connectPromise: Promise<boolean> | null = null;
   private disposed = false;
 
@@ -639,12 +717,17 @@ export class ElevenLabsMultiStreamTtsClient {
         ? languageCode.trim().toLowerCase()
         : null;
 
-    if (this.isOpen() && (!normalizedLang || normalizedLang === this.currentLanguage || !this.currentLanguage)) {
+    const isStaleIdle = this.lastActivityAt > 0 && this.nowFn() - this.lastActivityAt > 145_000;
+    if (
+      this.isOpen() &&
+      !isStaleIdle &&
+      (!normalizedLang || !this.currentLanguage || normalizedLang === this.currentLanguage)
+    ) {
       return true;
     }
 
-    if (this.isOpen() && normalizedLang && normalizedLang !== this.currentLanguage) {
-      this.tearDownSocket("language_switch");
+    if (this.isOpen() && (isStaleIdle || (this.currentLanguage && normalizedLang && normalizedLang !== this.currentLanguage))) {
+      this.tearDownSocket(isStaleIdle ? "idle_refresh" : "language_switch");
     }
 
     if (this.connectPromise) return this.connectPromise;
@@ -661,7 +744,7 @@ export class ElevenLabsMultiStreamTtsClient {
         inactivity_timeout: "180",
         single_use_token: payload.token,
       });
-      const langToUse = payload.languageCode ?? normalizedLang;
+      const langToUse = payload.languageCode === undefined ? normalizedLang : payload.languageCode;
       if (langToUse) {
         qs.set("language_code", langToUse);
       }
@@ -702,6 +785,7 @@ export class ElevenLabsMultiStreamTtsClient {
             finish(false);
             return;
           }
+          this.lastActivityAt = this.nowFn();
           finish(true);
         };
 
@@ -724,6 +808,7 @@ export class ElevenLabsMultiStreamTtsClient {
           if (!cid || this.cancelledContexts.has(cid)) return;
 
           const meta = this.contextMeta.get(cid);
+          this.lastActivityAt = this.nowFn();
           if (typeof msg.audio === "string" && msg.audio.length > 0) {
             const samples = base64ToFloat32Pcm(msg.audio);
             if (samples.length > 0) {
@@ -732,6 +817,9 @@ export class ElevenLabsMultiStreamTtsClient {
               if (meta) {
                 meta.receivedAudio = true;
                 meta.chunkCount += 1;
+                if (meta.finishTimer) {
+                  this.armFinishWatchdog(cid, meta, 6000);
+                }
               }
               this.onAudioChunk?.({
                 contextId: cid,
@@ -745,14 +833,14 @@ export class ElevenLabsMultiStreamTtsClient {
 
           if (msg.error) {
             const errStr = typeof msg.error === "string" ? msg.error : JSON.stringify(msg.error);
-            this.contextMeta.delete(cid);
+            this.clearContextMeta(cid);
             if (this.activeContextId === cid) this.activeContextId = null;
             this.onContextError?.(cid, errStr);
             return;
           }
 
-          if (msg.isFinal === true) {
-            this.contextMeta.delete(cid);
+          if (msg.isFinal === true || msg.is_final === true) {
+            this.clearContextMeta(cid);
             if (this.activeContextId === cid) this.activeContextId = null;
             this.onContextDone?.(cid);
           }
@@ -769,7 +857,7 @@ export class ElevenLabsMultiStreamTtsClient {
           if (this.ws === ws) {
             this.ws = null;
             this.activeContextId = null;
-            this.contextMeta.clear();
+            this.clearAllContextMetas();
           }
           if (!settled) {
             finish(false);
@@ -801,34 +889,46 @@ export class ElevenLabsMultiStreamTtsClient {
       this.cancelContext(this.activeContextId);
     }
 
-    const ok = await this.ensureConnected(languageCode);
-    if (!ok || !this.ws || this.ws.readyState !== WS_READY_OPEN || !this.tokenInfo || this.cancelledContexts.has(contextId)) {
-      return false;
-    }
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const ok = await this.ensureConnected(languageCode);
+      if (
+        !ok ||
+        !this.ws ||
+        this.ws.readyState !== WS_READY_OPEN ||
+        !this.tokenInfo ||
+        this.cancelledContexts.has(contextId)
+      ) {
+        return false;
+      }
 
-    this.activeContextId = contextId;
-    this.contextMeta.set(contextId, {
-      startedAt: this.nowFn(),
-      receivedAudio: false,
-      chunkCount: 0,
-      sampleRate: this.tokenInfo.sampleRate || 24_000,
-    });
+      this.activeContextId = contextId;
+      this.contextMeta.set(contextId, {
+        startedAt: this.nowFn(),
+        receivedAudio: false,
+        chunkCount: 0,
+        sampleRate: this.tokenInfo.sampleRate || 24_000,
+        finishTimer: null,
+      });
 
-    try {
-      this.ws.send(
-        JSON.stringify({
-          context_id: contextId,
-          text: " ",
-          voice_settings: this.tokenInfo.voiceSettings,
-          generation_config: { chunk_length_schedule: [50, 90, 120, 150] },
-        }),
-      );
-      return true;
-    } catch {
-      this.contextMeta.delete(contextId);
-      if (this.activeContextId === contextId) this.activeContextId = null;
-      return false;
+      try {
+        this.ws.send(
+          JSON.stringify({
+            context_id: contextId,
+            text: " ",
+            voice_settings: this.tokenInfo.voiceSettings,
+            generation_config: { chunk_length_schedule: [50, 80, 110, 140] },
+          }),
+        );
+        this.lastActivityAt = this.nowFn();
+        return true;
+      } catch {
+        this.clearContextMeta(contextId);
+        if (this.activeContextId === contextId) this.activeContextId = null;
+        this.tearDownSocket("send_failed");
+        if (attempt === 1) return false;
+      }
     }
+    return false;
   }
 
   pushText(contextId: string, text: string, flush = false): boolean {
@@ -843,6 +943,7 @@ export class ElevenLabsMultiStreamTtsClient {
           ...(flush ? { flush: true } : {}),
         }),
       );
+      this.lastActivityAt = this.nowFn();
       return true;
     } catch {
       return false;
@@ -852,10 +953,13 @@ export class ElevenLabsMultiStreamTtsClient {
   finishContext(contextId: string) {
     if (this.disposed || this.cancelledContexts.has(contextId)) return;
     if (!this.ws || this.ws.readyState !== WS_READY_OPEN) return;
-    if (!this.contextMeta.has(contextId)) return;
+    const meta = this.contextMeta.get(contextId);
+    if (!meta) return;
     try {
       this.ws.send(JSON.stringify({ context_id: contextId, text: "", flush: true }));
       this.ws.send(JSON.stringify({ context_id: contextId, close_context: true }));
+      this.lastActivityAt = this.nowFn();
+      this.armFinishWatchdog(contextId, meta, meta.receivedAudio ? 6000 : 4000);
     } catch {
       // ignore close errors
     }
@@ -867,13 +971,14 @@ export class ElevenLabsMultiStreamTtsClient {
       if (oldest !== undefined) this.cancelledContexts.delete(oldest);
     }
     this.cancelledContexts.add(contextId);
-    this.contextMeta.delete(contextId);
+    this.clearContextMeta(contextId);
     if (this.activeContextId === contextId) {
       this.activeContextId = null;
     }
     if (this.ws && this.ws.readyState === WS_READY_OPEN) {
       try {
         this.ws.send(JSON.stringify({ context_id: contextId, close_context: true }));
+        this.lastActivityAt = this.nowFn();
       } catch {
         // ignore cancel errors
       }
@@ -889,8 +994,42 @@ export class ElevenLabsMultiStreamTtsClient {
   close() {
     this.disposed = true;
     this.activeContextId = null;
-    this.contextMeta.clear();
+    this.clearAllContextMetas();
     this.tearDownSocket("client_close");
+  }
+
+  private armFinishWatchdog(contextId: string, meta: TtsContextMeta, timeoutMs: number) {
+    if (meta.finishTimer) clearTimeout(meta.finishTimer);
+    meta.finishTimer = setTimeout(() => {
+      const current = this.contextMeta.get(contextId);
+      if (!current || this.disposed || this.cancelledContexts.has(contextId)) return;
+      this.clearContextMeta(contextId);
+      if (this.activeContextId === contextId) this.activeContextId = null;
+      if (current.receivedAudio) {
+        this.onContextDone?.(contextId);
+      } else {
+        this.onContextError?.(contextId, "Таймаут ожидания завершения TTS WebSocket.");
+      }
+    }, timeoutMs);
+  }
+
+  private clearContextMeta(contextId: string) {
+    const meta = this.contextMeta.get(contextId);
+    if (meta?.finishTimer) {
+      clearTimeout(meta.finishTimer);
+      meta.finishTimer = null;
+    }
+    this.contextMeta.delete(contextId);
+  }
+
+  private clearAllContextMetas() {
+    for (const meta of this.contextMeta.values()) {
+      if (meta.finishTimer) {
+        clearTimeout(meta.finishTimer);
+        meta.finishTimer = null;
+      }
+    }
+    this.contextMeta.clear();
   }
 
   private tearDownSocket(reason: string) {
@@ -929,6 +1068,7 @@ export class PcmStreamAudioPlayer {
   private streamEnded = false;
   private startedInTurn = false;
   private playbackEpoch = 0;
+  private endWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: {
     getAudioContext: () => AudioContext | null;
@@ -959,6 +1099,10 @@ export class PcmStreamAudioPlayer {
     this.streamEnded = false;
     this.startedInTurn = false;
     this.nextPlayTime = 0;
+    if (this.endWatchdogTimer) {
+      clearTimeout(this.endWatchdogTimer);
+      this.endWatchdogTimer = null;
+    }
   }
 
   enqueuePcm(samples: Float32Array, sampleRate = 24_000): boolean {
@@ -969,6 +1113,10 @@ export class PcmStreamAudioPlayer {
 
     void ctx.resume();
     this.streamEnded = false;
+    if (this.endWatchdogTimer) {
+      clearTimeout(this.endWatchdogTimer);
+      this.endWatchdogTimer = null;
+    }
     this.onRmsMeasured?.(samples);
 
     const buffer = ctx.createBuffer(1, samples.length, sampleRate);
@@ -977,7 +1125,8 @@ export class PcmStreamAudioPlayer {
     const source = ctx.createBufferSource();
     source.buffer = buffer;
 
-    const scheduledStart = Math.max(ctx.currentTime + 0.015, this.nextPlayTime);
+    const leadSec = this.startedInTurn ? 0.004 : 0.025;
+    const scheduledStart = Math.max(ctx.currentTime + leadSec, this.nextPlayTime);
     this.nextPlayTime = scheduledStart + buffer.duration;
 
     let clipGain: GainNode | null = null;
@@ -1024,11 +1173,7 @@ export class PcmStreamAudioPlayer {
       }
       if (this.playbackEpoch !== epochAtSchedule) return;
       if (this.activeSources.size === 0 && this.streamEnded) {
-        this.nextPlayTime = 0;
-        if (this.speaking) {
-          this.speaking = false;
-          this.onSpeakingChange(false);
-        }
+        this.finishTurnPlayback();
       }
     };
 
@@ -1056,12 +1201,20 @@ export class PcmStreamAudioPlayer {
   markStreamEnded() {
     this.streamEnded = true;
     if (this.activeSources.size === 0) {
-      this.nextPlayTime = 0;
-      if (this.speaking) {
-        this.speaking = false;
-        this.onSpeakingChange(false);
-      }
+      this.finishTurnPlayback();
+      return;
     }
+    const ctx = this.getAudioContext();
+    const remainingMs = ctx ? Math.max(0, Math.round((this.nextPlayTime - ctx.currentTime) * 1000)) : 0;
+    const epochAtMark = this.playbackEpoch;
+    if (this.endWatchdogTimer) {
+      clearTimeout(this.endWatchdogTimer);
+    }
+    this.endWatchdogTimer = setTimeout(() => {
+      if (this.playbackEpoch !== epochAtMark || !this.streamEnded) return;
+      this.endWatchdogTimer = null;
+      this.stopAll();
+    }, Math.max(1500, remainingMs + 1000));
   }
 
   stopAll() {
@@ -1069,6 +1222,10 @@ export class PcmStreamAudioPlayer {
     this.streamEnded = false;
     this.startedInTurn = false;
     this.nextPlayTime = 0;
+    if (this.endWatchdogTimer) {
+      clearTimeout(this.endWatchdogTimer);
+      this.endWatchdogTimer = null;
+    }
     const sources = [...this.activeSources];
     this.activeSources.clear();
     for (const source of sources) {
@@ -1084,6 +1241,18 @@ export class PcmStreamAudioPlayer {
         // ignore
       }
     }
+    if (this.speaking) {
+      this.speaking = false;
+      this.onSpeakingChange(false);
+    }
+  }
+
+  private finishTurnPlayback() {
+    if (this.endWatchdogTimer) {
+      clearTimeout(this.endWatchdogTimer);
+      this.endWatchdogTimer = null;
+    }
+    this.nextPlayTime = 0;
     if (this.speaking) {
       this.speaking = false;
       this.onSpeakingChange(false);

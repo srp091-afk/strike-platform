@@ -851,7 +851,7 @@ export async function synthesizeVoiceStream(
   const requestedModel = normalizeVoiceTtsModel(input.ttsModel || DEFAULT_VOICE_TTS_MODEL);
   const candidates = selectElevenLabsCandidateModels(
     requestedModel,
-    input.lowLatency === true,
+    input.lowLatency === true || input.filler === true,
     unsupportedElevenLabsModels,
     UNSUPPORTED_MODEL_TTL_MS,
   );

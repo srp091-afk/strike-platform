@@ -28,6 +28,7 @@ import {
   RealtimeSttWsClient,
   StreamingTtsTextChunker,
   downsampleFloat32ToPcm16,
+  looksLikeIncompleteUtterance,
   type SttWsTokenPayload,
   type TtsWsTokenPayload,
   type WsTokensResponsePayload,
@@ -280,6 +281,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const [error, setError] = useState<string | null>(null);
   const [limitReached, setLimitReached] = useState(false);
   const [checkInAttempts, setCheckInAttempts] = useState(0);
+  const [isBooting, setIsBooting] = useState(false);
 
   const supported = useSyncExternalStore(subscribeNoop, getClientMediaSupport, () => true);
 
@@ -296,6 +298,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
 
   const limitReachedRef = useRef(false);
   const micOnRef = useRef(false);
+  const isBootingRef = useRef(false);
   const isRecordingRef = useRef(false);
   const isReplyingRef = useRef(false);
   const isSpeakingRef = useRef(false);
@@ -368,6 +371,9 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const pcmPlayerRef = useRef<PcmStreamAudioPlayer | null>(null);
   const wsSttActiveRef = useRef(false);
   const wsTtsEnabledRef = useRef(false);
+  const wsTtsConsecutiveFailsRef = useRef(0);
+  const echoTailTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wsMergeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wsSpeechStoppedAtRef = useRef(0);
   const latestMicRmsRef = useRef(0);
   const wsTurnSeqRef = useRef(0);
@@ -407,11 +413,43 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     setIsSpeaking(next);
   }, []);
 
+  const syncSttEchoShield = useCallback((speaking: boolean) => {
+    const sttClient = sttWsClientRef.current;
+    if (!sttClient || !wsSttActiveRef.current) return;
+    if (echoTailTimerRef.current) {
+      clearTimeout(echoTailTimerRef.current);
+      echoTailTimerRef.current = null;
+    }
+    if (wsMergeTimerRef.current) {
+      clearTimeout(wsMergeTimerRef.current);
+      wsMergeTimerRef.current = null;
+    }
+    if (speaking) {
+      sttClient.setMuted(true);
+      return;
+    }
+    // Короткий 140-мс хвост затухания динамика перед снятием mute, чтобы эхо последней фразы не улетело в STT.
+    echoTailTimerRef.current = setTimeout(() => {
+      echoTailTimerRef.current = null;
+      if (!micOnRef.current || !wsSttActiveRef.current) return;
+      if (
+        pcmPlayerRef.current?.isSpeaking() ||
+        playbackQueueRef.current?.isSpeaking() ||
+        Boolean(thinkingBridgeDoneRef.current)
+      ) {
+        return;
+      }
+      sttWsClientRef.current?.unmute({ flushPreRollMs: 0 });
+    }, 140);
+  }, []);
+
   const syncCombinedSpeakingState = useCallback(() => {
     const queueSpeaking = playbackQueueRef.current?.isSpeaking() ?? false;
     const pcmSpeaking = pcmPlayerRef.current?.isSpeaking() ?? false;
-    setSpeakingState(queueSpeaking || pcmSpeaking);
-  }, [setSpeakingState]);
+    const anySpeaking = queueSpeaking || pcmSpeaking;
+    setSpeakingState(anySpeaking);
+    syncSttEchoShield(anySpeaking);
+  }, [setSpeakingState, syncSttEchoShield]);
 
   const setUserSpeakingState = useCallback((next: boolean, label = "") => {
     userSpeakingRef.current = next;
@@ -505,13 +543,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       getAudioContext: () => audioCtxRef.current,
       getOutputNode: () => mainGainRef.current ?? limiterRef.current,
       getAnalyserNode: () => analyserRef.current,
-      onSpeakingChange: (speaking) => {
-        if (!configRef.current.allowInterruptions && sttWsClientRef.current) {
-          sttWsClientRef.current.setMuted(speaking);
-          if (!speaking) {
-            sttWsClientRef.current.clearInputBuffer();
-          }
-        }
+      onSpeakingChange: () => {
         syncCombinedSpeakingState();
       },
       onFirstAudioStarted: () => {
@@ -821,13 +853,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       disposeClip: ({ url }) => {
         if (url) URL.revokeObjectURL(url);
       },
-      onSpeakingChange: (speaking) => {
-        if (!configRef.current.allowInterruptions && sttWsClientRef.current) {
-          sttWsClientRef.current.setMuted(speaking);
-          if (!speaking) {
-            sttWsClientRef.current.clearInputBuffer();
-          }
-        }
+      onSpeakingChange: () => {
         syncCombinedSpeakingState();
       },
       onFirstClipStarted: () => {
@@ -1068,10 +1094,21 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
 
   const releaseMic = useCallback(() => {
     micOnRef.current = false;
+    isBootingRef.current = false;
+    setIsBooting(false);
     isRecordingRef.current = false;
     wsSttActiveRef.current = false;
     wsTtsEnabledRef.current = false;
+    wsTtsConsecutiveFailsRef.current = 0;
     wsSpeechStoppedAtRef.current = 0;
+    if (echoTailTimerRef.current) {
+      clearTimeout(echoTailTimerRef.current);
+      echoTailTimerRef.current = null;
+    }
+    if (wsMergeTimerRef.current) {
+      clearTimeout(wsMergeTimerRef.current);
+      wsMergeTimerRef.current = null;
+    }
     latestMicRmsRef.current = 0;
     activeWsTtsTurnRef.current = null;
     stopVadMonitorLoop();
@@ -1418,7 +1455,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             language: cfg.language,
             fallbackLanguage: activeLang,
             voiceId: cfg.voiceId,
-          }).slice(0, 6),
+          }).slice(0, 3),
         );
       }
       if (cfg.thinkingFillers.enabled) {
@@ -1429,7 +1466,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             language: cfg.language,
             fallbackLanguage: activeLang,
             voiceId: cfg.voiceId,
-          }).slice(0, 5),
+          }).slice(0, 2),
         );
       }
 
@@ -1441,14 +1478,17 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       preloadInFlightRef.current = true;
       void (async () => {
         try {
-          await new Promise((resolve) => setTimeout(resolve, 250));
+          await new Promise((resolve) => setTimeout(resolve, 2600));
           for (const phrase of missing) {
-            while (micOnRef.current && (isReplyingRef.current || isSpeakingRef.current)) {
-              await new Promise((resolve) => setTimeout(resolve, 250));
+            while (
+              micOnRef.current &&
+              (isBootingRef.current || isReplyingRef.current || isSpeakingRef.current)
+            ) {
+              await new Promise((resolve) => setTimeout(resolve, 320));
             }
             if (!micOnRef.current || limitReachedRef.current) break;
             await fetchFillerBlob(phrase, token, undefined, activeLang);
-            await new Promise((resolve) => setTimeout(resolve, 180));
+            await new Promise((resolve) => setTimeout(resolve, 320));
           }
         } finally {
           preloadInFlightRef.current = false;
@@ -1583,8 +1623,16 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         clearTimeout(restartTimerRef.current);
         restartTimerRef.current = null;
       }
-      if (shouldResume && micOnRef.current && !limitReachedRef.current && !wsSttActiveRef.current) {
-        startRecorderRef.current({ preSeedVoice: options?.preSeedVoice });
+      if (echoTailTimerRef.current) {
+        clearTimeout(echoTailTimerRef.current);
+        echoTailTimerRef.current = null;
+      }
+      if (shouldResume && micOnRef.current && !limitReachedRef.current) {
+        if (wsSttActiveRef.current && sttWsClientRef.current) {
+          sttWsClientRef.current.unmute({ flushPreRollMs: options?.preSeedVoice ? 380 : 0 });
+        } else {
+          startRecorderRef.current({ preSeedVoice: options?.preSeedVoice });
+        }
       }
     },
     [setReplyingState, setSpeakingState, stopSpeaking],
@@ -1659,6 +1707,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           const activeTurn = activeWsTtsTurnRef.current;
           if (!activeTurn || activeTurn.contextId !== contextId || activeTurn.failed) return;
           activeTurn.receivedAudio = true;
+          wsTtsConsecutiveFailsRef.current = 0;
           if (isFirstChunk && perfRef.current) {
             perfRef.current.tts1TtfbMs = firstAudioMs;
             perfRef.current.tts1Ms = firstAudioMs;
@@ -1745,7 +1794,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       ttsWsClientRef.current.finishContext(contextId);
 
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 4000);
+        const timer = setTimeout(resolve, 2600);
         turn.resolveWaiter = () => {
           if (turn.receivedAudio || turn.done || turn.failed) {
             clearTimeout(timer);
@@ -1759,8 +1808,12 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       });
 
       if (!turn.receivedAudio || turn.failed) {
-        wsTtsEnabledRef.current = false;
+        wsTtsConsecutiveFailsRef.current += 1;
+        if (wsTtsConsecutiveFailsRef.current >= 3) {
+          wsTtsEnabledRef.current = false;
+        }
         activeWsTtsTurnRef.current = null;
+        ttsWsClientRef.current.cancelContext(contextId);
         pcmPlayerRef.current.stopAll();
         void token;
         return false;
@@ -1891,7 +1944,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         !micOnRef.current ||
         !isReplyingRef.current ||
         playbackQueueRef.current?.isSpeaking() ||
-        playbackQueueRef.current?.isPlaying()
+        playbackQueueRef.current?.isPlaying() ||
+        pcmPlayerRef.current?.isSpeaking() ||
+        activeWsTtsTurnRef.current?.receivedAudio
       ) {
         return false;
       }
@@ -1971,6 +2026,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             thinkingBridgeResolveRef.current = null;
             resolver?.();
           }
+          if (!pcmPlayerRef.current?.isSpeaking() && !playbackQueueRef.current?.isSpeaking()) {
+            syncSttEchoShield(false);
+          }
         };
 
         thinkingBridgeWatchdogRef.current = setTimeout(
@@ -1979,6 +2037,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         );
         source.onended = finishBridge;
         lastPlaybackStartAtRef.current = performance.now();
+        syncSttEchoShield(true);
         try {
           source.start(0, trimStart, clip.trimDurationSec ?? undefined);
           return true;
@@ -2003,7 +2062,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       }
       return false;
     },
-    [ensureAudio, stopThinkingBridge],
+    [ensureAudio, stopThinkingBridge, syncSttEchoShield],
   );
 
   const streamChatTurn = useCallback(
@@ -2132,7 +2191,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
                 firstMainClipReady ||
                 (firstChunkDispatched && firstChunkStartsWithAck) ||
                 playbackQueueRef.current?.isSpeaking() ||
-                playbackQueueRef.current?.isPlaying()
+                playbackQueueRef.current?.isPlaying() ||
+                pcmPlayerRef.current?.isSpeaking() ||
+                activeWsTtsTurnRef.current?.receivedAudio
               ) {
                 return;
               }
@@ -2144,6 +2205,8 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
                 (firstChunkDispatched && firstChunkStartsWithAck) ||
                 playbackQueueRef.current?.isSpeaking() ||
                 playbackQueueRef.current?.isPlaying() ||
+                pcmPlayerRef.current?.isSpeaking() ||
+                activeWsTtsTurnRef.current?.receivedAudio ||
                 !clip
               ) {
                 return;
@@ -2166,6 +2229,104 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       pendingUserMessageRef.current = userEntry;
       historyRef.current = [...historyRef.current, userEntry];
       const ttftLinked = linkAbortSignal(controllers.chatSignal, VOICE_TIMEOUTS_MS.chatTtft);
+
+      let activeHttpMode = !useWsTts;
+      let wsTurnState: ActiveWsTtsTurn | null = null;
+      let wsBeginPromise: Promise<boolean> | null = null;
+      let wsPendingChunks: Array<{ text: string; flush: boolean }> = [];
+      let wsLeadBuffer = "";
+      let wsLeadFlushed = false;
+
+      const enqueueHttpSentences = (sentences: string[]) => {
+        if (sentences.length === 0 || controllers.chatSignal.aborted) return;
+        for (const sentence of sentences) {
+          const isFirst = ttsEnqueued === 0;
+          const sentenceToSpeak = isFirst ? stripRedundantLeadingAck(sentence, turnBridgePhrase) : sentence;
+          if (isFirst) {
+            firstChunkDispatched = true;
+            firstChunkStartsWithAck = startsWithVoiceAck(sentenceToSpeak);
+            if (perfRef.current) {
+              perfRef.current.firstSentenceMs = Math.round(performance.now() - chatStartAt);
+            }
+          }
+          ttsEnqueued += 1;
+          if (perfRef.current) {
+            perfRef.current.chunksCount = ttsEnqueued;
+          }
+          const ttsSignal = controllers.getTtsSignal();
+          const prevContext = previousSpokenText || undefined;
+          previousSpokenText = [previousSpokenText, sentenceToSpeak].filter(Boolean).join(" ").slice(-280);
+          const clipPromise = fetchSpeech(sentenceToSpeak, token, ttsSignal, isFirst, prevContext, turnLang).then((clip) => {
+            if (isFirst && clip) {
+              firstMainClipReady = true;
+              cancelPendingFiller();
+            }
+            return clip;
+          });
+          playbackQueueRef.current?.enqueue(clipPromise);
+        }
+      };
+
+      const switchTurnToHttpFallback = () => {
+        if (activeHttpMode) return;
+        activeHttpMode = true;
+        wsTtsConsecutiveFailsRef.current += 1;
+        if (wsTtsConsecutiveFailsRef.current >= 3) {
+          wsTtsEnabledRef.current = false;
+        }
+        wsPendingChunks = [];
+        if (wsTurnState && activeWsTtsTurnRef.current === wsTurnState) {
+          ttsWsClientRef.current?.cancelContext(wsTurnState.contextId);
+          activeWsTtsTurnRef.current = null;
+        }
+        pcmPlayerRef.current?.stopAll();
+        if (perfRef.current) {
+          perfRef.current.tts1Mode = "buf";
+        }
+        if (reply.content.trim() && !controllers.chatSignal.aborted) {
+          splitter.reset();
+          const accumulatedSentences = splitter.push(reply.content);
+          enqueueHttpSentences(accumulatedSentences);
+        }
+      };
+
+      // Открываем/прогреваем контекст ElevenLabs WS ПАРАЛЛЕЛЬНО с HTTP-запросом /chat (экономия 600-1200 мс на реконнекте).
+      if (useWsTts && ttsWsClientRef.current && pcmPlayerRef.current) {
+        const contextId = `turn-${++wsTurnSeqRef.current}`;
+        wsTurnState = {
+          contextId,
+          receivedAudio: false,
+          done: false,
+          failed: false,
+          resolveWaiter: null,
+          onFallback: () => switchTurnToHttpFallback(),
+          pendingAudioWhileBridge: [],
+          drainingBridge: false,
+        };
+        activeWsTtsTurnRef.current = wsTurnState;
+        pcmPlayerRef.current.beginTurn();
+        wsBeginPromise = ttsWsClientRef.current
+          .beginContext(contextId, turnLang)
+          .then((ok) => {
+            if (!ok || controllers.chatSignal.aborted || activeWsTtsTurnRef.current !== wsTurnState) {
+              if (!ok && !controllers.chatSignal.aborted) {
+                switchTurnToHttpFallback();
+              }
+              return false;
+            }
+            const queued = wsPendingChunks.splice(0);
+            for (const item of queued) {
+              ttsWsClientRef.current?.pushText(contextId, item.text, item.flush);
+            }
+            return true;
+          })
+          .catch(() => {
+            if (!controllers.chatSignal.aborted) {
+              switchTurnToHttpFallback();
+            }
+            return false;
+          });
+      }
 
       try {
         const response = await fetch("/api/voice/public/chat", {
@@ -2208,100 +2369,6 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
 
         historyRef.current = [...historyRef.current, reply];
 
-        let activeHttpMode = !useWsTts;
-        let wsTurnState: ActiveWsTtsTurn | null = null;
-        let wsBeginPromise: Promise<boolean> | null = null;
-        let wsPendingChunks: Array<{ text: string; flush: boolean }> = [];
-        let wsLeadBuffer = "";
-        let wsLeadFlushed = false;
-
-        const enqueueHttpSentences = (sentences: string[]) => {
-          if (sentences.length === 0 || controllers.chatSignal.aborted) return;
-          for (const sentence of sentences) {
-            const isFirst = ttsEnqueued === 0;
-            const sentenceToSpeak = isFirst ? stripRedundantLeadingAck(sentence, turnBridgePhrase) : sentence;
-            if (isFirst) {
-              firstChunkDispatched = true;
-              firstChunkStartsWithAck = startsWithVoiceAck(sentenceToSpeak);
-              if (perfRef.current) {
-                perfRef.current.firstSentenceMs = Math.round(performance.now() - chatStartAt);
-              }
-            }
-            ttsEnqueued += 1;
-            if (perfRef.current) {
-              perfRef.current.chunksCount = ttsEnqueued;
-            }
-            const ttsSignal = controllers.getTtsSignal();
-            const prevContext = previousSpokenText || undefined;
-            previousSpokenText = [previousSpokenText, sentenceToSpeak].filter(Boolean).join(" ").slice(-280);
-            const clipPromise = fetchSpeech(sentenceToSpeak, token, ttsSignal, isFirst, prevContext, turnLang).then((clip) => {
-              if (isFirst && clip) {
-                firstMainClipReady = true;
-                cancelPendingFiller();
-              }
-              return clip;
-            });
-            playbackQueueRef.current?.enqueue(clipPromise);
-          }
-        };
-
-        const switchTurnToHttpFallback = () => {
-          if (activeHttpMode) return;
-          activeHttpMode = true;
-          wsTtsEnabledRef.current = false;
-          wsPendingChunks = [];
-          if (wsTurnState && activeWsTtsTurnRef.current === wsTurnState) {
-            ttsWsClientRef.current?.cancelContext(wsTurnState.contextId);
-            activeWsTtsTurnRef.current = null;
-          }
-          pcmPlayerRef.current?.stopAll();
-          if (perfRef.current) {
-            perfRef.current.tts1Mode = "buf";
-          }
-          if (reply.content.trim() && !controllers.chatSignal.aborted) {
-            splitter.reset();
-            const accumulatedSentences = splitter.push(reply.content);
-            enqueueHttpSentences(accumulatedSentences);
-          }
-        };
-
-        if (useWsTts && ttsWsClientRef.current && pcmPlayerRef.current) {
-          const contextId = `turn-${++wsTurnSeqRef.current}`;
-          wsTurnState = {
-            contextId,
-            receivedAudio: false,
-            done: false,
-            failed: false,
-            resolveWaiter: null,
-            onFallback: () => switchTurnToHttpFallback(),
-            pendingAudioWhileBridge: [],
-            drainingBridge: false,
-          };
-          activeWsTtsTurnRef.current = wsTurnState;
-          pcmPlayerRef.current.beginTurn();
-          wsBeginPromise = ttsWsClientRef.current
-            .beginContext(contextId, turnLang)
-            .then((ok) => {
-              if (!ok || controllers.chatSignal.aborted || activeWsTtsTurnRef.current !== wsTurnState) {
-                if (!ok && !controllers.chatSignal.aborted) {
-                  switchTurnToHttpFallback();
-                }
-                return false;
-              }
-              const queued = wsPendingChunks.splice(0);
-              for (const item of queued) {
-                ttsWsClientRef.current?.pushText(contextId, item.text, item.flush);
-              }
-              return true;
-            })
-            .catch(() => {
-              if (!controllers.chatSignal.aborted) {
-                switchTurnToHttpFallback();
-              }
-              return false;
-            });
-        }
-
         const sendWsPiece = (piece: string, isFirstPiece: boolean) => {
           if (!piece || activeHttpMode || !wsTurnState || controllers.chatSignal.aborted) return;
           if (isFirstPiece) {
@@ -2326,6 +2393,10 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         };
 
         const pushDeltaToOutput = (deltaText: string) => {
+          if (!firstMainClipReady && startsWithVoiceAck(reply.content)) {
+            firstChunkStartsWithAck = true;
+            cancelPendingFiller();
+          }
           if (activeHttpMode) {
             enqueueHttpSentences(splitter.push(deltaText));
             return;
@@ -2334,7 +2405,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             wsLeadBuffer += deltaText;
             const readyToStrip =
               !turnBridgePhrase ||
-              wsLeadBuffer.length >= 24 ||
+              wsLeadBuffer.length >= 22 ||
               /[.!?…,:;—–]\s/u.test(wsLeadBuffer);
             if (!readyToStrip) return;
             wsLeadFlushed = true;
@@ -2411,7 +2482,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
                       switchTurnToHttpFallback();
                     }
                     resolve();
-                  }, 5000);
+                  }, 2500);
                   const onAbort = () => {
                     clearTimeout(waitTimer);
                     resolve();
@@ -2437,6 +2508,11 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           }
         }
       } catch (failure) {
+        if (wsTurnState && activeWsTtsTurnRef.current === wsTurnState && !wsTurnState.receivedAudio) {
+          ttsWsClientRef.current?.cancelContext(wsTurnState.contextId);
+          activeWsTtsTurnRef.current = null;
+          pcmPlayerRef.current?.stopAll();
+        }
         if (ttftLinked.isTimedOut()) {
           throw new Error("Агент отвечает слишком долго. Попробуйте ещё раз.");
         }
@@ -2510,7 +2586,11 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
     async (recognizedText: string, sttLatencyMs: number) => {
       const trimmed = recognizedText.trim();
       const cfg = configRef.current;
-      if (!trimmed || (cfg.target.kind === "widget" && cfg.target.previewMode) || limitReachedRef.current) {
+      if (
+        (!trimmed && !continuationBufferRef.current.hasPending()) ||
+        (cfg.target.kind === "widget" && cfg.target.previewMode) ||
+        limitReachedRef.current
+      ) {
         return;
       }
 
@@ -3340,6 +3420,14 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         }
       } else if (wsSttActiveRef.current) {
         vadRef.current.resetBargeIn();
+        if (!userSpeakingRef.current && !vadRef.current.isUserSpeaking()) {
+          vadRef.current.updateAmbientNoiseFloor(rms, dtMs);
+        }
+        if (echoTailTimerRef.current !== null && rms > thresholds.speechThreshold * 1.35) {
+          clearTimeout(echoTailTimerRef.current);
+          echoTailTimerRef.current = null;
+          sttWsClientRef.current?.unmute({ flushPreRollMs: 250 });
+        }
         if (
           cfg.backchanneling.enabled &&
           (userSpeakingRef.current || vadRef.current.isUserSpeaking()) &&
@@ -3401,6 +3489,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
 
       const recentActivityGuardMs = Math.max(3000, reengage.delay_sec * 1000 - 500);
       if (
+        isBootingRef.current ||
         userSpeakingRef.current ||
         vadRef.current.isUserSpeaking() ||
         isReplyingRef.current ||
@@ -3509,17 +3598,21 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
                   }
                   reply.content += ev.text;
                   setLastReply(reply.content);
-                  for (const s of splitter.push(ev.text)) enqueueSpeech(s, token);
                 }
               }
             }
-            for (const s of splitter.flush()) {
-              if (!controllers.chatSignal.aborted && micOnRef.current) enqueueSpeech(s, token);
-            }
-            if (!reply.content.trim()) {
+            const finalCheckIn = reply.content.trim();
+            if (!finalCheckIn) {
               historyRef.current = historyRef.current.filter((item) => item !== reply);
             } else {
-              lastCheckInPhraseRef.current = reply.content.trim();
+              lastCheckInPhraseRef.current = finalCheckIn;
+              if (!controllers.chatSignal.aborted && micOnRef.current) {
+                const spokeViaWs = await speakGreetingViaWs(finalCheckIn, token, activeLanguageRef.current);
+                if (!spokeViaWs && !controllers.chatSignal.aborted && micOnRef.current) {
+                  for (const s of splitter.push(finalCheckIn)) enqueueSpeech(s, token);
+                  for (const s of splitter.flush()) enqueueSpeech(s, token);
+                }
+              }
             }
           } finally {
             ttftLinked.cleanup();
@@ -3527,13 +3620,13 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         },
       });
     },
-    [enqueueSpeech, ensureSession, fetchFillerBlob],
+    [enqueueSpeech, ensureSession, fetchFillerBlob, speakGreetingViaWs],
   );
 
   // Контур тишины: напоминания о себе + общий idle_timeout_sec
   useEffect(() => {
     const preview = config.target.kind === "widget" && config.target.previewMode;
-    if (!isRecording || isSpeaking || isReplying || userSpeaking || preview || limitReached) {
+    if (!isRecording || isBooting || isSpeaking || isReplying || userSpeaking || preview || limitReached) {
       return;
     }
 
@@ -3608,6 +3701,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
     config.silenceReengage,
     config.target,
     endRemoteSession,
+    isBooting,
     isRecording,
     isReplying,
     isSpeaking,
@@ -3648,6 +3742,8 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
     }
 
     micOnRef.current = true;
+    isBootingRef.current = true;
+    setIsBooting(true);
     isRecordingRef.current = true;
     setIsRecording(true);
 
@@ -3687,6 +3783,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
 
         if (wsTokens.tts) {
           wsTtsEnabledRef.current = true;
+          wsTtsConsecutiveFailsRef.current = 0;
           const ttsClient = ensureTtsWsClient(token, wsTokens.tts);
           void ttsClient.ensureConnected(activeLanguageRef.current);
         } else {
@@ -3708,6 +3805,10 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             },
             onSpeechStarted: (nowMs) => {
               if (!micOnRef.current) return;
+              if (wsMergeTimerRef.current) {
+                clearTimeout(wsMergeTimerRef.current);
+                wsMergeTimerRef.current = null;
+              }
               lastUserSpeechActivityAtRef.current = nowMs;
               userIdleSinceRef.current = null;
               setCheckInAttempts(0);
@@ -3720,7 +3821,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
                 const speakerGuardOk =
                   !isSpeakingRef.current ||
                   (nowMs - lastPlaybackStartAtRef.current >= 320 &&
-                    latestMicRmsRef.current > thresholdsNow.speechThreshold * 1.1);
+                    latestMicRmsRef.current > thresholdsNow.speechThreshold * 1.15);
                 if (allowBargeIn && speakerGuardOk) {
                   interruptAgentRef.current({ resumeListening: true, preSeedVoice: true });
                 }
@@ -3751,6 +3852,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
               lastCommittedSpeechMsRef.current = backchannelTrackerRef.current.getAccumulatedSpeechMs();
               lastCommittedAtRef.current = stoppedAtMs;
               backchannelTrackerRef.current.resetTurn();
+              vadRef.current.resetUtterance();
               if (!isSpeakingRef.current) {
                 setUserSpeakingState(false);
               }
@@ -3759,10 +3861,30 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
               if (!micOnRef.current || limitReachedRef.current || !text) return;
               if (isSpeakingRef.current) return;
               backchannelTrackerRef.current.resetTurn();
+              vadRef.current.resetUtterance();
               setUserSpeakingState(false);
+              if (wsMergeTimerRef.current) {
+                clearTimeout(wsMergeTimerRef.current);
+                wsMergeTimerRef.current = null;
+              }
               if (isReplyingRef.current) {
-                continuationBufferRef.current.stashPendingText(text);
+                // Прерываем незавершённый thinking (сохранив предыдущую часть монолога в continuationBuffer)
+                // и сразу запускаем объединённый ход, чтобы диалог не зависал в тишине.
                 interruptAgentRef.current({ resumeListening: true, preSeedVoice: true });
+                runWsUserTurnRef.current(text, sttLatencyMs);
+                return;
+              }
+              if (looksLikeIncompleteUtterance(text)) {
+                // Собеседник оборвал мысль на союзе/«получается»/многоточии — даём 380 мс на продолжение,
+                // не теряя фрагмент (если продолжит говорить, onSpeechStarted отменит таймер и склеит).
+                continuationBufferRef.current.stashPendingText(text);
+                wsMergeTimerRef.current = setTimeout(() => {
+                  wsMergeTimerRef.current = null;
+                  if (!micOnRef.current || limitReachedRef.current || isSpeakingRef.current || isReplyingRef.current) {
+                    return;
+                  }
+                  runWsUserTurnRef.current("", sttLatencyMs);
+                }, 380);
                 return;
               }
               runWsUserTurnRef.current(text, sttLatencyMs);
@@ -3788,8 +3910,6 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           wsSttActiveRef.current = false;
         }
 
-        preloadFillersAndBackchannels(token);
-
         if (historyRef.current.length === 0 && cfg.greetingText.trim()) {
           const greeting = cfg.greetingText.trim();
           historyRef.current = [{ role: "assistant", content: greeting }];
@@ -3801,10 +3921,17 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         } else if (!wsSttActiveRef.current) {
           startRecorder();
         }
+
+        preloadFillersAndBackchannels(token);
       } catch (failure) {
         localStream?.getTracks().forEach((track) => track.stop());
         releaseMic();
         setError(failure instanceof DOMException ? MIC_DENIED : failure instanceof Error ? failure.message : MIC_DENIED);
+      } finally {
+        isBootingRef.current = false;
+        setIsBooting(false);
+        userIdleSinceRef.current = null;
+        lastUserSpeechActivityAtRef.current = performance.now();
       }
     })();
   }, [

@@ -21,12 +21,15 @@ function clampInt(value: number, min: number, max: number) {
 
 export async function POST(request: NextRequest) {
   await connection();
+  const reqStart = performance.now();
 
   if (isRateLimited("voice-public-ws-token", clientIp(request), RATE_MAX_REQUESTS)) {
     return Response.json({ error: "Слишком много запросов. Попробуйте позже." }, { status: 429 });
   }
 
+  const authStart = performance.now();
   const auth = await authorizePublicVoiceSession(request);
+  const authMs = Math.round(performance.now() - authStart);
   if (!auth.ok) return auth.response;
 
   const body = (await request.json().catch(() => null)) as {
@@ -56,7 +59,7 @@ export async function POST(request: NextRequest) {
     if (!wantStt || !oaKey) return null;
     try {
       const whisperLang = !config.multilingual && explicitLang ? explicitLang : undefined;
-      const silenceMs = clampInt(config.silence_timeout_ms, 450, 2500);
+      const silenceMs = clampInt(config.silence_timeout_ms, 550, 2000);
       const response = await fetch("https://api.openai.com/v1/realtime/client_secrets", {
         method: "POST",
         headers: {
@@ -70,13 +73,14 @@ export async function POST(request: NextRequest) {
             audio: {
               input: {
                 format: { type: "audio/pcm", rate: 24_000 },
+                noise_reduction: { type: "near_field" },
                 transcription: {
                   model: "gpt-4o-mini-transcribe",
                   ...(whisperLang ? { language: whisperLang } : {}),
                 },
                 turn_detection: {
                   type: "server_vad",
-                  threshold: 0.52,
+                  threshold: 0.58,
                   prefix_padding_ms: 300,
                   silence_duration_ms: silenceMs,
                 },
@@ -130,6 +134,10 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      // Для мультиязычных агентов (language=auto или multilingual=true) не фиксируем language_code в URL WS:
+      // eleven_flash_v2_5 сам переключает RU/EN на одном тёплом сокете без разрыва и без акцента.
+      const pinnedTtsLang = !config.multilingual && rawConfigLang !== "auto" ? explicitLang ?? null : null;
+
       return {
         token: data.token,
         voiceId: config.voice_id,
@@ -137,18 +145,24 @@ export async function POST(request: NextRequest) {
         outputFormat: "pcm_24000",
         sampleRate: 24_000,
         voiceSettings,
-        languageCode: explicitLang ?? null,
+        languageCode: pinnedTtsLang,
       };
     } catch {
       return null;
     }
   };
 
+  const mintStart = performance.now();
   const [stt, tts] = await Promise.all([mintSttToken(), mintTtsToken()]);
+  const mintMs = Math.round(performance.now() - mintStart);
+  const totalMs = Math.round(performance.now() - reqStart);
   return Response.json(
     { stt, tts },
     {
-      headers: { "Cache-Control": "no-store" },
+      headers: {
+        "Cache-Control": "no-store",
+        "Server-Timing": `auth;dur=${authMs}, mint;dur=${mintMs}, total;dur=${totalMs}`,
+      },
     },
   );
 }

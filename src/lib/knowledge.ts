@@ -12,7 +12,7 @@ const CHUNK_OVERLAP = 200;
 const MAX_CHUNKS = 100;
 const MATCH_THRESHOLD = 0.3;
 const MATCH_COUNT = 4;
-const KNOWLEDGE_PRESENCE_TTL_MS = 30_000;
+const KNOWLEDGE_PRESENCE_TTL_MS = 120_000;
 
 const knowledgePresenceCache = new Map<string, { hasChunks: boolean; checkedAt: number }>();
 

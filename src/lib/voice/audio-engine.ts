@@ -447,6 +447,23 @@ export class AdaptiveVad {
     return this.calibratedMs >= this.calibrationMs;
   }
 
+  /**
+   * Обновляет уровень фонового шума в режиме потокового WebSocket STT (когда локальный
+   * цикл `processListeningTick` не ведёт запись), чтобы пороги barge-in и поддакиваний
+   * адаптировались под реальный микрофон и комнатный фон.
+   */
+  updateAmbientNoiseFloor(rms: number, dtMs: number) {
+    const safeDt = Math.max(1, dtMs);
+    if (!this.calibrate(rms, safeDt)) return;
+    if (this.speaking) return;
+    const { speechThreshold } = this.getThresholds();
+    if (rms < this.noiseFloor) {
+      this.noiseFloor = clamp(this.noiseFloor + (rms - this.noiseFloor) * 0.08, 0.004, 0.036);
+    } else if (rms < speechThreshold * 0.75) {
+      this.noiseFloor = clamp(this.noiseFloor + (rms - this.noiseFloor) * 0.01, 0.004, 0.036);
+    }
+  }
+
   processListeningTick(rms: number, dtMs: number): VadListeningAction {
     const safeDt = Math.max(1, dtMs);
     if (!this.calibrate(rms, safeDt)) {

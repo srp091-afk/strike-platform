@@ -25,8 +25,8 @@ export type AuthorizedVoiceSession = {
   payload: VoiceSessionTokenPayload;
 };
 
-const AGENT_CACHE_TTL_MS = 20_000;
-const SESSION_CACHE_TTL_MS = 12_000;
+const AGENT_CACHE_TTL_MS = 60_000;
+const SESSION_CACHE_TTL_MS = 45_000;
 const MAX_AGENT_CACHE_ENTRIES = 200;
 const MAX_SESSION_CACHE_ENTRIES = 500;
 
