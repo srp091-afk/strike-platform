@@ -4,7 +4,10 @@ import { clientIp, isRateLimited } from "@/lib/demo-rate-limit";
 import { buildElevenLabsVoiceSettings } from "@/lib/voice/audio-engine";
 import { authorizePublicVoiceSession } from "@/lib/voice/public-auth";
 import {
+  isElevenLabsTtdModel,
   resolveElevenLabsWsTtsModel,
+  resolvePronunciationDictionaryLocators,
+  type ElevenLabsWsProtocol,
   type SttWsTokenPayload,
   type TtsWsTokenPayload,
 } from "@/lib/voice/ws-stream-engine";
@@ -13,11 +16,6 @@ export const maxDuration = 20;
 
 const RATE_MAX_REQUESTS = 60;
 const OPENAI_REALTIME_STT_WS_URL = "wss://api.openai.com/v1/realtime?intent=transcription";
-
-function clampInt(value: number, min: number, max: number) {
-  if (!Number.isFinite(value)) return min;
-  return Math.min(max, Math.max(min, Math.round(value)));
-}
 
 export async function POST(request: NextRequest) {
   await connection();
@@ -59,7 +57,6 @@ export async function POST(request: NextRequest) {
     if (!wantStt || !oaKey) return null;
     try {
       const whisperLang = !config.multilingual && explicitLang ? explicitLang : undefined;
-      const silenceMs = clampInt(config.silence_timeout_ms, 550, 2000);
       const response = await fetch("https://api.openai.com/v1/realtime/client_secrets", {
         method: "POST",
         headers: {
@@ -73,16 +70,15 @@ export async function POST(request: NextRequest) {
             audio: {
               input: {
                 format: { type: "audio/pcm", rate: 24_000 },
-                noise_reduction: { type: "near_field" },
+                noise_reduction: { type: "far_field" },
                 transcription: {
                   model: "gpt-4o-mini-transcribe",
                   ...(whisperLang ? { language: whisperLang } : {}),
                 },
                 turn_detection: {
-                  type: "server_vad",
-                  threshold: 0.5,
-                  prefix_padding_ms: 300,
-                  silence_duration_ms: silenceMs,
+                  type: "semantic_vad",
+                  eagerness: "high",
+                  interrupt_response: true,
                 },
               },
             },
@@ -104,19 +100,33 @@ export async function POST(request: NextRequest) {
     }
   };
 
+  const mintElevenLabsSingleUseToken = async (tokenType: "ttd_websocket" | "tts_websocket"): Promise<string | null> => {
+    if (!elKey) return null;
+    const response = await fetch(`https://api.elevenlabs.io/v1/single-use-token/${tokenType}`, {
+      method: "POST",
+      headers: { "xi-api-key": elKey },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return null;
+    const data = (await response.json().catch(() => null)) as { token?: string } | null;
+    return data?.token ?? null;
+  };
+
   const mintTtsToken = async (): Promise<TtsWsTokenPayload | null> => {
     if (!wantTts || !elKey || config.voice_provider !== "elevenlabs") return null;
     try {
-      const response = await fetch("https://api.elevenlabs.io/v1/single-use-token/tts_websocket", {
-        method: "POST",
-        headers: { "xi-api-key": elKey },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!response.ok) return null;
-      const data = (await response.json().catch(() => null)) as { token?: string } | null;
-      if (!data?.token) return null;
+      let modelId = resolveElevenLabsWsTtsModel(config.tts_model);
+      let protocol: ElevenLabsWsProtocol = isElevenLabsTtdModel(modelId) ? "ttd" : "tts";
+      let token = await mintElevenLabsSingleUseToken(protocol === "ttd" ? "ttd_websocket" : "tts_websocket");
 
-      const modelId = resolveElevenLabsWsTtsModel(config.tts_model);
+      // Безопасный фолбэк на legacy TTS WS (`eleven_multilingual_v2`), если ключ/тариф не выдал `ttd_websocket`
+      if (!token && protocol === "ttd") {
+        protocol = "tts";
+        modelId = "eleven_multilingual_v2";
+        token = await mintElevenLabsSingleUseToken("tts_websocket");
+      }
+      if (!token) return null;
+
       const rawVoiceSettings = buildElevenLabsVoiceSettings(
         modelId,
         {
@@ -134,18 +144,25 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // Для мультиязычных агентов (language=auto или multilingual=true) не фиксируем language_code в URL WS:
-      // eleven_flash_v2_5 сам переключает RU/EN на одном тёплом сокете без разрыва и без акцента.
+      // Для мультиязычных агентов (language=auto или multilingual=true) не фиксируем language_code:
+      // eleven_v4_turbo на TTD WS свободно переключается RU↔EN в одном контексте без разрыва сокета.
       const pinnedTtsLang = !config.multilingual && rawConfigLang !== "auto" ? explicitLang ?? null : null;
+      const pronunciationDictionaryLocators = resolvePronunciationDictionaryLocators(
+        process.env.ELEVENLABS_PRONUNCIATION_DICTIONARY_ID,
+        process.env.ELEVENLABS_PRONUNCIATION_DICTIONARY_VERSION_ID,
+      );
 
       return {
-        token: data.token,
+        token,
         voiceId: config.voice_id,
         modelId,
+        protocol,
         outputFormat: "pcm_24000",
         sampleRate: 24_000,
         voiceSettings,
         languageCode: pinnedTtsLang,
+        applyTextNormalization: "off",
+        ...(pronunciationDictionaryLocators.length > 0 ? { pronunciationDictionaryLocators } : {}),
       };
     } catch {
       return null;

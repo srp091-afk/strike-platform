@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-import { AGENT_MODELS, DEFAULT_AGENT_MODEL, normalizeAgentModel, type AgentModel } from "@/lib/agent-models";
+import {
+  AGENT_MODELS,
+  DEFAULT_VOICE_AGENT_MODEL,
+  normalizeAgentModel,
+  type AgentModel,
+} from "@/lib/agent-models";
 
 export const VOICE_ENGINES = [
   { value: "cascade_elevenlabs", label: "Потоковый WebSocket (Realtime STT + LLM + ElevenLabs WS)" },
@@ -952,7 +957,7 @@ function readSilenceReengage(value: unknown): VoiceSilenceReengageConfig {
 }
 
 export function normalizeVoiceModel(value: unknown): AgentModel {
-  return normalizeAgentModel(value ?? DEFAULT_AGENT_MODEL);
+  return normalizeAgentModel(value ?? DEFAULT_VOICE_AGENT_MODEL);
 }
 
 function readString(value: unknown, fallback: string, maxLength: number) {

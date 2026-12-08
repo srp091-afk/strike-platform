@@ -744,13 +744,15 @@ export function buildElevenLabsVoiceSettings(
   minimal: boolean,
 ) {
   const isV3Base = modelId === "eleven_v3";
+  const isV4 = modelId === "eleven_v4_turbo" || modelId === "eleven_v4";
   const isFastV25 = modelId === "eleven_flash_v2_5" || modelId === "eleven_turbo_v2_5";
-  const minStability = isFastV25 ? 0.48 : 0.44;
-  const stability = clamp(Math.max(minStability, input.stability ?? 0.52), 0, 1);
-  const similarity = clamp(input.similarity ?? 0.8, 0, 1);
-  // Для Flash/Turbo v2.5 style > 0 вызывает артефакты и проглатывание согласных на русском;
-  // для Multilingual v2 ограничиваем style <= 0.25 для чистой дикции без перегибов.
-  const style = isFastV25 ? 0 : clamp(input.style ?? 0.12, 0, 0.25);
+  const minStability = isV4 ? 0.3 : isFastV25 ? 0.48 : 0.44;
+  const defaultStability = isV4 ? 0.36 : 0.52;
+  const stability = clamp(Math.max(minStability, input.stability ?? defaultStability), 0, isV4 ? 0.75 : 1);
+  const similarity = clamp(input.similarity ?? 0.75, 0, 1);
+  // Для TTD v4 и Flash/Turbo v2.5 style = 0 даёт чистую естественную просодию без искажений согласных;
+  // для Multilingual v2 ограничиваем style <= 0.25.
+  const style = isV4 || isFastV25 ? 0 : clamp(input.style ?? 0.12, 0, 0.25);
   const speed = clamp(input.speechRate ?? 1.0, 0.85, 1.12);
 
   if (minimal) {

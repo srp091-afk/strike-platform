@@ -1,8 +1,28 @@
 /**
  * Клиентский движок двустороннего потокового WebSocket-пайплайна:
- * - Входящий канал: потоковый PCM16 -> OpenAI Realtime Transcription WS (delta + completed + server_vad)
- * - Исходящий канал: потоковые дельты текста -> ElevenLabs Multi-Context TTS WS -> бесшовный Web Audio PCM-плеер
+ * - Входящий канал: потоковый PCM16 -> OpenAI Realtime Transcription WS (delta + completed + semantic_vad)
+ * - Исходящий канал: смысловые синтагмы LLM -> детерминированный нормализатор ->
+ *   ElevenLabs Text-to-Dialogue Multi-Context WS (eleven_v4_turbo) с фолбэком на TTS WS ->
+ *   нативный Web Audio PCM-плеер без ресемплинга.
  */
+
+import {
+  DEFAULT_RU_PLS_LEXEMES,
+  buildElevenLabsPlsLexicon,
+  normalizeTextForVoiceTts,
+  resolvePronunciationDictionaryLocators,
+  type ElevenLabsPronunciationLocator,
+  type PlsLexemeRule,
+} from "./tts-normalizer";
+
+export {
+  DEFAULT_RU_PLS_LEXEMES,
+  buildElevenLabsPlsLexicon,
+  normalizeTextForVoiceTts,
+  resolvePronunciationDictionaryLocators,
+  type ElevenLabsPronunciationLocator,
+  type PlsLexemeRule,
+};
 
 export type SttWsTokenPayload = {
   token: string;
@@ -11,14 +31,19 @@ export type SttWsTokenPayload = {
   sampleRate: number;
 };
 
+export type ElevenLabsWsProtocol = "ttd" | "tts";
+
 export type TtsWsTokenPayload = {
   token: string;
   voiceId: string;
   modelId: string;
+  protocol?: ElevenLabsWsProtocol;
   outputFormat: string;
   sampleRate: number;
   voiceSettings: Record<string, number | boolean>;
   languageCode?: string | null;
+  applyTextNormalization?: "auto" | "on" | "off";
+  pronunciationDictionaryLocators?: ElevenLabsPronunciationLocator[];
 };
 
 export type WsTokensResponsePayload = {
@@ -39,7 +64,13 @@ export interface WsLike {
 export type WsFactory = (url: string, protocols?: string | string[]) => WsLike;
 
 const WS_READY_OPEN = 1;
-const ELEVENLABS_WS_COMPATIBLE_MODELS = new Set([
+const ELEVENLABS_TTD_WS_MODELS = new Set([
+  "eleven_v4_turbo",
+  "eleven_v4",
+  "eleven_v3_conversational",
+  "eleven_v3",
+]);
+const ELEVENLABS_LEGACY_TTS_WS_MODELS = new Set([
   "eleven_flash_v2_5",
   "eleven_multilingual_v2",
   "eleven_turbo_v2_5",
@@ -49,17 +80,26 @@ const STT_HALLUCINATION_RE =
   /^(?:\W*(?:продолжение следует|субтитры\b.*|редактор субтитров.*|спасибо за просмотр|thanks? for watching|thank you for watching|subtitles by.*|amara\.org.*)\W*)$/i;
 
 /**
- * Выбирает TTS-модель ElevenLabs, гарантированно поддерживающую `multi-stream-input` WebSocket.
- * Явно выбранные `eleven_flash_v2_5` / `eleven_turbo_v2_5` / `eleven_multilingual_v2` сохраняются;
- * модели семейства `eleven_v4*` / `eleven_v3*` (которые на WS закрываются с 1006) маппятся на
- * `eleven_multilingual_v2` — она даёт чистую русскую дикцию без проглатывания слогов и нативный EN.
+ * Возвращает true для диалоговых моделей семейств v3/v4, работающих через
+ * Text-to-Dialogue WebSocket (`/v1/text-to-dialogue/multi-stream-input` + токен `ttd_websocket`).
+ */
+export function isElevenLabsTtdModel(modelId?: string | null): boolean {
+  const clean = typeof modelId === "string" ? modelId.trim() : "";
+  return Boolean(clean && (ELEVENLABS_TTD_WS_MODELS.has(clean) || /^eleven_v[34]/i.test(clean)));
+}
+
+/**
+ * Выбирает TTS-модель ElevenLabs для WebSocket:
+ * - Модели семейств `eleven_v4*` / `eleven_v3*` сохраняются и идут на Text-to-Dialogue WS (`ttd_websocket`);
+ * - Явно выбранные `eleven_flash_v2_5` / `eleven_turbo_v2_5` / `eleven_multilingual_v2` сохраняются на legacy TTS WS;
+ * - Неизвестная/пустая модель по умолчанию использует `eleven_v4_turbo`.
  */
 export function resolveElevenLabsWsTtsModel(requestedModel?: string | null): string {
   const clean = typeof requestedModel === "string" ? requestedModel.trim() : "";
-  if (clean && ELEVENLABS_WS_COMPATIBLE_MODELS.has(clean)) {
+  if (clean && (ELEVENLABS_TTD_WS_MODELS.has(clean) || ELEVENLABS_LEGACY_TTS_WS_MODELS.has(clean))) {
     return clean;
   }
-  return "eleven_multilingual_v2";
+  return "eleven_v4_turbo";
 }
 
 // Короткие 1–2 символьные CJK/Hangul галлюцинации («好。», «嗯», «네»), возникающие на щелчках при авто-языке
@@ -76,7 +116,7 @@ export function isSttHallucination(text: string): boolean {
 }
 
 const INCOMPLETE_TRAILING_WORD_RE =
-  /(?:\.{3}|…|(?:^|[\s,;:—–-])(?:и|а|но|или|что|чтобы|как|если|когда|потому|поэтому|получается|значит|просто|типа|ну|вот|так|о\s+том|с\s+чего|э+|ээ+|м+|мм+|and|but|or|so|because|that|if|when|well|um+|uh+))\s*[.,…—–-]*$/iu;
+  /(?:\.{3}|…|(?:^|[\s,;:—–-])(?:и|а|но|или|что|чтобы|как|если|когда|потому|поэтому|получается|значит|просто|типа|ну|вот|так|о\s+том|с\s+чего|подождите|подожди|дайте\s+подумать|дай\s+подумать|секунду|секундочку|минуту|минуточку|сейчас\s+подумаю|подумаю|э+|ээ+|м+|мм+|and|but|or|so|because|that|if|when|well|wait|hold\s+on|let\s+me\s+think|um+|uh+))\s*[.,…—–-]*$/iu;
 
 /**
  * Определяет, оборвалась ли реплика на полуслове/союзе («как вы работаете и…», «получается.»),
@@ -230,28 +270,36 @@ export function resampleFloat32Continuous(
   return Float32Array.from(outValues);
 }
 
-/**
- * Разворачивает номера телефонов вида `+995-599-123-456` или `+7 (999) 123-45-67`
- * в чёткие раздельные группы цифр без дефисов, чтобы ElevenLabs не проглатывал цифры.
- */
-export function normalizeTextForVoiceTts(text: string): string {
-  if (!text) return text;
-  return text.replace(/(?:\+\s*)?(?:\d[\d\s()–-]{6,}\d)/g, (match) => {
-    const hasPlus = match.trim().startsWith("+");
-    const groups = match
-      .replace(/^\+/, "")
-      .split(/[\s()–-]+/)
-      .filter((g) => /\d/.test(g));
-    const digitCount = groups.join("").length;
-    if (digitCount < 7 || digitCount > 15) return match;
-    const spokenGroups = groups.map((g) => g.split("").join(" ")).join(", ");
-    return hasPlus ? `плюс ${spokenGroups}` : spokenGroups;
-  });
-}
+const CHUNKER_ABBREVIATIONS = new Set([
+  "г",
+  "гг",
+  "руб",
+  "коп",
+  "тыс",
+  "млн",
+  "млрд",
+  "кв",
+  "м",
+  "ул",
+  "д",
+  "стр",
+  "тел",
+  "т.д",
+  "т.п",
+  "т.е",
+  "т.к",
+  "др",
+  "пр",
+  "напр",
+  "mr",
+  "mrs",
+  "ms",
+  "dr",
+]);
 
 /**
- * Нарезает потоковые токены LLM на естественные речевые порции по границам предложений и клауз
- * для отправки в `context_id` ElevenLabs WS без разрыва просодии и без «проглатывания» слогов.
+ * Накапливает потоковые токены LLM до целой законченной синтагмы или предложения (по `.`, `?`, `!`, `…`),
+ * без микро-нарезки на 10–22 символа и без разрыва двуязычных RU↔EN связок или сокращений.
  */
 export class StreamingTtsTextChunker {
   private buffer = "";
@@ -264,36 +312,59 @@ export class StreamingTtsTextChunker {
 
     for (;;) {
       const isFirst = this.emittedCount === 0;
-      const minSentenceChars = isFirst ? 12 : 16;
-      const minClauseChars = isFirst ? 32 : 48;
-      const minSpaceChars = isFirst ? 64 : 88;
+      const minSentenceChars = isFirst ? 14 : 18;
+      const minClauseChars = isFirst ? 58 : 85;
+      const maxRunOnChars = 175;
 
-      const sentenceMatch = this.buffer.match(/[.!?…]+(?:[»"')\]])?\s/u);
-      if (sentenceMatch && sentenceMatch.index !== undefined) {
-        const cut = sentenceMatch.index + sentenceMatch[0].length;
-        if (cut >= minSentenceChars) {
-          const piece = this.buffer.slice(0, cut);
-          this.buffer = this.buffer.slice(cut);
-          this.emittedCount += 1;
-          out.push(piece);
-          continue;
+      // 1. Приоритет — полная законченная фраза (., ?, !, …), не разрывая сокращения и десятичные дроби
+      let sentenceCut = -1;
+      for (const match of this.buffer.matchAll(/([.!?…]+(?:[»"')\]])?)\s/gu)) {
+        const idx = match.index ?? 0;
+        const punct = match[1] ?? "";
+        const cut = idx + match[0].length;
+        if (cut < minSentenceChars) continue;
+        if (punct.startsWith(".")) {
+          const beforeWord = this.buffer.slice(0, idx).split(/\s+/).pop() ?? "";
+          const lower = beforeWord.toLowerCase().replace(/^[«"'„“(]+|[»"')\].,:;!?]+$/g, "");
+          if (lower.includes("://") || lower.includes("@") || lower.startsWith("www.")) continue;
+          if (CHUNKER_ABBREVIATIONS.has(lower)) continue;
+          // Не рвём нумерацию или одиночную букву инициала
+          if (/^\d+$/.test(lower) && this.buffer.slice(0, idx).trim() === beforeWord) continue;
         }
+        sentenceCut = cut;
+        break;
       }
 
-      const clauseMatch = this.buffer.match(/[,:;—–]\s/u);
-      if (clauseMatch && clauseMatch.index !== undefined) {
-        const cut = clauseMatch.index + clauseMatch[0].length;
-        if (cut >= minClauseChars) {
-          const piece = this.buffer.slice(0, cut);
-          this.buffer = this.buffer.slice(cut);
-          this.emittedCount += 1;
-          out.push(piece);
-          continue;
-        }
+      if (sentenceCut > 0) {
+        const piece = this.buffer.slice(0, sentenceCut);
+        this.buffer = this.buffer.slice(sentenceCut);
+        this.emittedCount += 1;
+        out.push(piece);
+        continue;
       }
 
-      if (this.buffer.length >= minSpaceChars) {
-        const lastSpace = this.buffer.lastIndexOf(" ");
+      // 2. Длинная законченная синтагма (по ; : — или ,) — только от 58/85 символов,
+      // не разрывая короткие двуязычные RU↔EN связки
+      let clauseCut = -1;
+      for (const match of this.buffer.matchAll(/([,:;—–])\s/gu)) {
+        const idx = match.index ?? 0;
+        const cut = idx + match[0].length;
+        if (cut < minClauseChars) continue;
+        clauseCut = cut;
+        break;
+      }
+
+      if (clauseCut > 0) {
+        const piece = this.buffer.slice(0, clauseCut);
+        this.buffer = this.buffer.slice(clauseCut);
+        this.emittedCount += 1;
+        out.push(piece);
+        continue;
+      }
+
+      // 3. Аварийный предел только для сверхдлинного потока без пунктуации
+      if (this.buffer.length >= maxRunOnChars) {
+        const lastSpace = this.buffer.lastIndexOf(" ", maxRunOnChars);
         if (lastSpace >= minClauseChars) {
           const cut = lastSpace + 1;
           const piece = this.buffer.slice(0, cut);
@@ -801,7 +872,12 @@ export class ElevenLabsMultiStreamTtsClient {
   }
 
   getActiveModelId(): string {
-    return this.tokenInfo?.modelId ?? "eleven_multilingual_v2";
+    return this.tokenInfo?.modelId ?? "eleven_v4_turbo";
+  }
+
+  getActiveProtocol(): ElevenLabsWsProtocol {
+    if (!this.tokenInfo) return "ttd";
+    return this.tokenInfo.protocol ?? (isElevenLabsTtdModel(this.tokenInfo.modelId) ? "ttd" : "tts");
   }
 
   getSampleRate(): number {
@@ -844,17 +920,25 @@ export class ElevenLabsMultiStreamTtsClient {
         return false;
       }
 
+      const protocol: ElevenLabsWsProtocol =
+        payload.protocol ?? (isElevenLabsTtdModel(payload.modelId) ? "ttd" : "tts");
       const qs = new URLSearchParams({
         model_id: payload.modelId,
         output_format: payload.outputFormat || "pcm_24000",
         inactivity_timeout: "180",
         single_use_token: payload.token,
       });
+      if (payload.applyTextNormalization) {
+        qs.set("apply_text_normalization", payload.applyTextNormalization);
+      }
       const langToUse = payload.languageCode === undefined ? normalizedLang : payload.languageCode;
       if (langToUse) {
         qs.set("language_code", langToUse);
       }
-      const wsUrl = `wss://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(payload.voiceId)}/multi-stream-input?${qs.toString()}`;
+      const wsUrl =
+        protocol === "ttd"
+          ? `wss://api.elevenlabs.io/v1/text-to-dialogue/multi-stream-input?${qs.toString()}`
+          : `wss://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(payload.voiceId)}/multi-stream-input?${qs.toString()}`;
 
       return new Promise<boolean>((resolve) => {
         let settled = false;
@@ -883,7 +967,7 @@ export class ElevenLabsMultiStreamTtsClient {
         }, 7000);
 
         this.ws = ws;
-        this.tokenInfo = payload;
+        this.tokenInfo = { ...payload, protocol };
         this.currentLanguage = langToUse ?? null;
 
         ws.onopen = () => {
@@ -915,8 +999,14 @@ export class ElevenLabsMultiStreamTtsClient {
 
           const meta = this.contextMeta.get(cid);
           this.lastActivityAt = this.nowFn();
-          if (typeof msg.audio === "string" && msg.audio.length > 0) {
-            const decoded = decodeBase64Pcm16WithCarry(msg.audio, meta?.pendingOddByte ?? null);
+          const audioBase64 =
+            typeof msg.audio === "string" && msg.audio.length > 0
+              ? msg.audio
+              : typeof msg.audio_base64 === "string" && msg.audio_base64.length > 0
+                ? msg.audio_base64
+                : "";
+          if (audioBase64) {
+            const decoded = decodeBase64Pcm16WithCarry(audioBase64, meta?.pendingOddByte ?? null);
             if (meta) {
               meta.pendingOddByte = decoded.nextCarryByte;
             }
@@ -1022,14 +1112,27 @@ export class ElevenLabsMultiStreamTtsClient {
       });
 
       try {
-        this.ws.send(
-          JSON.stringify({
-            context_id: contextId,
-            text: " ",
-            voice_settings: this.tokenInfo.voiceSettings,
-            generation_config: { chunk_length_schedule: [60, 100, 140, 180] },
-          }),
-        );
+        const locators = this.tokenInfo.pronunciationDictionaryLocators;
+        const hasLocators = Array.isArray(locators) && locators.length > 0;
+        if (this.getActiveProtocol() === "ttd") {
+          this.ws.send(
+            JSON.stringify({
+              context_id: contextId,
+              voices: [this.tokenInfo.voiceId],
+              voice_settings: this.tokenInfo.voiceSettings,
+              ...(hasLocators ? { pronunciation_dictionary_locators: locators } : {}),
+            }),
+          );
+        } else {
+          this.ws.send(
+            JSON.stringify({
+              context_id: contextId,
+              text: " ",
+              voice_settings: this.tokenInfo.voiceSettings,
+              ...(hasLocators ? { pronunciation_dictionary_locators: locators } : {}),
+            }),
+          );
+        }
         this.lastActivityAt = this.nowFn();
         return true;
       } catch {
@@ -1044,17 +1147,27 @@ export class ElevenLabsMultiStreamTtsClient {
 
   pushText(contextId: string, text: string, flush = false): boolean {
     if (this.disposed || this.cancelledContexts.has(contextId)) return false;
-    if (!text || !this.ws || this.ws.readyState !== WS_READY_OPEN) return false;
+    if (!text || !this.ws || this.ws.readyState !== WS_READY_OPEN || !this.tokenInfo) return false;
     if (!this.contextMeta.has(contextId)) return false;
     const normalized = normalizeTextForVoiceTts(text);
     try {
-      this.ws.send(
-        JSON.stringify({
-          context_id: contextId,
-          text: normalized,
-          ...(flush ? { flush: true } : {}),
-        }),
-      );
+      if (this.getActiveProtocol() === "ttd") {
+        this.ws.send(
+          JSON.stringify({
+            context_id: contextId,
+            inputs: [{ text: normalized, voice_id: this.tokenInfo.voiceId }],
+            ...(flush ? { flush: true } : {}),
+          }),
+        );
+      } else {
+        this.ws.send(
+          JSON.stringify({
+            context_id: contextId,
+            text: normalized,
+            ...(flush ? { flush: true } : {}),
+          }),
+        );
+      }
       this.lastActivityAt = this.nowFn();
       return true;
     } catch {
@@ -1068,8 +1181,13 @@ export class ElevenLabsMultiStreamTtsClient {
     const meta = this.contextMeta.get(contextId);
     if (!meta) return;
     try {
-      this.ws.send(JSON.stringify({ context_id: contextId, text: "", flush: true }));
-      this.ws.send(JSON.stringify({ context_id: contextId, close_context: true }));
+      if (this.getActiveProtocol() === "ttd") {
+        this.ws.send(JSON.stringify({ context_id: contextId, flush: true }));
+        this.ws.send(JSON.stringify({ context_id: contextId, close_context: true }));
+      } else {
+        this.ws.send(JSON.stringify({ context_id: contextId, text: "", flush: true }));
+        this.ws.send(JSON.stringify({ context_id: contextId, close_context: true }));
+      }
       this.lastActivityAt = this.nowFn();
       this.armFinishWatchdog(contextId, meta, meta.receivedAudio ? 6000 : 4000);
     } catch {
@@ -1163,11 +1281,11 @@ export class ElevenLabsMultiStreamTtsClient {
 }
 
 /**
- * Бесшовный потоковый Web Audio планировщик PCM-чанков:
- * - Непрерывно передискретизирует 24 кГц PCM в частоту AudioContext (48/44.1 кГц) с сохранением фазы,
- *   исключая щелчки браузерного ресемплера на границах буферов.
- * - Держит стартовый джиттер-буфер 45 мс и мягкий fade-in при старте/восстановлении после underrun.
- * - Мгновенно гасит все ноды при перебивании (barge-in) и страхуется watchdog-таймером завершения.
+ * Бесшовный потоковый Web Audio планировщик нативного PCM-потока без принудительного ресемплинга:
+ * - Воспроизводит PCM строго на нативной частоте потока ElevenLabs (`24000` Гц),
+ *   совпадающей с `new AudioContext({ sampleRate })`.
+ * - Планирует чанки бесшовно через `nextStartTime = Math.max(nextStartTime, ctx.currentTime)`.
+ * - Мгновенно гасит и отключает всю очередь активных `AudioBufferSourceNode` при перебивании (barge-in).
  */
 export class PcmStreamAudioPlayer {
   private readonly getAudioContext: () => AudioContext | null;
@@ -1184,7 +1302,6 @@ export class PcmStreamAudioPlayer {
   private startedInTurn = false;
   private playbackEpoch = 0;
   private endWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
-  private resamplerState: ContinuousResamplerState = { lastSample: 0, initialized: false, phase: 0 };
 
   constructor(options: {
     getAudioContext: () => AudioContext | null;
@@ -1215,7 +1332,6 @@ export class PcmStreamAudioPlayer {
     this.streamEnded = false;
     this.startedInTurn = false;
     this.nextPlayTime = 0;
-    this.resamplerState = { lastSample: 0, initialized: false, phase: 0 };
     if (this.endWatchdogTimer) {
       clearTimeout(this.endWatchdogTimer);
       this.endWatchdogTimer = null;
@@ -1236,34 +1352,19 @@ export class PcmStreamAudioPlayer {
     }
     this.onRmsMeasured?.(samples);
 
-    const targetRate = Number.isFinite(ctx.sampleRate) && ctx.sampleRate > 0 ? ctx.sampleRate : sampleRate;
-    const resampled = resampleFloat32Continuous(samples, sampleRate, targetRate, this.resamplerState);
-    if (resampled.length === 0) return false;
-
-    const buffer = ctx.createBuffer(1, resampled.length, targetRate);
-    buffer.getChannelData(0).set(resampled);
+    const nativeRate = Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 24_000;
+    const buffer = ctx.createBuffer(1, samples.length, nativeRate);
+    buffer.getChannelData(0).set(samples);
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
 
-    const isUnderrunGap = this.startedInTurn && this.nextPlayTime <= ctx.currentTime + 0.002;
-    const leadSec = !this.startedInTurn ? 0.045 : isUnderrunGap ? 0.012 : 0.004;
-    const scheduledStart = Math.max(ctx.currentTime + leadSec, this.nextPlayTime);
+    const leadSec = !this.startedInTurn ? 0.025 : 0;
+    const scheduledStart = Math.max(this.nextPlayTime, ctx.currentTime + leadSec);
     this.nextPlayTime = scheduledStart + buffer.duration;
+    this.startedInTurn = true;
 
-    let clipGain: GainNode | null = null;
-    if (!this.startedInTurn || isUnderrunGap) {
-      this.startedInTurn = true;
-      clipGain = ctx.createGain();
-      const fadeSec = Math.min(0.008, buffer.duration * 0.35);
-      clipGain.gain.setValueAtTime(0.02, scheduledStart);
-      clipGain.gain.linearRampToValueAtTime(1.0, scheduledStart + fadeSec);
-      source.connect(clipGain);
-      clipGain.connect(output);
-    } else {
-      source.connect(output);
-    }
-
+    source.connect(output);
     const analyser = this.getAnalyserNode?.();
     if (analyser) {
       source.connect(analyser);
@@ -1287,13 +1388,6 @@ export class PcmStreamAudioPlayer {
       } catch {
         // ignore
       }
-      if (clipGain) {
-        try {
-          clipGain.disconnect();
-        } catch {
-          // ignore
-        }
-      }
       if (this.playbackEpoch !== epochAtSchedule) return;
       if (this.activeSources.size === 0 && this.streamEnded) {
         this.finishTurnPlayback();
@@ -1309,13 +1403,6 @@ export class PcmStreamAudioPlayer {
         source.disconnect();
       } catch {
         // ignore
-      }
-      if (clipGain) {
-        try {
-          clipGain.disconnect();
-        } catch {
-          // ignore
-        }
       }
       return false;
     }
@@ -1345,7 +1432,6 @@ export class PcmStreamAudioPlayer {
     this.streamEnded = false;
     this.startedInTurn = false;
     this.nextPlayTime = 0;
-    this.resamplerState = { lastSample: 0, initialized: false, phase: 0 };
     if (this.endWatchdogTimer) {
       clearTimeout(this.endWatchdogTimer);
       this.endWatchdogTimer = null;
@@ -1377,7 +1463,6 @@ export class PcmStreamAudioPlayer {
       this.endWatchdogTimer = null;
     }
     this.nextPlayTime = 0;
-    this.resamplerState = { lastSample: 0, initialized: false, phase: 0 };
     if (this.speaking) {
       this.speaking = false;
       this.onSpeakingChange(false);

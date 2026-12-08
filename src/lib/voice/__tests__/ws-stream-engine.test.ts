@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import { AdaptiveVad, AudioPlaybackQueue, VoiceTurnCoordinator } from "../audio-engine";
 import {
   ElevenLabsMultiStreamTtsClient,
+  PcmStreamAudioPlayer,
   RealtimeSttWsClient,
   StreamingTtsTextChunker,
   base64ToFloat32Pcm,
+  buildElevenLabsPlsLexicon,
   decodeBase64Pcm16WithCarry,
   downsampleFloat32ToPcm16,
+  isElevenLabsTtdModel,
   isSttHallucination,
   looksLikeIncompleteUtterance,
   normalizeTextForVoiceTts,
@@ -89,8 +92,12 @@ async function runTests() {
     assert.equal(resolveElevenLabsWsTtsModel("eleven_flash_v2_5"), "eleven_flash_v2_5");
     assert.equal(resolveElevenLabsWsTtsModel("eleven_multilingual_v2"), "eleven_multilingual_v2");
     assert.equal(resolveElevenLabsWsTtsModel("eleven_turbo_v2_5"), "eleven_turbo_v2_5");
-    assert.equal(resolveElevenLabsWsTtsModel("eleven_v4_turbo"), "eleven_multilingual_v2");
-    assert.equal(resolveElevenLabsWsTtsModel("eleven_v3_conversational"), "eleven_multilingual_v2");
+    assert.equal(resolveElevenLabsWsTtsModel("eleven_v4_turbo"), "eleven_v4_turbo");
+    assert.equal(resolveElevenLabsWsTtsModel("eleven_v3_conversational"), "eleven_v3_conversational");
+    assert.equal(resolveElevenLabsWsTtsModel(""), "eleven_v4_turbo");
+    assert.equal(isElevenLabsTtdModel("eleven_v4_turbo"), true);
+    assert.equal(isElevenLabsTtdModel("eleven_v3"), true);
+    assert.equal(isElevenLabsTtdModel("eleven_multilingual_v2"), false);
 
     assert.equal(isSttHallucination("Спасибо за просмотр."), true);
     assert.equal(isSttHallucination("Спасибо за ответ, всё понятно."), false);
@@ -101,29 +108,49 @@ async function runTests() {
 
     assert.equal(looksLikeIncompleteUtterance("Расскажи, как вы работаете и..."), true);
     assert.equal(looksLikeIncompleteUtterance("Более подробно получается."), true);
+    assert.equal(looksLikeIncompleteUtterance("Я хочу поменять тариф, ну... подождите, дайте подумать."), true);
     assert.equal(looksLikeIncompleteUtterance("Привет, да, расскажи."), false);
     assert.equal(looksLikeIncompleteUtterance("How long wait engineer?"), false);
     assert.equal(looksLikeIncompleteUtterance("Какая у вас гарантия?"), false);
 
     assert.equal(
-      normalizeTextForVoiceTts("Ваш телефон +995-599-123-456."),
-      "Ваш телефон плюс 9 9 5, 5 9 9, 1 2 3, 4 5 6.",
+      normalizeTextForVoiceTts("В 2025 году мы закрыли отчет, а к 2026 г. все пересчитаем; замок на двери открыт, и это стоит дорого."),
+      "В две тысячи двадцать пятом году мы закрыли отчёт, а к две тысячи двадцать шестому году всё пересчитаем; замо\u0301к на двери открыт, и это сто\u0301ит дорого.",
     );
-    assert.equal(normalizeTextForVoiceTts("Гарантия 2 года на 150 кв. м."), "Гарантия 2 года на 150 кв. м.");
-    pass("PCM resampling, roundtrip codec, hallucination filter, and ElevenLabs WS model mapping");
+    assert.equal(
+      normalizeTextForVoiceTts("Запишите номер +7 (999) 123-45-67, код заказа A-4092, сумма 14 500 руб. под 12,5%."),
+      "Запишите номер плюс семь, девятьсот девяносто девять, сто двадцать три, сорок пять, шестьдесят семь, код заказа Эй, четыре, ноль, девять, два, сумма четырнадцать тысяч пятьсот рублей под двенадцать с половиной процентов.",
+    );
+    assert.equal(
+      normalizeTextForVoiceTts("Мы обновили backend на Python, но сначала проверь KPI в нашей CRM-системе и перезапусти pipeline."),
+      "Мы обновили backend на Python, но сначала проверь кей пи ай в нашей си эр эм системе и перезапусти pipeline.",
+    );
+    assert.equal(
+      normalizeTextForVoiceTts("Sure! We can arrange a free inspection for 2025."),
+      "Sure! We can arrange a free inspection for 2025.",
+    );
+    const plsXml = buildElevenLabsPlsLexicon();
+    assert.ok(plsXml.includes("<grapheme>KPI</grapheme>") && plsXml.includes("<grapheme>kpi</grapheme>"));
+    assert.ok(plsXml.includes("<phoneme>zɐˈmok</phoneme>"));
+    pass("PCM codec, hallucination filter, TTD model mapping, RU/EN normalizer, and PLS lexicon");
   }
 
-  // 2. StreamingTtsTextChunker fast first burst & smooth streaming
+  // 2. StreamingTtsTextChunker accumulates full sentences/syntagmas without breaking abbreviations or RU/EN pairs
   {
     const chunker = new StreamingTtsTextChunker();
     const out: string[] = [];
-    for (const delta of ["Отлично, ", "сейчас ", "подскажу по ", "срокам ремонта. ", "У нас всё под ключ."]) {
+    for (const delta of [
+      "В 2025 году мы закрыли отчёт, а к 2026 г. ",
+      "всё пересчитаем. ",
+      "Мы обновили backend на Python, но проверь KPI.",
+    ]) {
       out.push(...chunker.push(delta));
     }
     out.push(...chunker.flush());
-    assert.ok(out.length >= 2);
-    assert.equal(out.join("").replace(/\s+/g, " ").trim(), "Отлично, сейчас подскажу по срокам ремонта. У нас всё под ключ.");
-    pass("StreamingTtsTextChunker emits fast opening burst without losing text");
+    assert.equal(out.length, 2);
+    assert.equal(out[0]!.trim(), "В 2025 году мы закрыли отчёт, а к 2026 г. всё пересчитаем.");
+    assert.equal(out[1]!.trim(), "Мы обновили backend на Python, но проверь KPI.");
+    pass("StreamingTtsTextChunker accumulates full sentences without cutting abbreviations or RU/EN pairs");
   }
 
   // 3. RealtimeSttWsClient streaming, pre-buffer flush, interim/final dedup, mute/clear & reconnect
@@ -488,6 +515,115 @@ async function runTests() {
     const boundaryJump = Math.abs(r2[0]! - r1[r1.length - 1]!);
     assert.ok(boundaryJump < 0.06, `Expected smooth resampler seam, got jump=${boundaryJump}`);
     pass("Odd-byte PCM carry-over and continuous 24kHz->48kHz resampling produce click-free boundaries");
+  }
+
+  // 10. ElevenLabsMultiStreamTtsClient Text-to-Dialogue (TTD) protocol for eleven_v4_turbo + native-rate PcmStreamAudioPlayer
+  {
+    const sockets: MockWebSocket[] = [];
+    const received: Array<{ cid: string; rate: number; len: number }> = [];
+    const doneContexts: string[] = [];
+
+    const tts = new ElevenLabsMultiStreamTtsClient({
+      fetchToken: async () => ({
+        token: "ttd_tok_1",
+        voiceId: "YjESejviApN7SHrbfnA2",
+        modelId: "eleven_v4_turbo",
+        protocol: "ttd",
+        outputFormat: "pcm_24000",
+        sampleRate: 24_000,
+        voiceSettings: { stability: 0.36, similarity_boost: 0.75, style: 0, speed: 1.0, use_speaker_boost: true },
+        languageCode: null,
+        applyTextNormalization: "off",
+        pronunciationDictionaryLocators: [{ pronunciation_dictionary_id: "dict_123", version_id: "v1" }],
+      }),
+      wsFactory: (url) => {
+        const ws = new MockWebSocket(url);
+        sockets.push(ws);
+        return ws;
+      },
+      onAudioChunk: ({ contextId, samples, sampleRate }) => {
+        received.push({ cid: contextId, rate: sampleRate, len: samples.length });
+      },
+      onContextDone: (cid) => doneContexts.push(cid),
+    });
+
+    const p1 = tts.beginContext("t1", "ru");
+    await delay(5);
+    assert.equal(sockets.length, 1);
+    assert.ok(sockets[0]!.url.startsWith("wss://api.elevenlabs.io/v1/text-to-dialogue/multi-stream-input?"));
+    assert.ok(sockets[0]!.url.includes("model_id=eleven_v4_turbo"));
+    assert.ok(sockets[0]!.url.includes("apply_text_normalization=off"));
+    sockets[0]!.emitOpen();
+    assert.equal(await p1, true);
+
+    const initMsg = JSON.parse(sockets[0]!.sent[0]!);
+    assert.deepEqual(initMsg.voices, ["YjESejviApN7SHrbfnA2"]);
+    assert.equal(initMsg.generation_config, undefined);
+    assert.deepEqual(initMsg.pronunciation_dictionary_locators, [{ pronunciation_dictionary_id: "dict_123", version_id: "v1" }]);
+
+    assert.equal(tts.pushText("t1", "Проверь KPI и 14 500 руб.", true), true);
+    const pushMsg = JSON.parse(sockets[0]!.sent[1]!);
+    assert.equal(pushMsg.context_id, "t1");
+    assert.equal(pushMsg.inputs[0].voice_id, "YjESejviApN7SHrbfnA2");
+    assert.equal(pushMsg.inputs[0].text, "Проверь кей пи ай и четырнадцать тысяч пятьсот рублей.");
+    assert.equal(pushMsg.flush, true);
+
+    tts.finishContext("t1");
+    const fakePcmB64 = pcm16ToBase64(new Int16Array([500, -500, 250, -250]));
+    sockets[0]!.emitJson({ context_id: "t1", audio: fakePcmB64 });
+    sockets[0]!.emitJson({ context_id: "t1", is_final: true });
+    assert.deepEqual(received, [{ cid: "t1", rate: 24_000, len: 4 }]);
+    assert.deepEqual(doneContexts, ["t1"]);
+    tts.close();
+
+    // Native-rate PcmStreamAudioPlayer: creates 24000 Hz buffers without resampling, schedules seamlessly, stops on barge-in
+    const createdBuffers: Array<{ length: number; sampleRate: number }> = [];
+    const startedAt: number[] = [];
+    let stoppedCount = 0;
+    const mockCtx = {
+      sampleRate: 24_000,
+      currentTime: 10.0,
+      resume: async () => undefined,
+      createBuffer: (_ch: number, len: number, sr: number) => {
+        createdBuffers.push({ length: len, sampleRate: sr });
+        return {
+          duration: len / sr,
+          getChannelData: () => new Float32Array(len),
+        };
+      },
+      createBufferSource: () => ({
+        buffer: null,
+        onended: null as (() => void) | null,
+        connect: () => undefined,
+        disconnect: () => undefined,
+        start: (when: number) => {
+          startedAt.push(when);
+        },
+        stop: () => {
+          stoppedCount += 1;
+        },
+      }),
+    } as unknown as AudioContext;
+
+    const speakingStates: boolean[] = [];
+    const player = new PcmStreamAudioPlayer({
+      getAudioContext: () => mockCtx,
+      getOutputNode: () => ({}) as AudioNode,
+      onSpeakingChange: (s) => speakingStates.push(s),
+    });
+    player.beginTurn();
+    player.enqueuePcm(new Float32Array(2400), 24_000); // 0.1s
+    player.enqueuePcm(new Float32Array(2400), 24_000); // 0.1s
+    assert.deepEqual(createdBuffers, [
+      { length: 2400, sampleRate: 24_000 },
+      { length: 2400, sampleRate: 24_000 },
+    ]);
+    assert.ok(Math.abs(startedAt[1]! - (startedAt[0]! + 0.1)) < 1e-6);
+    player.stopAll();
+    assert.equal(stoppedCount, 2);
+    assert.equal(player.isSpeaking(), false);
+    assert.deepEqual(speakingStates, [true, false]);
+    pass("TTD WS (eleven_v4_turbo) wire protocol and native-rate PcmStreamAudioPlayer without resampling");
   }
 
   console.log(`\nALL ${passed} WS STREAM ENGINE TESTS PASSED`);

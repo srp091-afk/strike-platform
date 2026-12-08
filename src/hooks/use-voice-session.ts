@@ -466,7 +466,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     gainNode.gain.linearRampToValueAtTime(targetGain, now + VOICE_PLAYBACK_GAIN.fadeInSec);
   }, []);
 
-  const ensureAudio = useCallback(() => {
+  const ensureAudio = useCallback((preferredSampleRate = 24_000) => {
     if (!audioRef.current) {
       const audio = new Audio();
       audio.preload = "auto";
@@ -478,7 +478,14 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         const Ctx =
           window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (Ctx) {
-          const context = new Ctx();
+          let context: AudioContext;
+          try {
+            // Инициализируем AudioContext строго под нативную частоту PCM ElevenLabs (24000 Гц),
+            // чтобы полностью исключить принудительный ресемплинг в 48 кГц внутри браузера.
+            context = new Ctx({ sampleRate: preferredSampleRate });
+          } catch {
+            context = new Ctx();
+          }
           const analyser = context.createAnalyser();
           analyser.fftSize = 256;
           const gain = context.createGain();
@@ -1724,7 +1731,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
                 const current = activeWsTtsTurnRef.current;
                 if (!current || current.contextId !== contextId || current.failed) return;
                 current.drainingBridge = false;
-                ensureAudio();
+                ensureAudio(sampleRate);
                 const queued = current.pendingAudioWhileBridge.splice(0);
                 for (const item of queued) {
                   pcmPlayerRef.current?.enqueuePcm(item.samples, item.sampleRate);
@@ -1737,7 +1744,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             }
             return;
           }
-          ensureAudio();
+          ensureAudio(sampleRate);
           pcmPlayerRef.current?.enqueuePcm(samples, sampleRate);
           activeTurn.resolveWaiter?.();
         },
@@ -2387,7 +2394,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             perfRef.current.chunksCount = ttsEnqueued;
           }
           const flushNow =
-            /[.!?…]\s*$/u.test(piece) || (isFirstPiece && /[,:;—–]\s*$/u.test(piece) && piece.trim().length >= 28);
+            /[.!?…][»"')\]\s]*$/u.test(piece) || (isFirstPiece && /[,:;—–]\s*$/u.test(piece) && piece.trim().length >= 58);
           if (ttsWsClientRef.current?.isOpen()) {
             const sent = ttsWsClientRef.current.pushText(wsTurnState.contextId, piece, flushNow);
             if (sent) return;
@@ -3878,8 +3885,13 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
                 return;
               }
               if (looksLikeIncompleteUtterance(text)) {
-                // Собеседник оборвал мысль на союзе/«получается»/многоточии — даём 380 мс на продолжение,
-                // не теряя фрагмент (если продолжит говорить, onSpeechStarted отменит таймер и склеит).
+                // Собеседник взял паузу раздумья («подождите, дайте подумать», «ну…») или оборвал мысль на союзе —
+                // даём окно на продолжение, не теряя фрагмент (если продолжит говорить, onSpeechStarted отменит таймер и склеит).
+                const isExplicitThinkingPause =
+                  /(?:подождит|подожди|дайте\s+подумать|дай\s+подумать|секунд|минут|подумаю|wait|hold\s+on|let\s+me\s+think)/iu.test(
+                    text,
+                  );
+                const holdMs = isExplicitThinkingPause ? 1150 : 420;
                 continuationBufferRef.current.stashPendingText(text);
                 wsMergeTimerRef.current = setTimeout(() => {
                   wsMergeTimerRef.current = null;
@@ -3887,7 +3899,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
                     return;
                   }
                   runWsUserTurnRef.current("", sttLatencyMs);
-                }, 380);
+                }, holdMs);
                 return;
               }
               runWsUserTurnRef.current(text, sttLatencyMs);

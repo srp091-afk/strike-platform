@@ -38,7 +38,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toaster";
 import { activeAccountHeader } from "@/lib/active-account";
-import { AGENT_MODELS, DEFAULT_AGENT_MODEL, type AgentModel } from "@/lib/agent-models";
+import { AGENT_MODELS, DEFAULT_VOICE_AGENT_MODEL, type AgentModel } from "@/lib/agent-models";
 import { lockBodyScroll } from "@/lib/scroll-lock";
 import {
   parseCustomFillerPhrases,
@@ -122,7 +122,7 @@ function emptyDraft(): VoiceDraft {
   return {
     name: "",
     is_active: true,
-    model: DEFAULT_AGENT_MODEL,
+    model: DEFAULT_VOICE_AGENT_MODEL,
     temperature: 0.7,
     system_prompt: DEFAULT_VOICE_SYSTEM_PROMPT,
     telegram_chat_id: "",

@@ -2,6 +2,7 @@ import "server-only";
 
 import { getOpenAI } from "@/lib/openai";
 import { buildElevenLabsVoiceSettings, selectElevenLabsCandidateModels } from "@/lib/voice/audio-engine";
+import { normalizeTextForVoiceTts, resolvePronunciationDictionaryLocators } from "@/lib/voice/tts-normalizer";
 import {
   DEFAULT_VOICE_TTS_MODEL,
   normalizeVoiceTtsModel,
@@ -781,7 +782,8 @@ export async function synthesizeVoiceStream(
   }
 
   const limit = Math.min(600, Math.max(50, Math.round(input.maxChars ?? 600)));
-  const text = input.text.trim().slice(0, limit);
+  const rawText = input.text.trim().slice(0, limit);
+  const text = input.filler === true ? rawText : normalizeTextForVoiceTts(rawText).slice(0, limit + 160);
   if (!text) {
     return { ok: false, status: 400, error: "Укажите текст для озвучивания." };
   }
@@ -859,6 +861,10 @@ export async function synthesizeVoiceStream(
   const safePreviousText = typeof input.previousText === "string" ? input.previousText.trim().slice(-280) : "";
   const rawLangCode = typeof input.languageCode === "string" ? input.languageCode.trim().toLowerCase() : "";
   const safeLanguageCode = rawLangCode && rawLangCode !== "auto" && /^[a-z]{2}$/.test(rawLangCode) ? rawLangCode : "";
+  const pronunciationDictionaryLocators = resolvePronunciationDictionaryLocators(
+    process.env.ELEVENLABS_PRONUNCIATION_DICTIONARY_ID,
+    process.env.ELEVENLABS_PRONUNCIATION_DICTIONARY_VERSION_ID,
+  );
 
   try {
     for (let index = 0; index < candidates.length; index += 1) {
@@ -892,6 +898,10 @@ export async function synthesizeVoiceStream(
               text,
               model_id: modelId,
               voice_settings: buildElevenLabsVoiceSettings(modelId, input, minimal),
+              ...(!minimal ? { apply_text_normalization: "off" } : {}),
+              ...(!minimal && pronunciationDictionaryLocators.length > 0
+                ? { pronunciation_dictionary_locators: pronunciationDictionaryLocators }
+                : {}),
               ...(!minimal && safeLanguageCode ? { language_code: safeLanguageCode } : {}),
               ...(supportsPreviousText ? { previous_text: safePreviousText } : {}),
             }),
