@@ -48,6 +48,7 @@ import {
   resolveThinkingFillerPhrases,
 } from "@/lib/voice/fillers";
 import {
+  UNIVERSAL_DEMO_SHOWCASE_TEMPLATE_ID,
   VOICE_AGENT_TEMPLATES,
   type VoiceAgentTemplate,
   type VoiceTemplateIcon,
@@ -56,6 +57,7 @@ import {
   DEFAULT_VOICE_CONFIG,
   DEFAULT_VOICE_SYSTEM_PROMPT,
   findVoiceTtsModelOption,
+  generateRandomDemoSlug,
   getVoiceTtsModelOptions,
   isLegacyVoiceTtsModel,
   matchVoiceSpeechPreset,
@@ -580,36 +582,61 @@ export function VoiceAgentDialog({
       return;
     }
 
-    setDraft((current) => ({
-      ...current,
-      system_prompt: template.systemPrompt,
-      config: {
-        ...current.config,
-        greeting_text: template.greeting,
-        voice_provider: template.voicePreset.voice_provider,
-        voice_id: template.voicePreset.voice_id,
-        voice_name: template.voicePreset.voice_name,
-        tts_model: template.voicePreset.tts_model,
-        speech_rate: template.voicePreset.speech_rate,
-        voice_stability: template.voicePreset.voice_stability,
-        voice_similarity: template.voicePreset.voice_similarity,
-        voice_style: template.voicePreset.voice_style,
-        allow_interruptions: template.behaviorPreset.allow_interruptions,
-        silence_timeout_ms: template.behaviorPreset.silence_timeout_ms,
-        idle_timeout_sec: template.behaviorPreset.idle_timeout_sec,
-        thinking_fillers: template.behaviorPreset.thinking_fillers,
-        backchanneling: template.behaviorPreset.backchanneling,
-        widget_chips: [...template.suggestedQuestions],
-        demo: {
-          ...current.config.demo,
-          suggestedQuestions: [...template.suggestedQuestions],
+    setDraft((current) => {
+      const nextDemo = template.demoPreset
+        ? {
+            ...current.config.demo,
+            enabled: template.demoPreset.enabled,
+            slug: current.config.demo.slug.trim()
+              ? current.config.demo.slug
+              : template.demoPreset.enabled
+                ? generateRandomDemoSlug(9)
+                : "",
+            brandName: current.config.demo.brandName.trim() || template.demoPreset.brandName || template.agentName,
+            maxTotalMinutes: template.demoPreset.maxTotalMinutes ?? current.config.demo.maxTotalMinutes,
+            maxSessionMinutes: template.demoPreset.maxSessionMinutes ?? current.config.demo.maxSessionMinutes,
+            suggestedQuestions: [...template.suggestedQuestions],
+          }
+        : {
+            ...current.config.demo,
+            suggestedQuestions: [...template.suggestedQuestions],
+          };
+
+      return {
+        ...current,
+        model: template.model,
+        system_prompt: template.systemPrompt,
+        config: {
+          ...current.config,
+          language: "auto",
+          multilingual: true,
+          greeting_text: template.greeting,
+          voice_provider: template.voicePreset.voice_provider,
+          voice_id: template.voicePreset.voice_id,
+          voice_name: template.voicePreset.voice_name,
+          tts_model: template.voicePreset.tts_model,
+          speech_rate: template.voicePreset.speech_rate,
+          voice_stability: template.voicePreset.voice_stability,
+          voice_similarity: template.voicePreset.voice_similarity,
+          voice_style: template.voicePreset.voice_style,
+          allow_interruptions: template.behaviorPreset.allow_interruptions,
+          silence_timeout_ms: template.behaviorPreset.silence_timeout_ms,
+          idle_timeout_sec: template.behaviorPreset.idle_timeout_sec,
+          thinking_fillers: template.behaviorPreset.thinking_fillers,
+          backchanneling: template.behaviorPreset.backchanneling,
+          widget_chips: [...template.suggestedQuestions],
+          demo: nextDemo,
         },
-      },
-    }));
+      };
+    });
     setCustomFillersText(template.behaviorPreset.thinking_fillers.custom_phrases.join(", "));
     setCustomBackchannelText(template.behaviorPreset.backchanneling.custom_phrases.join(", "));
     setTemplatePickerOpen(false);
-    toast.success(`Применён полный пресет «${template.title}»`);
+    toast.success(
+      template.demoPreset?.enabled
+        ? `Применён пресет «${template.title}» — публичная демо-ссылка включена, сохраните агента`
+        : `Применён полный пресет «${template.title}»`,
+    );
   }
 
   return (
@@ -1612,6 +1639,19 @@ export function VoiceAgentDialog({
                           <div className="flex flex-wrap items-center gap-3">
                             <button
                               type="button"
+                              onClick={() => {
+                                const demoTpl = VOICE_AGENT_TEMPLATES.find(
+                                  (tpl) => tpl.id === UNIVERSAL_DEMO_SHOWCASE_TEMPLATE_ID,
+                                );
+                                if (demoTpl) applyVoiceTemplate(demoTpl, "full");
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/35 bg-rose-50/90 px-2.5 py-1 text-xs font-semibold text-[#D10A38] transition-colors hover:bg-rose-100"
+                            >
+                              <Sparkles className="size-3.5" />
+                              Пресет: Универсальное демо
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => setTemplatePickerOpen(true)}
                               className="inline-flex items-center gap-1.5 text-xs font-medium text-[#D10A38] transition-colors hover:underline"
                             >
@@ -1823,6 +1863,7 @@ function VoiceSystemPromptDialog({
 }
 
 const VOICE_TEMPLATE_ICONS: Record<VoiceTemplateIcon, LucideIcon> = {
+  Sparkles,
   Briefcase,
   Stethoscope,
   Building2,
@@ -1891,7 +1932,7 @@ function VoiceTemplatePickerModal({
         </header>
 
         <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-zinc-800 md:grid-cols-[310px_minmax(0,1fr)] md:divide-x md:divide-y-0">
-          {/* Список 5 шаблонов */}
+          {/* Список шаблонов */}
           <div className="flex flex-col gap-2 overflow-y-auto p-4">
             {VOICE_AGENT_TEMPLATES.map((item) => {
               const Icon = VOICE_TEMPLATE_ICONS[item.icon];
@@ -1957,6 +1998,11 @@ function VoiceTemplatePickerModal({
               <span className="rounded-lg border border-zinc-800 bg-black px-2.5 py-1">
                 Пауза: {(selected.behaviorPreset.silence_timeout_ms / 1000).toFixed(1)} сек
               </span>
+              {selected.demoPreset?.enabled ? (
+                <span className="rounded-lg border border-rose-500/30 bg-rose-50/90 px-2.5 py-1 font-semibold text-[#D10A38]">
+                  Демо-ссылка вкл. сразу
+                </span>
+              ) : null}
               <span className="rounded-lg border border-zinc-800 bg-black px-2.5 py-1">
                 Паузы раздумья: {selected.behaviorPreset.thinking_fillers.enabled ? "вкл." : "выкл."}
               </span>

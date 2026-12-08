@@ -13,6 +13,7 @@ import {
   MessageSquareHeart,
   Mic,
   ShoppingBag,
+  Sparkles,
   Stethoscope,
   type LucideIcon,
 } from "lucide-react";
@@ -41,6 +42,7 @@ const TEXT_ICONS: Record<AgentTemplateIcon, LucideIcon> = {
 };
 
 const VOICE_ICONS: Record<VoiceTemplateIcon, LucideIcon> = {
+  Sparkles,
   Briefcase,
   Stethoscope,
   Building2,
@@ -119,7 +121,12 @@ export function AgentTemplatesDialog({
         toast.error(data?.error || "Не удалось создать голосового агента из шаблона.");
         return;
       }
-      toast.success("Голосовой агент создан из шаблона. Замените данные в [квадратных скобках] на данные вашего бизнеса");
+      const hasPlaceholders = template.systemPrompt.includes("[") || template.greeting.includes("[");
+      toast.success(
+        template.demoPreset?.enabled && !hasPlaceholders
+          ? "Демо-агент создан и готов к показу! Откройте вкладку «Виджет и установка», чтобы скопировать публичную демо-ссылку."
+          : "Голосовой агент создан из шаблона. Замените данные в [квадратных скобках] на данные вашего бизнеса",
+      );
       onCreated(data.agent.id, "voice");
     } catch {
       toast.error("Не удалось создать голосового агента из шаблона.");
