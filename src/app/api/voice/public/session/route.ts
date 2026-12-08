@@ -1,8 +1,10 @@
 import { connection, type NextRequest } from "next/server";
 
 import { clientIp, isRateLimited } from "@/lib/demo-rate-limit";
+import { warmKnowledgePresence } from "@/lib/knowledge";
 import { evaluateDemoAvailability, loadVoiceAgentByDemoSlug } from "@/lib/voice/demo";
 import { createPublicVoiceSession, loadPublicVoiceAgent } from "@/lib/voice/pipeline";
+import { seedVoiceAuthCache } from "@/lib/voice/public-auth";
 import { isPlatformHost, parseUrlHost, platformHosts, verifyVoiceRequestDomain } from "@/lib/voice/security";
 
 export const maxDuration = 30;
@@ -58,6 +60,26 @@ export async function POST(request: NextRequest) {
       return Response.json({ error: created.error }, { status: created.status });
     }
 
+    seedVoiceAuthCache({
+      agent: availability.agent,
+      session: {
+        id: created.sessionId,
+        agentId: availability.agent.id,
+        userId: availability.agent.userId,
+        originHost: "demo",
+        pageUrl,
+        startedAt: created.startedAt,
+        turnsCount: 0,
+        tokensUsed: 0,
+        ttsCharsUsed: 0,
+        scSpent: 0,
+        transcript: [],
+      },
+      isDemo: true,
+      maxSessionSeconds: created.widgetConfig.max_session_seconds,
+    });
+    warmKnowledgePresence(availability.agent.id);
+
     return Response.json(
       {
         sessionId: created.sessionId,
@@ -100,6 +122,26 @@ export async function POST(request: NextRequest) {
   if (!created.ok) {
     return Response.json({ error: created.error }, { status: created.status });
   }
+
+  seedVoiceAuthCache({
+    agent,
+    session: {
+      id: created.sessionId,
+      agentId: agent.id,
+      userId: agent.userId,
+      originHost: domainCheck.originHost,
+      pageUrl,
+      startedAt: created.startedAt,
+      turnsCount: 0,
+      tokensUsed: 0,
+      ttsCharsUsed: 0,
+      scSpent: 0,
+      transcript: [],
+    },
+    isDemo: false,
+    maxSessionSeconds: created.widgetConfig.max_session_seconds,
+  });
+  warmKnowledgePresence(agent.id);
 
   return Response.json(
     {

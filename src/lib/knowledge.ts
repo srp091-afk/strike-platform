@@ -73,6 +73,12 @@ async function hasAgentKnowledgeChunks(agentId: string): Promise<boolean> {
   }
 }
 
+/** Фоново прогревает кэш наличия чанков БЗ при старте голосовой сессии, убирая 300–430 мс на первом ходе. */
+export function warmKnowledgePresence(agentId: string): void {
+  if (!agentId) return;
+  void hasAgentKnowledgeChunks(agentId).catch(() => undefined);
+}
+
 function linkKnowledgeAbortSignal(parent?: AbortSignal, timeoutMs?: number) {
   if (!parent && !timeoutMs) return { signal: undefined, cleanup: () => undefined };
   const controller = new AbortController();

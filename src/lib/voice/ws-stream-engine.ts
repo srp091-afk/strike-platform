@@ -50,21 +50,29 @@ const STT_HALLUCINATION_RE =
 
 /**
  * Выбирает TTS-модель ElevenLabs, гарантированно поддерживающую `multi-stream-input` WebSocket.
- * Модели семейства `eleven_v4*` / `eleven_v3*` на WS-эндпоинтах ElevenLabs закрывают сокет (1006),
- * поэтому для потокового WebSocket-синтеза автоматически используется `eleven_flash_v2_5`.
+ * Явно выбранные `eleven_flash_v2_5` / `eleven_turbo_v2_5` / `eleven_multilingual_v2` сохраняются;
+ * модели семейства `eleven_v4*` / `eleven_v3*` (которые на WS закрываются с 1006) маппятся на
+ * `eleven_multilingual_v2` — она даёт чистую русскую дикцию без проглатывания слогов и нативный EN.
  */
 export function resolveElevenLabsWsTtsModel(requestedModel?: string | null): string {
   const clean = typeof requestedModel === "string" ? requestedModel.trim() : "";
   if (clean && ELEVENLABS_WS_COMPATIBLE_MODELS.has(clean)) {
     return clean;
   }
-  return "eleven_flash_v2_5";
+  return "eleven_multilingual_v2";
 }
+
+// Короткие 1–2 символьные CJK/Hangul галлюцинации («好。», «嗯», «네»), возникающие на щелчках при авто-языке
+const STT_SHORT_CJK_NOISE_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{P}\p{Z}]+$/u;
 
 export function isSttHallucination(text: string): boolean {
   const clean = text.trim();
   if (!clean) return true;
-  return STT_HALLUCINATION_RE.test(clean);
+  if (STT_HALLUCINATION_RE.test(clean)) return true;
+  const lettersOnly = clean.replace(/[^\p{L}\p{N}]+/gu, "");
+  if (lettersOnly.length === 0) return true;
+  if (lettersOnly.length <= 2 && STT_SHORT_CJK_NOISE_RE.test(clean)) return true;
+  return false;
 }
 
 const INCOMPLETE_TRAILING_WORD_RE =
@@ -133,33 +141,117 @@ export function pcm16ToBase64(pcm: Int16Array): string {
   return Buffer.from(bytes).toString("base64");
 }
 
-export function base64ToFloat32Pcm(base64: string): Float32Array {
-  if (!base64) return new Float32Array(0);
-  let bytes: Uint8Array;
+export function decodeBase64Pcm16WithCarry(
+  base64: string,
+  carryByte: number | null,
+): { samples: Float32Array; nextCarryByte: number | null } {
+  if (!base64) return { samples: new Float32Array(0), nextCarryByte: carryByte };
+  let rawBytes: Uint8Array;
   if (typeof atob === "function") {
     const binary = atob(base64);
-    bytes = new Uint8Array(binary.length);
+    rawBytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
+      rawBytes[i] = binary.charCodeAt(i);
     }
   } else {
     const buf = Buffer.from(base64, "base64");
-    bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    rawBytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
   }
 
+  let bytes = rawBytes;
+  if (carryByte !== null) {
+    bytes = new Uint8Array(rawBytes.length + 1);
+    bytes[0] = carryByte;
+    bytes.set(rawBytes, 1);
+  }
+
+  const nextCarryByte = bytes.byteLength % 2 === 1 ? bytes[bytes.byteLength - 1]! : null;
   const sampleCount = Math.floor(bytes.byteLength / 2);
-  if (sampleCount === 0) return new Float32Array(0);
+  if (sampleCount === 0) return { samples: new Float32Array(0), nextCarryByte };
   const view = new DataView(bytes.buffer, bytes.byteOffset, sampleCount * 2);
   const out = new Float32Array(sampleCount);
   for (let i = 0; i < sampleCount; i += 1) {
     out[i] = view.getInt16(i * 2, true) / 32768;
   }
-  return out;
+  return { samples: out, nextCarryByte };
+}
+
+export function base64ToFloat32Pcm(base64: string): Float32Array {
+  return decodeBase64Pcm16WithCarry(base64, null).samples;
+}
+
+export type ContinuousResamplerState = {
+  lastSample: number;
+  initialized: boolean;
+  phase: number;
+};
+
+/**
+ * Непрерывно передискретизирует PCM-поток (например 24 кГц -> 48/44.1 кГц браузера),
+ * сохраняя фазу и последний сэмпл между чанками — полностью убирает щелчки ресемплера Chrome на стыках.
+ */
+export function resampleFloat32Continuous(
+  input: Float32Array,
+  inputSampleRate: number,
+  outputSampleRate: number,
+  state: ContinuousResamplerState,
+): Float32Array {
+  if (input.length === 0) return new Float32Array(0);
+  if (
+    !Number.isFinite(inputSampleRate) ||
+    !Number.isFinite(outputSampleRate) ||
+    inputSampleRate <= 0 ||
+    outputSampleRate <= 0 ||
+    inputSampleRate === outputSampleRate
+  ) {
+    state.lastSample = input[input.length - 1] ?? 0;
+    state.initialized = true;
+    state.phase = 0;
+    return input;
+  }
+
+  const step = inputSampleRate / outputSampleRate;
+  const prevSample = state.initialized ? state.lastSample : (input[0] ?? 0);
+  const outValues: number[] = [];
+  let pos = state.phase;
+
+  while (pos < input.length) {
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const s0 = idx === 0 ? prevSample : (input[idx - 1] ?? prevSample);
+    const s1 = input[idx] ?? s0;
+    outValues.push(s0 + (s1 - s0) * frac);
+    pos += step;
+  }
+
+  state.phase = pos - input.length;
+  state.lastSample = input[input.length - 1] ?? prevSample;
+  state.initialized = true;
+  return Float32Array.from(outValues);
 }
 
 /**
- * Нарезает потоковые токены LLM на естественные речевые порции для отправки
- * в один живой `context_id` ElevenLabs WS без потери просодии и с быстрым первым звуком.
+ * Разворачивает номера телефонов вида `+995-599-123-456` или `+7 (999) 123-45-67`
+ * в чёткие раздельные группы цифр без дефисов, чтобы ElevenLabs не проглатывал цифры.
+ */
+export function normalizeTextForVoiceTts(text: string): string {
+  if (!text) return text;
+  return text.replace(/(?:\+\s*)?(?:\d[\d\s()–-]{6,}\d)/g, (match) => {
+    const hasPlus = match.trim().startsWith("+");
+    const groups = match
+      .replace(/^\+/, "")
+      .split(/[\s()–-]+/)
+      .filter((g) => /\d/.test(g));
+    const digitCount = groups.join("").length;
+    if (digitCount < 7 || digitCount > 15) return match;
+    const spokenGroups = groups.map((g) => g.split("").join(" ")).join(", ");
+    return hasPlus ? `плюс ${spokenGroups}` : spokenGroups;
+  });
+}
+
+/**
+ * Нарезает потоковые токены LLM на естественные речевые порции по границам предложений и клауз
+ * для отправки в `context_id` ElevenLabs WS без разрыва просодии и без «проглатывания» слогов.
  */
 export class StreamingTtsTextChunker {
   private buffer = "";
@@ -172,13 +264,26 @@ export class StreamingTtsTextChunker {
 
     for (;;) {
       const isFirst = this.emittedCount === 0;
-      const minPunctChars = isFirst ? 10 : 22;
-      const minSpaceChars = isFirst ? 22 : 48;
+      const minSentenceChars = isFirst ? 12 : 16;
+      const minClauseChars = isFirst ? 32 : 48;
+      const minSpaceChars = isFirst ? 64 : 88;
 
-      const punctMatch = this.buffer.match(/[.!?…,:;—–]\s/u);
-      if (punctMatch && punctMatch.index !== undefined) {
-        const cut = punctMatch.index + punctMatch[0].length;
-        if (cut >= minPunctChars) {
+      const sentenceMatch = this.buffer.match(/[.!?…]+(?:[»"')\]])?\s/u);
+      if (sentenceMatch && sentenceMatch.index !== undefined) {
+        const cut = sentenceMatch.index + sentenceMatch[0].length;
+        if (cut >= minSentenceChars) {
+          const piece = this.buffer.slice(0, cut);
+          this.buffer = this.buffer.slice(cut);
+          this.emittedCount += 1;
+          out.push(piece);
+          continue;
+        }
+      }
+
+      const clauseMatch = this.buffer.match(/[,:;—–]\s/u);
+      if (clauseMatch && clauseMatch.index !== undefined) {
+        const cut = clauseMatch.index + clauseMatch[0].length;
+        if (cut >= minClauseChars) {
           const piece = this.buffer.slice(0, cut);
           this.buffer = this.buffer.slice(cut);
           this.emittedCount += 1;
@@ -189,7 +294,7 @@ export class StreamingTtsTextChunker {
 
       if (this.buffer.length >= minSpaceChars) {
         const lastSpace = this.buffer.lastIndexOf(" ");
-        if (lastSpace >= minPunctChars) {
+        if (lastSpace >= minClauseChars) {
           const cut = lastSpace + 1;
           const piece = this.buffer.slice(0, cut);
           this.buffer = this.buffer.slice(cut);
@@ -639,6 +744,7 @@ type TtsContextMeta = {
   receivedAudio: boolean;
   chunkCount: number;
   sampleRate: number;
+  pendingOddByte: number | null;
   finishTimer: ReturnType<typeof setTimeout> | null;
 };
 
@@ -695,7 +801,7 @@ export class ElevenLabsMultiStreamTtsClient {
   }
 
   getActiveModelId(): string {
-    return this.tokenInfo?.modelId ?? "eleven_flash_v2_5";
+    return this.tokenInfo?.modelId ?? "eleven_multilingual_v2";
   }
 
   getSampleRate(): number {
@@ -810,7 +916,11 @@ export class ElevenLabsMultiStreamTtsClient {
           const meta = this.contextMeta.get(cid);
           this.lastActivityAt = this.nowFn();
           if (typeof msg.audio === "string" && msg.audio.length > 0) {
-            const samples = base64ToFloat32Pcm(msg.audio);
+            const decoded = decodeBase64Pcm16WithCarry(msg.audio, meta?.pendingOddByte ?? null);
+            if (meta) {
+              meta.pendingOddByte = decoded.nextCarryByte;
+            }
+            const samples = decoded.samples;
             if (samples.length > 0) {
               const isFirstChunk = meta ? !meta.receivedAudio : true;
               const firstAudioMs = meta ? Math.max(0, Math.round(this.nowFn() - meta.startedAt)) : 0;
@@ -907,6 +1017,7 @@ export class ElevenLabsMultiStreamTtsClient {
         receivedAudio: false,
         chunkCount: 0,
         sampleRate: this.tokenInfo.sampleRate || 24_000,
+        pendingOddByte: null,
         finishTimer: null,
       });
 
@@ -916,7 +1027,7 @@ export class ElevenLabsMultiStreamTtsClient {
             context_id: contextId,
             text: " ",
             voice_settings: this.tokenInfo.voiceSettings,
-            generation_config: { chunk_length_schedule: [50, 80, 110, 140] },
+            generation_config: { chunk_length_schedule: [60, 100, 140, 180] },
           }),
         );
         this.lastActivityAt = this.nowFn();
@@ -935,11 +1046,12 @@ export class ElevenLabsMultiStreamTtsClient {
     if (this.disposed || this.cancelledContexts.has(contextId)) return false;
     if (!text || !this.ws || this.ws.readyState !== WS_READY_OPEN) return false;
     if (!this.contextMeta.has(contextId)) return false;
+    const normalized = normalizeTextForVoiceTts(text);
     try {
       this.ws.send(
         JSON.stringify({
           context_id: contextId,
-          text,
+          text: normalized,
           ...(flush ? { flush: true } : {}),
         }),
       );
@@ -1051,8 +1163,11 @@ export class ElevenLabsMultiStreamTtsClient {
 }
 
 /**
- * Бесшовный потоковый Web Audio планировщик PCM-чанков (sample-accurate scheduling).
- * Проигрывает поступающие 24 кГц PCM-фреймы без склеек и мгновенно гасит все ноды при перебивании.
+ * Бесшовный потоковый Web Audio планировщик PCM-чанков:
+ * - Непрерывно передискретизирует 24 кГц PCM в частоту AudioContext (48/44.1 кГц) с сохранением фазы,
+ *   исключая щелчки браузерного ресемплера на границах буферов.
+ * - Держит стартовый джиттер-буфер 45 мс и мягкий fade-in при старте/восстановлении после underrun.
+ * - Мгновенно гасит все ноды при перебивании (barge-in) и страхуется watchdog-таймером завершения.
  */
 export class PcmStreamAudioPlayer {
   private readonly getAudioContext: () => AudioContext | null;
@@ -1069,6 +1184,7 @@ export class PcmStreamAudioPlayer {
   private startedInTurn = false;
   private playbackEpoch = 0;
   private endWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
+  private resamplerState: ContinuousResamplerState = { lastSample: 0, initialized: false, phase: 0 };
 
   constructor(options: {
     getAudioContext: () => AudioContext | null;
@@ -1099,6 +1215,7 @@ export class PcmStreamAudioPlayer {
     this.streamEnded = false;
     this.startedInTurn = false;
     this.nextPlayTime = 0;
+    this.resamplerState = { lastSample: 0, initialized: false, phase: 0 };
     if (this.endWatchdogTimer) {
       clearTimeout(this.endWatchdogTimer);
       this.endWatchdogTimer = null;
@@ -1119,22 +1236,28 @@ export class PcmStreamAudioPlayer {
     }
     this.onRmsMeasured?.(samples);
 
-    const buffer = ctx.createBuffer(1, samples.length, sampleRate);
-    buffer.getChannelData(0).set(samples);
+    const targetRate = Number.isFinite(ctx.sampleRate) && ctx.sampleRate > 0 ? ctx.sampleRate : sampleRate;
+    const resampled = resampleFloat32Continuous(samples, sampleRate, targetRate, this.resamplerState);
+    if (resampled.length === 0) return false;
+
+    const buffer = ctx.createBuffer(1, resampled.length, targetRate);
+    buffer.getChannelData(0).set(resampled);
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
 
-    const leadSec = this.startedInTurn ? 0.004 : 0.025;
+    const isUnderrunGap = this.startedInTurn && this.nextPlayTime <= ctx.currentTime + 0.002;
+    const leadSec = !this.startedInTurn ? 0.045 : isUnderrunGap ? 0.012 : 0.004;
     const scheduledStart = Math.max(ctx.currentTime + leadSec, this.nextPlayTime);
     this.nextPlayTime = scheduledStart + buffer.duration;
 
     let clipGain: GainNode | null = null;
-    if (!this.startedInTurn) {
+    if (!this.startedInTurn || isUnderrunGap) {
       this.startedInTurn = true;
       clipGain = ctx.createGain();
-      clipGain.gain.setValueAtTime(0.08, scheduledStart);
-      clipGain.gain.linearRampToValueAtTime(1.0, scheduledStart + Math.min(0.012, buffer.duration * 0.4));
+      const fadeSec = Math.min(0.008, buffer.duration * 0.35);
+      clipGain.gain.setValueAtTime(0.02, scheduledStart);
+      clipGain.gain.linearRampToValueAtTime(1.0, scheduledStart + fadeSec);
       source.connect(clipGain);
       clipGain.connect(output);
     } else {
@@ -1222,6 +1345,7 @@ export class PcmStreamAudioPlayer {
     this.streamEnded = false;
     this.startedInTurn = false;
     this.nextPlayTime = 0;
+    this.resamplerState = { lastSample: 0, initialized: false, phase: 0 };
     if (this.endWatchdogTimer) {
       clearTimeout(this.endWatchdogTimer);
       this.endWatchdogTimer = null;
@@ -1253,6 +1377,7 @@ export class PcmStreamAudioPlayer {
       this.endWatchdogTimer = null;
     }
     this.nextPlayTime = 0;
+    this.resamplerState = { lastSample: 0, initialized: false, phase: 0 };
     if (this.speaking) {
       this.speaking = false;
       this.onSpeakingChange(false);

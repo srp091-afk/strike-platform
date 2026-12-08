@@ -73,6 +73,29 @@ export function invalidateVoiceAuthCache(target: { agentId?: string; sessionId?:
   }
 }
 
+/** Прогревает кэш авторизации сразу при создании сессии, чтобы /ws-token и первый /chat не ходили в БД повторно. */
+export function seedVoiceAuthCache(input: {
+  agent: LoadedVoiceAgent;
+  session: ActiveVoiceSession;
+  isDemo: boolean;
+  maxSessionSeconds: number;
+}) {
+  const now = Date.now();
+  setBounded(agentCache, input.agent.id, { agent: input.agent, cachedAt: now }, MAX_AGENT_CACHE_ENTRIES);
+  setBounded(
+    sessionAuthCache,
+    input.session.id,
+    {
+      session: input.session,
+      agentId: input.agent.id,
+      isDemo: input.isDemo,
+      maxSessionSeconds: input.maxSessionSeconds,
+      cachedAt: now,
+    },
+    MAX_SESSION_CACHE_ENTRIES,
+  );
+}
+
 export async function authorizePublicVoiceSession(
   request: NextRequest,
   fallbackToken?: string | null,

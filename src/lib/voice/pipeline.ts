@@ -228,6 +228,7 @@ export async function createPublicVoiceSession(input: {
   }
 
   const sessionId = String(data.id);
+  const startedAt = String(data.started_at ?? new Date().toISOString());
   const { token, expiresAt } = signVoiceSessionToken({
     sessionId,
     agentId: input.agent.id,
@@ -241,6 +242,7 @@ export async function createPublicVoiceSession(input: {
   return {
     ok: true as const,
     sessionId,
+    startedAt,
     sessionToken: token,
     expiresAt,
     widgetConfig: toPublicWidgetConfig(input.agent, effectiveMaxSessionSeconds),
@@ -445,6 +447,7 @@ export function buildVoiceOralSystemPrompt(input: {
 - ${langRule}
 - Говори естественно и по-человечески, как в живом телефонном разговоре с внимательным старшим менеджером.${dialogRules}
 - НИКАКИХ markdown-символов (*, #, \`), списков, таблиц и эмодзи.
+- ЧИСЛА, ГОДЫ, ЦЕНЫ, ТЕЛЕФОНЫ И ДИАПАЗОНЫ ПИШИ СЛОВАМИ В ПРАВИЛЬНОМ ПАДЕЖЕ (голосовой синтезатор искажает падежи арабских цифр и номера с дефисами): вместо «от 7 лет» пиши «от семи лет», вместо «более 45 ремонтов» — «более сорока пяти ремонтов», вместо «2 года» — «два года», вместо «40–65 м²» — «от сорока до шестидесяти пяти квадратных метров», вместо «2025 год» — «две тысячи двадцать пятый год». Номер телефона при сверке диктуй группами слов через запятую без дефисов («плюс девять, девять, пять, пятьсот девяносто девять…»).
 - Символы валют, знаки вроде % и техтермины пиши словами, как читает русский голос: «долларов», «рублей», «процентов», вместо «3D» пиши «тридэ», вместо «2D» — «двадэ».
 - Опирайся только на факты из инструкции и контекста базы знаний. Не выдумывай цены и условия.`;
 

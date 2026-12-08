@@ -6,10 +6,13 @@ import {
   RealtimeSttWsClient,
   StreamingTtsTextChunker,
   base64ToFloat32Pcm,
+  decodeBase64Pcm16WithCarry,
   downsampleFloat32ToPcm16,
   isSttHallucination,
   looksLikeIncompleteUtterance,
+  normalizeTextForVoiceTts,
   pcm16ToBase64,
+  resampleFloat32Continuous,
   resolveElevenLabsWsTtsModel,
   type WsLike,
 } from "../ws-stream-engine";
@@ -86,12 +89,14 @@ async function runTests() {
     assert.equal(resolveElevenLabsWsTtsModel("eleven_flash_v2_5"), "eleven_flash_v2_5");
     assert.equal(resolveElevenLabsWsTtsModel("eleven_multilingual_v2"), "eleven_multilingual_v2");
     assert.equal(resolveElevenLabsWsTtsModel("eleven_turbo_v2_5"), "eleven_turbo_v2_5");
-    assert.equal(resolveElevenLabsWsTtsModel("eleven_v4_turbo"), "eleven_flash_v2_5");
-    assert.equal(resolveElevenLabsWsTtsModel("eleven_v3_conversational"), "eleven_flash_v2_5");
+    assert.equal(resolveElevenLabsWsTtsModel("eleven_v4_turbo"), "eleven_multilingual_v2");
+    assert.equal(resolveElevenLabsWsTtsModel("eleven_v3_conversational"), "eleven_multilingual_v2");
 
     assert.equal(isSttHallucination("Спасибо за просмотр."), true);
     assert.equal(isSttHallucination("Спасибо за ответ, всё понятно."), false);
     assert.equal(isSttHallucination("Редактор субтитров А.Семкин"), true);
+    assert.equal(isSttHallucination("好。"), true);
+    assert.equal(isSttHallucination("Да."), false);
     assert.equal(isSttHallucination("Привет, расскажите про цены."), false);
 
     assert.equal(looksLikeIncompleteUtterance("Расскажи, как вы работаете и..."), true);
@@ -99,6 +104,12 @@ async function runTests() {
     assert.equal(looksLikeIncompleteUtterance("Привет, да, расскажи."), false);
     assert.equal(looksLikeIncompleteUtterance("How long wait engineer?"), false);
     assert.equal(looksLikeIncompleteUtterance("Какая у вас гарантия?"), false);
+
+    assert.equal(
+      normalizeTextForVoiceTts("Ваш телефон +995-599-123-456."),
+      "Ваш телефон плюс 9 9 5, 5 9 9, 1 2 3, 4 5 6.",
+    );
+    assert.equal(normalizeTextForVoiceTts("Гарантия 2 года на 150 кв. м."), "Гарантия 2 года на 150 кв. м.");
     pass("PCM resampling, roundtrip codec, hallucination filter, and ElevenLabs WS model mapping");
   }
 
@@ -448,6 +459,35 @@ async function runTests() {
     assert.equal(calibrated.isCalibrated, true);
     assert.ok(calibrated.noiseFloor >= 0.02 && calibrated.bargeInThreshold >= 0.06);
     pass("AdaptiveVad.updateAmbientNoiseFloor calibrates barge-in thresholds in WS mode");
+  }
+
+  // 9. Odd-byte PCM carry-over & continuous 24kHz->48kHz resampling prevent audio clicks/static
+  {
+    const orig = new Int16Array([1000, -2500, 12000, -16000, 4096]);
+    const raw = Buffer.from(orig.buffer);
+    const part1 = raw.subarray(0, 5).toString("base64"); // 5 bytes (odd!)
+    const part2 = raw.subarray(5).toString("base64"); // remaining 5 bytes
+    const d1 = decodeBase64Pcm16WithCarry(part1, null);
+    assert.equal(d1.samples.length, 2);
+    assert.notEqual(d1.nextCarryByte, null);
+    const d2 = decodeBase64Pcm16WithCarry(part2, d1.nextCarryByte);
+    assert.equal(d2.samples.length, 3);
+    assert.equal(d2.nextCarryByte, null);
+    const merged = Float32Array.from([...d1.samples, ...d2.samples]);
+    for (let i = 0; i < orig.length; i += 1) {
+      assert.ok(Math.abs(merged[i]! - orig[i]! / 32768) < 1e-4);
+    }
+
+    const sine24k = new Float32Array(240);
+    for (let i = 0; i < sine24k.length; i += 1) {
+      sine24k[i] = Math.sin((2 * Math.PI * 440 * i) / 24_000) * 0.5;
+    }
+    const state = { lastSample: 0, initialized: false, phase: 0 };
+    const r1 = resampleFloat32Continuous(sine24k.subarray(0, 120), 24_000, 48_000, state);
+    const r2 = resampleFloat32Continuous(sine24k.subarray(120), 24_000, 48_000, state);
+    const boundaryJump = Math.abs(r2[0]! - r1[r1.length - 1]!);
+    assert.ok(boundaryJump < 0.06, `Expected smooth resampler seam, got jump=${boundaryJump}`);
+    pass("Odd-byte PCM carry-over and continuous 24kHz->48kHz resampling produce click-free boundaries");
   }
 
   console.log(`\nALL ${passed} WS STREAM ENGINE TESTS PASSED`);

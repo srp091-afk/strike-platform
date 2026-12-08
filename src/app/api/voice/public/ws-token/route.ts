@@ -80,7 +80,7 @@ export async function POST(request: NextRequest) {
                 },
                 turn_detection: {
                   type: "server_vad",
-                  threshold: 0.58,
+                  threshold: 0.5,
                   prefix_padding_ms: 300,
                   silence_duration_ms: silenceMs,
                 },

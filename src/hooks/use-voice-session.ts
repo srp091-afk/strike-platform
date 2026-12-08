@@ -484,9 +484,11 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           const gain = context.createGain();
           gain.gain.value = VOICE_PLAYBACK_GAIN.main;
           const limiter = context.createDynamicsCompressor();
-          limiter.threshold.value = -6;
-          limiter.knee.value = 6;
-          limiter.ratio.value = 12;
+          limiter.threshold.value = -1.5;
+          limiter.knee.value = 4;
+          limiter.ratio.value = 4;
+          limiter.attack.value = 0.005;
+          limiter.release.value = 0.08;
           const source = context.createMediaElementSource(audio);
           source.connect(analyser);
           source.connect(gain);
@@ -2384,7 +2386,8 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           if (perfRef.current) {
             perfRef.current.chunksCount = ttsEnqueued;
           }
-          const flushNow = isFirstPiece || /[.!?…]\s*$/u.test(piece);
+          const flushNow =
+            /[.!?…]\s*$/u.test(piece) || (isFirstPiece && /[,:;—–]\s*$/u.test(piece) && piece.trim().length >= 28);
           if (ttsWsClientRef.current?.isOpen()) {
             const sent = ttsWsClientRef.current.pushText(wsTurnState.contextId, piece, flushNow);
             if (sent) return;

@@ -569,9 +569,9 @@ export class AdaptiveVad {
  * фразами раздумья и поддакиваниями для ровного «живого» звучания без скачков.
  */
 export const VOICE_PLAYBACK_GAIN = {
-  main: 1.8,
-  thinkingFillerRelative: 0.94,
-  backchannelRelative: 0.72,
+  main: 1.05,
+  thinkingFillerRelative: 0.95,
+  backchannelRelative: 0.76,
   fadeInSec: 0.018,
   targetRms: 0.036,
   minRmsGainTrim: 0.72,
@@ -743,15 +743,15 @@ export function buildElevenLabsVoiceSettings(
   input: { stability?: number; similarity?: number; style?: number; speechRate?: number; filler?: boolean },
   minimal: boolean,
 ) {
-  const isFiller = input.filler === true;
-  const baseStability = clamp(input.stability ?? 0.55, 0, 1);
-  const stability = isFiller ? Math.max(0.32, baseStability) : baseStability;
-  const similarity = clamp(input.similarity ?? 0.85, 0, 1);
-  const baseStyle = clamp(input.style ?? 0.15, 0, 1);
-  const style = isFiller ? Math.min(0.42, baseStyle) : baseStyle;
-  const baseSpeed = clamp(input.speechRate ?? 1.0, 0.7, 1.2);
-  const speed = isFiller ? clamp(baseSpeed, 0.85, 1.15) : baseSpeed;
   const isV3Base = modelId === "eleven_v3";
+  const isFastV25 = modelId === "eleven_flash_v2_5" || modelId === "eleven_turbo_v2_5";
+  const minStability = isFastV25 ? 0.48 : 0.44;
+  const stability = clamp(Math.max(minStability, input.stability ?? 0.52), 0, 1);
+  const similarity = clamp(input.similarity ?? 0.8, 0, 1);
+  // Для Flash/Turbo v2.5 style > 0 вызывает артефакты и проглатывание согласных на русском;
+  // для Multilingual v2 ограничиваем style <= 0.25 для чистой дикции без перегибов.
+  const style = isFastV25 ? 0 : clamp(input.style ?? 0.12, 0, 0.25);
+  const speed = clamp(input.speechRate ?? 1.0, 0.85, 1.12);
 
   if (minimal) {
     return {
