@@ -2,7 +2,21 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowUp, BarChart3, Check, Copy, ExternalLink, Globe, ImagePlus, Languages, Loader2, Monitor, PanelLeft, PanelRight, Play, Search, Smartphone, Sparkles, Trash2, X, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, BarChart3, Check, Copy, ExternalLink, Globe, GripVertical, ImagePlus, Languages, Loader2, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Smartphone, Sparkles, Trash2, X, Zap } from "lucide-react";
+import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 
 import { AccentField, LogoField } from "@/components/sites/design-fields";
 import { LeadIntegrations } from "@/components/sites/lead-integrations";
@@ -18,6 +32,7 @@ import { getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, t
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
 import { defaultMessengerOptions, messengerPresets, resolveMessengerOptions, sameMessengerOptions, type MessengerOption } from "@/lib/sites/contact-channels";
 import { emptyFooter, newStep, resolveCalculating, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
+import { duplicateQuizStep, reorderQuizSteps } from "@/lib/sites/quiz-steps";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { THEME_LABEL } from "@/lib/sites/theme";
@@ -69,6 +84,12 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
   const [calcPreview, setCalcPreview] = useState(0);
   const [translating, setTranslating] = useState(false);
   const [translateNotice, setTranslateNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [draggingStepId, setDraggingStepId] = useState<string | null>(null);
+  const [overStepId, setOverStepId] = useState<string | null>(null);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
   const currentLanguage = normalizeSiteLanguage(draft.language);
   const snapshot = useMemo(() => JSON.stringify({ title, draft, theme, analytics, seo, agentId, subdomain, customDomain }), [title, draft, theme, analytics, seo, agentId, subdomain, customDomain]);
   const [savedSnapshot, setSavedSnapshot] = useState(snapshot);
@@ -170,6 +191,62 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
     setDraft((current) => ({ ...current, steps: current.steps.map((item) => (item.id === next.id ? next : item)) }));
   }
 
+  function handleAddStep() {
+    const created = newStep(draft.steps.length, currentLanguage);
+    setDraft((current) => ({
+      ...current,
+      steps: [...current.steps, { ...created, order: current.steps.length }],
+    }));
+    setScreen(created.id);
+  }
+
+  function handleDuplicateStep(stepId: string) {
+    const result = duplicateQuizStep(draft.steps, stepId);
+    if (!result) return;
+    setDraft((current) => {
+      const next = duplicateQuizStep(current.steps, stepId);
+      return next ? { ...current, steps: next.steps } : current;
+    });
+    setScreen(result.duplicated.id);
+  }
+
+  function handleDeleteStep(stepId: string) {
+    const index = draft.steps.findIndex((item) => item.id === stepId);
+    const remaining = draft.steps.filter((item) => item.id !== stepId).map((item, order) => ({ ...item, order }));
+    setDraft((current) => ({
+      ...current,
+      steps: current.steps.filter((item) => item.id !== stepId).map((item, order) => ({ ...item, order })),
+    }));
+    const fallbackStep = remaining[Math.min(Math.max(0, index), Math.max(0, remaining.length - 1))];
+    setScreen(fallbackStep?.id ?? "start");
+  }
+
+  function handleDragStart(event: DragStartEvent) {
+    setDraggingStepId(String(event.active.id));
+    setOverStepId(String(event.active.id));
+  }
+
+  function handleDragOver(event: DragOverEvent) {
+    setOverStepId(event.over ? String(event.over.id) : null);
+  }
+
+  function handleDragEnd(event: DragEndEvent) {
+    const activeId = String(event.active.id);
+    const overId = event.over ? String(event.over.id) : "";
+    setDraggingStepId(null);
+    setOverStepId(null);
+    if (!overId || activeId === overId) return;
+    setDraft((current) => {
+      const reordered = reorderQuizSteps(current.steps, activeId, overId);
+      return reordered ? { ...current, steps: reordered } : current;
+    });
+  }
+
+  function handleDragCancel() {
+    setDraggingStepId(null);
+    setOverStepId(null);
+  }
+
   function changeLanguage(nextLanguage: SiteLanguage) {
     setTranslateNotice(null);
     setDraft((current) => ({ ...current, language: nextLanguage }));
@@ -262,6 +339,10 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
     />
   );
 
+  const dragActiveIndex = draggingStepId ? draft.steps.findIndex((item) => item.id === draggingStepId) : -1;
+  const dragOverIndex = overStepId ? draft.steps.findIndex((item) => item.id === overStepId) : -1;
+  const draggingStep = draggingStepId ? draft.steps.find((item) => item.id === draggingStepId) ?? null : null;
+
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-[#fafafa] text-[#09090b]">
       <header className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[#e4e4e7] bg-[#fff] px-3">
@@ -342,26 +423,74 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <aside className={`studio-ink flex h-full min-w-0 shrink-0 flex-col overflow-hidden border-r bg-white transition-[width,border-color] duration-200 ease-out ${showLeft ? "w-[280px] border-zinc-200" : "w-0 border-transparent"}`}>
             <div className="flex h-full w-[280px] flex-col overflow-hidden">
-            <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-3">
               {panel === "flow" ? (
-                <div className="grid gap-1.5">
-                  <FlowButton active={screen === "start"} label="Старт" onClick={() => setScreen("start")} />
-                  {draft.steps.map((item, index) => (
-                    <div key={item.id} className="flex min-w-0 gap-1">
-                      <FlowButton active={screen === item.id} label={`${String(index + 1).padStart(2, "0")} ${item.title}`} onClick={() => setScreen(item.id)} />
-                      <button type="button" className="text-xs text-[#71717a]" onClick={() => move(index, -1)}><span>↑</span></button>
-                      <button type="button" className="text-xs text-[#71717a]" onClick={() => move(index, 1)}><span>↓</span></button>
-                    </div>
-                  ))}
-                  <button type="button" className="px-3 py-2 text-left text-sm text-[#cf0234]" onClick={() => { const created = newStep(draft.steps.length, currentLanguage); setDraft({ ...draft, steps: [...draft.steps, created] }); setScreen(created.id); }}>
-                    <span>+ Добавить вопрос</span>
-                  </button>
-                  <FlowButton active={screen === "lead"} label="Контакт" onClick={() => setScreen("lead")} />
-                  <FlowButton active={screen === "thanks"} label="Спасибо" onClick={() => setScreen("thanks")} />
+                <>
+                  <div className="shrink-0 border-b border-zinc-200/80 px-3 py-2.5">
+                    <FlowButton active={screen === "start"} label="Старт" onClick={() => setScreen("start")} />
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2.5 py-2.5">
+                    <DndContext
+                      id="quiz-steps-dnd"
+                      sensors={sensors}
+                      collisionDetection={closestCenter}
+                      onDragStart={handleDragStart}
+                      onDragOver={handleDragOver}
+                      onDragEnd={handleDragEnd}
+                      onDragCancel={handleDragCancel}
+                    >
+                      <SortableContext items={draft.steps.map((item) => item.id)} strategy={verticalListSortingStrategy}>
+                        <div className="grid gap-1">
+                          {draft.steps.map((item, index) => {
+                            const showDropLine = Boolean(draggingStepId && overStepId === item.id && draggingStepId !== item.id);
+                            const dropPosition = dragActiveIndex > dragOverIndex ? "top" : "bottom";
+                            return (
+                              <SortableStepRow
+                                key={item.id}
+                                step={item}
+                                index={index}
+                                active={screen === item.id}
+                                dropIndicator={showDropLine ? dropPosition : null}
+                                onSelect={() => setScreen(item.id)}
+                                onDuplicate={() => handleDuplicateStep(item.id)}
+                              />
+                            );
+                          })}
+                        </div>
+                      </SortableContext>
+                      <DragOverlay>
+                        {draggingStep ? (
+                          <div className="flex w-[256px] items-center gap-2 rounded-xl border border-zinc-200 bg-white px-2.5 py-2 text-sm shadow-[0_12px_28px_-10px_rgba(0,0,0,0.22)]">
+                            <GripVertical className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                            <span className="shrink-0 text-[12px] font-medium tabular-nums text-zinc-400">
+                              {String(Math.max(0, dragActiveIndex) + 1).padStart(2, "0")}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate font-medium text-zinc-900">{draggingStep.title}</span>
+                          </div>
+                        ) : null}
+                      </DragOverlay>
+                    </DndContext>
+                  </div>
+                  <div className="grid shrink-0 gap-1 border-t border-zinc-200/80 px-3 py-2.5">
+                    <FlowButton active={screen === "lead"} label="Контакт" onClick={() => setScreen("lead")} />
+                    <FlowButton active={screen === "thanks"} label="Спасибо" onClick={() => setScreen("thanks")} />
+                  </div>
+                  <div className="shrink-0 border-t border-zinc-200/80 bg-zinc-50/70 p-2.5">
+                    <button
+                      type="button"
+                      onClick={handleAddStep}
+                      className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#e4e4e7] bg-white px-3 text-[13px] font-medium text-[#cf0234] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-[#cf0234]/35 hover:bg-[#fff5f7] active:scale-[0.99]"
+                    >
+                      <Plus className="h-4 w-4 shrink-0" />
+                      <span>Добавить вопрос</span>
+                    </button>
+                  </div>
+                </>
+              ) : null}
+              {panel === "design" ? (
+                <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-3">
+                  <Design theme={theme} consultant={draft.consultant} siteId={site.id} onChange={setTheme} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} />
                 </div>
               ) : null}
-              {panel === "design" ? <Design theme={theme} consultant={draft.consultant} siteId={site.id} onChange={setTheme} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} /> : null}
-            </div>
             </div>
           </aside>
           {panel === "settings" ? (
@@ -380,7 +509,7 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
           {showRight ? (
             <aside className="w-[320px] shrink-0 overflow-y-auto border-l border-[#e4e4e7] bg-[#fff] p-4">
               {screen === "start" ? <StartInspector siteId={site.id} title={title} preset={theme.preset} draft={draft} onChange={setDraft} /> : null}
-              {step ? <StepInspector siteId={site.id} title={title} language={currentLanguage} preset={theme.preset} nicheHint={stripMarkers(draft.startScreen.headline)} accentColor={theme.accentColor} step={step} steps={draft.steps} consultant={draft.consultant} calculatorOpen={draft.resultPreview.enabled} onChange={updateStep} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} onDelete={() => { setDraft((current) => ({ ...current, steps: current.steps.filter((item) => item.id !== step.id) })); setScreen("start"); }} /> : null}
+              {step ? <StepInspector siteId={site.id} title={title} language={currentLanguage} preset={theme.preset} nicheHint={stripMarkers(draft.startScreen.headline)} accentColor={theme.accentColor} step={step} steps={draft.steps} consultant={draft.consultant} calculatorOpen={draft.resultPreview.enabled} onChange={updateStep} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} onDuplicate={() => handleDuplicateStep(step.id)} onDelete={() => handleDeleteStep(step.id)} /> : null}
               {screen === "lead" ? <LeadInspector siteId={site.id} title={title} draft={draft} onChange={setDraft} onPreview={() => setCalcPreview((value) => value + 1)} /> : null}
               {screen === "thanks" ? <ThanksInspector draft={draft} onChange={setDraft} /> : null}
             </aside>
@@ -388,21 +517,97 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
         </div>
     </div>
   );
+}
 
-  function move(index: number, delta: number) {
-    const next = index + delta;
-    if (next < 0 || next >= draft.steps.length) return;
-    const steps = [...draft.steps];
-    const [item] = steps.splice(index, 1);
-    if (!item) return;
-    steps.splice(next, 0, item);
-    setDraft({ ...draft, steps: steps.map((entry, order) => ({ ...entry, order })) });
-  }
+function SortableStepRow({
+  step,
+  index,
+  active,
+  dropIndicator,
+  onSelect,
+  onDuplicate,
+}: {
+  step: QuizSchema["steps"][number];
+  index: number;
+  active: boolean;
+  dropIndicator: "top" | "bottom" | null;
+  onSelect: () => void;
+  onDuplicate: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: step.id });
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <div ref={setNodeRef} style={style} className="relative">
+      {dropIndicator === "top" ? (
+        <div className="pointer-events-none absolute -top-[3px] left-1 right-1 z-20 flex items-center" aria-hidden>
+          <span className="h-1.5 w-1.5 rounded-full bg-[#cf0234]" />
+          <span className="h-[2px] flex-1 rounded-full bg-[#cf0234]" />
+        </div>
+      ) : null}
+      <div
+        className={`group flex min-w-0 items-center rounded-xl transition-colors ${
+          isDragging
+            ? "border border-dashed border-zinc-300 bg-zinc-100/70 opacity-40"
+            : active
+              ? "bg-[#f4f4f5] text-[#09090b]"
+              : "text-[#18181b] hover:bg-[#fafafa]"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={onSelect}
+          {...attributes}
+          {...listeners}
+          className="flex min-w-0 flex-1 cursor-grab items-center gap-1.5 py-2 pl-2 pr-1.5 text-left text-[13.5px] active:cursor-grabbing"
+        >
+          <GripVertical
+            className={`h-3.5 w-3.5 shrink-0 text-zinc-400 transition-opacity ${
+              active ? "opacity-75" : "opacity-35 group-hover:opacity-90"
+            }`}
+            aria-hidden
+          />
+          <span className="shrink-0 text-[12px] font-medium tabular-nums text-[#a1a1aa]">
+            {String(index + 1).padStart(2, "0")}
+          </span>
+          <span className={`min-w-0 flex-1 truncate ${active ? "font-medium" : ""}`}>
+            {step.title}
+          </span>
+        </button>
+        <button
+          type="button"
+          title="Дублировать вопрос"
+          aria-label="Дублировать вопрос"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onDuplicate();
+          }}
+          className={`mr-1 grid h-6 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-lg text-[#71717a] transition-all hover:bg-zinc-200/70 hover:text-[#09090b] focus-visible:w-6 focus-visible:opacity-100 ${
+            active
+              ? "w-6 opacity-80 hover:opacity-100"
+              : "pointer-events-none w-0 opacity-0 group-hover:pointer-events-auto group-hover:w-6 group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:w-6 group-focus-within:opacity-100"
+          }`}
+        >
+          <Copy className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      {dropIndicator === "bottom" ? (
+        <div className="pointer-events-none absolute -bottom-[3px] left-1 right-1 z-20 flex items-center" aria-hidden>
+          <span className="h-1.5 w-1.5 rounded-full bg-[#cf0234]" />
+          <span className="h-[2px] flex-1 rounded-full bg-[#cf0234]" />
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 function FlowButton({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className={`min-w-0 flex-1 truncate rounded-xl px-3 py-2 text-left text-sm ${active ? "bg-[#f4f4f5] font-medium" : "hover:bg-[#fafafa]"}`}>
+    <button type="button" onClick={onClick} className={`w-full min-w-0 truncate rounded-xl px-3 py-2 text-left text-[13.5px] transition-colors ${active ? "bg-[#f4f4f5] font-medium text-[#09090b]" : "text-[#18181b] hover:bg-[#fafafa]"}`}>
       <span>{label}</span>
     </button>
   );
@@ -634,7 +839,7 @@ function stepFormat(step: QuizSchema["steps"][number]): StepFormat {
   return "list";
 }
 
-function StepInspector({ siteId, title, language, preset, nicheHint, accentColor, step, steps, consultant, calculatorOpen, onChange, onConsultant, onDelete }: { siteId: string; title: string; language: SiteLanguage; preset: ThemePreset; nicheHint: string; accentColor: string; step: QuizSchema["steps"][number]; steps: QuizSchema["steps"]; consultant: QuizSchema["consultant"]; calculatorOpen: boolean; onChange: (step: QuizSchema["steps"][number]) => void; onConsultant: (consultant: QuizSchema["consultant"]) => void; onDelete: () => void }) {
+function StepInspector({ siteId, title, language, preset, nicheHint, accentColor, step, steps, consultant, calculatorOpen, onChange, onConsultant, onDuplicate, onDelete }: { siteId: string; title: string; language: SiteLanguage; preset: ThemePreset; nicheHint: string; accentColor: string; step: QuizSchema["steps"][number]; steps: QuizSchema["steps"]; consultant: QuizSchema["consultant"]; calculatorOpen: boolean; onChange: (step: QuizSchema["steps"][number]) => void; onConsultant: (consultant: QuizSchema["consultant"]) => void; onDuplicate: () => void; onDelete: () => void }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [batch, setBatch] = useState<{ done: number; total: number } | null>(null);
@@ -875,7 +1080,26 @@ function StepInspector({ siteId, title, language, preset, nicheHint, accentColor
         </div>
       </details>
       <HelperInspector siteId={siteId} title={title} language={language} step={step} consultant={consultant} onChange={onChange} onConsultant={onConsultant} />
-      {steps.length > 1 ? <button type="button" className="text-left text-sm text-[#cf0234]" onClick={onDelete}><span>Удалить вопрос</span></button> : null}
+      <div className="mt-2 grid gap-2 border-t border-[#e4e4e7] pt-4">
+        <button
+          type="button"
+          onClick={onDuplicate}
+          className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#e4e4e7] bg-[#fafafa] px-3 text-[13px] font-medium text-[#18181b] transition hover:border-[#d4d4d8] hover:bg-[#f4f4f5] active:scale-[0.99]"
+        >
+          <Copy className="h-3.5 w-3.5 text-[#52525b]" />
+          <span>Дублировать вопрос</span>
+        </button>
+        {steps.length > 1 ? (
+          <button
+            type="button"
+            onClick={onDelete}
+            className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#fecaca] bg-[#fef2f2]/70 px-3 text-[13px] font-medium text-[#cf0234] transition hover:border-[#fca5a5] hover:bg-[#fef2f2] active:scale-[0.99]"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>Удалить вопрос</span>
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

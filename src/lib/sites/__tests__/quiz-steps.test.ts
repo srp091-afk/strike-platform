@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+
+import { blankQuiz } from "@/lib/sites/quiz-schema";
+import { duplicateQuizStep, nextUniqueVariableKey, reorderQuizSteps } from "@/lib/sites/quiz-steps";
+
+function runTests() {
+  let passed = 0;
+  const pass = (name: string) => {
+    passed += 1;
+    console.log(`PASS: ${name}`);
+  };
+
+  const base = blankQuiz("Тест", "ru");
+  const richSteps = base.steps.map((step, index) =>
+    index === 1
+      ? {
+          ...step,
+          id: "step-cards",
+          title: "Какой стиль интерьера вам ближе?",
+          subtitle: "Выберите один вариант",
+          type: "image_cards" as const,
+          variableKey: "style_tier",
+          defaultNumericValue: 2,
+          sliderConfig: { min: 1, max: 10, step: 1, unit: "уровень", defaultValue: 2 },
+          helper: {
+            ...step.helper,
+            enabled: true,
+            text: "Стиль влияет на бюджет.",
+            aiAvatar: { ...step.helper.aiAvatar, script: "Стиль влияет на бюджет." },
+          },
+          options: [
+            {
+              id: "opt-a",
+              label: "Минимализм",
+              description: "Светлые тона",
+              imageUrl: "https://cdn.example.com/a.webp",
+              nextStepId: null,
+              priceImpact: 100,
+              numericValue: 1,
+            },
+            {
+              id: "opt-b",
+              label: "Лофт",
+              description: "Тёплый бетон",
+              imageUrl: "https://cdn.example.com/b.webp",
+              nextStepId: null,
+              priceImpact: 250,
+              numericValue: 2,
+            },
+          ],
+        }
+      : { ...step, id: `step-${index + 1}`, variableKey: index === 0 ? "budget" : undefined },
+  );
+
+  // 1. duplicateQuizStep creates deep clone with unique IDs, inserts after source, and reindexes order
+  {
+    const res1 = duplicateQuizStep(richSteps, "step-cards");
+    assert.ok(res1, "Should duplicate existing step");
+    assert.equal(res1.steps.length, richSteps.length + 1);
+    assert.equal(res1.steps[1]?.id, "step-cards");
+    assert.equal(res1.steps[2]?.id, res1.duplicated.id);
+    assert.notEqual(res1.duplicated.id, "step-cards");
+    assert.equal(res1.duplicated.title, "Какой стиль интерьера вам ближе?");
+    assert.equal(res1.duplicated.subtitle, "Выберите один вариант");
+    assert.equal(res1.duplicated.type, "image_cards");
+    assert.equal(res1.duplicated.variableKey, "style_tier_2");
+    assert.equal(res1.duplicated.options.length, 2);
+    assert.notEqual(res1.duplicated.options[0]?.id, "opt-a");
+    assert.notEqual(res1.duplicated.options[1]?.id, "opt-b");
+    assert.equal(res1.duplicated.options[0]?.imageUrl, "https://cdn.example.com/a.webp");
+    assert.equal(res1.duplicated.options[1]?.numericValue, 2);
+    assert.deepEqual(res1.steps.map((s) => s.order), [0, 1, 2, 3]);
+
+    // Deep clone isolation: mutating duplicated nested objects does not mutate original step
+    res1.duplicated.options[0]!.label = "Изменено";
+    res1.duplicated.sliderConfig.max = 99;
+    res1.duplicated.helper.aiAvatar.script = "Другой текст";
+    assert.equal(res1.steps[1]?.options[0]?.label, "Минимализм");
+    assert.equal(res1.steps[1]?.sliderConfig.max, 10);
+    assert.equal(res1.steps[1]?.helper.aiAvatar.script, "Стиль влияет на бюджет.");
+
+    // Second duplication increments variableKey suffix to _3
+    const res2 = duplicateQuizStep(res1.steps, "step-cards");
+    assert.ok(res2);
+    assert.equal(res2.duplicated.variableKey, "style_tier_3");
+
+    // Step without variableKey keeps variableKey unset on duplicate
+    const noVarRes = duplicateQuizStep(richSteps, "step-3");
+    assert.ok(noVarRes);
+    assert.equal(noVarRes.duplicated.variableKey, undefined);
+
+    // Missing stepId returns null
+    assert.equal(duplicateQuizStep(richSteps, "non-existent"), null);
+    pass("duplicateQuizStep clones deeply with unique step/option IDs, safe variableKey suffixes, and correct insertion order");
+  }
+
+  // 2. nextUniqueVariableKey respects 32-char limit
+  {
+    const longKey = "very_long_calculator_variable_nm"; // 32 chars
+    const key = nextUniqueVariableKey(longKey, [{ ...richSteps[0]!, variableKey: longKey }]);
+    assert.ok(key && key.length <= 32 && key.endsWith("_2"), `Unexpected key: ${key}`);
+    pass("nextUniqueVariableKey respects 32-char limit");
+  }
+
+  // 3. reorderQuizSteps moves steps up and down and reindexes order cleanly
+  {
+    const movedDown = reorderQuizSteps(richSteps, "step-1", "step-3");
+    assert.ok(movedDown);
+    assert.deepEqual(movedDown.map((s) => s.id), ["step-cards", "step-3", "step-1"]);
+    assert.deepEqual(movedDown.map((s) => s.order), [0, 1, 2]);
+
+    const movedUp = reorderQuizSteps(movedDown, "step-3", "step-cards");
+    assert.ok(movedUp);
+    assert.deepEqual(movedUp.map((s) => s.id), ["step-3", "step-cards", "step-1"]);
+    assert.deepEqual(movedUp.map((s) => s.order), [0, 1, 2]);
+
+    assert.equal(reorderQuizSteps(richSteps, "step-1", "step-1"), null);
+    assert.equal(reorderQuizSteps(richSteps, "step-1", "missing"), null);
+    pass("reorderQuizSteps updates order cleanly for drag-and-drop moves");
+  }
+
+  console.log(`\nALL ${passed} QUIZ STEPS TESTS PASSED`);
+}
+
+runTests();
