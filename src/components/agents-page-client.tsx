@@ -50,7 +50,7 @@ export function AgentsPageClient({
           Агенты
         </h1>
         <p className="mt-1.5 text-sm leading-6 text-neutral-500">
-          Системная инструкция #ROLE, модель и имя. Запись сразу попадает в Supabase.
+          Создавайте и настраивайте текстовых и голосовых ИИ-агентов для продаж, квалификации и поддержки.
         </p>
       </header>
       <div className="mt-8">

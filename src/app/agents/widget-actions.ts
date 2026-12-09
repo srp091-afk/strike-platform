@@ -162,7 +162,7 @@ export async function uploadWidgetAvatar(file: File, agentId: string, role: Widg
     if (uploadError) return { ok: false as const, url: null, error: uploadError.message };
 
     const { data } = supabase.storage.from(WIDGET_AVATARS_BUCKET).getPublicUrl(fileName);
-    if (!data.publicUrl) return { ok: false as const, url: null, error: "Supabase не вернул публичный URL." };
+    if (!data.publicUrl) return { ok: false as const, url: null, error: "Не удалось получить публичную ссылку на загруженный файл." };
 
     const column = AVATAR_COLUMN[role];
     const { error: updateError } = await supabase

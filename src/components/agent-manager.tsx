@@ -3281,7 +3281,7 @@ function sameNumber(left: string, right: string) {
   return left === right;
 }
 
-const promptPlaceholder = "#ROLE\nТы оператор STRIKE. Отвечай коротко, по делу, без воды.";
+const promptPlaceholder = "Ты оператор STRIKE. Отвечай коротко, по делу, без воды.";
 
 function SystemPromptField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -3293,7 +3293,7 @@ function SystemPromptField({ value, onChange }: { value: string; onChange: (valu
       <div className="grid gap-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
-            Системная инструкция <span className="text-white">#ROLE</span>
+            Системная инструкция
           </span>
           <Button
             type="button"
@@ -3418,7 +3418,7 @@ function SystemPromptDialog({
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">Агент</p>
           <h2 id="system-prompt-title" className="mt-1 text-2xl font-semibold">
-            Системная инструкция <span className="text-white">#ROLE</span>
+            Системная инструкция
           </h2>
         </div>
         <textarea
