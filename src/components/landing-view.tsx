@@ -1,6 +1,6 @@
 "use client";
 
-import type { LandingRecord, LandingSection } from "@/lib/landing-types";
+import { isDarkHexColor, type LandingRecord, type LandingSection } from "@/lib/landing-types";
 import { LandingWidget } from "@/components/landing-widget";
 import { getSiteDirection, normalizeSiteLanguage } from "@/lib/sites/i18n";
 
@@ -8,6 +8,7 @@ export function LandingView({ landing }: { landing: LandingRecord }) {
   const { theme } = landing.document;
   const language = normalizeSiteLanguage(landing.document.language);
   const dir = getSiteDirection(language);
+  const dark = isDarkHexColor(theme.background);
 
   return (
     <div
@@ -18,7 +19,13 @@ export function LandingView({ landing }: { landing: LandingRecord }) {
     >
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-20 px-6 py-16 pb-36 sm:px-10">
         {landing.document.sections.map((section, index) => (
-          <SectionView key={`${section.type}-${index}`} section={section} accent={theme.accent} />
+          <SectionView
+            key={`${section.type}-${index}`}
+            section={section}
+            accent={theme.accent}
+            dark={dark}
+            heroImageUrl={section.type === "hero" ? section.content.imageUrl || landing.imageUrl : section.content.imageUrl}
+          />
         ))}
       </div>
       <LandingWidget key={`${landing.id}-${landing.captureMode}-${landing.welcomeMessage}`} landing={landing} />
@@ -26,31 +33,55 @@ export function LandingView({ landing }: { landing: LandingRecord }) {
   );
 }
 
-function SectionView({ section, accent }: { section: LandingSection; accent: string }) {
+function SectionView({
+  section,
+  accent,
+  dark,
+  heroImageUrl,
+}: {
+  section: LandingSection;
+  accent: string;
+  dark: boolean;
+  heroImageUrl?: string | null;
+}) {
   const { content } = section;
+  const surfaceClass = dark
+    ? "bg-white/[0.06] ring-1 ring-white/10"
+    : "bg-white/80 ring-1 ring-black/[0.06] shadow-[0_12px_40px_-28px_rgba(0,0,0,0.4)]";
+  const secondaryCtaClass = dark
+    ? "rounded-full border border-white/20 px-5 py-3 text-sm font-semibold"
+    : "rounded-full border border-black/10 px-5 py-3 text-sm font-semibold";
+  const visualUrl = heroImageUrl || content.imageUrl || null;
 
   if (section.type === "hero") {
     return (
-      <header className="grid gap-6 pt-6">
-        {content.eyebrow ? (
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em]" style={{ color: accent }}>
-            {content.eyebrow}
-          </p>
-        ) : null}
-        <h1 className="max-w-3xl text-4xl font-semibold leading-[1.05] tracking-tight sm:text-6xl">{content.headline}</h1>
-        {content.text ? <p className="max-w-2xl text-lg leading-8 opacity-70">{content.text}</p> : null}
-        <div className="flex flex-wrap gap-3">
-          {content.primaryCta ? (
-            <a href="#landing-chat" className="rounded-full px-5 py-3 text-sm font-semibold text-white" style={{ background: accent }}>
-              {content.primaryCta}
-            </a>
+      <header className="grid gap-8 pt-6">
+        <div className="grid gap-6">
+          {content.eyebrow ? (
+            <p className="text-[11px] font-semibold uppercase tracking-[0.22em]" style={{ color: accent }}>
+              {content.eyebrow}
+            </p>
           ) : null}
-          {content.secondaryCta ? (
-            <a href="#landing-chat" className="rounded-full border border-black/10 px-5 py-3 text-sm font-semibold">
-              {content.secondaryCta}
-            </a>
-          ) : null}
+          <h1 className="max-w-3xl text-4xl font-semibold leading-[1.05] tracking-tight sm:text-6xl">{content.headline}</h1>
+          {content.text ? <p className="max-w-2xl text-lg leading-8 opacity-70">{content.text}</p> : null}
+          <div className="flex flex-wrap gap-3">
+            {content.primaryCta ? (
+              <a href="#landing-chat" className="rounded-full px-5 py-3 text-sm font-semibold text-white" style={{ background: accent }}>
+                {content.primaryCta}
+              </a>
+            ) : null}
+            {content.secondaryCta ? (
+              <a href="#landing-chat" className={secondaryCtaClass}>
+                {content.secondaryCta}
+              </a>
+            ) : null}
+          </div>
         </div>
+        {visualUrl ? (
+          <div className={`overflow-hidden rounded-3xl ${dark ? "ring-1 ring-white/15" : "ring-1 ring-black/10"}`}>
+            <img src={visualUrl} alt={content.headline} className="aspect-[16/9] w-full object-cover" />
+          </div>
+        ) : null}
       </header>
     );
   }
@@ -79,7 +110,7 @@ function SectionView({ section, accent }: { section: LandingSection; accent: str
         <SectionTitle title={content.headline} text={content.text} />
         <ul className="grid gap-4 md:grid-cols-2">
           {content.items.map((item) => (
-            <li key={item.title} className="rounded-3xl bg-white/80 p-6 shadow-[0_12px_40px_-28px_rgba(0,0,0,0.45)]">
+            <li key={item.title} className={`rounded-3xl p-6 ${surfaceClass}`}>
               <p className="text-lg leading-8">“{item.text}”</p>
               <p className="mt-4 text-sm font-semibold">{item.title}</p>
               {cleanMeta(item.meta) ? <p className="text-xs opacity-60">{cleanMeta(item.meta)}</p> : null}
@@ -96,7 +127,7 @@ function SectionView({ section, accent }: { section: LandingSection; accent: str
         <SectionTitle title={content.headline} text={content.text} />
         <div className="grid gap-3">
           {content.items.map((item) => (
-            <details key={item.title} className="rounded-2xl bg-white/70 px-5 py-4">
+            <details key={item.title} className={`rounded-2xl px-5 py-4 ${surfaceClass}`}>
               <summary className="cursor-pointer text-base font-semibold">{item.title}</summary>
               <p className="mt-3 text-sm leading-6 opacity-70">{item.text}</p>
             </details>
@@ -123,9 +154,14 @@ function SectionView({ section, accent }: { section: LandingSection; accent: str
   return (
     <section className="grid gap-8">
       <SectionTitle title={content.headline} text={content.text} eyebrow={content.eyebrow} />
+      {visualUrl ? (
+        <div className={`overflow-hidden rounded-3xl ${dark ? "ring-1 ring-white/15" : "ring-1 ring-black/10"}`}>
+          <img src={visualUrl} alt={content.headline} className="aspect-[16/9] max-h-[380px] w-full object-cover" />
+        </div>
+      ) : null}
       <ul className={section.type === "steps" ? "grid gap-4" : "grid gap-4 md:grid-cols-2"}>
         {content.items.map((item, index) => (
-          <li key={`${item.title}-${index}`} className="rounded-3xl bg-white/75 p-6 shadow-[0_12px_40px_-28px_rgba(0,0,0,0.4)]">
+          <li key={`${item.title}-${index}`} className={`rounded-3xl p-6 ${surfaceClass}`}>
             {section.type === "steps" ? (
               <p className="text-xs font-semibold uppercase tracking-widest" style={{ color: accent }}>
                 0{index + 1}

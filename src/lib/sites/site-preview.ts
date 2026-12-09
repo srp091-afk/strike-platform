@@ -44,14 +44,15 @@ export function readCardPreview(row: Record<string, unknown>, title: string, sit
     };
   }
   const doc = record(row.bullets);
+  const docPreset = doc.preset === "dark_premium" || doc.preset === "light_minimal" || doc.preset === "editorial_warm" ? doc.preset : undefined;
   const sections = Array.isArray(doc.sections) ? doc.sections : [];
   const hero = record(sections.find((item) => record(item).type === "hero") ?? sections[0]);
   const content = record(hero.content);
   return {
     language: normalizeSiteLanguage(doc.language),
-    preset,
+    preset: theme.preset ? preset : (docPreset ?? preset),
     accentColor: text(record(doc.theme).accent) || accentColor,
-    backgroundImageUrl: text(row.image_url) || null,
+    backgroundImageUrl: text(row.image_url) || text(content.imageUrl) || null,
     headline: text(content.headline) || title,
     brandName: title,
     heroContrastMode: "theme",

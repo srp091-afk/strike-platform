@@ -121,7 +121,9 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
     if (text.length < 8 || generating || creatingBlank || (format !== "quiz" && format !== "landing")) return;
     if (format === "landing") {
       setGenerating(true);
-      router.push(`/funnels/builder?prompt=${encodeURIComponent(text)}&lang=${encodeURIComponent(language)}`);
+      router.push(
+        `/funnels/builder?prompt=${encodeURIComponent(text)}&lang=${encodeURIComponent(language)}&preset=${encodeURIComponent(preset)}`,
+      );
       return;
     }
     setGenerating(true);

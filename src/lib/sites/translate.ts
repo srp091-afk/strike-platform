@@ -555,10 +555,12 @@ export function applyLandingTranslations(
           text: pick(`sections.${sIndex}.text`, section.content.text),
           primaryCta: pick(`sections.${sIndex}.primaryCta`, section.content.primaryCta),
           secondaryCta: pick(`sections.${sIndex}.secondaryCta`, section.content.secondaryCta),
+          ...(section.content.imageUrl ? { imageUrl: section.content.imageUrl } : {}),
           items: section.content.items.map((item, iIndex) => ({
             title: pick(`sections.${sIndex}.items.${iIndex}.title`, item.title),
             text: pick(`sections.${sIndex}.items.${iIndex}.text`, item.text),
             meta: pick(`sections.${sIndex}.items.${iIndex}.meta`, item.meta),
+            ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
           })),
         },
       })),

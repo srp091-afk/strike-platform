@@ -47,12 +47,20 @@ export function neutralForTemplate(
   variableKey: string,
   currency: ResultPreview["currency"],
   language: SiteLanguage = "ru",
+  sampleOverride?: number,
 ): ResultPreview {
   const lang = normalizeSiteLanguage(language);
   const dict = getSiteDictionary(lang);
   const isRu = lang === "ru";
   const key = /^[a-z][a-z0-9_]{0,31}$/.test(variableKey) ? variableKey : "budget";
-  const sample = /area|score|count/.test(key) ? 60 : 1_500_000;
+  const sample =
+    typeof sampleOverride === "number" && Number.isFinite(sampleOverride) && sampleOverride > 0
+      ? sampleOverride
+      : /area|score|count/.test(key)
+        ? 15
+        : currency.symbol === "₽" || currency.symbol === "₸" || currency.symbol === "₴"
+          ? 250_000
+          : 5_000;
   const shared = {
     currency,
     eyebrow: dict.resultEyebrow,

@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select-field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toaster";
-import type { LandingRecord } from "@/lib/landing-types";
+import type { LandingRecord, LandingThemePreset } from "@/lib/landing-types";
 import { getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 
 type AgentOption = { id: string; name: string };
@@ -24,11 +24,13 @@ export function FunnelStudio({
   initialLanding,
   initialPrompt,
   initialLanguage = "ru",
+  initialPreset = "light_minimal",
 }: {
   agents: AgentOption[];
   initialLanding: LandingRecord | null;
   initialPrompt: string;
   initialLanguage?: SiteLanguage;
+  initialPreset?: LandingThemePreset;
 }) {
   const [landing, setLanding] = useState<LandingRecord | null>(initialLanding);
   const [lines, setLines] = useState<ChatLine[]>(() =>
@@ -42,6 +44,7 @@ export function FunnelStudio({
   const [notice, setNotice] = useState<string | null>(null);
   const started = useRef(false);
   const activeLanguage = normalizeSiteLanguage(landing?.document.language ?? initialLanguage);
+  const activePreset = landing?.document.preset ?? initialPreset;
 
   useEffect(() => {
     if (!initialPrompt || initialLanding || started.current) return;
@@ -65,6 +68,7 @@ export function FunnelStudio({
           landingId: landing?.id,
           agentId: landing?.agentId ?? null,
           language: activeLanguage,
+          preset: activePreset,
         }),
       });
       const payload = (await response.json()) as { landing?: LandingRecord; error?: string };

@@ -489,24 +489,125 @@ export function previewFormulasOk(schema: QuizSchema) {
   return hasBody;
 }
 
+function inferStepSamples(schema: QuizSchema): Record<string, number> {
+  const samples: Record<string, number> = { match_count: Math.max((schema.resultPreview.matches?.items.length ?? 0) + 3, 6) };
+  for (const step of schema.steps) {
+    const key = step.variableKey;
+    if (!key) continue;
+    if (step.type === "range_slider") {
+      const def = step.sliderConfig.defaultValue;
+      samples[key] = Number.isFinite(def) && def > 0 ? def : Math.round((step.sliderConfig.min + step.sliderConfig.max) / 2);
+      continue;
+    }
+    const midOption = step.options[Math.floor(Math.max(0, step.options.length - 1) / 2)];
+    const val = midOption ? optionNumber(midOption, step.defaultNumericValue) : step.defaultNumericValue;
+    if (val !== undefined && Number.isFinite(val)) samples[key] = val;
+  }
+  return samples;
+}
+
+function exprIsValid(expr: string, vars: Record<string, number>): boolean {
+  const trimmed = expr.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("=") || isMath(trimmed)) return evaluateExpr(trimmed, vars).ok;
+  return true;
+}
+
+function repairFormulaField(expr: string, vars: Record<string, number>, fallbackExpr: string): string {
+  const trimmed = expr.trim();
+  if (!trimmed) return fallbackExpr;
+  if ((trimmed.startsWith("=") || isMath(trimmed)) && !evaluateExpr(trimmed, vars).ok) {
+    return fallbackExpr;
+  }
+  return expr;
+}
+
 export function repairGeneratedPreview(schema: QuizSchema, hint: string, language?: SiteLanguage): QuizSchema {
   const lang = normalizeSiteLanguage(language ?? schema.language);
-  const hasBody = schema.resultPreview.kpis.length > 0 || Boolean(schema.resultPreview.table) || Boolean(schema.resultPreview.matches) || Boolean(schema.resultPreview.audit);
-  const template = hasBody ? schema.resultPreview.template : templateFromHint(hint);
-  const turnedOn: QuizSchema = { ...schema, language: lang, resultPreview: { ...schema.resultPreview, template, enabled: true } };
-  const lead = lang === "ru" && turnedOn.leadScreen.headline === "Куда отправить результат?"
-    ? { ...turnedOn.leadScreen, headline: "Куда прислать полный расчёт?" }
-    : turnedOn.leadScreen;
-  if (hasBody && previewFormulasOk(turnedOn)) return { ...turnedOn, leadScreen: lead };
-  const key = schema.steps.find((step) => step.variableKey)?.variableKey || "budget";
-  const money = detectCurrency(hint, lang);
-  return {
-    ...turnedOn,
+  const preview = schema.resultPreview;
+  const hasBody =
+    preview.kpis.length > 0 ||
+    Boolean(preview.table) ||
+    Boolean(preview.matches) ||
+    Boolean(preview.audit);
+  const template = hasBody ? preview.template : templateFromHint(hint);
+  const inferred = inferStepSamples(schema);
+  const mergedSamples: Record<string, number> = {
+    ...inferred,
+    ...(preview.sampleDefaults ?? {}),
+  };
+  const key = schema.steps.find((step) => step.variableKey)?.variableKey || Object.keys(mergedSamples)[0] || "budget";
+  if (mergedSamples[key] === undefined) mergedSamples[key] = 5_000;
+
+  const lead =
+    lang === "ru" && schema.leadScreen.headline === "Куда отправить результат?"
+      ? { ...schema.leadScreen, headline: "Куда прислать полный расчёт?" }
+      : schema.leadScreen;
+
+  const withSamples: QuizSchema = {
+    ...schema,
+    language: lang,
     leadScreen: lead,
     resultPreview: {
-      ...neutralForTemplate(template, key, { symbol: money.symbol, position: money.position, decimals: 0 }, lang),
+      ...preview,
+      template,
       enabled: true,
-      loader: schema.resultPreview.loader,
+      sampleDefaults: mergedSamples,
+    },
+  };
+
+  if (hasBody) {
+    if (previewFormulasOk(withSamples)) return withSamples;
+    const vars = computeQuizResult(withSamples, {}, { useSampleFallback: true }).variablesUsed;
+    const repaired: ResultPreview = {
+      ...withSamples.resultPreview,
+      kpis: withSamples.resultPreview.kpis.map((kpi) => {
+        if (exprIsValid(kpi.valueExpr, vars)) return kpi;
+        const fallback = kpi.format === "percent" ? "15" : kpi.format === "number" ? "10" : `=${key}`;
+        return { ...kpi, valueExpr: fallback };
+      }),
+      table: withSamples.resultPreview.table
+        ? {
+            columns: withSamples.resultPreview.table.columns,
+            rows: withSamples.resultPreview.table.rows.map((row) => {
+              const cells: Record<string, string> = {};
+              for (const col of withSamples.resultPreview.table!.columns) {
+                const raw = row.cells[col.key] ?? "";
+                const fallback = col.format === "currency" ? `=${key}` : col.format === "percent" ? "15" : col.format === "number" ? "1" : raw;
+                cells[col.key] = repairFormulaField(raw, vars, fallback);
+              }
+              return { ...row, cells };
+            }),
+          }
+        : null,
+      matches: withSamples.resultPreview.matches
+        ? {
+            ...withSamples.resultPreview.matches,
+            items: withSamples.resultPreview.matches.items.map((item) => ({
+              ...item,
+              priceExpr: repairFormulaField(item.priceExpr, vars, `=${key}`),
+            })),
+          }
+        : null,
+      audit: withSamples.resultPreview.audit
+        ? {
+            ...withSamples.resultPreview.audit,
+            scoreExpr: exprIsValid(withSamples.resultPreview.audit.scoreExpr, vars) ? withSamples.resultPreview.audit.scoreExpr : "78",
+          }
+        : null,
+    };
+    const nextSchema: QuizSchema = { ...withSamples, resultPreview: repaired };
+    if (previewFormulasOk(nextSchema)) return nextSchema;
+  }
+
+  const money = detectCurrency(hint, lang);
+  const sampleVal = mergedSamples[key];
+  return {
+    ...withSamples,
+    resultPreview: {
+      ...neutralForTemplate(template, key, { symbol: money.symbol, position: money.position, decimals: 0 }, lang, sampleVal),
+      enabled: true,
+      loader: preview.loader,
     },
   };
 }

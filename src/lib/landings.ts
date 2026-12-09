@@ -170,6 +170,8 @@ export async function saveLanding(input: {
   id?: string;
   title: string;
   subtitle: string;
+  imageUrl?: string | null;
+  preset?: "dark_premium" | "light_minimal" | "editorial_warm";
   agentId: string | null;
   captureMode: "chat" | "quiz";
   welcomeMessage: string;
@@ -177,7 +179,7 @@ export async function saveLanding(input: {
   document: LandingDocument;
 }) {
   const supabase = createSupabaseAdminClient();
-  const row = {
+  const row: Record<string, unknown> = {
     title: input.title.slice(0, 160),
     subtitle: input.subtitle.slice(0, 280),
     agent_id: input.agentId,
@@ -186,6 +188,16 @@ export async function saveLanding(input: {
     success_message: input.successMessage.slice(0, 1000),
     bullets: input.document,
   };
+  if (input.imageUrl !== undefined) row.image_url = input.imageUrl;
+  if (input.preset) {
+    row.theme_config = {
+      preset: input.preset,
+      accentColor: input.document.theme.accent,
+      fontFamily: "Inter",
+      borderRadius: 16,
+      logoUrl: "",
+    };
+  }
 
   if (input.id) {
     const { data, error } = await supabase
