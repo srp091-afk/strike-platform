@@ -1,15 +1,22 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Check, Copy, Loader2 } from "lucide-react";
+import { Check, Copy, Loader2, ShieldCheck } from "lucide-react";
 
 import { IconSwitch } from "@/components/sites/studio-controls";
 import { DEFAULT_TELEGRAM_TEMPLATE } from "@/lib/sites/contact-channels";
 import { copyText } from "@/lib/sites/public-url";
-import { SHEETS_APPS_SCRIPT } from "@/lib/sites/sheets-apps-script";
+import {
+  DEFAULT_EXISTING_SHEET_NAME,
+  DEFAULT_NEW_SHEET_NAME,
+  buildSheetsAppsScript,
+  normalizeGoogleSheetsMode,
+  type GoogleSheetsMode,
+} from "@/lib/sites/sheets-apps-script";
 import type { QuizIntegrations } from "@/lib/sites/quiz-schema";
 
-const inputClass = "h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-[13px] text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-zinc-400";
+const inputClass =
+  "h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-[13px] text-zinc-900 outline-none transition placeholder:text-zinc-400 focus:border-zinc-400";
 
 export function LeadIntegrations({
   siteId,
@@ -22,12 +29,38 @@ export function LeadIntegrations({
 }) {
   const telegram = integrations?.telegram ?? { enabled: false, chatId: "", template: "" };
   const sheets = integrations?.googleSheets ?? { enabled: false, webhookUrl: "" };
+  const sheetMode = normalizeGoogleSheetsMode(sheets.mode);
+  const defaultSheetForMode = sheetMode === "existing_sheet" ? DEFAULT_EXISTING_SHEET_NAME : DEFAULT_NEW_SHEET_NAME;
+  const sheetNameValue = sheets.sheetName ?? defaultSheetForMode;
+  const appsScript = buildSheetsAppsScript({ mode: sheetMode, sheetName: sheetNameValue });
 
   function patch(next: Partial<QuizIntegrations>) {
     const merged: QuizIntegrations = { telegram, googleSheets: sheets, ...integrations, ...next };
     const telegramOff = !merged.telegram?.enabled && !merged.telegram?.chatId.trim() && !merged.telegram?.template?.trim();
-    const sheetsOff = !merged.googleSheets?.enabled && !merged.googleSheets?.webhookUrl.trim();
+    const sheetsOff =
+      !merged.googleSheets?.enabled &&
+      !merged.googleSheets?.webhookUrl.trim() &&
+      !merged.googleSheets?.mode &&
+      !merged.googleSheets?.sheetName?.trim();
     onChange(telegramOff && sheetsOff ? undefined : merged);
+  }
+
+  function selectSheetMode(nextMode: GoogleSheetsMode) {
+    const currentName = (sheets.sheetName ?? "").trim();
+    const isDefault =
+      !currentName || currentName === DEFAULT_NEW_SHEET_NAME || currentName === DEFAULT_EXISTING_SHEET_NAME;
+    const nextName = isDefault
+      ? nextMode === "existing_sheet"
+        ? DEFAULT_EXISTING_SHEET_NAME
+        : DEFAULT_NEW_SHEET_NAME
+      : sheets.sheetName;
+    patch({
+      googleSheets: {
+        ...sheets,
+        mode: nextMode,
+        sheetName: nextName,
+      },
+    });
   }
 
   return (
@@ -38,7 +71,11 @@ export function LeadIntegrations({
             <p className="text-[13.5px] font-medium text-zinc-900"><span>Уведомления в Telegram</span></p>
             <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-400"><span>Новая заявка сразу приходит в группу через @StrikeNotifyBot</span></p>
           </div>
-          <IconSwitch checked={telegram.enabled} label="Уведомления в Telegram" onChange={(enabled) => patch({ telegram: { ...telegram, enabled } })} />
+          <IconSwitch
+            checked={telegram.enabled}
+            label="Уведомления в Telegram"
+            onChange={(enabled) => patch({ telegram: { ...telegram, enabled } })}
+          />
         </div>
         {telegram.enabled ? (
           <div className="mt-3.5 space-y-3">
@@ -48,14 +85,27 @@ export function LeadIntegrations({
             </ol>
             <label className="block">
               <span className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">Chat ID группы</span>
-              <input className={inputClass} value={telegram.chatId} placeholder="-1001234567890" onChange={(event) => patch({ telegram: { ...telegram, chatId: event.target.value } })} />
+              <input
+                className={inputClass}
+                value={telegram.chatId}
+                placeholder="-1001234567890"
+                onChange={(event) => patch({ telegram: { ...telegram, chatId: event.target.value } })}
+              />
             </label>
             <TemplateField
               value={telegram.template || DEFAULT_TELEGRAM_TEMPLATE}
-              onChange={(template) => patch({ telegram: { ...telegram, template: template === DEFAULT_TELEGRAM_TEMPLATE ? "" : template } })}
+              onChange={(template) =>
+                patch({ telegram: { ...telegram, template: template === DEFAULT_TELEGRAM_TEMPLATE ? "" : template } })
+              }
               onReset={() => patch({ telegram: { ...telegram, template: "" } })}
             />
-            <TestButton siteId={siteId} kind="telegram" payload={{ chatId: telegram.chatId, template: telegram.template || DEFAULT_TELEGRAM_TEMPLATE }} idle="Отправить тестовое уведомление" done="Отправлено в Telegram ✓" />
+            <TestButton
+              siteId={siteId}
+              kind="telegram"
+              payload={{ chatId: telegram.chatId, template: telegram.template || DEFAULT_TELEGRAM_TEMPLATE }}
+              idle="Отправить тестовое уведомление"
+              done="Отправлено в Telegram ✓"
+            />
           </div>
         ) : null}
       </section>
@@ -66,25 +116,108 @@ export function LeadIntegrations({
             <p className="text-[13.5px] font-medium text-zinc-900"><span>Выгрузка в Google Таблицы</span></p>
             <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-400"><span>Каждая заявка добавляется новой строкой</span></p>
           </div>
-          <IconSwitch checked={sheets.enabled} label="Выгрузка в Google Таблицы" onChange={(enabled) => patch({ googleSheets: { ...sheets, enabled } })} />
+          <IconSwitch
+            checked={sheets.enabled}
+            label="Выгрузка в Google Таблицы"
+            onChange={(enabled) => patch({ googleSheets: { ...sheets, enabled } })}
+          />
         </div>
         {sheets.enabled ? (
           <div className="mt-3.5 space-y-3">
+            <div className="space-y-1.5">
+              <span className="block text-[12px] font-medium text-zinc-700">Режим подключения</span>
+              <div className="grid grid-cols-1 gap-1 rounded-xl border border-zinc-200/80 bg-zinc-100/80 p-1 sm:grid-cols-2" role="radiogroup" aria-label="Режим подключения Google Таблицы">
+                {([
+                  { id: "new_sheet", label: "Новый / отдельный лист" },
+                  { id: "existing_sheet", label: "Действующая таблица (по заголовкам)" },
+                ] as const).map((option) => {
+                  const active = sheetMode === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => selectSheetMode(option.id)}
+                      className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-center text-[12px] leading-4 transition ${
+                        active
+                          ? "bg-white font-medium text-zinc-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                          : "text-zinc-600 hover:text-zinc-950"
+                      }`}
+                    >
+                      <span>{option.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className="block">
+              <span className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">
+                {sheetMode === "existing_sheet" ? "Название существующего листа" : "Название листа"}
+              </span>
+              <input
+                className={inputClass}
+                value={sheetNameValue}
+                placeholder={defaultSheetForMode}
+                onChange={(event) =>
+                  patch({
+                    googleSheets: {
+                      ...sheets,
+                      mode: sheetMode,
+                      sheetName: event.target.value.slice(0, 100),
+                    },
+                  })
+                }
+              />
+              <p className="mt-1 text-[11px] leading-snug text-zinc-400">
+                <span>
+                  {sheetMode === "existing_sheet"
+                    ? "Укажите точное имя вкладки снизу таблицы — поля заявки автоматически сопоставятся с заголовками 1-й строки, а остальные колонки останутся нетронутыми."
+                    : "Скрипт найдёт этот лист или создаст новый и добавит шапку, не затрагивая остальные листы таблицы."}
+                </span>
+              </p>
+            </label>
+
+            <div className="flex items-start gap-2 rounded-lg border border-emerald-200/80 bg-emerald-50/70 px-3 py-2 text-[11.5px] leading-4 text-emerald-900">
+              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden />
+              <span>
+                Строки и данные в таблице <b className="font-medium">никогда не удаляются</b> — скрипт только дописывает новые заявки в конец листа.
+              </span>
+            </div>
+
             <details className="group">
               <summary className="cursor-pointer text-[12.5px] font-medium text-zinc-700"><span>Как подключить за 1 минуту</span></summary>
               <ol className="mt-2 space-y-1.5 text-[12px] leading-5 text-zinc-500">
                 <li><span>1. Откройте нужную Google Таблицу и в верхнем меню нажмите Расширения → Apps Script.</span></li>
-                <li><span>2. Удалите всё из редактора, вставьте готовый скрипт ниже и нажмите Сохранить (Ctrl+S).</span></li>
+                <li>
+                  <span>
+                    2. Если в редакторе пустой шаблон <code className="rounded bg-zinc-200/60 px-1 py-0.5 text-[11px] text-zinc-800">function myFunction() {"{}"}</code> — замените его на скрипт ниже и нажмите Сохранить (Ctrl+S). Если там уже есть другой рабочий код — <b className="font-medium text-zinc-700">не удаляйте его</b> (используйте отдельную таблицу или попросите разработчика объединить обработчик <code className="rounded bg-zinc-200/60 px-1 py-0.5 text-[11px] text-zinc-800">doPost</code>).
+                  </span>
+                </li>
                 <li><span>3. Нажмите Начать развёртывание → Новое развёртывание, выберите тип Веб-приложение, в поле «У кого есть доступ» укажите Все, нажмите Развернуть и разрешите доступ.</span></li>
                 <li><span>4. Скопируйте полученный URL веб-приложения (https://script.google.com/macros/s/.../exec) и вставьте в поле ниже.</span></li>
               </ol>
             </details>
-            <ScriptCopy />
+
+            <ScriptCopy script={appsScript} mode={sheetMode} />
+
             <label className="block">
               <span className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">URL веб-приложения Google Apps Script</span>
-              <input className={inputClass} value={sheets.webhookUrl} placeholder="https://script.google.com/macros/s/.../exec" onChange={(event) => patch({ googleSheets: { ...sheets, webhookUrl: event.target.value } })} />
+              <input
+                className={inputClass}
+                value={sheets.webhookUrl}
+                placeholder="https://script.google.com/macros/s/.../exec"
+                onChange={(event) => patch({ googleSheets: { ...sheets, webhookUrl: event.target.value } })}
+              />
             </label>
-            <TestButton siteId={siteId} kind="sheets" payload={{ webhookUrl: sheets.webhookUrl }} idle="Отправить тестовую строку" done="Тестовая строка добавлена ✓" />
+            <TestButton
+              siteId={siteId}
+              kind="sheets"
+              payload={{ webhookUrl: sheets.webhookUrl }}
+              idle="Отправить тестовую строку"
+              done="Тестовая строка добавлена ✓"
+            />
           </div>
         ) : null}
       </section>
@@ -118,29 +251,41 @@ function TemplateField({ value, onChange, onReset }: { value: string; onChange: 
       <div className="mt-2 space-y-2">
         <div className="flex flex-wrap gap-1">
           {TEMPLATE_VARS.map((token) => (
-            <button key={token} type="button" className="rounded-full border border-zinc-200 px-2 py-0.5 text-[11px] text-zinc-600" onClick={() => insert(token)}>
+            <button
+              key={token}
+              type="button"
+              className="rounded-full border border-zinc-200 px-2 py-0.5 text-[11px] text-zinc-600"
+              onClick={() => insert(token)}
+            >
               <span>{token}</span>
             </button>
           ))}
         </div>
-        <textarea ref={field} className="h-40 w-full resize-none rounded-lg border border-zinc-200 px-2.5 py-2 text-[12px] leading-5 text-zinc-800 outline-none" value={value} onChange={(event) => onChange(event.target.value.slice(0, 2000))} />
+        <textarea
+          ref={field}
+          className="h-40 w-full resize-none rounded-lg border border-zinc-200 px-2.5 py-2 text-[12px] leading-5 text-zinc-800 outline-none"
+          value={value}
+          onChange={(event) => onChange(event.target.value.slice(0, 2000))}
+        />
         <button type="button" className="text-[12px] font-medium text-zinc-500" onClick={onReset}><span>Сбросить по умолчанию</span></button>
       </div>
     </details>
   );
 }
 
-function ScriptCopy() {
+function ScriptCopy({ script, mode }: { script: string; mode: GoogleSheetsMode }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white">
       <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
-        <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">Google Apps Script</span>
+        <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">
+          {mode === "existing_sheet" ? "Google Apps Script · По заголовкам" : "Google Apps Script · Отдельный лист"}
+        </span>
         <button
           type="button"
           className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50"
           onClick={() => {
-            void copyText(SHEETS_APPS_SCRIPT).then((ok) => {
+            void copyText(script).then((ok) => {
               if (!ok) return;
               setCopied(true);
               window.setTimeout(() => setCopied(false), 1600);
@@ -151,7 +296,7 @@ function ScriptCopy() {
           <span>{copied ? "Скопировано ✓" : "Скопировать скрипт"}</span>
         </button>
       </div>
-      <pre className="max-h-44 overflow-auto px-3 py-2.5 text-[11px] leading-5 text-zinc-600"><code>{SHEETS_APPS_SCRIPT}</code></pre>
+      <pre className="max-h-48 overflow-auto px-3 py-2.5 text-[11px] leading-5 text-zinc-600"><code>{script}</code></pre>
     </div>
   );
 }
@@ -196,7 +341,12 @@ function TestButton({
 
   return (
     <div>
-      <button type="button" disabled={status === "busy"} className="inline-flex h-9 items-center gap-2 rounded-lg bg-zinc-950 px-3 text-[12.5px] font-medium text-white disabled:opacity-60" onClick={() => void send()}>
+      <button
+        type="button"
+        disabled={status === "busy"}
+        className="inline-flex h-9 items-center gap-2 rounded-lg bg-zinc-950 px-3 text-[12.5px] font-medium text-white disabled:opacity-60"
+        onClick={() => void send()}
+      >
         {status === "busy" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
         <span>{status === "ok" ? done : idle}</span>
       </button>

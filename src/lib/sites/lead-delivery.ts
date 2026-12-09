@@ -53,6 +53,20 @@ export async function sendSiteSheet(webhookUrl: string, lead: SiteLeadNotice) {
       signal: AbortSignal.timeout(20000),
     });
     const detail = (await response.text().catch(() => "")).replace(/\s+/g, " ").trim();
+    if (detail.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(detail) as { ok?: unknown; error?: unknown };
+        if (parsed.ok === false) {
+          return {
+            ok: false as const,
+            error: typeof parsed.error === "string" && parsed.error.trim() ? parsed.error.trim().slice(0, 180) : "Скрипт таблицы отклонил запрос.",
+          };
+        }
+        if (parsed.ok === true) return { ok: true as const };
+      } catch {
+        // Fallback to raw response checks below
+      }
+    }
     if (/"ok"\s*:\s*true/.test(detail)) return { ok: true as const };
     if (!response.ok || looksLikeHtml(detail)) return { ok: false as const, error: sheetError(detail, response.status) };
     return { ok: true as const };
@@ -80,6 +94,7 @@ function sheetRow(lead: SiteLeadNotice) {
     email: lead.email,
     messenger: lead.messenger,
     answers: lead.answers.filter((item) => item.questionTitle || item.answerText).map((item) => `${readable(item.questionTitle || "Вопрос")}: ${readable(item.answerText || "—")}`).join("\n"),
+    files,
     fileUrl: files,
     bonus: lead.bonus,
     utm,

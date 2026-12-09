@@ -1,5 +1,6 @@
 import type { MessengerOption } from "@/lib/sites/contact-channels";
 import { formatQuizMicroText, getSiteDictionary, getSiteLanguageConfig, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
+import type { GoogleSheetsMode } from "@/lib/sites/sheets-apps-script";
 
 export type { MessengerOption, SiteLanguage };
 
@@ -284,7 +285,7 @@ export type QuizSchema = {
 
 export type QuizIntegrations = {
   telegram?: { enabled: boolean; chatId: string; template?: string };
-  googleSheets?: { enabled: boolean; webhookUrl: string };
+  googleSheets?: { enabled: boolean; webhookUrl: string; mode?: GoogleSheetsMode; sheetName?: string };
 };
 
 export type ThemeConfig = {
@@ -487,11 +488,19 @@ function optionalIntegrations(value: unknown): { integrations: QuizIntegrations 
   const chatId = text(telegram.chatId, "").replace(/[^\d-]/g, "").slice(0, 24);
   const webhookUrl = text(sheets.webhookUrl, "").slice(0, 300);
   const template = text(telegram.template, "").slice(0, 2000);
-  if (telegram.enabled !== true && sheets.enabled !== true && !chatId && !webhookUrl && !template) return {};
+  const sheetMode: GoogleSheetsMode | undefined =
+    sheets.mode === "existing_sheet" ? "existing_sheet" : sheets.mode === "new_sheet" ? "new_sheet" : undefined;
+  const sheetName = text(sheets.sheetName, "").slice(0, 100);
+  if (telegram.enabled !== true && sheets.enabled !== true && !chatId && !webhookUrl && !template && !sheetMode && !sheetName) return {};
   return {
     integrations: {
       telegram: { enabled: telegram.enabled === true, chatId, ...(template ? { template } : {}) },
-      googleSheets: { enabled: sheets.enabled === true, webhookUrl },
+      googleSheets: {
+        enabled: sheets.enabled === true,
+        webhookUrl,
+        ...(sheetMode ? { mode: sheetMode } : {}),
+        ...(sheetName ? { sheetName } : {}),
+      },
     },
   };
 }
