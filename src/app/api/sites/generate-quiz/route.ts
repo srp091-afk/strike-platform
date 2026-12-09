@@ -40,7 +40,14 @@ function buildQuizGeneratorPrompt(language: SiteLanguage): string {
 
   const languageRule = isRu
     ? "Язык — русский. Пиши живым, естественным русским маркетинговым языком."
-    : `LANGUAGE REQUIREMENT (STRICT): Generate EVERY single user-facing string natively in ${langConfig.englishName} (${langConfig.nativeName}). Write like a senior native ${langConfig.englishName} direct-response copywriter (natural idioms, compelling CTAs, zero literal translations, and ZERO Russian text anywhere).`;
+    : [
+        `LANGUAGE REQUIREMENT (STRICT): Generate EVERY single user-facing string natively in ${langConfig.englishName} (${langConfig.nativeName}). Write like a senior native ${langConfig.englishName} direct-response copywriter (natural idioms, compelling CTAs, zero literal translations, and ZERO Russian text anywhere).`,
+        langConfig.dir === "rtl"
+          ? `RTL & Script: Use clean Modern Standard ${langConfig.englishName} suitable for RTL UI and preserve ==...== markers cleanly.`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
 
   const currencyRule = isRu
     ? "Валюта строго по нише: $ и position before для USD, Бали, Дубая и США; ₸ after для тенге, Алматы и Астаны; € after для евро и Европы; ₽ after для русскоязычных сумм в млн или тыс без иностранной валюты. Не ставь $ в квиз про авто или ремонт в России."

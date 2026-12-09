@@ -98,7 +98,7 @@ export function StudioSelect({
         <ChevronDown className="h-4 w-4 shrink-0 text-[#71717a]" />
       </button>
       {open && !disabled ? (
-        <div className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-xl border border-[#e4e4e7] bg-[#fff] p-1 shadow-[0_12px_32px_-16px_rgba(0,0,0,0.25)]">
+        <div className="absolute z-30 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-[#e4e4e7] bg-[#fff] p-1 shadow-[0_12px_32px_-16px_rgba(0,0,0,0.25)]">
           {options.map((item) => (
             <button key={item.value || item.label} type="button" className={`block w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm ${item.value === value ? "bg-[#f4f4f5] font-medium" : "hover:bg-[#fafafa]"}`} onClick={() => { onChange(item.value); setOpen(false); }}>
               <span>{item.label}</span>

@@ -22,6 +22,7 @@ export function StrikePoweredBadge({
       href={href}
       target="_blank"
       rel="noopener noreferrer"
+      dir="ltr"
       data-tone={isLight ? "light" : "dark"}
       className={cn(
         "strike-badge pointer-events-auto relative inline-flex max-w-full items-center overflow-hidden whitespace-nowrap rounded-full border border-solid px-2.5 py-1 font-sans text-[11px] tracking-normal backdrop-blur-md opacity-80 transition-all hover:opacity-100",

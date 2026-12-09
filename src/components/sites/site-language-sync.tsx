@@ -2,16 +2,19 @@
 
 import { useEffect } from "react";
 
-import type { SiteLanguage } from "@/lib/sites/i18n";
+import { getSiteDirection, type SiteLanguage } from "@/lib/sites/i18n";
 
-/** Синхронизирует `<html lang="...">` на публичных страницах сайта с выбранным языком. */
+/** Синхронизирует `<html lang="...">` и `dir` (`ltr`/`rtl`) на публичных страницах сайта. */
 export function SiteLanguageSync({ lang }: { lang: SiteLanguage }) {
   useEffect(() => {
     const root = document.documentElement;
-    const previous = root.lang;
+    const previousLang = root.lang;
+    const previousDir = root.dir;
     root.lang = lang;
+    root.dir = getSiteDirection(lang);
     return () => {
-      root.lang = previous || "ru";
+      root.lang = previousLang || "ru";
+      root.dir = previousDir || "ltr";
     };
   }, [lang]);
 

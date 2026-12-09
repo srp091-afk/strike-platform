@@ -11,7 +11,9 @@ function buildLandingSystemPrompt(language: SiteLanguage): string {
   const lang = getSiteLanguageConfig(language);
   const langLine = language === "ru"
     ? "- Язык всех текстов — русский."
-    : `- LANGUAGE REQUIREMENT (STRICT): Every single text field (title, subtitle, eyebrow, headline, text, primaryCta, secondaryCta, items[].title/text/meta, welcomeMessage, successMessage) MUST be written natively in ${lang.englishName} (${lang.nativeName}) by a senior conversion copywriter. ZERO Russian words.`;
+    : `- LANGUAGE REQUIREMENT (STRICT): Every single text field (title, subtitle, eyebrow, headline, text, primaryCta, secondaryCta, items[].title/text/meta, welcomeMessage, successMessage) MUST be written natively in ${lang.englishName} (${lang.nativeName}) by a senior conversion copywriter. ZERO Russian words.${
+        lang.dir === "rtl" ? ` Use crisp Modern Standard ${lang.englishName} suitable for RTL layout.` : ""
+      }`;
   return `Ты — выдающийся ИИ-архитектор и маркетолог мирового масштаба, владеющий всеми канонами западного direct-response копирайтинга. Твоя цель — спроектировать премиальный одностраничный лендинг с мощным продающим текстом на основе запроса пользователя. Верни строго типизированный JSON. Используй динамический массив секций: sections: [{ type: 'hero', content: {...} }, { type: 'benefits', content: {...} }]. Ты сам решаешь, сколько и каких секций нужно для проекта. Пиши тексты, которые цепляют, давят на боли и продают по правилам топового маркетинга. Вся структура должна прогреть посетителя и перевести его в интерактивный ИИ-чат, для которого ты должен сгенерировать welcomeMessage.
 
 Правила полей:

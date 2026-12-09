@@ -446,7 +446,7 @@ function LanguagePicker({ value, onChange }: { value: SiteLanguage; onChange: (l
         <div
           role="listbox"
           aria-label="Выбор языка сайта"
-          className="absolute left-0 z-40 mt-1.5 max-h-72 w-60 overflow-y-auto rounded-xl border border-zinc-200 bg-white p-1.5 shadow-[0_14px_34px_-12px_rgba(0,0,0,0.22)]"
+          className="absolute left-0 z-40 mt-1.5 max-h-80 w-60 overflow-y-auto rounded-xl border border-zinc-200 bg-white p-1.5 shadow-[0_14px_34px_-12px_rgba(0,0,0,0.22)]"
         >
           {options.map((option) => {
             const selected = option.value === value;

@@ -9,6 +9,7 @@ import {
   formatStepOfTotal,
   formatStepsLeftPrefix,
   getSiteDictionary,
+  getSiteDirection,
   getSiteLanguageConfig,
   normalizeSiteLanguage,
   type SiteLanguage,
@@ -52,6 +53,7 @@ export function QuizRunner({
   calcPreview?: number;
 }) {
   const language = normalizeSiteLanguage(schema.language);
+  const dir = getSiteDirection(language);
   const dict = getSiteDictionary(language);
   const palette = quizPalette(theme);
   const [phase, setPhase] = useState<"start" | "step" | "lead" | "thanks">(schema.startScreen.enabled ? "start" : "step");
@@ -221,9 +223,9 @@ export function QuizRunner({
   const foot = <QuizSiteFooter schema={schema} theme={theme} phase={shownPhase} embedded={embedded} />;
   const clearBadge = !(schema.footer?.enabled);
   function stage(screen: ReactNode) {
-    if (!embedded) return <div lang={language} className="@container/quiz overflow-x-clip">{screen}{foot}</div>;
+    if (!embedded) return <div lang={language} dir={dir} className="@container/quiz overflow-x-clip">{screen}{foot}</div>;
     return (
-      <div lang={language} className="@container/quiz relative h-full min-h-0 overflow-x-clip overflow-y-auto">
+      <div lang={language} dir={dir} className="@container/quiz relative h-full min-h-0 overflow-x-clip overflow-y-auto">
         <div className="flex min-h-full flex-col">{screen}{foot}</div>
       </div>
     );

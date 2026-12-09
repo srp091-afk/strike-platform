@@ -611,6 +611,11 @@ export function buildTranslationSystemPrompt(
     "- Preserve formatting markers EXACTLY where present: keep ==highlighted words== inside ==...== (1–3 concise words) and **bold spans** inside **...**.",
     "- Preserve template variables EXACTLY as written: never translate or alter {{variable}} tokens (e.g. {{budget}}, {{match_count}}) or {channel}.",
     "- NEVER translate or alter URLs, email addresses, phone numbers, domain names, technical IDs, currency symbols unless part of prose, or brand names" + (context.brandName ? ` (brand: "${context.brandName}")` : "") + ".",
+    ...(lang.dir === "rtl"
+      ? [
+          `- RTL & Script rule: Write in clear, modern ${lang.englishName} (Modern Standard Arabic for Arabic) suitable for RTL interfaces, keeping ASCII tokens like ==...==, **...**, {{variable}}, and {channel} intact.`,
+        ]
+      : []),
     "- NEVER mention, translate, or modify any 'Powered by STRIKE' branding.",
     "- Return ONLY a valid JSON object containing the exact same keys as the input JSON, with every value as a non-empty string in " + lang.englishName + ".",
   ].join("\n");

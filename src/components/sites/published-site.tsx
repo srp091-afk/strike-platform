@@ -7,7 +7,7 @@ import { PoweredByStrikeBadge } from "@/components/sites/quiz-footer";
 import { QuizRunner } from "@/components/sites/quiz-runner";
 import { SiteLanguageSync } from "@/components/sites/site-language-sync";
 import { getLanding } from "@/lib/landings";
-import { getSiteDictionary, getSiteLanguageConfig, normalizeSiteLanguage } from "@/lib/sites/i18n";
+import { getSiteDictionary, getSiteDirection, getSiteLanguageConfig, normalizeSiteLanguage } from "@/lib/sites/i18n";
 import type { SiteRecord } from "@/lib/sites/store";
 
 export function siteMetadata(site: SiteRecord | null): Metadata {
@@ -25,10 +25,11 @@ export function siteMetadata(site: SiteRecord | null): Metadata {
 
 export function PublishedSite({ site, live }: { site: SiteRecord; live: boolean }) {
   const language = normalizeSiteLanguage(site.language);
+  const dir = getSiteDirection(language);
   const dict = getSiteDictionary(language);
   if (!live || site.status === "paused") {
     return (
-      <main lang={language} className="grid min-h-screen place-items-center bg-[#fafafa] px-6 text-center text-[#09090b]">
+      <main lang={language} dir={dir} className="grid min-h-screen place-items-center bg-[#fafafa] px-6 text-center text-[#09090b]">
         <SiteLanguageSync lang={language} />
         <div>
           <h1 className="text-3xl font-semibold"><span>{site.status === "paused" ? dict.sitePaused : dict.siteUnpublished}</span></h1>
@@ -78,8 +79,9 @@ async function LandingBridge({ id }: { id: string }) {
   const landing = await getLanding(id);
   if (!landing) notFound();
   const language = normalizeSiteLanguage(landing.document.language);
+  const dir = getSiteDirection(language);
   return (
-    <main lang={language} className="min-h-screen" style={{ background: landing.document.theme.background }}>
+    <main lang={language} dir={dir} className="min-h-screen" style={{ background: landing.document.theme.background }}>
       <SiteLanguageSync lang={language} />
       <LandingView landing={landing} />
     </main>

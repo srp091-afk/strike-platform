@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Lock, Unlock } from "lucide-react";
 
-import { getSiteDictionary, type SiteLanguage } from "@/lib/sites/i18n";
+import { getSiteDictionary, getSiteDirection, type SiteLanguage } from "@/lib/sites/i18n";
 import type { ComputedQuizResult } from "@/lib/sites/quiz-calculator";
 import type { ThemeConfig } from "@/lib/sites/quiz-schema";
 import type { QuizPalette } from "@/lib/sites/theme";
@@ -52,13 +52,14 @@ export function ResultPreviewCard({
   onBack?: () => void;
 }) {
   const dict = getSiteDictionary(language);
+  const arrow = getSiteDirection(language) === "rtl" ? "→" : "←";
   const surface = kpiSurface(theme.preset);
   return (
     <section className="grid gap-4">
       <div className="flex items-center justify-between gap-3">
         {onBack ? (
           <button type="button" className="text-sm" style={{ color: palette.muted }} onClick={onBack}>
-            <span>{`← ${dict.back}`}</span>
+            <span>{`${arrow} ${dict.back}`}</span>
           </button>
         ) : <span />}
         {unlocked ? (
