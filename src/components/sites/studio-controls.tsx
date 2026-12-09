@@ -91,7 +91,7 @@ export function StudioSelect({
         aria-label={ariaLabel}
         aria-expanded={open}
         disabled={disabled}
-        className="flex h-10 w-full cursor-pointer items-center justify-between rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-left text-sm text-[#09090b] disabled:cursor-not-allowed disabled:opacity-60"
+        className="flex h-10 w-full cursor-pointer items-center justify-between rounded-xl border border-neutral-200 bg-white px-3 text-left text-[13.5px] text-neutral-900 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5 disabled:cursor-not-allowed disabled:opacity-60"
         onClick={() => { if (!disabled) setOpen((item) => !item); }}
       >
         <span className="truncate">{current?.label ?? ""}</span>

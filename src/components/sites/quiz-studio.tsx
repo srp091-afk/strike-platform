@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowUp, BarChart3, Check, Copy, ExternalLink, Globe, GripVertical, ImagePlus, Languages, Loader2, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Smartphone, Sparkles, Trash2, X, Zap } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, BarChart3, Bot, Check, Copy, ExternalLink, Globe, GripVertical, ImagePlus, Languages, Loader2, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Smartphone, Sparkles, Trash2, X } from "lucide-react";
 import {
   DndContext,
   DragOverlay,
@@ -21,6 +21,15 @@ import { CSS } from "@dnd-kit/utilities";
 import { AccentField, LogoField } from "@/components/sites/design-fields";
 import { LeadIntegrations } from "@/components/sites/lead-integrations";
 import { FooterSettings } from "@/components/sites/quiz-footer";
+import {
+  SettingsAccordionRow,
+  SettingsIcon,
+  SettingsSection,
+  SettingsStatusPill,
+  settingsInputClass,
+  settingsLabelClass,
+  settingsTextareaClass,
+} from "@/components/sites/settings-accordion";
 import { QuizRunner } from "@/components/sites/quiz-runner";
 import { DeliveryFields, StartInspector } from "@/components/sites/start-inspector";
 import { ResultInspector } from "@/components/sites/result-inspector";
@@ -91,6 +100,7 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
   const currentLanguage = normalizeSiteLanguage(draft.language);
+  const currentLangConfig = getSiteLanguageConfig(currentLanguage);
   const snapshot = useMemo(() => JSON.stringify({ title, draft, theme, analytics, seo, agentId, subdomain, customDomain }), [title, draft, theme, analytics, seo, agentId, subdomain, customDomain]);
   const [savedSnapshot, setSavedSnapshot] = useState(snapshot);
   const saved = savedSnapshot === snapshot;
@@ -345,72 +355,189 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
 
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-[#fafafa] text-[#09090b]">
-      <header className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[#e4e4e7] bg-[#fff] px-3">
-        <div className="flex min-w-0 shrink-0 items-center gap-2">
-          <Link href="/funnels" className="shrink-0 whitespace-nowrap text-[13px] text-[#52525b]"><span>← Сайты</span></Link>
-          <input value={title} onChange={(event) => setTitle(event.target.value)} className="h-8 w-[180px] max-w-[180px] truncate bg-transparent text-sm font-semibold text-[#09090b] outline-none" />
-          <button type="button" title="Скрыть / показать левую панель" aria-pressed={leftOpen} className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${leftOpen ? "bg-[#f4f4f5] text-[#18181b]" : "text-[#71717a]"}`} onClick={() => togglePanel("left")}>
-            <PanelLeft className="h-4 w-4" />
-          </button>
+      <header className="studio-ink flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-neutral-200 bg-white px-3 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+        <div className="flex min-w-0 items-center gap-2">
+          <Link
+            href="/funnels"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-neutral-200/80 bg-white px-2.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-50 hover:text-neutral-900"
+          >
+            <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span>Сайты</span>
+          </Link>
+          <span className="h-4 w-px shrink-0 bg-neutral-200" aria-hidden />
+          <div className="inline-grid max-w-[140px] items-center sm:max-w-[200px] xl:max-w-[260px]">
+            <span aria-hidden className="invisible col-start-1 row-start-1 truncate whitespace-pre px-1.5 text-sm font-semibold tracking-normal">
+              {title || "Без названия"}
+            </span>
+            <input
+              aria-label="Название сайта"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              className="studio-plain col-start-1 row-start-1 h-8 w-full min-w-[64px] truncate rounded-md bg-transparent px-1.5 text-sm font-semibold tracking-normal text-neutral-900 outline-none transition-colors hover:bg-neutral-100/70 focus:bg-neutral-100"
+            />
+          </div>
+          <span className="shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-500">
+            {currentLangConfig.shortLabel}
+          </span>
+          {panel !== "settings" ? (
+            <button
+              type="button"
+              title="Скрыть / показать левую панель"
+              aria-pressed={leftOpen}
+              className={`grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg transition-colors ${leftOpen ? "bg-neutral-100 text-neutral-900" : "text-neutral-500 hover:bg-neutral-100/70 hover:text-neutral-900"}`}
+              onClick={() => togglePanel("left")}
+            >
+              <PanelLeft className="h-4 w-4" />
+            </button>
+          ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <div className="inline-flex items-center rounded-lg bg-[#f4f4f5] p-0.5" role="tablist" aria-label="Режим студии">
+
+        <div className="flex shrink-0 items-center justify-center">
+          <div className="inline-flex items-center rounded-lg bg-neutral-100 p-0.5" role="tablist" aria-label="Режим студии">
             {(["flow", "design", "settings"] as Panel[]).map((item) => (
-              <button key={item} type="button" role="tab" aria-selected={panel === item} className={`whitespace-nowrap rounded-md px-2.5 py-1 text-[12px] ${panel === item ? "bg-[#fff] font-semibold text-[#09090b] shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-[#71717a]"}`} onClick={() => setPanel(item)}>
+              <button
+                key={item}
+                type="button"
+                role="tab"
+                aria-selected={panel === item}
+                className={`cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-xs transition ${panel === item ? "bg-white font-semibold text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-neutral-500 hover:text-neutral-800"}`}
+                onClick={() => setPanel(item)}
+              >
                 <span>{item === "flow" ? "Сценарий" : item === "design" ? "Дизайн" : "Настройки"}</span>
               </button>
             ))}
           </div>
-          <span className="h-4 w-px bg-[#e4e4e7]" aria-hidden />
-          <div className="inline-flex items-center rounded-lg bg-[#f4f4f5] p-0.5">
-            <button type="button" aria-label="Desktop" className={`grid h-7 w-8 place-items-center rounded-md ${device === "desktop" ? "bg-[#fff] text-[#09090b]" : "text-[#71717a]"}`} onClick={() => setDevice("desktop")}>
-              <Monitor className="h-3.5 w-3.5" />
-            </button>
-            <button type="button" aria-label="Mobile" className={`grid h-7 w-8 place-items-center rounded-md ${device === "mobile" ? "bg-[#fff] text-[#09090b]" : "text-[#71717a]"}`} onClick={() => setDevice("mobile")}>
-              <Smartphone className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          {showTest ? (
-            <div className="relative">
-              <button type="button" className="inline-flex h-8 items-center whitespace-nowrap rounded-lg px-2 text-[12px] text-[#52525b] hover:bg-[#f4f4f5]" onClick={() => setTestOpen((value) => !value)}>
-                <span>Тест цифр</span>
-              </button>
-              {testOpen ? <TestDigits draft={draft} values={testVars} onChange={setTestVars} /> : null}
-            </div>
-          ) : null}
-          <button type="button" className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[12px] font-medium text-[#52525b] hover:bg-[#f4f4f5]" onClick={() => setWalk((value) => !value)}>
-            <Play className="h-3.5 w-3.5" />
-            <span>{walk ? "Редактирование" : "Пройти как клиент"}</span>
-          </button>
         </div>
-        <div className="flex min-w-0 items-center justify-end gap-2">
-          <div className="flex h-8 min-w-0 max-w-[168px] items-center rounded-full border border-[#e4e4e7] bg-[#fff] pl-2.5">
+
+        <div className="flex min-w-0 items-center justify-end gap-1.5 xl:gap-2">
+          {panel !== "settings" ? (
+            <>
+              <div className="inline-flex shrink-0 items-center rounded-lg bg-neutral-100 p-0.5">
+                <button
+                  type="button"
+                  aria-label="Desktop"
+                  className={`grid h-7 w-8 cursor-pointer place-items-center rounded-md transition ${device === "desktop" ? "bg-white text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-neutral-500 hover:text-neutral-800"}`}
+                  onClick={() => setDevice("desktop")}
+                >
+                  <Monitor className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Mobile"
+                  className={`grid h-7 w-8 cursor-pointer place-items-center rounded-md transition ${device === "mobile" ? "bg-white text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-neutral-500 hover:text-neutral-800"}`}
+                  onClick={() => setDevice("mobile")}
+                >
+                  <Smartphone className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {showTest ? (
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    className="inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-lg px-2 text-xs text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+                    onClick={() => setTestOpen((value) => !value)}
+                  >
+                    <span>Тест цифр</span>
+                  </button>
+                  {testOpen ? <TestDigits draft={draft} values={testVars} onChange={setTestVars} /> : null}
+                </div>
+              ) : null}
+              <button
+                type="button"
+                title={walk ? "Редактирование" : "Пройти как клиент"}
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+                onClick={() => setWalk((value) => !value)}
+              >
+                <Play className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden 2xl:inline">{walk ? "Редактирование" : "Пройти как клиент"}</span>
+              </button>
+              <span className="hidden h-4 w-px shrink-0 bg-neutral-200 xl:block" aria-hidden />
+            </>
+          ) : null}
+
+          <div
+            className={`h-8 min-w-0 max-w-[168px] items-center rounded-full border border-neutral-200 bg-white pl-2.5 ${
+              panel === "settings" ? "hidden md:flex" : "hidden 2xl:flex"
+            }`}
+          >
             {liveHost.ok ? (
-              <a href={publicUrl} target="_blank" rel="noopener noreferrer" title={status === "draft" ? "Сначала нажмите «Опубликовать»" : hostLabel} className="inline-flex min-w-0 flex-1 items-center gap-1 text-[11px] text-[#09090b]">
+              <a
+                href={publicUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={status === "draft" ? "Сначала нажмите «Опубликовать»" : hostLabel}
+                className="inline-flex min-w-0 flex-1 items-center gap-1 text-[11px] text-neutral-900"
+              >
                 <span className="truncate">{hostLabel}</span>
                 <ExternalLink className="h-3 w-3 shrink-0" />
               </a>
             ) : (
-              <button type="button" className="min-w-0 truncate text-left text-[11px] text-[#71717a]" onClick={() => setPanel("settings")}>
+              <button
+                type="button"
+                className="min-w-0 cursor-pointer truncate text-left text-[11px] text-neutral-500"
+                onClick={() => setPanel("settings")}
+              >
                 <span className="truncate">{hostLabel}</span>
               </button>
             )}
-            <span className="mx-1 h-3.5 w-px shrink-0 bg-[#e4e4e7]" aria-hidden />
-            <button type="button" title="Скопировать ссылку" aria-label="Скопировать ссылку" disabled={!liveHost.ok} className="grid h-8 w-7 shrink-0 place-items-center text-[#52525b] disabled:text-[#d4d4d8]" onClick={() => { if (liveHost.ok) void copyLink(liveHost.slug); }}>
-              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            <span className="mx-1 h-3.5 w-px shrink-0 bg-neutral-200" aria-hidden />
+            <button
+              type="button"
+              title="Скопировать ссылку"
+              aria-label="Скопировать ссылку"
+              disabled={!liveHost.ok}
+              className="grid h-8 w-7 shrink-0 cursor-pointer place-items-center text-neutral-600 disabled:cursor-not-allowed disabled:text-neutral-300"
+              onClick={() => { if (liveHost.ok) void copyLink(liveHost.slug); }}
+            >
+              {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
           </div>
-          <Link href={`/crm?siteId=${site.id}`} className="shrink-0 whitespace-nowrap text-[12px] text-[#52525b]">
+          {panel !== "settings" ? (
+            <button
+              type="button"
+              title="Скопировать ссылку"
+              aria-label="Скопировать ссылку"
+              disabled={!liveHost.ok}
+              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-neutral-200 bg-white text-neutral-600 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300 2xl:hidden"
+              onClick={() => { if (liveHost.ok) void copyLink(liveHost.slug); }}
+            >
+              {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+            </button>
+          ) : null}
+
+          <Link
+            href={`/crm?siteId=${site.id}`}
+            className="hidden shrink-0 whitespace-nowrap text-xs text-neutral-600 transition-colors hover:text-neutral-900 sm:inline"
+          >
             <span>{`Заявки (${site.leads})`}</span>
           </Link>
-          <span className="shrink-0 whitespace-nowrap text-[11px] text-[#a1a1aa]"><span>{saved ? "Сохранено" : "Сохраняем…"}</span></span>
-          <button type="button" disabled={publishing} className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[12px] font-semibold disabled:opacity-70 ${unpublished ? "bg-[#cf0234] text-[#fff]" : "border border-[#e4e4e7] bg-[#fff] text-[#09090b]"}`} onClick={() => void publish()}>
+          <span
+            className={`shrink-0 whitespace-nowrap text-[11px] text-neutral-400 ${
+              panel === "settings" ? "hidden sm:inline" : "hidden 2xl:inline"
+            }`}
+          >
+            <span>{saved ? "Сохранено" : "Сохраняем…"}</span>
+          </span>
+          <button
+            type="button"
+            disabled={publishing}
+            className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition disabled:opacity-70 ${unpublished ? "bg-[#cf0234] text-white hover:bg-[#b8022e]" : "border border-neutral-200 bg-white text-neutral-900 hover:bg-neutral-50"}`}
+            onClick={() => void publish()}
+          >
             {publishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             <span>{publishLabel}</span>
           </button>
-          <button type="button" title="Скрыть / показать инспектор" aria-pressed={rightOpen} className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${rightOpen ? "bg-[#f4f4f5] text-[#18181b]" : "text-[#71717a]"}`} onClick={() => togglePanel("right")}>
-            <PanelRight className="h-4 w-4" />
-          </button>
+          {panel !== "settings" ? (
+            <button
+              type="button"
+              title="Скрыть / показать инспектор"
+              aria-pressed={rightOpen}
+              className={`grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg transition-colors ${rightOpen ? "bg-neutral-100 text-neutral-900" : "text-neutral-500 hover:bg-neutral-100/70 hover:text-neutral-900"}`}
+              onClick={() => togglePanel("right")}
+            >
+              <PanelRight className="h-4 w-4" />
+            </button>
+          ) : null}
         </div>
       </header>
       {errorText ? <p className="shrink-0 border-b border-[#fecaca] bg-[#fef2f2] px-4 py-2 text-sm text-[#b91c1c]"><span>{errorText}</span></p> : null}
@@ -662,169 +789,325 @@ function Settings(props: {
   copied: boolean;
   onCopy: (slug: string) => void;
 }) {
+  const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
+  const toggleRow = (key: string) => setOpenRows((current) => ({ ...current, [key]: !current[key] }));
+
   const check = normalizeSubdomain(props.subdomain);
   const domain = normalizeCustomDomain(props.customDomain);
   const openUrl = check.ok ? getPublicSiteUrl(check.slug) : "";
+  const domainSummary = domain.ok && props.customDomain.trim() ? domain.domain : check.ok ? check.slug : "Не задан";
+
   const languageOptions = getSiteLanguageOptions();
   const targetConfig = getSiteLanguageConfig(props.language);
+
+  const linkedAgent = props.agents.find((agent) => agent.id === props.agentId);
+  const activeCounters = [
+    props.analytics.metaPixelId,
+    props.analytics.ga4Id,
+    props.analytics.yandexMetrikaId,
+  ].filter((value) => value.trim().length > 0).length;
+  const seoFilled = Boolean(props.seo.title.trim() || props.seo.description.trim());
+
   return (
-    <div className="mx-auto w-full max-w-[740px] space-y-5 px-6 py-8 pb-20">
+    <div className="mx-auto w-full max-w-[760px] space-y-6 px-4 py-7 pb-20 sm:px-6 sm:py-8">
       <header>
-        <h2 className="text-[20px] font-semibold tracking-tight text-zinc-950"><span>Настройки сайта</span></h2>
-        <p className="mt-1 text-[13px] text-zinc-500"><span>Домен, язык, обработка заявок, аналитика, SEO и юридический подвал</span></p>
+        <h2 className="font-sans text-xl font-semibold tracking-[-0.015em] text-neutral-900">
+          <span>Настройки сайта</span>
+        </h2>
+        <p className="mt-1 text-sm text-neutral-500">
+          <span>Домен, язык, обработка заявок, аналитика, SEO и юридический подвал</span>
+        </p>
       </header>
 
-      <SettingsCard icon={Globe} title="Адрес и домен" hint="Публичный адрес квиза и подключение своего домена">
-        <label>
-          <span className={labelClass}>Адрес сайта (субдомен)</span>
-          <div className="flex items-center gap-2">
-            <div className="flex h-10 min-w-0 flex-1 items-center overflow-hidden rounded-xl border border-zinc-200 bg-white">
-              <span className="shrink-0 border-r border-zinc-100 bg-zinc-50 px-3 text-[12.5px] text-zinc-400">strikeplatform.io/s/</span>
-              <input className="studio-plain h-full min-w-0 flex-1 bg-transparent px-3 text-[13.5px] text-zinc-900 outline-none" value={props.subdomain} onChange={(event) => props.onSubdomain(event.target.value)} />
-            </div>
-            <button type="button" aria-label="Копировать" disabled={!check.ok} className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 disabled:opacity-40" onClick={() => { if (check.ok) props.onCopy(check.slug); }}>
-              {props.copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+      <SettingsSection title="Основное">
+        <SettingsAccordionRow
+          icon={
+            <SettingsIcon tone="bg-sky-50 text-sky-600">
+              <Globe className="h-4 w-4" aria-hidden />
+            </SettingsIcon>
+          }
+          title="Адрес и домен"
+          description="Публичный адрес квиза и подключение своего домена"
+          open={Boolean(openRows.domain)}
+          onToggleOpen={() => toggleRow("domain")}
+          badge={<SettingsStatusPill label={domainSummary} plain />}
+          action={
+            <button
+              type="button"
+              title="Скопировать ссылку"
+              aria-label="Скопировать ссылку"
+              disabled={!check.ok}
+              onClick={() => { if (check.ok) props.onCopy(check.slug); }}
+              className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-neutral-200/80 bg-white text-neutral-600 transition-colors hover:bg-neutral-50 hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {props.copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
-            {openUrl ? (
-              <a aria-label="Открыть" href={openUrl} target="_blank" rel="noopener noreferrer" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900">
-                <ExternalLink className="h-4 w-4" />
-              </a>
-            ) : (
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-zinc-200 bg-white text-zinc-300">
-                <ExternalLink className="h-4 w-4" />
-              </span>
-            )}
+          }
+        >
+          <div className="space-y-4">
+            <label className="block">
+              <span className={settingsLabelClass}>Адрес сайта (субдомен)</span>
+              <div className="flex items-center gap-2">
+                <div className="flex h-10 min-w-0 flex-1 items-center overflow-hidden rounded-xl border border-neutral-200 bg-white transition focus-within:border-neutral-400 focus-within:ring-2 focus-within:ring-neutral-900/5">
+                  <span className="shrink-0 border-r border-neutral-100 bg-neutral-50 px-3 text-xs text-neutral-400">
+                    strikeplatform.io/s/
+                  </span>
+                  <input
+                    className="studio-plain h-full min-w-0 flex-1 bg-transparent px-3 text-[13.5px] text-neutral-900 outline-none"
+                    value={props.subdomain}
+                    onChange={(event) => props.onSubdomain(event.target.value)}
+                  />
+                </div>
+                <button
+                  type="button"
+                  aria-label="Копировать"
+                  disabled={!check.ok}
+                  className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-xl border border-neutral-200 bg-white text-neutral-600 transition-colors hover:bg-neutral-50 hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
+                  onClick={() => { if (check.ok) props.onCopy(check.slug); }}
+                >
+                  {props.copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+                </button>
+                {openUrl ? (
+                  <a
+                    aria-label="Открыть"
+                    href={openUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-neutral-200 bg-white text-neutral-600 transition-colors hover:bg-neutral-50 hover:text-neutral-900"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                  </a>
+                ) : (
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-neutral-200 bg-white text-neutral-300">
+                    <ExternalLink className="h-4 w-4" />
+                  </span>
+                )}
+              </div>
+              {check.ok ? null : <p className="mt-1.5 text-xs text-[#b91c1c]"><span>{check.reason}</span></p>}
+            </label>
+
+            <label className="block">
+              <span className={settingsLabelClass}>Свой домен</span>
+              <input
+                className={settingsInputClass}
+                value={props.customDomain}
+                placeholder="myagency.com"
+                onChange={(event) => props.onDomain(event.target.value)}
+              />
+              <p className="mt-1.5 text-xs leading-snug text-neutral-400">
+                <span>Подключите свой домен через CNAME-запись в DNS.</span>
+              </p>
+              {props.customDomain ? (
+                <div className="mt-2 text-xs leading-5 text-neutral-500">
+                  <p><span>CNAME → cname.vercel-dns.com · A → 76.76.21.21</span></p>
+                  <button
+                    type="button"
+                    className="mt-1 cursor-pointer font-medium text-neutral-700 hover:text-neutral-900"
+                    onClick={props.onCheck}
+                  >
+                    <span>Проверить DNS</span>
+                  </button>
+                  {props.domainNote ? <p className="mt-1"><span>{props.domainNote}</span></p> : null}
+                  {domain.ok ? null : <p className="text-[#b91c1c]"><span>{domain.reason}</span></p>}
+                </div>
+              ) : null}
+            </label>
           </div>
-          {check.ok ? null : <p className="mt-1.5 text-[12px] text-[#b91c1c]"><span>{check.reason}</span></p>}
-        </label>
-        <label className="mt-4 block">
-          <span className={labelClass}>Свой домен</span>
-          <input className={inputClass} value={props.customDomain} placeholder="myagency.com" onChange={(event) => props.onDomain(event.target.value)} />
-          <p className="mt-1.5 text-[11px] leading-snug text-zinc-400"><span>Подключите свой домен через CNAME-запись в DNS.</span></p>
-          {props.customDomain ? (
-            <div className="mt-2 text-[12px] leading-5 text-zinc-500">
-              <p><span>CNAME → cname.vercel-dns.com · A → 76.76.21.21</span></p>
-              <button type="button" className="mt-1 font-medium text-zinc-700" onClick={props.onCheck}><span>Проверить DNS</span></button>
-              {props.domainNote ? <p className="mt-1"><span>{props.domainNote}</span></p> : null}
-              {domain.ok ? null : <p className="text-[#b91c1c]"><span>{domain.reason}</span></p>}
+        </SettingsAccordionRow>
+
+        <SettingsAccordionRow
+          icon={
+            <SettingsIcon tone="bg-violet-50 text-violet-600">
+              <Languages className="h-4 w-4" aria-hidden />
+            </SettingsIcon>
+          }
+          title="Язык сайта и перевод"
+          description="Язык интерфейса и полный маркетинговый перевод контента с ИИ"
+          open={Boolean(openRows.language)}
+          onToggleOpen={() => toggleRow("language")}
+          badge={<SettingsStatusPill label={`${targetConfig.shortLabel} · ${targetConfig.nativeName}`} plain />}
+        >
+          <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+              <label className="block">
+                <span className={settingsLabelClass}>Язык сайта</span>
+                <StudioSelect
+                  ariaLabel="Язык сайта"
+                  value={props.language}
+                  disabled={props.translating}
+                  options={languageOptions.map((item) => ({ value: item.value, label: item.label }))}
+                  onChange={(next) => props.onLanguage(next as SiteLanguage)}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={props.translating}
+                aria-busy={props.translating}
+                className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-neutral-900 px-4 text-[13px] font-medium text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-65"
+                onClick={() => props.onTranslate(props.language)}
+              >
+                {props.translating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                <span>{props.translating ? "Переводим сайт…" : `Перевести весь сайт с ИИ (${targetConfig.shortLabel})`}</span>
+              </button>
             </div>
-          ) : null}
-        </label>
-      </SettingsCard>
+            <p className="text-xs leading-5 text-neutral-500">
+              <span>Смена языка сразу переключает системные кнопки, счётчики и валидацию форм. Нажмите «Перевести весь сайт с ИИ», чтобы перевести весь контент: заголовки, вопросы, варианты, бонусы, консультанта, экран «Спасибо», подвал и SEO.</span>
+            </p>
+            {props.translateNotice ? (
+              <p
+                className={`rounded-xl border px-3 py-2 text-xs font-medium ${
+                  props.translateNotice.kind === "success"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border-red-200 bg-red-50 text-red-700"
+                }`}
+              >
+                <span>{props.translateNotice.text}</span>
+              </p>
+            ) : null}
+          </div>
+        </SettingsAccordionRow>
+      </SettingsSection>
 
-      <SettingsCard icon={Languages} title="Язык сайта и перевод" hint="Язык интерфейса сайта и полный маркетинговый перевод контента с ИИ">
-        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-          <label className="block">
-            <span className={labelClass}>Язык сайта</span>
-            <StudioSelect
-              ariaLabel="Язык сайта"
-              value={props.language}
-              disabled={props.translating}
-              options={languageOptions.map((item) => ({ value: item.value, label: item.label }))}
-              onChange={(next) => props.onLanguage(next as SiteLanguage)}
-            />
-          </label>
-          <button
-            type="button"
-            disabled={props.translating}
-            aria-busy={props.translating}
-            className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 text-[13px] font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-65"
-            onClick={() => props.onTranslate(props.language)}
-          >
-            {props.translating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-            <span>{props.translating ? "Переводим сайт…" : `Перевести весь сайт с ИИ (${targetConfig.shortLabel})`}</span>
-          </button>
-        </div>
-        <p className="mt-2.5 text-[11.5px] leading-5 text-zinc-500">
-          <span>Смена языка сразу переключает системные кнопки, счётчики и валидацию форм. Нажмите «Перевести весь сайт с ИИ», чтобы перевести весь контент: заголовки, вопросы, варианты, бонусы, консультанта, экран «Спасибо», подвал и SEO.</span>
-        </p>
-        {props.translateNotice ? (
-          <p className={`mt-3 rounded-xl border px-3 py-2 text-[12.5px] font-medium ${props.translateNotice.kind === "success" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-red-200 bg-red-50 text-red-700"}`}>
-            <span>{props.translateNotice.text}</span>
-          </p>
-        ) : null}
-      </SettingsCard>
+      <SettingsSection title="Заявки и интеграции">
+        <SettingsAccordionRow
+          icon={
+            <SettingsIcon tone="bg-amber-50 text-amber-600">
+              <Bot className="h-4 w-4" aria-hidden />
+            </SettingsIcon>
+          }
+          title="CRM и AI-агент"
+          description="Сохранение заявок в CRM и автоматический запуск диалога агентом"
+          open={Boolean(openRows.crm)}
+          onToggleOpen={() => toggleRow("crm")}
+          badge={
+            linkedAgent ? (
+              <SettingsStatusPill label={`Подключено · ${linkedAgent.name}`} active />
+            ) : (
+              <SettingsStatusPill label="Только CRM" plain />
+            )
+          }
+        >
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5">
+              <p className="text-xs text-neutral-600">
+                <span>Все заявки с сайта автоматически сохраняются в раздел CRM</span>
+              </p>
+              <Link
+                href={`/crm?siteId=${props.siteId}`}
+                className="inline-flex shrink-0 items-center text-xs font-medium text-[#cf0234] hover:underline"
+              >
+                <span>Открыть CRM →</span>
+              </Link>
+            </div>
+            <label className="block">
+              <span className={settingsLabelClass}>AI-агент</span>
+              <StudioSelect
+                ariaLabel="AI-агент"
+                value={props.agentId}
+                onChange={props.onAgent}
+                options={[{ value: "", label: "Не привязан" }, ...props.agents.map((agent) => ({ value: agent.id, label: agent.name }))]}
+              />
+              <p className="mt-1.5 text-xs leading-snug text-neutral-400">
+                <span>Выбранный агент автоматически подхватит диалог с новой заявкой.</span>
+              </p>
+            </label>
+          </div>
+        </SettingsAccordionRow>
 
-      <SettingsCard icon={Zap} title="Заявки и интеграции" hint="Куда уходит заявка и кто продолжает диалог">
-        <label className="block">
-          <span className={labelClass}>AI-агент</span>
-          <StudioSelect ariaLabel="AI-агент" value={props.agentId} onChange={props.onAgent} options={[{ value: "", label: "Не привязан" }, ...props.agents.map((agent) => ({ value: agent.id, label: agent.name }))]} />
-          <p className="mt-1.5 text-[11px] leading-snug text-zinc-400"><span>Выбранный агент автоматически подхватит диалог с новой заявкой.</span></p>
-        </label>
-        <div className="mt-4 rounded-xl border border-zinc-100 bg-zinc-50/80 px-3.5 py-3">
-          <p className="text-[13.5px] font-medium text-zinc-900"><span>Все заявки с сайта автоматически сохраняются в раздел CRM</span></p>
-          <Link href={`/crm?siteId=${props.siteId}`} className="mt-1 inline-flex text-[12.5px] font-medium text-[#cf0234]"><span>Открыть CRM →</span></Link>
-        </div>
         <LeadIntegrations siteId={props.siteId} integrations={props.integrations} onChange={props.onIntegrations} />
-      </SettingsCard>
+      </SettingsSection>
 
-      <SettingsCard icon={BarChart3} title="Аналитика и пиксели" hint="Счётчики на опубликованной странице">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <label>
-            <span className={labelClass}>Meta Pixel ID</span>
-            <input className={inputClass} value={props.analytics.metaPixelId} placeholder="123456789012345" onChange={(event) => props.onAnalytics({ ...props.analytics, metaPixelId: event.target.value })} />
-          </label>
-          <label>
-            <span className={labelClass}>Google Analytics (GA4)</span>
-            <input className={inputClass} value={props.analytics.ga4Id} placeholder="G-XXXXXXXXXX" onChange={(event) => props.onAnalytics({ ...props.analytics, ga4Id: event.target.value })} />
-          </label>
-          <label>
-            <span className={labelClass}>Яндекс.Метрика</span>
-            <input className={inputClass} value={props.analytics.yandexMetrikaId} placeholder="98765432" onChange={(event) => props.onAnalytics({ ...props.analytics, yandexMetrikaId: event.target.value })} />
-          </label>
-        </div>
-      </SettingsCard>
+      <SettingsSection title="Аналитика, SEO и юридическое">
+        <SettingsAccordionRow
+          icon={
+            <SettingsIcon tone="bg-indigo-50 text-indigo-600">
+              <BarChart3 className="h-4 w-4" aria-hidden />
+            </SettingsIcon>
+          }
+          title="Аналитика и пиксели"
+          description="Счётчики посещений и конверсий на опубликованной странице"
+          open={Boolean(openRows.analytics)}
+          onToggleOpen={() => toggleRow("analytics")}
+          badge={
+            activeCounters > 0 ? (
+              <SettingsStatusPill label={`Активно (${activeCounters})`} active />
+            ) : (
+              <SettingsStatusPill label="Не настроено" active={false} />
+            )
+          }
+        >
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <label>
+              <span className={settingsLabelClass}>Meta Pixel ID</span>
+              <input
+                className={settingsInputClass}
+                value={props.analytics.metaPixelId}
+                placeholder="123456789012345"
+                onChange={(event) => props.onAnalytics({ ...props.analytics, metaPixelId: event.target.value })}
+              />
+            </label>
+            <label>
+              <span className={settingsLabelClass}>Google Analytics (GA4)</span>
+              <input
+                className={settingsInputClass}
+                value={props.analytics.ga4Id}
+                placeholder="G-XXXXXXXXXX"
+                onChange={(event) => props.onAnalytics({ ...props.analytics, ga4Id: event.target.value })}
+              />
+            </label>
+            <label>
+              <span className={settingsLabelClass}>Яндекс.Метрика</span>
+              <input
+                className={settingsInputClass}
+                value={props.analytics.yandexMetrikaId}
+                placeholder="98765432"
+                onChange={(event) => props.onAnalytics({ ...props.analytics, yandexMetrikaId: event.target.value })}
+              />
+            </label>
+          </div>
+        </SettingsAccordionRow>
 
-      <SettingsCard icon={Search} title="SEO и превью ссылок" hint="Заголовок и описание в поиске и при отправке ссылки">
-        <label className="block">
-          <span className="mb-1.5 flex items-center justify-between">
-            <span className="text-[12.5px] font-medium text-zinc-700">SEO-заголовок (Title)</span>
-            <span className="text-[11px] tabular-nums text-zinc-400">{props.seo.title.length} / 60</span>
-          </span>
-          <input className={inputClass} value={props.seo.title} onChange={(event) => props.onSeo({ ...props.seo, title: event.target.value })} />
-        </label>
-        <label className="mt-4 block">
-          <span className="mb-1.5 flex items-center justify-between">
-            <span className="text-[12.5px] font-medium text-zinc-700">SEO-описание (Description)</span>
-            <span className="text-[11px] tabular-nums text-zinc-400">{props.seo.description.length} / 160</span>
-          </span>
-          <textarea className={`${areaClass} h-20`} value={props.seo.description} onChange={(event) => props.onSeo({ ...props.seo, description: event.target.value })} />
-        </label>
-      </SettingsCard>
+        <SettingsAccordionRow
+          icon={
+            <SettingsIcon tone="bg-teal-50 text-teal-600">
+              <Search className="h-4 w-4" aria-hidden />
+            </SettingsIcon>
+          }
+          title="SEO и превью ссылок"
+          description="Заголовок и описание в поиске и при отправке ссылки"
+          open={Boolean(openRows.seo)}
+          onToggleOpen={() => toggleRow("seo")}
+          badge={<SettingsStatusPill label={seoFilled ? "Заполнено" : "По умолчанию"} active={seoFilled} />}
+        >
+          <div className="space-y-4">
+            <label className="block">
+              <span className="mb-1.5 flex items-center justify-between">
+                <span className="text-xs font-medium text-neutral-600">SEO-заголовок (Title)</span>
+                <span className="text-[11px] tabular-nums text-neutral-400">{props.seo.title.length} / 60</span>
+              </span>
+              <input
+                className={settingsInputClass}
+                value={props.seo.title}
+                onChange={(event) => props.onSeo({ ...props.seo, title: event.target.value })}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 flex items-center justify-between">
+                <span className="text-xs font-medium text-neutral-600">SEO-описание (Description)</span>
+                <span className="text-[11px] tabular-nums text-neutral-400">{props.seo.description.length} / 160</span>
+              </span>
+              <textarea
+                className={`${settingsTextareaClass} h-20`}
+                value={props.seo.description}
+                onChange={(event) => props.onSeo({ ...props.seo, description: event.target.value })}
+              />
+            </label>
+          </div>
+        </SettingsAccordionRow>
 
-      <FooterSettings footer={props.footer} onChange={props.onFooter} />
+        <FooterSettings footer={props.footer} onChange={props.onFooter} />
+      </SettingsSection>
     </div>
-  );
-}
-
-const labelClass = "mb-1.5 block text-[12.5px] font-medium text-zinc-700";
-const inputClass = "h-10 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-[13.5px] text-zinc-900 outline-none placeholder:text-zinc-400";
-const areaClass = "w-full resize-none rounded-xl border border-zinc-200 bg-white p-3 text-[13.5px] text-zinc-900 outline-none placeholder:text-zinc-400";
-
-function SettingsCard({
-  icon: Icon,
-  title,
-  hint,
-  children,
-}: {
-  icon: typeof Globe;
-  title: string;
-  hint: string;
-  children: ReactNode;
-}) {
-  return (
-    <section className="rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
-      <div className="mb-5 flex items-start gap-3 border-b border-zinc-100 pb-4">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700">
-          <Icon className="h-4 w-4" />
-        </span>
-        <div className="min-w-0">
-          <h3 className="text-[15px] font-semibold text-zinc-900"><span>{title}</span></h3>
-          <p className="mt-0.5 text-[12.5px] text-zinc-500"><span>{hint}</span></p>
-        </div>
-      </div>
-      {children}
-    </section>
   );
 }
 
