@@ -3,20 +3,25 @@
 import { revalidatePath } from "next/cache";
 
 import { getEffectiveUserId } from "@/lib/account-context";
+import { getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import type { AnalyticsConfig, QuizSchema, SeoConfig, ThemeConfig, ThemePreset } from "@/lib/sites/quiz-schema";
 import type { LandingListItem } from "@/lib/landing-types";
 import { previewFromQuiz } from "@/lib/sites/site-preview";
 import { createBlankLanding, createBlankQuiz, createQuizSite, getOwnedSite, publishQuiz, saveQuizDraft } from "@/lib/sites/store";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
-export async function createManualQuiz(title: string, preset: ThemePreset = "dark_premium") {
-  const site = await createBlankQuiz({ title: title.trim() || "Новый квиз", preset });
+export async function createManualQuiz(title: string, preset: ThemePreset = "dark_premium", language: SiteLanguage = "ru") {
+  const lang = normalizeSiteLanguage(language);
+  const dict = getSiteDictionary(lang);
+  const site = await createBlankQuiz({ title: title.trim() || dict.blankQuizTitle, preset, language: lang });
   revalidatePath("/funnels");
   return { id: site.id };
 }
 
-export async function createManualLanding(title: string, preset: ThemePreset = "dark_premium") {
-  const site = await createBlankLanding({ title: title.trim() || "Новый лендинг", preset });
+export async function createManualLanding(title: string, preset: ThemePreset = "dark_premium", language: SiteLanguage = "ru") {
+  const lang = normalizeSiteLanguage(language);
+  const dict = getSiteDictionary(lang);
+  const site = await createBlankLanding({ title: title.trim() || dict.blankLandingTitle, preset, language: lang });
   revalidatePath("/funnels");
   return { id: site.id };
 }

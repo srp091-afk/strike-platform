@@ -85,7 +85,7 @@ export function StartInspector({
     const response = await fetch("/api/sites/improve-start", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title, startScreen: start, giftsConfig: draft.giftsConfig }),
+      body: JSON.stringify({ title, language: draft.language, startScreen: start, giftsConfig: draft.giftsConfig }),
     });
     const body = (await response.json()) as { startScreen?: QuizSchema["startScreen"]; giftsConfig?: QuizSchema["giftsConfig"]; error?: string };
     setBusy("");

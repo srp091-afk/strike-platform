@@ -1,6 +1,8 @@
+import { normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import type { HeroContrastMode, QuizSchema, ThemeConfig, ThemePreset } from "@/lib/sites/quiz-schema";
 
 export type SiteCardPreview = {
+  language: SiteLanguage;
   preset: ThemePreset;
   accentColor: string;
   backgroundImageUrl: string | null;
@@ -32,6 +34,7 @@ export function readCardPreview(row: Record<string, unknown>, title: string, sit
     const brand = record(start.brand);
     const mode: HeroContrastMode = start.heroContrastMode === "dark" || start.heroContrastMode === "light" ? start.heroContrastMode : "theme";
     return {
+      language: normalizeSiteLanguage(schema.language),
       preset,
       accentColor,
       backgroundImageUrl: media.type === "image" ? text(media.url) || null : null,
@@ -45,6 +48,7 @@ export function readCardPreview(row: Record<string, unknown>, title: string, sit
   const hero = record(sections.find((item) => record(item).type === "hero") ?? sections[0]);
   const content = record(hero.content);
   return {
+    language: normalizeSiteLanguage(doc.language),
     preset,
     accentColor: text(record(doc.theme).accent) || accentColor,
     backgroundImageUrl: text(row.image_url) || null,
@@ -57,6 +61,7 @@ export function readCardPreview(row: Record<string, unknown>, title: string, sit
 export function previewFromQuiz(theme: ThemeConfig, schema: QuizSchema, title: string): SiteCardPreview {
   const image = schema.startScreen.media.type === "image" ? schema.startScreen.media.url : null;
   return {
+    language: normalizeSiteLanguage(schema.language),
     preset: theme.preset,
     accentColor: theme.accentColor || "#cf0234",
     backgroundImageUrl: image,

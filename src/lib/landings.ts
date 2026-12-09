@@ -4,17 +4,15 @@ import { getEffectiveUserId } from "@/lib/account-context";
 import { getAuthenticatedUserId } from "@/lib/auth-user";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import {
-  LANDING_SECTION_TYPES,
-  emptyDocument,
+  isSectionType,
+  readDocument,
   type LandingDocument,
-  type LandingItem,
   type LandingListItem,
   type LandingRecord,
-  type LandingSection,
-  type LandingSectionType,
 } from "@/lib/landing-types";
 import { readCardPreview } from "@/lib/sites/site-preview";
 
+export { isSectionType, readDocument };
 export type { LandingListItem };
 
 const TRANSLIT: Record<string, string> = {
@@ -242,62 +240,4 @@ function mapLanding(row: Record<string, unknown>): LandingRecord {
     document: readDocument(row.bullets),
     createdAt: String(row.created_at ?? ""),
   };
-}
-
-export function readDocument(value: unknown): LandingDocument {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return emptyDocument();
-  const record = value as Record<string, unknown>;
-  const theme = record.theme;
-  const themeRecord = theme && typeof theme === "object" ? (theme as Record<string, unknown>) : {};
-  const sections = Array.isArray(record.sections) ? record.sections.flatMap(readSection) : [];
-
-  return {
-    prompt: typeof record.prompt === "string" ? record.prompt : "",
-    status: record.status === "published" ? "published" : "draft",
-    theme: {
-      accent: hexColor(themeRecord.accent, "#E11D48"),
-      background: hexColor(themeRecord.background, "#F8FAFC"),
-      foreground: hexColor(themeRecord.foreground, "#09090B"),
-    },
-    sections,
-  };
-}
-
-function readSection(value: unknown): LandingSection[] {
-  if (!value || typeof value !== "object") return [];
-  const record = value as Record<string, unknown>;
-  const type = LANDING_SECTION_TYPES.find((item) => item === record.type);
-  if (!type) return [];
-  return [{ type, content: readContent(record.content) }];
-}
-
-function readContent(value: unknown): LandingSection["content"] {
-  const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-  const items = Array.isArray(record.items) ? record.items.flatMap(readItem) : [];
-  return {
-    eyebrow: text(record.eyebrow),
-    headline: text(record.headline),
-    text: text(record.text),
-    primaryCta: text(record.primaryCta),
-    secondaryCta: text(record.secondaryCta),
-    items,
-  };
-}
-
-function readItem(value: unknown): LandingItem[] {
-  if (!value || typeof value !== "object") return [];
-  const record = value as Record<string, unknown>;
-  return [{ title: text(record.title), text: text(record.text), meta: text(record.meta) }];
-}
-
-function text(value: unknown) {
-  return typeof value === "string" ? value : "";
-}
-
-function hexColor(value: unknown, fallback: string) {
-  return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
-}
-
-export function isSectionType(value: string): value is LandingSectionType {
-  return LANDING_SECTION_TYPES.some((type) => type === value);
 }

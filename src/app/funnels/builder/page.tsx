@@ -5,6 +5,7 @@ import { io } from "next/cache";
 import { FunnelStudio } from "@/components/funnel-studio";
 import { listAgents } from "@/lib/agents";
 import { getLanding } from "@/lib/landings";
+import { normalizeSiteLanguage } from "@/lib/sites/i18n";
 
 export const metadata: Metadata = {
   title: "Конструктор",
@@ -13,7 +14,7 @@ export const metadata: Metadata = {
 export default function BuilderPage({
   searchParams,
 }: {
-  searchParams: Promise<{ prompt?: string | string[]; id?: string | string[] }>;
+  searchParams: Promise<{ prompt?: string | string[]; id?: string | string[]; lang?: string | string[] }>;
 }) {
   return (
     <Suspense fallback={<div className="h-[calc(100dvh-4rem)] bg-black" />}>
@@ -25,12 +26,13 @@ export default function BuilderPage({
 async function BuilderData({
   searchParams,
 }: {
-  searchParams: Promise<{ prompt?: string | string[]; id?: string | string[] }>;
+  searchParams: Promise<{ prompt?: string | string[]; id?: string | string[]; lang?: string | string[] }>;
 }) {
   await io();
   const params = await searchParams;
   const prompt = first(params.prompt);
   const id = first(params.id);
+  const initialLanguage = normalizeSiteLanguage(first(params.lang));
   const [agents, landing] = await Promise.all([listAgents(), id ? getLanding(id) : Promise.resolve(null)]);
 
   return (
@@ -38,6 +40,7 @@ async function BuilderData({
       agents={agents.filter((agent) => agent.is_active).map((agent) => ({ id: agent.id, name: agent.name }))}
       initialLanding={landing}
       initialPrompt={landing ? "" : prompt}
+      initialLanguage={landing?.document.language ?? initialLanguage}
     />
   );
 }

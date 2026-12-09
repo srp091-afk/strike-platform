@@ -1,3 +1,4 @@
+import { normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import type { SiteCardPreview } from "@/lib/sites/site-preview";
 
 export const LANDING_SECTION_TYPES = [
@@ -42,6 +43,7 @@ export type LandingTheme = {
 };
 
 export type LandingDocument = {
+  language?: SiteLanguage;
   prompt: string;
   status: "draft" | "published";
   theme: LandingTheme;
@@ -88,11 +90,71 @@ export const EMPTY_CONTENT: LandingSectionContent = {
   items: [],
 };
 
-export function emptyDocument(prompt = ""): LandingDocument {
+export function emptyDocument(prompt = "", language: SiteLanguage = "ru"): LandingDocument {
   return {
+    language,
     prompt,
     status: "draft",
     theme: { accent: "#E11D48", background: "#F8FAFC", foreground: "#09090B" },
     sections: [],
   };
+}
+
+export function readDocument(value: unknown): LandingDocument {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return emptyDocument();
+  const record = value as Record<string, unknown>;
+  const theme = record.theme;
+  const themeRecord = theme && typeof theme === "object" ? (theme as Record<string, unknown>) : {};
+  const sections = Array.isArray(record.sections) ? record.sections.flatMap(readSection) : [];
+
+  return {
+    language: normalizeSiteLanguage(record.language),
+    prompt: typeof record.prompt === "string" ? record.prompt : "",
+    status: record.status === "published" ? "published" : "draft",
+    theme: {
+      accent: hexColor(themeRecord.accent, "#E11D48"),
+      background: hexColor(themeRecord.background, "#F8FAFC"),
+      foreground: hexColor(themeRecord.foreground, "#09090B"),
+    },
+    sections,
+  };
+}
+
+function readSection(value: unknown): LandingSection[] {
+  if (!value || typeof value !== "object") return [];
+  const record = value as Record<string, unknown>;
+  const type = LANDING_SECTION_TYPES.find((item) => item === record.type);
+  if (!type) return [];
+  return [{ type, content: readContent(record.content) }];
+}
+
+function readContent(value: unknown): LandingSection["content"] {
+  const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  const items = Array.isArray(record.items) ? record.items.flatMap(readItem) : [];
+  return {
+    eyebrow: readString(record.eyebrow),
+    headline: readString(record.headline),
+    text: readString(record.text),
+    primaryCta: readString(record.primaryCta),
+    secondaryCta: readString(record.secondaryCta),
+    items,
+  };
+}
+
+function readItem(value: unknown): LandingItem[] {
+  if (!value || typeof value !== "object") return [];
+  const record = value as Record<string, unknown>;
+  return [{ title: readString(record.title), text: readString(record.text), meta: readString(record.meta) }];
+}
+
+function readString(value: unknown) {
+  return typeof value === "string" ? value : "";
+}
+
+function hexColor(value: unknown, fallback: string) {
+  return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
+}
+
+export function isSectionType(value: string): value is LandingSectionType {
+  return LANDING_SECTION_TYPES.some((type) => type === value);
 }

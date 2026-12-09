@@ -5,6 +5,7 @@ import { FileText, Trash2 } from "lucide-react";
 
 import { StrikePoweredBadge } from "@/components/shared/strike-powered-badge";
 import { IconSwitch } from "@/components/sites/studio-controls";
+import { getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { emptyFooter, footerLink, type QuizFooterConfig, type QuizFooterLink, type QuizSchema, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
 
 const STRIKE_URL = "https://strikeplatform.io?utm_source=powered_by";
@@ -86,10 +87,11 @@ export function QuizSiteFooter({
   const footer = schema.footer ?? emptyFooter();
   const badgePreset = framePreset(theme, schema, phase);
   if (!footer.enabled) return <PoweredByStrikeBadge preset={badgePreset} floating embedded={embedded} />;
-  return <ClientFooter footer={footer} theme={theme} embedded={embedded} />;
+  return <ClientFooter footer={footer} theme={theme} embedded={embedded} language={normalizeSiteLanguage(schema.language)} />;
 }
 
-function ClientFooter({ footer, theme, embedded }: { footer: QuizFooterConfig; theme: ThemeConfig; embedded: boolean }) {
+function ClientFooter({ footer, theme, embedded, language }: { footer: QuizFooterConfig; theme: ThemeConfig; embedded: boolean; language: SiteLanguage }) {
+  const dict = getSiteDictionary(language);
   const tone = toneOf(theme.preset);
   const [open, setOpen] = useState<QuizFooterLink | null>(null);
   const links = (footer.links ?? []).filter((item) => item.label.trim());
@@ -114,7 +116,7 @@ function ClientFooter({ footer, theme, embedded }: { footer: QuizFooterConfig; t
             </div>
             {footer.disclaimer?.trim() ? <p className="break-words text-[11px] leading-5 opacity-50 @min-[640px]/quiz:hidden"><span>{footer.disclaimer}</span></p> : null}
             {links.length > 0 ? (
-              <nav className="flex w-full flex-col items-start @min-[640px]/quiz:max-w-[50%] @min-[640px]/quiz:flex-row @min-[640px]/quiz:flex-wrap @min-[640px]/quiz:justify-end" aria-label="Документы">
+              <nav className="flex w-full flex-col items-start @min-[640px]/quiz:max-w-[50%] @min-[640px]/quiz:flex-row @min-[640px]/quiz:flex-wrap @min-[640px]/quiz:justify-end" aria-label={dict.footerDocumentsAria}>
                 {links.map((item) => {
                   const href = item.mode === "url" ? safeUrl(item.url ?? "") : "";
                   const linkClass = "inline-flex min-h-9 items-center text-[12px] opacity-75 transition hover:opacity-100";
@@ -141,22 +143,23 @@ function ClientFooter({ footer, theme, embedded }: { footer: QuizFooterConfig; t
           </div>
         </div>
       </footer>
-      {open ? <DocModal link={open} tone={tone} embedded={embedded} onClose={() => setOpen(null)} /> : null}
+      {open ? <DocModal link={open} tone={tone} embedded={embedded} language={language} onClose={() => setOpen(null)} /> : null}
     </>
   );
 }
 
-function DocModal({ link, tone, embedded, onClose }: { link: QuizFooterLink; tone: Tone; embedded: boolean; onClose: () => void }) {
+function DocModal({ link, tone, embedded, language, onClose }: { link: QuizFooterLink; tone: Tone; embedded: boolean; language: SiteLanguage; onClose: () => void }) {
   void embedded;
+  const dict = getSiteDictionary(language);
   return (
     <div className="fixed inset-0 z-50 flex items-end p-0 @min-[640px]/quiz:items-center @min-[640px]/quiz:p-4" style={{ background: "rgba(0,0,0,0.45)" }} onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={link.label} className="flex h-[100svh] w-full flex-col overflow-hidden @min-[640px]/quiz:mx-auto @min-[640px]/quiz:h-auto @min-[640px]/quiz:max-h-[min(70vh,560px)] @min-[640px]/quiz:max-w-lg @min-[640px]/quiz:rounded-2xl" style={{ background: tone.bg, color: tone.fg }} onClick={(event) => event.stopPropagation()}>
         <div className="flex items-start justify-between gap-4 px-5 pb-2 pt-4">
           <h2 className="break-words pt-2 text-base font-medium"><span>{link.label}</span></h2>
-          <button type="button" aria-label="Закрыть" className="grid h-10 w-10 shrink-0 place-items-center text-xl leading-none opacity-70 transition hover:opacity-100" onClick={onClose}><span>×</span></button>
+          <button type="button" aria-label={dict.closeAria} className="grid h-10 w-10 shrink-0 place-items-center text-xl leading-none opacity-70 transition hover:opacity-100" onClick={onClose}><span>×</span></button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
-          <p className="whitespace-pre-wrap text-sm leading-6 opacity-80"><span>{link.content?.trim() || "Текст документа пока не добавлен."}</span></p>
+          <p className="whitespace-pre-wrap text-sm leading-6 opacity-80"><span>{link.content?.trim() || dict.footerDocumentEmpty}</span></p>
         </div>
       </div>
     </div>

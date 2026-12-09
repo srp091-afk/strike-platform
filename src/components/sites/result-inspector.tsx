@@ -57,6 +57,7 @@ export function ResultInspector({ siteId, title, draft, onChange }: { siteId: st
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           siteId,
+          language: draft.language,
           template: preview.template,
           title,
           nicheContext: `${title}. ${draft.startScreen.subheadline.text}`,

@@ -2,6 +2,7 @@ import "server-only";
 
 import { getEffectiveUserId } from "@/lib/account-context";
 import { compactSubdomain, hostName, isCustomSiteHost, normalizeSubdomain, subdomainFromHost } from "@/lib/sites/domains";
+import { getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { getPublicSiteUrl } from "@/lib/sites/public-url";
 import {
   blankQuiz,
@@ -34,6 +35,7 @@ export type SiteRecord = {
   customDomain: string | null;
   domainStatus: string;
   status: "draft" | "published" | "paused";
+  language: SiteLanguage;
   theme: ThemeConfig;
   draft: QuizSchema;
   published: QuizSchema | null;
@@ -55,11 +57,19 @@ export async function createQuizSite(input: {
   preset: ThemePreset;
   agentId: string | null;
   subdomain?: string;
+  language?: SiteLanguage;
+  seo?: Partial<SeoConfig>;
 }) {
   const userId = await getEffectiveUserId();
   const admin = createSupabaseAdminClient();
+  const language = normalizeSiteLanguage(input.language ?? input.schema.language);
+  const schema: QuizSchema = { ...input.schema, language };
   const subdomain = await claimSubdomain(admin, input.subdomain || input.title);
   const theme = defaultTheme(input.preset);
+  const seo: SeoConfig = {
+    ...emptySeo(input.seo?.title?.trim() || input.title),
+    description: input.seo?.description?.trim() || input.subtitle.slice(0, 180),
+  };
   const { data, error } = await admin
     .from("landings")
     .insert({
@@ -71,14 +81,14 @@ export async function createQuizSite(input: {
       subdomain,
       status: "draft",
       theme_config: theme,
-      draft_schema: input.schema,
+      draft_schema: schema,
       analytics_config: { ...emptyAnalytics() },
-      seo_config: emptySeo(input.title),
+      seo_config: seo,
       agent_id: input.agentId,
       capture_mode: "quiz",
       welcome_message: "",
       success_message: "",
-      bullets: { prompt: input.prompt, status: "draft", theme: { accent: theme.accentColor, background: "#0A0A0C", foreground: "#F4F4F5" }, sections: [] },
+      bullets: { language, prompt: input.prompt, status: "draft", theme: { accent: theme.accentColor, background: "#0A0A0C", foreground: "#F4F4F5" }, sections: [] },
     })
     .select(SITE_COLUMNS)
     .single();
@@ -87,10 +97,12 @@ export async function createQuizSite(input: {
 }
 
 /** Пустой квиз без LLM и без генерации фона. Возвращает только id. */
-export async function createBlankQuiz(input: { title: string; preset: ThemePreset }) {
+export async function createBlankQuiz(input: { title: string; preset: ThemePreset; language?: SiteLanguage }) {
   const userId = await getEffectiveUserId();
   const admin = createSupabaseAdminClient();
-  const title = input.title.trim().slice(0, 160) || "Новый квиз";
+  const language = normalizeSiteLanguage(input.language);
+  const dict = getSiteDictionary(language);
+  const title = input.title.trim().slice(0, 160) || dict.blankQuizTitle;
   const subdomain = await claimSubdomain(admin, title);
   const theme = defaultTheme(input.preset);
   const { data, error } = await admin
@@ -104,14 +116,14 @@ export async function createBlankQuiz(input: { title: string; preset: ThemePrese
       subdomain,
       status: "draft",
       theme_config: theme,
-      draft_schema: blankQuiz(title),
+      draft_schema: blankQuiz(title, language),
       analytics_config: { ...emptyAnalytics() },
       seo_config: emptySeo(title),
       agent_id: null,
       capture_mode: "quiz",
       welcome_message: "",
       success_message: "",
-      bullets: { prompt: "", status: "draft", theme: { accent: theme.accentColor, background: "#0A0A0C", foreground: "#F4F4F5" }, sections: [] },
+      bullets: { language, prompt: "", status: "draft", theme: { accent: theme.accentColor, background: "#0A0A0C", foreground: "#F4F4F5" }, sections: [] },
     })
     .select("id")
     .single();
@@ -119,10 +131,12 @@ export async function createBlankQuiz(input: { title: string; preset: ThemePrese
   return { id: String(data.id) };
 }
 
-export async function createBlankLanding(input: { title: string; preset: ThemePreset }) {
+export async function createBlankLanding(input: { title: string; preset: ThemePreset; language?: SiteLanguage }) {
   const userId = await getEffectiveUserId();
   const admin = createSupabaseAdminClient();
-  const title = input.title.trim().slice(0, 160) || "Новый лендинг";
+  const language = normalizeSiteLanguage(input.language);
+  const dict = getSiteDictionary(language);
+  const title = input.title.trim().slice(0, 160) || dict.blankLandingTitle;
   const subdomain = await claimSubdomain(admin, title);
   const theme = defaultTheme(input.preset);
   const surface = input.preset === "editorial_warm"
@@ -142,12 +156,13 @@ export async function createBlankLanding(input: { title: string; preset: ThemePr
       status: "draft",
       theme_config: theme,
       bullets: {
+        language,
         prompt: "",
         status: "draft",
         theme: surface,
         sections: [{
           type: "hero",
-          content: { eyebrow: "", headline: title, text: "", primaryCta: "Написать", secondaryCta: "", items: [] },
+          content: { eyebrow: "", headline: title, text: "", primaryCta: dict.landingDefaultPrimaryCta, secondaryCta: "", items: [] },
         }],
       },
       agent_id: null,
@@ -276,6 +291,8 @@ function mapSite(row: Record<string, unknown>): SiteRecord {
   const title = String(row.title ?? "Квиз");
   const draft = parseQuizSchema(row.draft_schema ?? blankQuiz(title));
   const publishedRaw = row.published_schema;
+  const published = publishedRaw ? parseQuizSchema(publishedRaw) : null;
+  const language = normalizeSiteLanguage(draft.language ?? published?.language);
   return {
     id: String(row.id),
     userId: String(row.user_id ?? ""),
@@ -287,9 +304,10 @@ function mapSite(row: Record<string, unknown>): SiteRecord {
     customDomain: typeof row.custom_domain === "string" ? row.custom_domain : null,
     domainStatus: String(row.domain_status ?? "subdomain_only"),
     status: row.status === "published" || row.status === "paused" ? row.status : "draft",
+    language,
     theme: parseTheme(row.theme_config),
     draft,
-    published: publishedRaw ? parseQuizSchema(publishedRaw) : null,
+    published,
     analytics: parseAnalytics(row.analytics_config),
     seo: parseSeo(row.seo_config, title),
     agentId: typeof row.agent_id === "string" ? row.agent_id : null,

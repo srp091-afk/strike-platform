@@ -5,24 +5,33 @@ import { notFound } from "next/navigation";
 import { LandingView } from "@/components/landing-view";
 import { PoweredByStrikeBadge } from "@/components/sites/quiz-footer";
 import { QuizRunner } from "@/components/sites/quiz-runner";
+import { SiteLanguageSync } from "@/components/sites/site-language-sync";
 import { getLanding } from "@/lib/landings";
+import { getSiteDictionary, getSiteLanguageConfig, normalizeSiteLanguage } from "@/lib/sites/i18n";
 import type { SiteRecord } from "@/lib/sites/store";
 
 export function siteMetadata(site: SiteRecord | null): Metadata {
-  if (!site) return { title: "Сайт" };
+  if (!site) return { title: getSiteDictionary("ru").siteFallbackTitle };
+  const langConfig = getSiteLanguageConfig(site.language);
   return {
     title: site.seo.title || site.title,
     description: site.seo.description || site.subtitle,
-    openGraph: site.seo.ogImageUrl ? { images: [site.seo.ogImageUrl] } : undefined,
+    openGraph: {
+      locale: langConfig.intlLocale.replace("-", "_"),
+      ...(site.seo.ogImageUrl ? { images: [site.seo.ogImageUrl] } : {}),
+    },
   };
 }
 
 export function PublishedSite({ site, live }: { site: SiteRecord; live: boolean }) {
+  const language = normalizeSiteLanguage(site.language);
+  const dict = getSiteDictionary(language);
   if (!live || site.status === "paused") {
     return (
-      <main className="grid min-h-screen place-items-center bg-[#fafafa] px-6 text-center text-[#09090b]">
+      <main lang={language} className="grid min-h-screen place-items-center bg-[#fafafa] px-6 text-center text-[#09090b]">
+        <SiteLanguageSync lang={language} />
         <div>
-          <h1 className="text-3xl font-semibold"><span>{site.status === "paused" ? "Сайт на паузе" : "Сайт ещё не опубликован"}</span></h1>
+          <h1 className="text-3xl font-semibold"><span>{site.status === "paused" ? dict.sitePaused : dict.siteUnpublished}</span></h1>
           <p className="mt-3 text-sm text-[#52525b]"><span>{site.title}</span></p>
         </div>
         <PoweredByStrikeBadge preset="light_minimal" floating />
@@ -32,6 +41,7 @@ export function PublishedSite({ site, live }: { site: SiteRecord; live: boolean 
   if (site.siteType === "quiz" && site.published) {
     return (
       <>
+        <SiteLanguageSync lang={language} />
         <Pixels site={site} />
         <QuizRunner schema={site.published} theme={site.theme} siteId={site.id} siteTitle={site.title} live />
       </>
@@ -67,8 +77,10 @@ function safeId(value: string) {
 async function LandingBridge({ id }: { id: string }) {
   const landing = await getLanding(id);
   if (!landing) notFound();
+  const language = normalizeSiteLanguage(landing.document.language);
   return (
-    <main className="min-h-screen" style={{ background: landing.document.theme.background }}>
+    <main lang={language} className="min-h-screen" style={{ background: landing.document.theme.background }}>
+      <SiteLanguageSync lang={language} />
       <LandingView landing={landing} />
     </main>
   );

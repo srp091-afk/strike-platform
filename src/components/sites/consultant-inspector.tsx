@@ -49,6 +49,7 @@ export function ConsultantSettings({
 export function HelperInspector({
   siteId,
   title,
+  language,
   step,
   consultant,
   onChange,
@@ -56,6 +57,7 @@ export function HelperInspector({
 }: {
   siteId: string;
   title: string;
+  language?: string;
   step: QuizStep;
   consultant: QuizConsultant;
   onChange: (step: QuizStep) => void;
@@ -191,6 +193,7 @@ export function HelperInspector({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "generate_step_helper",
+        language,
         title,
         question: step.title,
         subtitle: step.subtitle,
@@ -216,6 +219,7 @@ export function HelperInspector({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         action: "generate_step_helper",
+        language,
         title,
         question: step.title,
         subtitle: step.subtitle,

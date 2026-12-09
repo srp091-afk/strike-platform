@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ChevronDown } from "lucide-react";
 
 const realInk = {
@@ -51,19 +51,56 @@ export function StudioToggle({ checked, onChange, label }: { checked: boolean; o
   );
 }
 
-export function StudioSelect({ value, options, onChange, ariaLabel }: { value: string; options: { value: string; label: string }[]; onChange: (value: string) => void; ariaLabel?: string }) {
+export function StudioSelect({
+  value,
+  options,
+  onChange,
+  ariaLabel,
+  disabled = false,
+}: {
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+  ariaLabel?: string;
+  disabled?: boolean;
+}) {
   const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const current = options.find((item) => item.value === value) ?? options[0];
+
+  useEffect(() => {
+    if (!open) return;
+    function onDocClick(event: MouseEvent) {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
   return (
-    <div className="relative">
-      <button type="button" aria-label={ariaLabel} aria-expanded={open} className="flex h-10 w-full items-center justify-between rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-left text-sm text-[#09090b]" onClick={() => setOpen((item) => !item)}>
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        disabled={disabled}
+        className="flex h-10 w-full cursor-pointer items-center justify-between rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-left text-sm text-[#09090b] disabled:cursor-not-allowed disabled:opacity-60"
+        onClick={() => { if (!disabled) setOpen((item) => !item); }}
+      >
         <span className="truncate">{current?.label ?? ""}</span>
         <ChevronDown className="h-4 w-4 shrink-0 text-[#71717a]" />
       </button>
-      {open ? (
+      {open && !disabled ? (
         <div className="absolute z-30 mt-1 max-h-56 w-full overflow-auto rounded-xl border border-[#e4e4e7] bg-[#fff] p-1 shadow-[0_12px_32px_-16px_rgba(0,0,0,0.25)]">
           {options.map((item) => (
-            <button key={item.value || item.label} type="button" className={`block w-full rounded-lg px-3 py-2 text-left text-sm ${item.value === value ? "bg-[#f4f4f5] font-medium" : "hover:bg-[#fafafa]"}`} onClick={() => { onChange(item.value); setOpen(false); }}>
+            <button key={item.value || item.label} type="button" className={`block w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm ${item.value === value ? "bg-[#f4f4f5] font-medium" : "hover:bg-[#fafafa]"}`} onClick={() => { onChange(item.value); setOpen(false); }}>
               <span>{item.label}</span>
             </button>
           ))}

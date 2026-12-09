@@ -1,8 +1,17 @@
-/** Валюта по тексту промпта и ответов. Явная иностранная валюта важнее слов «млн» и «тыс». */
-export function detectCurrency(source: string): { symbol: string; position: "before" | "after" } {
+import { getSiteLanguageConfig, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
+
+/** Валюта по тексту промпта и ответов. Явная иностранная валюта важнее общих слов, иначе берётся валюта языка сайта. */
+export function detectCurrency(source: string, language: SiteLanguage = "ru"): { symbol: string; position: "before" | "after" } {
   const text = source.toLowerCase();
-  if (/\$|usd|\bбали\b|дуба[йя]|оаэ|\bсша\b|америк/.test(text)) return { symbol: "$", position: "before" };
-  if (/₸|тенге|алматы|астан/.test(text)) return { symbol: "₸", position: "after" };
-  if (/€|\bевро\b|европ/.test(text)) return { symbol: "€", position: "after" };
-  return { symbol: "₽", position: "after" };
+  if (/\$|\busd\b|\bбали\b|дуба[йя]|оаэ|\bсша\b|америк|\bdubai\b|\busa\b|\bbali\b/.test(text)) return { symbol: "$", position: "before" };
+  if (/£|\bgbp\b/.test(text)) return { symbol: "£", position: "before" };
+  if (/₾|\bgel\b|лари|ლარი|თბილის|ბათუმ|тбилис|батум|\btbilisi\b|\bbatumi\b/.test(text)) return { symbol: "₾", position: "after" };
+  if (/₴|\buah\b|\bгрн\b|гривн|київ|\bkyiv\b|\bkiev\b/.test(text)) return { symbol: "₴", position: "after" };
+  if (/₺|\btry\b|\blira\b|лир/.test(text)) return { symbol: "₺", position: "after" };
+  if (/\bzł\b|\bpln\b|zloty|злотых/.test(text)) return { symbol: "zł", position: "after" };
+  if (/₸|\bkzt\b|тенге|алматы|астан/.test(text)) return { symbol: "₸", position: "after" };
+  if (/€|\beur\b|\bевро\b|европ/.test(text)) return { symbol: "€", position: "after" };
+  if (/₽|\brub\b|\bруб\b|рубл/.test(text)) return { symbol: "₽", position: "after" };
+  const lang = normalizeSiteLanguage(language);
+  return getSiteLanguageConfig(lang).defaultCurrency;
 }

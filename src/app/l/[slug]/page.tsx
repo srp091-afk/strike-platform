@@ -4,7 +4,9 @@ import { Suspense } from "react";
 import { io } from "next/cache";
 
 import { LandingView } from "@/components/landing-view";
+import { SiteLanguageSync } from "@/components/sites/site-language-sync";
 import { getLandingBySlug } from "@/lib/landings";
+import { normalizeSiteLanguage } from "@/lib/sites/i18n";
 
 export async function generateMetadata({
   params,
@@ -30,8 +32,11 @@ async function PublicLanding({ params }: { params: Promise<{ slug: string }> }) 
   const landing = await getLandingBySlug(slug);
   if (!landing) notFound();
 
+  const language = normalizeSiteLanguage(landing.document.language);
+
   return (
-    <main className="min-h-screen" style={{ background: landing.document.theme.background }}>
+    <main lang={language} className="min-h-screen" style={{ background: landing.document.theme.background }}>
+      <SiteLanguageSync lang={language} />
       <LandingView landing={landing} />
     </main>
   );

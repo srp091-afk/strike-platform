@@ -1,3 +1,4 @@
+import { formatLocalizedFileSpec, type SiteLanguage } from "@/lib/sites/i18n";
 import type { FileAccept } from "@/lib/sites/quiz-schema";
 
 export const ANSWER_FILE_LIMIT = 10 * 1024 * 1024;
@@ -33,10 +34,8 @@ export function answerAcceptAttribute(accept: FileAccept) {
   return ".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp,.heic,.zip";
 }
 
-export function answerFormatLine(accept: FileAccept) {
-  if (accept === "images") return "JPG, PNG, WEBP · до 10 МБ";
-  if (accept === "documents") return "PDF, DOC, XLS · до 10 МБ";
-  return "PDF, DOC, JPG, PNG · до 10 МБ";
+export function answerFormatLine(accept: FileAccept, language: SiteLanguage = "ru") {
+  return formatLocalizedFileSpec(accept, language);
 }
 
 export const ANSWER_FILE_MIMES = Object.values(FILES).map((item) => item.mime);

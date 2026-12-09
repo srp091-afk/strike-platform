@@ -1,3 +1,4 @@
+import { getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { disabledResult, type ResultPreview } from "@/lib/sites/quiz-schema";
 
 export type ResultPresetId = "real_estate_yield" | "marketing_forecast" | "renovation_estimate" | "property_match" | "business_audit";
@@ -10,8 +11,8 @@ export const RESULT_PRESETS: Array<{ id: ResultPresetId; label: string; hint: st
   { id: "business_audit", label: "Аудит потенциала", hint: "Индекс, эффект и план действий" },
 ];
 
-function base(partial: Partial<ResultPreview> & Pick<ResultPreview, "template">): ResultPreview {
-  return { ...disabledResult(), enabled: true, ...partial };
+function base(partial: Partial<ResultPreview> & Pick<ResultPreview, "template">, language: SiteLanguage = "ru"): ResultPreview {
+  return { ...disabledResult(language), enabled: true, ...partial };
 }
 
 export function resultPreset(id: ResultPresetId, symbol = "$"): ResultPreview {
@@ -41,14 +42,22 @@ export function presetForTemplate(template: ResultPreview["template"], hint = ""
 }
 
 /** Чистый каркас без чужой ниши. Формулы ссылаются только на переменную текущего квиза. */
-export function neutralForTemplate(template: ResultPreview["template"], variableKey: string, currency: ResultPreview["currency"]): ResultPreview {
+export function neutralForTemplate(
+  template: ResultPreview["template"],
+  variableKey: string,
+  currency: ResultPreview["currency"],
+  language: SiteLanguage = "ru",
+): ResultPreview {
+  const lang = normalizeSiteLanguage(language);
+  const dict = getSiteDictionary(lang);
+  const isRu = lang === "ru";
   const key = /^[a-z][a-z0-9_]{0,31}$/.test(variableKey) ? variableKey : "budget";
   const sample = /area|score|count/.test(key) ? 60 : 1_500_000;
   const shared = {
     currency,
-    eyebrow: "Ваш результат",
-    footnote: "Предварительный расчёт. Точные условия зафиксируем после заявки.",
-    lockBadgeText: "Полный расчёт — после заявки",
+    eyebrow: dict.resultEyebrow,
+    footnote: dict.resultFootnote,
+    lockBadgeText: dict.resultLockBadge,
     rules: [],
     sampleDefaults: { [key]: sample, match_count: 6 },
   };
@@ -56,92 +65,100 @@ export function neutralForTemplate(template: ResultPreview["template"], variable
     return base({
       ...shared,
       template,
-      defaultHeadline: "Ориентир по вашим ответам",
-      defaultDescription: "Основной блок уже виден. Остальные части откроются после заявки.",
+      defaultHeadline: isRu ? "Ориентир по вашим ответам" : "Estimate based on your answers",
+      defaultDescription: isRu
+        ? "Основной блок уже виден. Остальные части откроются после заявки."
+        : "The core breakdown is ready. Full details unlock after you submit.",
       kpis: [
-        { id: "total", valueExpr: `=${key}`, label: "Ориентир", format: "currency", accent: true },
-        { id: "share", valueExpr: `=round(${key} * 0.2)`, label: "Дополнительно", format: "currency" },
+        { id: "total", valueExpr: `=${key}`, label: isRu ? "Ориентир" : dict.blankCalculatorLabel, format: "currency", accent: true },
+        { id: "share", valueExpr: `=round(${key} * 0.2)`, label: isRu ? "Дополнительно" : "Additional", format: "currency" },
       ],
       table: {
         columns: [
-          { key: "stage", label: "Блок", format: "text", align: "left" },
-          { key: "sum", label: "Сумма", format: "currency", align: "right" },
+          { key: "stage", label: isRu ? "Блок" : "Item", format: "text", align: "left" },
+          { key: "sum", label: isRu ? "Сумма" : "Amount", format: "currency", align: "right" },
         ],
         rows: [
-          { id: "main", cells: { stage: "Основной блок", sum: `=${key}` }, locked: false },
-          { id: "extra", cells: { stage: "Дополнительно", sum: `=${key} * 0.35` }, locked: true },
-          { id: "reserve", cells: { stage: "Резерв", sum: `=${key} * 0.15` }, locked: true },
+          { id: "main", cells: { stage: isRu ? "Основной блок" : "Core scope", sum: `=${key}` }, locked: false },
+          { id: "extra", cells: { stage: isRu ? "Дополнительно" : "Add-ons", sum: `=${key} * 0.35` }, locked: true },
+          { id: "reserve", cells: { stage: isRu ? "Резерв" : "Buffer", sum: `=${key} * 0.15` }, locked: true },
         ],
       },
       matches: null,
       audit: null,
-    });
+    }, lang);
   }
   if (template === "curated_match") {
     return base({
       ...shared,
       template,
-      defaultHeadline: "Подборка под ваш запрос",
-      defaultDescription: "Первый вариант уже совпал с ответами. Остальные откроем после заявки.",
+      defaultHeadline: isRu ? "Подборка под ваш запрос" : "Curated match for your criteria",
+      defaultDescription: isRu
+        ? "Первый вариант уже совпал с ответами. Остальные откроем после заявки."
+        : "Your top match is visible. Full list unlocks after you submit.",
       kpis: [],
       table: null,
       matches: {
-        badgeText: "Подобрано {{match_count}} вариантов",
+        badgeText: isRu ? "Подобрано {{match_count}} вариантов" : "{{match_count}} matches found",
         items: [
-          { id: "a", title: "Вариант в вашем диапазоне", subtitle: "Параметры под ваш запрос", priceExpr: `=${key}`, metricText: "ближе всего", locked: false },
-          { id: "b", title: "Вариант с запасом", subtitle: "Чуть шире по параметрам", priceExpr: `=${key} * 1.12`, metricText: "запас", locked: true },
-          { id: "c", title: "Вариант максимальной комплектации", subtitle: "Верхняя граница подбора", priceExpr: `=${key} * 1.28`, metricText: "максимум", locked: true },
+          { id: "a", title: isRu ? "Вариант в вашем диапазоне" : "Best-fit option", subtitle: isRu ? "Параметры под ваш запрос" : "Tailored to your answers", priceExpr: `=${key}`, metricText: isRu ? "ближе всего" : "best fit", locked: false },
+          { id: "b", title: isRu ? "Вариант с запасом" : "Extended option", subtitle: isRu ? "Чуть шире по параметрам" : "Broader specification", priceExpr: `=${key} * 1.12`, metricText: isRu ? "запас" : "plus", locked: true },
+          { id: "c", title: isRu ? "Вариант максимальной комплектации" : "Premium option", subtitle: isRu ? "Верхняя граница подбора" : "Top-tier configuration", priceExpr: `=${key} * 1.28`, metricText: isRu ? "максимум" : "max", locked: true },
         ],
       },
       audit: null,
-    });
+    }, lang);
   }
   if (template === "diagnostic_audit") {
     return base({
       ...shared,
       template,
       currency: { symbol: "%", position: "after", decimals: 0 },
-      defaultHeadline: "Индекс уже посчитан",
-      defaultDescription: "Один вывод открыт. Остальной план отправим после заявки.",
+      defaultHeadline: isRu ? "Индекс уже посчитан" : "Your readiness score is ready",
+      defaultDescription: isRu
+        ? "Один вывод открыт. Остальной план отправим после заявки."
+        : "Key insight is unlocked. Full action plan follows your request.",
       kpis: [],
       table: null,
       matches: null,
       audit: {
         scoreExpr: "72",
-        scoreLabel: "Индекс совпадения",
-        impactExpr: "Следующий шаг откроется после заявки",
+        scoreLabel: isRu ? "Индекс совпадения" : "Readiness score",
+        impactExpr: isRu ? "Следующий шаг откроется после заявки" : "Next step unlocks after request",
         insights: [
-          { id: "open", title: "Что уже видно", detail: "Первый вывод по вашим ответам.", locked: false },
-          { id: "next", title: "Что сделать дальше", detail: "Короткий следующий шаг.", locked: true },
-          { id: "plan", title: "Как усилить результат", detail: "План после заявки.", locked: true },
+          { id: "open", title: isRu ? "Что уже видно" : "Key finding", detail: isRu ? "Первый вывод по вашим ответам." : "Initial takeaway from your answers.", locked: false },
+          { id: "next", title: isRu ? "Что сделать дальше" : "Priority action", detail: isRu ? "Короткий следующий шаг." : "Recommended immediate step.", locked: true },
+          { id: "plan", title: isRu ? "Как усилить результат" : "Growth potential", detail: isRu ? "План после заявки." : "Full plan after submission.", locked: true },
         ],
       },
-    });
+    }, lang);
   }
   return base({
     ...shared,
     template: "financial_forecast",
-    defaultHeadline: `Ориентир по {{${key}}}`,
-    defaultDescription: "Базовый сценарий уже посчитан. Остальные откроем после заявки.",
+    defaultHeadline: isRu ? `Ориентир по {{${key}}}` : `Forecast for {{${key}}}`,
+    defaultDescription: isRu
+      ? "Базовый сценарий уже посчитан. Остальные откроем после заявки."
+      : "Baseline scenario is ready. Extended scenarios unlock after submission.",
     kpis: [
-      { id: "base", valueExpr: `=${key}`, label: "База", format: "currency", accent: true },
-      { id: "mid", valueExpr: `=round(${key} * 1.2)`, label: "Усиленный", format: "currency" },
-      { id: "top", valueExpr: `=round(${key} * 1.5)`, label: "Максимум", format: "currency" },
+      { id: "base", valueExpr: `=${key}`, label: isRu ? "База" : "Baseline", format: "currency", accent: true },
+      { id: "mid", valueExpr: `=round(${key} * 1.2)`, label: isRu ? "Усиленный" : "Growth", format: "currency" },
+      { id: "top", valueExpr: `=round(${key} * 1.5)`, label: isRu ? "Максимум" : "Maximum", format: "currency" },
     ],
     table: {
       columns: [
-        { key: "name", label: "Сценарий", format: "text", align: "left" },
-        { key: "amount", label: "Сумма", format: "currency", align: "right" },
+        { key: "name", label: isRu ? "Сценарий" : "Scenario", format: "text", align: "left" },
+        { key: "amount", label: isRu ? "Сумма" : "Amount", format: "currency", align: "right" },
       ],
       rows: [
-        { id: "base", cells: { name: "Базовый", amount: `=${key}` }, locked: false },
-        { id: "mid", cells: { name: "Усиленный", amount: `=${key} * 1.2` }, locked: true },
-        { id: "max", cells: { name: "Максимум", amount: `=${key} * 1.5` }, locked: true },
+        { id: "base", cells: { name: isRu ? "Базовый" : "Baseline", amount: `=${key}` }, locked: false },
+        { id: "mid", cells: { name: isRu ? "Усиленный" : "Growth", amount: `=${key} * 1.2` }, locked: true },
+        { id: "max", cells: { name: isRu ? "Максимум" : "Maximum", amount: `=${key} * 1.5` }, locked: true },
       ],
     },
     matches: null,
     audit: null,
-  });
+  }, lang);
 }
 
 function money(symbol: string): ResultPreview["currency"] {

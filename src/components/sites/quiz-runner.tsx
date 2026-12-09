@@ -3,6 +3,16 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { adaptContactCta, resolveMessengerOptions } from "@/lib/sites/contact-channels";
+import {
+  formatLocalizedBytes,
+  formatLocalizedDate,
+  formatStepOfTotal,
+  formatStepsLeftPrefix,
+  getSiteDictionary,
+  getSiteLanguageConfig,
+  normalizeSiteLanguage,
+  type SiteLanguage,
+} from "@/lib/sites/i18n";
 import { contrastInk, quizPalette } from "@/lib/sites/theme";
 import { resolveCalculating, stepAllowsMultiple, stepShowsCards, type FileAccept, type QuizSchema, type QuizStep, type ThemeConfig } from "@/lib/sites/quiz-schema";
 import { computeQuizResult } from "@/lib/sites/quiz-calculator";
@@ -13,7 +23,7 @@ import { ArrowLeft, Calendar, Check, FileText, Gift, Loader2, Lock, UploadCloud,
 
 import { QuizCtaButton } from "@/components/sites/cta-button";
 import { QuizSiteFooter } from "@/components/sites/quiz-footer";
-import { StartScreen, UnlockedGifts, stepsLeftLabel } from "@/components/sites/start-screen";
+import { StartScreen, UnlockedGifts } from "@/components/sites/start-screen";
 
 type AnswerFile = { url: string; name: string; size: number; mimeType: string };
 type Answer = { optionIds: string[]; text: string; value: number; file?: AnswerFile };
@@ -41,6 +51,8 @@ export function QuizRunner({
   previewOverrides?: Record<string, number>;
   calcPreview?: number;
 }) {
+  const language = normalizeSiteLanguage(schema.language);
+  const dict = getSiteDictionary(language);
   const palette = quizPalette(theme);
   const [phase, setPhase] = useState<"start" | "step" | "lead" | "thanks">(schema.startScreen.enabled ? "start" : "step");
   const [index, setIndex] = useState(0);
@@ -48,7 +60,7 @@ export function QuizRunner({
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
-  const channels = useMemo(() => resolveMessengerOptions(schema.leadScreen), [schema.leadScreen]);
+  const channels = useMemo(() => resolveMessengerOptions(schema.leadScreen, language), [schema.leadScreen, language]);
   const channelPicked = useRef(false);
   const [messenger, setMessenger] = useState(channels[0]?.id ?? "");
   const [error, setError] = useState("");
@@ -80,9 +92,12 @@ export function QuizRunner({
 
   useEffect(() => {
     if (!calcPreview) return;
-    setCalculating(true);
-    const timer = window.setTimeout(() => setCalculating(false), resolveCalculating(schema.calculatingScreen).durationMs);
-    return () => window.clearTimeout(timer);
+    const startTimer = window.setTimeout(() => setCalculating(true), 0);
+    const timer = window.setTimeout(() => setCalculating(false), resolveCalculating(schema.calculatingScreen, language).durationMs);
+    return () => {
+      window.clearTimeout(startTimer);
+      window.clearTimeout(timer);
+    };
     // Проигрывание запускает только кнопка в инспекторе, не правка текста.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [calcPreview]);
@@ -137,7 +152,7 @@ export function QuizRunner({
       const legacy = !custom && schema.resultPreview.enabled && schema.resultPreview.loader.enabled;
       if (!forced && (custom || legacy)) {
         setCalculating(true);
-        const wait = custom ? resolveCalculating(schema.calculatingScreen).durationMs : schema.resultPreview.loader.durationMs;
+        const wait = custom ? resolveCalculating(schema.calculatingScreen, language).durationMs : schema.resultPreview.loader.durationMs;
         window.setTimeout(() => setCalculating(false), wait);
       }
     } else setIndex(next);
@@ -146,15 +161,15 @@ export function QuizRunner({
   async function submit() {
     const lead = schema.leadScreen;
     if (lead.askName && lead.nameRequired && name.trim().length < 2) {
-      setError("Укажите имя.");
+      setError(dict.validationNameRequired);
       return;
     }
     if (lead.askPhone && lead.phoneRequired && phone.trim().length < 6) {
-      setError("Укажите телефон.");
+      setError(dict.validationPhoneRequired);
       return;
     }
     if (lead.askEmail && lead.emailRequired && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setError("Укажите email.");
+      setError(dict.validationEmailRequired);
       return;
     }
     if (!live || !siteId) {
@@ -174,7 +189,7 @@ export function QuizRunner({
         return {
           stepId: item.id,
           question: item.title,
-          answer: answerLabel(item, answer),
+          answer: answerLabel(item, answer, language),
           value: answer?.value ?? null,
           optionIds: answer?.optionIds ?? [],
           ...(answer?.file ? { fileUrl: answer.file.url, fileName: answer.file.name, fileSize: answer.file.size, mimeType: answer.file.mimeType } : {}),
@@ -191,7 +206,7 @@ export function QuizRunner({
     const response = await fetch("/api/sites/submit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
     setSending(false);
     if (!response.ok) {
-      setError("Не удалось отправить. Попробуйте ещё раз.");
+      setError(dict.submitError);
       return;
     }
     trackLead();
@@ -202,13 +217,13 @@ export function QuizRunner({
   const tone = noteTone(theme.preset);
   const shellClass = `${embedded ? "relative flex min-h-full min-w-0 flex-1 flex-col overflow-x-clip" : "relative flex min-h-[100svh] flex-col overflow-x-clip"} quiz-canvas`;
   const canvas = canvasStyle(theme, palette);
-  const runningTotal = schema.calculator.enabled && estimate > 0 ? `${schema.calculator.label}: ${formatAmount(schema, estimate)}` : null;
+  const runningTotal = schema.calculator.enabled && estimate > 0 ? `${schema.calculator.label}: ${formatAmount(schema, estimate, language)}` : null;
   const foot = <QuizSiteFooter schema={schema} theme={theme} phase={shownPhase} embedded={embedded} />;
   const clearBadge = !(schema.footer?.enabled);
   function stage(screen: ReactNode) {
-    if (!embedded) return <div className="@container/quiz overflow-x-clip">{screen}{foot}</div>;
+    if (!embedded) return <div lang={language} className="@container/quiz overflow-x-clip">{screen}{foot}</div>;
     return (
-      <div className="@container/quiz relative h-full min-h-0 overflow-x-clip overflow-y-auto">
+      <div lang={language} className="@container/quiz relative h-full min-h-0 overflow-x-clip overflow-y-auto">
         <div className="flex min-h-full flex-col">{screen}{foot}</div>
       </div>
     );
@@ -231,6 +246,7 @@ export function QuizRunner({
         {shownPhase === "step" && step ? (
           <Question
             step={step}
+            language={language}
             index={schema.steps.findIndex((item) => item.id === step.id)}
             total={total}
             answer={answers[step.id]}
@@ -257,7 +273,7 @@ export function QuizRunner({
         {shownPhase === "lead" && calculating ? (
           schema.calculatingScreen?.enabled ? (
             <div className="quiz-reveal flex min-h-0 flex-1 flex-col">
-              <CalculatingScreen config={schema.calculatingScreen} palette={palette} />
+              <CalculatingScreen config={schema.calculatingScreen} palette={palette} language={language} />
             </div>
           ) : (
             <CalculationLoader steps={schema.resultPreview.loader.steps} palette={palette} />
@@ -267,6 +283,7 @@ export function QuizRunner({
           <div className="quiz-reveal flex min-h-0 flex-1 flex-col">
           <Lead
             schema={schema}
+            language={language}
             theme={theme}
             palette={palette}
             result={computed}
@@ -287,7 +304,7 @@ export function QuizRunner({
           />
           </div>
         ) : null}
-        {shownPhase === "thanks" ? <Thanks schema={schema} theme={theme} palette={palette} result={computed} compact={compact} estimateText={runningTotal} /> : null}
+        {shownPhase === "thanks" ? <Thanks schema={schema} language={language} theme={theme} palette={palette} result={computed} compact={compact} estimateText={runningTotal} /> : null}
       </div>
     </div>
   );
@@ -300,17 +317,18 @@ const RAIL = {
   warm: { line: "rgba(28,25,23,0.09)", quiet: "rgba(28,25,23,0.55)", strong: "rgba(28,25,23,0.90)", chip: "rgba(28,25,23,0.04)", chipLine: "rgba(28,25,23,0.10)", track: "rgba(28,25,23,0.15)" },
 } as const;
 
-function StepRail({ index, total, bonusTitle, palette, tone }: { index: number; total: number; bonusTitle: string | null; palette: ReturnType<typeof quizPalette>; tone: ReturnType<typeof noteTone> }) {
+function StepRail({ index, total, bonusTitle, palette, tone, language }: { index: number; total: number; bonusTitle: string | null; palette: ReturnType<typeof quizPalette>; tone: ReturnType<typeof noteTone>; language: SiteLanguage }) {
+  const dict = getSiteDictionary(language);
   const ink = RAIL[tone];
   const last = index >= total - 1;
   const ahead = Math.max(1, total - index);
-  const prefix = last ? "Последний шаг · " : `Ещё ${stepsLeftLabel(ahead)} · `;
+  const prefix = last ? dict.lastStepPrefix : formatStepsLeftPrefix(ahead, language);
   const done = total > 0 ? Math.round(((index + 1) / total) * 100) : 0;
   const Icon = last ? Gift : Lock;
   return (
     <div className="mb-6 flex flex-col items-start gap-2 border-b pb-5 @min-[640px]/quiz:mb-7 @min-[640px]/quiz:flex-row @min-[640px]/quiz:items-center @min-[640px]/quiz:justify-between" style={{ borderColor: ink.line }}>
       <div className="flex min-w-0 flex-wrap items-center gap-3">
-        <p className="shrink-0 text-[12px] font-medium tracking-wide" style={{ color: ink.quiet }}><span>{`Шаг ${index + 1} из ${total}`}</span></p>
+        <p className="shrink-0 text-[12px] font-medium tracking-wide" style={{ color: ink.quiet }}><span>{formatStepOfTotal(index + 1, total, language)}</span></p>
         <div className="flex max-w-full flex-wrap items-center gap-1" aria-hidden="true">
           {Array.from({ length: total }, (_, mark) => (
             <span key={mark} className="h-1 w-4 rounded-full" style={{ background: palette.accent, opacity: mark <= index ? 1 : 0.12 }} />
@@ -335,6 +353,7 @@ function StepRail({ index, total, bonusTitle, palette, tone }: { index: number; 
 
 function Question(props: {
   step: QuizStep;
+  language: SiteLanguage;
   index: number;
   total: number;
   answer?: Answer;
@@ -357,7 +376,8 @@ function Question(props: {
   tone: ReturnType<typeof noteTone>;
   compact: boolean;
 }) {
-  const { step, palette } = props;
+  const { step, palette, language } = props;
+  const dict = getSiteDictionary(language);
   const selected = new Set(props.answer?.optionIds ?? []);
   const multiple = stepAllowsMultiple(step);
   const cards = stepShowsCards(step);
@@ -366,16 +386,17 @@ function Question(props: {
   const filled = step.type === "file" ? Boolean(props.answer?.file?.url) : step.type === "date" ? dateComplete(step, props.answer) : false;
   const skip = manual && !step.required && !filled;
   const note = props.consultant ? (
-    <ConsultantHost resolved={props.consultant} palette={palette} compact={props.compact} framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} />
+    <ConsultantHost resolved={props.consultant} palette={palette} compact={props.compact} framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} language={language} />
   ) : null;
   const wide = Boolean(note) && !props.compact;
   return (
     <div className="flex min-w-0 flex-1 flex-col">
-      <StepRail index={props.index} total={props.total} bonusTitle={props.bonusTitle} palette={palette} tone={props.tone} />
+      <StepRail index={props.index} total={props.total} bonusTitle={props.bonusTitle} palette={palette} tone={props.tone} language={language} />
       <div className={wide ? "flex min-w-0 flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(220px,300px)] lg:items-start lg:gap-x-6" : "flex min-w-0 flex-col"}>
       <div className={wide ? "min-w-0 lg:col-start-1 lg:row-start-1" : "min-w-0"}>
       <h2 className="break-words text-[26px] font-semibold tracking-tight @min-[640px]/quiz:text-3xl" style={{ lineHeight: 1.2 }}><span>{step.title}</span></h2>
       {step.subtitle ? <p className="mt-3 break-words leading-6" style={{ color: palette.muted }}><span>{step.subtitle}</span></p> : null}
+      {multiple ? <p className="mt-2 text-xs font-medium" style={{ color: palette.muted }}><span>{dict.selectMultipleHint}</span></p> : null}
       </div>
       {note ? <div className={wide ? "mt-5 min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0" : "mt-5 min-w-0"}>{note}</div> : null}
       <div className={wide ? "min-w-0 lg:col-start-1 lg:row-start-2" : "min-w-0"}>
@@ -409,6 +430,7 @@ function Question(props: {
         {step.type === "file" ? (
           <FileDrop
             step={step}
+            language={language}
             file={props.answer?.file}
             siteId={props.siteId}
             palette={palette}
@@ -418,7 +440,7 @@ function Question(props: {
           />
         ) : null}
         {step.type === "date" ? (
-          <DateStep step={step} value={props.answer?.text ?? ""} palette={palette} dark={props.dark} onChange={props.onText} />
+          <DateStep step={step} language={language} value={props.answer?.text ?? ""} palette={palette} dark={props.dark} onChange={props.onText} />
         ) : null}
         {!cards && step.type !== "text_input" && step.type !== "range_slider" && step.type !== "file" && step.type !== "date" ? (
           <div className="grid gap-3">
@@ -441,21 +463,21 @@ function Question(props: {
       {props.estimateText ? <p className="mt-4 text-sm" style={{ color: palette.muted }}><span>{props.estimateText}</span></p> : null}
       {props.canBack || needsNext || manual ? (
         <div className={`mt-4 flex items-center gap-3 ${props.canBack && (needsNext || manual) ? "justify-between" : props.canBack ? "justify-start" : "justify-end"}`}>
-          {props.canBack ? <QuietBack color={palette.fg} onClick={props.onBack} /> : null}
+          {props.canBack ? <QuietBack color={palette.fg} label={dict.back} onClick={props.onBack} /> : null}
           {manual ? (
             skip ? (
               <button type="button" className="inline-flex min-h-[48px] items-center px-2 text-[15px] font-medium opacity-60 transition-opacity hover:opacity-100" style={{ color: palette.fg }} onClick={() => props.onNext(step.type === "file" ? step.options[0]?.id : undefined)}>
-                <span>Пропустить</span>
+                <span>{dict.skip}</span>
               </button>
             ) : (
               <button type="button" disabled={!filled && step.required} className="inline-flex min-h-[48px] items-center justify-center px-8 text-[15px] font-semibold disabled:opacity-40" style={{ background: palette.accent, color: contrastInk(palette.accent), borderRadius: palette.radius }} onClick={() => props.onNext(step.type === "file" ? step.options[0]?.id : undefined)}>
-                <span>Далее</span>
+                <span>{dict.next}</span>
               </button>
             )
           ) : null}
           {needsNext ? (
             <button type="button" className="inline-flex min-h-[48px] items-center justify-center px-8 text-[15px] font-semibold" style={{ background: palette.accent, color: contrastInk(palette.accent), borderRadius: palette.radius }} onClick={() => props.onNext(props.answer?.optionIds[0])}>
-              <span>Далее</span>
+              <span>{dict.next}</span>
             </button>
           ) : null}
         </div>
@@ -502,6 +524,7 @@ function QuizRange({
 
 function FileDrop({
   step,
+  language,
   file,
   siteId,
   palette,
@@ -510,6 +533,7 @@ function FileDrop({
   onClear,
 }: {
   step: QuizStep;
+  language: SiteLanguage;
   file?: AnswerFile;
   siteId?: string;
   palette: ReturnType<typeof quizPalette>;
@@ -517,26 +541,27 @@ function FileDrop({
   onFile: (file: AnswerFile) => void;
   onClear: () => void;
 }) {
+  const dict = getSiteDictionary(language);
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
   const [error, setError] = useState("");
   const accept = step.fileAccept ?? "any";
-  const hint = step.fileHint?.trim() || "Перетащите файл сюда или нажмите для выбора";
+  const hint = step.fileHint?.trim() || dict.fileDropHint;
   const image = file && /^image\/(jpeg|png|webp)$/.test(file.mimeType);
 
   async function take(next: File | undefined) {
     if (!next || busy) return;
     const spec = answerFileSpec(next.name, accept);
     if (!spec) {
-      setError("Этот формат не подходит.");
+      setError(dict.fileInvalidFormat);
       return;
     }
     if (next.size > ANSWER_FILE_LIMIT) {
-      setError("Файл больше 10 МБ.");
+      setError(dict.fileTooLarge);
       return;
     }
     if (!siteId) {
-      setError("Загрузка откроется на опубликованной странице.");
+      setError(dict.filePreviewOnly);
       return;
     }
     setBusy(true);
@@ -549,7 +574,7 @@ function FileDrop({
     const payload = (await response.json().catch(() => null)) as { url?: string; name?: string; size?: number; mimeType?: string; error?: string } | null;
     setBusy(false);
     if (!response.ok || !payload?.url) {
-      setError(payload?.error || "Не удалось загрузить файл.");
+      setError(payload?.error || dict.fileUploadError);
       return;
     }
     onFile({ url: payload.url, name: payload.name || next.name, size: payload.size || next.size, mimeType: payload.mimeType || spec.mime });
@@ -561,9 +586,9 @@ function FileDrop({
         {image ? <img src={file.url} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover" /> : <FileText className="h-5 w-5 shrink-0" style={{ color: palette.muted }} />}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{file.name}</span>
-          <span className="mt-0.5 block text-xs" style={{ color: palette.muted }}>{formatBytes(file.size)}</span>
+          <span className="mt-0.5 block text-xs" style={{ color: palette.muted }}>{formatLocalizedBytes(file.size, language)}</span>
         </span>
-        <button type="button" aria-label="Удалить файл" className="grid h-8 w-8 shrink-0 place-items-center rounded-full opacity-60 transition-opacity hover:opacity-100" style={{ color: palette.fg }} onClick={onClear}>
+        <button type="button" aria-label={dict.fileRemoveAria} className="grid h-8 w-8 shrink-0 place-items-center rounded-full opacity-60 transition-opacity hover:opacity-100" style={{ color: palette.fg }} onClick={onClear}>
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -583,8 +608,8 @@ function FileDrop({
         onDrop={(event) => { event.preventDefault(); setDrag(false); void take(event.dataTransfer.files[0]); }}
       >
         {busy ? <Loader2 className="h-6 w-6 animate-spin" style={{ color: palette.muted }} /> : <UploadCloud className="h-6 w-6" style={{ color: palette.muted }} />}
-        <span className="mt-3 max-w-sm text-sm font-medium leading-5">{busy ? "Загружаем файл…" : hint}</span>
-        <span className="mt-1.5 text-xs" style={{ color: palette.muted }}>{answerFormatLine(accept)}</span>
+        <span className="mt-3 max-w-sm text-sm font-medium leading-5">{busy ? dict.fileUploading : hint}</span>
+        <span className="mt-1.5 text-xs" style={{ color: palette.muted }}>{answerFormatLine(accept, language)}</span>
         <input className="hidden" type="file" accept={answerAcceptAttribute(accept as FileAccept)} disabled={busy} onChange={(event) => { const picked = event.target.files?.[0]; event.target.value = ""; void take(picked); }} />
       </label>
       {error ? <p className="mt-3 text-sm" style={{ color: palette.accent }}><span>{error}</span></p> : null}
@@ -594,17 +619,20 @@ function FileDrop({
 
 function DateStep({
   step,
+  language,
   value,
   palette,
   dark,
   onChange,
 }: {
   step: QuizStep;
+  language: SiteLanguage;
   value: string;
   palette: ReturnType<typeof quizPalette>;
   dark: boolean;
   onChange: (value: string) => void;
 }) {
+  const dict = getSiteDictionary(language);
   const range = (step.dateMode ?? "single") === "range";
   const future = step.dateMinToday !== false;
   const min = future ? todayIso() : undefined;
@@ -617,16 +645,16 @@ function DateStep({
   }
   const chips = future && !range
     ? [
-        { label: "Завтра", iso: shiftIso(todayIso(), 1) },
-        { label: "Через неделю", iso: shiftIso(todayIso(), 7) },
-        { label: "В этом месяце", iso: monthEndIso(todayIso()) },
+        { label: dict.dateTomorrow, iso: shiftIso(todayIso(), 1) },
+        { label: dict.dateInWeek, iso: shiftIso(todayIso(), 7) },
+        { label: dict.dateThisMonth, iso: monthEndIso(todayIso()) },
       ]
     : [];
   return (
     <div>
       <div className={range ? "grid gap-3 sm:grid-cols-2" : ""}>
-        <DateField label={range ? "С" : ""} value={start} min={min} dark={dark} palette={palette} onChange={(next) => commit(next, end)} />
-        {range ? <DateField label="По" value={end} min={start || min} dark={dark} palette={palette} onChange={(next) => commit(start, next)} /> : null}
+        <DateField label={range ? dict.dateFrom : ""} language={language} value={start} min={min} dark={dark} palette={palette} onChange={(next) => commit(next, end)} />
+        {range ? <DateField label={dict.dateTo} language={language} value={end} min={start || min} dark={dark} palette={palette} onChange={(next) => commit(start, next)} /> : null}
       </div>
       {chips.length > 0 ? (
         <div className="mt-3 flex flex-wrap gap-2">
@@ -643,6 +671,7 @@ function DateStep({
 
 function DateField({
   label,
+  language,
   value,
   min,
   dark,
@@ -650,33 +679,28 @@ function DateField({
   onChange,
 }: {
   label: string;
+  language: SiteLanguage;
   value: string;
   min?: string;
   dark: boolean;
   palette: ReturnType<typeof quizPalette>;
   onChange: (value: string) => void;
 }) {
+  const dict = getSiteDictionary(language);
   return (
     <label className="relative flex min-h-[56px] cursor-pointer items-center gap-3 border px-4" style={{ borderColor: palette.line, borderRadius: palette.radius, color: palette.fg, colorScheme: dark ? "dark" : "light" }}>
       <Calendar className="h-4 w-4 shrink-0" style={{ color: palette.muted }} />
       <span className="grid min-w-0">
         {label ? <span className="text-[11px] font-medium" style={{ color: palette.muted }}>{label}</span> : null}
-        <span className={`text-[16px] font-medium ${value ? "" : "opacity-45"}`}>{value ? formatRuDate(value) : "Выберите дату"}</span>
+        <span className={`text-[16px] font-medium ${value ? "" : "opacity-45"}`}>{value ? formatLocalizedDate(value, language) : dict.dateSelectPlaceholder}</span>
       </span>
-      <input type="date" value={value} min={min} aria-label={label || "Дата"} className="absolute inset-0 cursor-pointer text-[16px] opacity-0" style={{ colorScheme: dark ? "dark" : "light" }} onChange={(event) => onChange(event.target.value)} />
+      <input type="date" value={value} min={min} aria-label={label || dict.dateAria} className="absolute inset-0 cursor-pointer text-[16px] opacity-0" style={{ colorScheme: dark ? "dark" : "light" }} onChange={(event) => onChange(event.target.value)} />
     </label>
   );
 }
 
-function formatBytes(size: number) {
-  if (size < 1024) return `${size} Б`;
-  if (size < 1024 * 1024) return `${Math.max(1, Math.round(size / 1024))} КБ`;
-  const mb = size / (1024 * 1024);
-  return `${mb.toFixed(mb >= 10 ? 0 : 1).replace(".0", "")} МБ`;
-}
-
-function CalculatingScreen({ config, palette }: { config: QuizSchema["calculatingScreen"]; palette: ReturnType<typeof quizPalette> }) {
-  const screen = resolveCalculating(config);
+function CalculatingScreen({ config, palette, language }: { config: QuizSchema["calculatingScreen"]; palette: ReturnType<typeof quizPalette>; language: SiteLanguage }) {
+  const screen = resolveCalculating(config, language);
   const [progress, setProgress] = useState(0);
   useEffect(() => {
     const start = performance.now();
@@ -720,11 +744,11 @@ function CalculatingScreen({ config, palette }: { config: QuizSchema["calculatin
   );
 }
 
-function QuietBack({ color, onClick }: { color: string; onClick: () => void }) {
+function QuietBack({ color, label, onClick }: { color: string; label: string; onClick: () => void }) {
   return (
     <button type="button" className="inline-flex cursor-pointer items-center gap-1.5 px-1 py-1.5 text-[13px] font-medium opacity-55 transition-opacity hover:opacity-95" style={{ color }} onClick={onClick}>
       <ArrowLeft className="h-3.5 w-3.5" />
-      <span>Назад</span>
+      <span>{label}</span>
     </button>
   );
 }
@@ -775,6 +799,7 @@ function PickMark({ multiple, active, accent, line }: { multiple: boolean; activ
 
 function Lead(props: {
   schema: QuizSchema;
+  language: SiteLanguage;
   theme: ThemeConfig;
   palette: ReturnType<typeof quizPalette>;
   result: ReturnType<typeof computeQuizResult>;
@@ -793,8 +818,9 @@ function Lead(props: {
   onBack: () => void;
   onSubmit: () => void;
 }) {
+  const dict = getSiteDictionary(props.language);
   const lead = props.schema.leadScreen;
-  const channels = resolveMessengerOptions(lead);
+  const channels = resolveMessengerOptions(lead, props.language);
   const selected = channels.find((item) => item.id === props.messenger) ?? channels[0];
   const preview = props.schema.resultPreview.enabled;
   const dark = props.theme.preset === "dark_premium";
@@ -803,7 +829,7 @@ function Lead(props: {
   const field = { height: 48, border: `1px solid ${props.palette.line}`, borderRadius: props.palette.radius, background: "transparent", color: props.palette.fg, padding: "0 16px", width: "100%" };
   return (
     <form className="flex flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); props.onSubmit(); }}>
-      {preview ? <ResultPreviewCard result={props.result} theme={props.theme} palette={props.palette} compact={props.compact} onBack={props.onBack} /> : null}
+      {preview ? <ResultPreviewCard result={props.result} theme={props.theme} palette={props.palette} language={props.language} compact={props.compact} onBack={props.onBack} /> : null}
       <div className={preview ? `mt-7 border-t pt-7 ${dark ? "border-white/10" : "border-black/[0.08]"}` : ""}>
       {preview ? null : <h2 className="break-words text-[26px] font-semibold tracking-tight @min-[640px]/quiz:text-3xl" style={{ lineHeight: 1.2 }}><span>{lead.headline}</span></h2>}
       {preview ? <h3 className="break-words text-xl font-semibold tracking-tight"><span>{lead.headline}</span></h3> : null}
@@ -811,16 +837,16 @@ function Lead(props: {
       {bonus ? (
         <p className="mb-5 mt-1.5 text-[13px] leading-5" style={{ color: props.palette.muted }}>
           <Gift size={14} color={props.palette.accent} className="mr-1.5 inline align-[-2px]" />
-          <span>Вместе с расчётом откроется: </span>
+          <span>{dict.leadBonusPrefix}</span>
           <span className="font-medium" style={{ color: dark ? "#FFFFFF" : "#18181B" }}>{bonus}</span>
         </p>
       ) : null}
       <ExpertSign consultant={props.schema.consultant} palette={props.palette} />
       {props.estimateText ? <p className="mt-4 text-sm" style={{ color: props.palette.fg }}><span>{props.estimateText}</span></p> : null}
       <div className="mt-4 grid gap-3">
-        {lead.askName ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder="Имя" value={props.name} onChange={(event) => props.onName(event.target.value)} /> : null}
-        {lead.askPhone ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder="Телефон с кодом страны" value={props.phone} onChange={(event) => props.onPhone(event.target.value)} /> : null}
-        {lead.askEmail ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder="Email" value={props.email} onChange={(event) => props.onEmail(event.target.value)} /> : null}
+        {lead.askName ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderName} value={props.name} onChange={(event) => props.onName(event.target.value)} /> : null}
+        {lead.askPhone ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderPhone} value={props.phone} onChange={(event) => props.onPhone(event.target.value)} /> : null}
+        {lead.askEmail ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderEmail} value={props.email} onChange={(event) => props.onEmail(event.target.value)} /> : null}
         {lead.askMessenger ? (
           <div className="grid grid-cols-2 gap-2 @min-[420px]/quiz:grid-cols-3">
             {channels.map((item) => (
@@ -833,12 +859,12 @@ function Lead(props: {
       </div>
       {props.error ? <p className="mt-3 text-sm" style={{ color: props.palette.accent }}><span>{props.error}</span></p> : null}
       <div className="mt-auto flex items-center gap-4 pt-8">
-        {preview ? null : <QuietBack color={props.palette.fg} onClick={props.onBack} />}
+        {preview ? null : <QuietBack color={props.palette.fg} label={dict.back} onClick={props.onBack} />}
         <QuizCtaButton
           type="submit"
           fluid
           disabled={props.sending}
-          label={props.sending ? "Отправка" : cta}
+          label={props.sending ? dict.submitting : cta}
           accent={props.palette.accent}
           radius={props.palette.radius}
           animation={props.schema.startScreen.ctaAnimation}
@@ -851,20 +877,21 @@ function Lead(props: {
   );
 }
 
-function Thanks({ schema, theme, palette, result, compact = false, estimateText }: { schema: QuizSchema; theme: ThemeConfig; palette: ReturnType<typeof quizPalette>; result: ReturnType<typeof computeQuizResult>; compact?: boolean; estimateText: string | null }) {
+function Thanks({ schema, language, theme, palette, result, compact = false, estimateText }: { schema: QuizSchema; language: SiteLanguage; theme: ThemeConfig; palette: ReturnType<typeof quizPalette>; result: ReturnType<typeof computeQuizResult>; compact?: boolean; estimateText: string | null }) {
+  const dict = getSiteDictionary(language);
   const action = schema.thankYouScreen.primaryAction;
   const channel = schema.giftsConfig.deliveryChannel;
   const reveal = channel === "page" && schema.resultPreview.enabled && schema.resultPreview.revealFullResultOnThankYou;
   const held = schema.resultPreview.enabled && !reveal
     ? channel === "messenger"
-      ? "Расчёт подготовлен для отправки в чат"
+      ? dict.thanksHeldMessenger
       : channel === "email"
-        ? "Расчёт отправлен на email"
-        : "Полный расчёт зафиксирован и отправляется вам"
+        ? dict.thanksHeldEmail
+        : dict.thanksHeldPage
     : "";
   return (
     <div className="flex flex-1 flex-col">
-      {reveal ? <ResultPreviewCard result={result} theme={theme} palette={palette} compact={compact} unlocked /> : null}
+      {reveal ? <ResultPreviewCard result={result} theme={theme} palette={palette} language={language} compact={compact} unlocked /> : null}
       {held ? <p className="text-sm font-medium" style={{ color: palette.fg }}><span>{held}</span></p> : null}
       <h2 className={`${reveal || schema.resultPreview.enabled ? "mt-6" : ""} break-words text-[28px] font-semibold tracking-tight @min-[640px]/quiz:text-4xl`} style={{ lineHeight: 1.15 }}><span>{schema.thankYouScreen.headline}</span></h2>
       <p className="mt-4 text-lg leading-7" style={{ color: palette.muted }}><span>{schema.thankYouScreen.subheadline}</span></p>
@@ -872,20 +899,21 @@ function Thanks({ schema, theme, palette, result, compact = false, estimateText 
       <UnlockedGifts schema={schema} palette={palette} />
       {channel === "page" && action.type !== "none" && action.url ? (
         <a href={action.url} className="mt-8 inline-flex h-12 items-center justify-center px-6 text-sm font-semibold text-[#fff]" style={{ background: palette.accent, borderRadius: palette.radius }}>
-          <span>{action.label || "Открыть"}</span>
+          <span>{action.label || dict.openAction}</span>
         </a>
       ) : null}
     </div>
   );
 }
 
-function formatAmount(schema: QuizSchema, amount: number) {
+function formatAmount(schema: QuizSchema, amount: number, language: SiteLanguage) {
+  const langConfig = getSiteLanguageConfig(language);
   if (schema.resultPreview.enabled) {
     const money = schema.resultPreview.currency;
-    const text = amount.toLocaleString("ru-RU", { minimumFractionDigits: money.decimals, maximumFractionDigits: money.decimals });
+    const text = amount.toLocaleString(langConfig.intlLocale, { minimumFractionDigits: money.decimals, maximumFractionDigits: money.decimals });
     return money.position === "before" ? `${money.symbol}${text}` : `${text} ${money.symbol}`;
   }
-  return `${amount.toLocaleString("ru-RU")} ${schema.calculator.currency.trim() || "₽"}`;
+  return `${amount.toLocaleString(langConfig.intlLocale)} ${schema.calculator.currency.trim() || langConfig.defaultCurrency.symbol}`;
 }
 
 function canvasStyle(theme: ThemeConfig, palette: ReturnType<typeof quizPalette>): CSSProperties {
@@ -905,10 +933,10 @@ function priceOf(schema: QuizSchema, answers: Record<string, Answer>) {
   return Math.max(0, schema.calculator.basePrice + impact);
 }
 
-function answerLabel(step: QuizStep, answer?: Answer) {
+function answerLabel(step: QuizStep, answer?: Answer, language: SiteLanguage = "ru") {
   if (!answer) return "";
   if (step.type === "file") return answer.file?.name ?? "";
-  if (step.type === "date") return dateLabel(step, answer.text);
+  if (step.type === "date") return dateLabel(step, answer.text, language);
   if (step.type === "text_input") return answer.text;
   if (step.type === "range_slider") return `${answer.value || step.sliderConfig.defaultValue} ${step.sliderConfig.unit}`;
   return step.options.filter((option) => answer.optionIds.includes(option.id)).map((option) => option.label).join(", ");
@@ -926,13 +954,13 @@ function dateComplete(step: QuizStep, answer?: Answer) {
   return Boolean(start);
 }
 
-function dateLabel(step: QuizStep, value: string) {
+function dateLabel(step: QuizStep, value: string, language: SiteLanguage = "ru") {
   const { start, end } = dateParts(value);
   if ((step.dateMode ?? "single") === "range") {
     if (!start || !end) return "";
-    return `${formatRuDate(start)} — ${formatRuDate(end)}`;
+    return `${formatLocalizedDate(start, language)} — ${formatLocalizedDate(end, language)}`;
   }
-  return start ? formatRuDate(start) : "";
+  return start ? formatLocalizedDate(start, language) : "";
 }
 
 function dateParts(value: string) {
@@ -942,11 +970,6 @@ function dateParts(value: string) {
 
 function isoDate(value: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
-}
-
-function formatRuDate(iso: string) {
-  const [year, month, day] = iso.split("-");
-  return `${day}.${month}.${year}`;
 }
 
 function todayIso() {

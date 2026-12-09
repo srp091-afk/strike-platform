@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { normalizeAgentModel } from "@/lib/agent-models";
 import { getLanding } from "@/lib/landings";
 import { completeWithCalendar } from "@/lib/notify-manager";
+import { getSiteDictionary, getSiteLanguageConfig, normalizeSiteLanguage } from "@/lib/sites/i18n";
 import { interpolatePrompt } from "@/lib/utils/prompt-parser";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -27,8 +28,14 @@ export async function POST(request: NextRequest) {
         content: item.content!.trim().slice(0, 4000),
       }));
 
+    const language = normalizeSiteLanguage(landing.document.language);
+    const langConfig = getSiteLanguageConfig(language);
+    const dict = getSiteDictionary(language);
     const agent = landing.agentId ? await loadAgent(landing.agentId) : null;
     const model = normalizeAgentModel(agent?.model);
+    const defaultPrompt = language === "ru"
+      ? `Ты консультант лендинга «${landing.title}». ${landing.welcomeMessage} Веди к следующему шагу коротко и по делу.`
+      : `You are the consultant for landing page "${landing.title}". ${landing.welcomeMessage} Reply naturally in ${langConfig.englishName} (${langConfig.nativeName}), concisely guiding the visitor to the next step.`;
     const completion = await completeWithCalendar({
       model,
       temperature: model.includes("gpt-6") ? 1 : clamp(agent?.temperature),
@@ -38,8 +45,9 @@ export async function POST(request: NextRequest) {
         {
           role: "system",
           content: interpolatePrompt(
-            agent?.system_prompt ||
-              `Ты консультант лендинга «${landing.title}». ${landing.welcomeMessage} Веди к следующему шагу коротко и по делу.`,
+            agent?.system_prompt
+              ? `${agent.system_prompt}\n\nAlways reply in ${langConfig.englishName} (${langConfig.nativeName}).`
+              : defaultPrompt,
             { source: "web" },
           ),
         },
@@ -47,7 +55,7 @@ export async function POST(request: NextRequest) {
       ],
     });
 
-    const reply = completion.text || "Уточните, пожалуйста, задачу.";
+    const reply = completion.text || dict.landingChatRetry;
     return Response.json({ reply });
   } catch (error) {
     console.error("[landing-chat]", error instanceof Error ? error.message : error);

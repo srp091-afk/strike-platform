@@ -1,3 +1,5 @@
+import { SITE_DICTIONARIES, getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
+
 export type MessengerOption = { id: string; label: string };
 
 export const DEFAULT_MESSENGER_OPTIONS: MessengerOption[] = [
@@ -15,7 +17,29 @@ export const MESSENGER_PRESETS: MessengerOption[] = [
   { id: "phone", label: "Звонок" },
 ];
 
-const CHANNEL_WORDS = ["WhatsApp", "Telegram", "Viber", "WeChat", "LINE", "Звонок", "звонку", "звонок"];
+export function defaultMessengerOptions(language: SiteLanguage = "ru"): MessengerOption[] {
+  const dict = getSiteDictionary(language);
+  return [
+    { id: "whatsapp", label: "WhatsApp" },
+    { id: "telegram", label: "Telegram" },
+    { id: "phone", label: dict.messengerPhone },
+  ];
+}
+
+export function messengerPresets(language: SiteLanguage = "ru"): MessengerOption[] {
+  const dict = getSiteDictionary(language);
+  return [
+    { id: "whatsapp", label: "WhatsApp" },
+    { id: "telegram", label: "Telegram" },
+    { id: "viber", label: "Viber" },
+    { id: "wechat", label: "WeChat" },
+    { id: "line", label: "LINE" },
+    { id: "phone", label: dict.messengerPhone },
+  ];
+}
+
+const LOCALIZED_PHONE_WORDS = Object.values(SITE_DICTIONARIES).map((dict) => dict.messengerPhone);
+const CHANNEL_WORDS = ["WhatsApp", "Telegram", "Viber", "WeChat", "LINE", "Звонок", "звонку", "звонок", ...LOCALIZED_PHONE_WORDS];
 
 const LEGACY_LABELS: Record<string, string> = {
   whatsapp: "WhatsApp",
@@ -43,9 +67,10 @@ export const DEFAULT_TELEGRAM_TEMPLATE = `🔥 Новая заявка — {site
 
 🔗 {crm_url}`;
 
-export function resolveMessengerOptions(lead: { messengerOptions?: MessengerOption[] | undefined }): MessengerOption[] {
+export function resolveMessengerOptions(lead: { messengerOptions?: MessengerOption[] | undefined }, language: SiteLanguage = "ru"): MessengerOption[] {
+  const lang = normalizeSiteLanguage(language);
   const custom = lead.messengerOptions?.filter((item) => item.id.trim() || item.label.trim()).slice(0, 6);
-  return custom && custom.length > 0 ? custom : DEFAULT_MESSENGER_OPTIONS;
+  return custom && custom.length > 0 ? custom : defaultMessengerOptions(lang);
 }
 
 export function sameMessengerOptions(left: MessengerOption[], right: MessengerOption[]) {

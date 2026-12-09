@@ -2,12 +2,15 @@
 
 import type { LandingRecord, LandingSection } from "@/lib/landing-types";
 import { LandingWidget } from "@/components/landing-widget";
+import { normalizeSiteLanguage } from "@/lib/sites/i18n";
 
 export function LandingView({ landing }: { landing: LandingRecord }) {
   const { theme } = landing.document;
+  const language = normalizeSiteLanguage(landing.document.language);
 
   return (
     <div
+      lang={language}
       className="relative min-h-full"
       style={{ background: theme.background, color: theme.foreground, ["--landing-accent" as string]: theme.accent }}
     >

@@ -3,21 +3,28 @@ import type { NextRequest } from "next/server";
 import { getLanding, saveLanding } from "@/lib/landings";
 import { LANDING_SECTION_TYPES, type LandingDocument } from "@/lib/landing-types";
 import { getOpenAI } from "@/lib/openai";
+import { getSiteLanguageConfig, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 
 export const maxDuration = 120;
 
-const SYSTEM_PROMPT = `Ты — выдающийся ИИ-архитектор и маркетолог мирового масштаба, владеющий всеми канонами западного direct-response копирайтинга. Твоя цель — спроектировать премиальный одностраничный лендинг с мощным продающим текстом на основе запроса пользователя. Верни строго типизированный JSON. Используй динамический массив секций: sections: [{ type: 'hero', content: {...} }, { type: 'benefits', content: {...} }]. Ты сам решаешь, сколько и каких секций нужно для проекта. Пиши тексты, которые цепляют, давят на боли и продают по правилам топового маркетинга. Вся структура должна прогреть посетителя и перевести его в интерактивный ИИ-чат, для которого ты должен сгенерировать welcomeMessage.
+function buildLandingSystemPrompt(language: SiteLanguage): string {
+  const lang = getSiteLanguageConfig(language);
+  const langLine = language === "ru"
+    ? "- Язык всех текстов — русский."
+    : `- LANGUAGE REQUIREMENT (STRICT): Every single text field (title, subtitle, eyebrow, headline, text, primaryCta, secondaryCta, items[].title/text/meta, welcomeMessage, successMessage) MUST be written natively in ${lang.englishName} (${lang.nativeName}) by a senior conversion copywriter. ZERO Russian words.`;
+  return `Ты — выдающийся ИИ-архитектор и маркетолог мирового масштаба, владеющий всеми канонами западного direct-response копирайтинга. Твоя цель — спроектировать премиальный одностраничный лендинг с мощным продающим текстом на основе запроса пользователя. Верни строго типизированный JSON. Используй динамический массив секций: sections: [{ type: 'hero', content: {...} }, { type: 'benefits', content: {...} }]. Ты сам решаешь, сколько и каких секций нужно для проекта. Пиши тексты, которые цепляют, давят на боли и продают по правилам топового маркетинга. Вся структура должна прогреть посетителя и перевести его в интерактивный ИИ-чат, для которого ты должен сгенерировать welcomeMessage.
 
 Правила полей:
-- Язык всех текстов — русский.
+${langLine}
 - title — короткое имя проекта для списка. subtitle — одна сильная строка под ним.
 - Секций от 5 до 8. Первая — hero, последняя — cta.
 - type только из списка: ${LANDING_SECTION_TYPES.join(", ")}.
 - В content заполняй eyebrow, headline, text, primaryCta, secondaryCta. Неиспользуемое оставляй пустой строкой.
-- items: 3–4 пункта. title и text — живой текст. meta — только короткое значение без подписи: «от 2 млн ₽», «основатель», «12 дней». Если meta не нужен, оставь пустую строку. Если пункты секции не нужны, верни пустой массив.
+- items: 3–4 пункта. title и text — живой текст. meta — только короткое значение без подписи (пример: «от 2 млн ₽», «основатель», «12 дней», адаптируй формат под целевой язык). Если meta не нужен, оставь пустую строку. Если пункты секции не нужны, верни пустой массив.
 - theme: три HEX-цвета #RRGGBB. accent — насыщенный, background — светлый, foreground — почти чёрный.
 - captureMode: chat, если нужен свободный диалог, или quiz, если лучше короткая квалификация.
 - welcomeMessage — первая реплика чата, которая продолжает прогрев. successMessage — фраза после квиза.`;
+}
 
 const LANDING_SCHEMA = {
   type: "object",
@@ -84,6 +91,7 @@ export async function POST(request: NextRequest) {
       prompt?: string;
       landingId?: string;
       agentId?: string | null;
+      language?: string;
     };
     const prompt = body.prompt?.trim() ?? "";
     if (prompt.length < 8) {
@@ -94,6 +102,7 @@ export async function POST(request: NextRequest) {
     if (body.landingId && !existing) {
       return Response.json({ error: "Воронка не найдена." }, { status: 404 });
     }
+    const language = normalizeSiteLanguage(body.language ?? existing?.document.language);
 
     const userPrompt = existing
       ? `Текущий лендинг JSON:\n${JSON.stringify({
@@ -108,10 +117,10 @@ export async function POST(request: NextRequest) {
       : prompt;
 
     const completion = await getOpenAI().chat.completions.create({
-      model: "gpt-4o-mini",
+      model: language === "ru" ? "gpt-4o-mini" : "gpt-4o",
       temperature: 0.8,
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: buildLandingSystemPrompt(language) },
         { role: "user", content: userPrompt },
       ],
       response_format: {
@@ -138,6 +147,7 @@ export async function POST(request: NextRequest) {
     };
 
     const document: LandingDocument = {
+      language,
       prompt: existing?.document.prompt ? `${existing.document.prompt}\n\n${prompt}` : prompt,
       status: existing?.document.status ?? "draft",
       theme: generated.theme,

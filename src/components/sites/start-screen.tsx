@@ -5,17 +5,15 @@ import type { CSSProperties, ReactNode } from "react";
 
 import { QuizCtaButton } from "@/components/sites/cta-button";
 import { TRUST_PORTRAITS } from "@/lib/sites/ai-avatars";
+import { formatStepsLeft, getSiteDictionary, normalizeSiteLanguage, replaceMicroQuestionCount, type SiteLanguage } from "@/lib/sites/i18n";
 import type { DeliveryChannel, HeroContrastMode, QuizGift, QuizSchema, StartBullet, ThemeConfig, ThemePreset } from "@/lib/sites/quiz-schema";
-import { questionPhrase, stripMarkers, tightenHeadline } from "@/lib/sites/quiz-polish";
+import { stripMarkers, tightenHeadline } from "@/lib/sites/quiz-polish";
 import { contrastInk, quizPalette, type QuizPalette } from "@/lib/sites/theme";
 
 const ICONS = { check: Check, clock: Clock, home: Home, map: MapPin, shield: Shield, star: Star, wallet: Wallet };
 
-export function stepsLeftLabel(count: number) {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  const word = mod10 === 1 && mod100 !== 11 ? "шаг" : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? "шага" : "шагов";
-  return `${count} ${word}`;
+export function stepsLeftLabel(count: number, language: SiteLanguage = "ru") {
+  return formatStepsLeft(count, language);
 }
 
 export function StartScreen({
@@ -282,6 +280,8 @@ function Copy({
   onStart: () => void;
 }) {
   const start = schema.startScreen;
+  const lang = normalizeSiteLanguage(schema.language);
+  const dict = getSiteDictionary(lang);
   const centered = align === "center";
   const editorial = start.layout === "editorial_split" && !compact;
   const ink = contrastInk(palette.accent);
@@ -337,7 +337,7 @@ function Copy({
       ) : null}
       <div className={ctaRow(sideBySide, centered, compact, editorial)}>
         <QuizCtaButton
-          label={start.ctaText || "Начать"}
+          label={start.ctaText || dict.startCta}
           accent={palette.accent}
           radius={palette.radius}
           animation={start.ctaAnimation}
@@ -346,16 +346,16 @@ function Copy({
           onClick={onStart}
         />
         {gifts.length === 1 && !centered ? (
-          <GiftCard gift={gifts[0]!} dark={tone.dark} locked label={schema.giftsConfig.sectionLabel} width={compact ? "full" : "aside"} />
+          <GiftCard gift={gifts[0]!} dark={tone.dark} locked label={schema.giftsConfig.sectionLabel} width={compact ? "full" : "aside"} language={lang} />
         ) : null}
       </div>
       {start.ctaMicroText.show && start.ctaMicroText.text ? (
-        <p className="mt-2 break-words text-[11px]" style={{ color: tone.muted }}><span>{liveMicro(start.ctaMicroText.text, schema.steps.length)}</span></p>
+        <p className="mt-2 break-words text-[11px]" style={{ color: tone.muted }}><span>{liveMicro(start.ctaMicroText.text, schema.steps.length, lang)}</span></p>
       ) : null}
       {trust && !trustOnTop ? <div className={`mt-5 flex ${centered ? "justify-center" : ""}`}>{trust}</div> : null}
       {gifts.length > 1 || (gifts.length === 1 && centered) ? (
         <div className={`mt-3 min-w-0 ${compact || editorial ? "grid gap-2 @min-[1200px]/stage:grid-cols-2" : gifts.length > 2 ? "grid grid-cols-3 gap-2" : "grid grid-cols-2 gap-2"}`}>
-          {gifts.map((gift) => <GiftCard key={gift.id} gift={gift} dark={tone.dark} locked label={schema.giftsConfig.sectionLabel} />)}
+          {gifts.map((gift) => <GiftCard key={gift.id} gift={gift} dark={tone.dark} locked label={schema.giftsConfig.sectionLabel} language={lang} />)}
         </div>
       ) : null}
     </div>
@@ -382,7 +382,7 @@ function BrandMark({
   return (
     <div className={`flex max-w-full items-center ${className ?? ""} ${light ? "absolute" : ""}`}>
       {logo ? (
-        <img src={logo} alt={name || "Логотип"} className="max-h-8 w-auto max-w-full object-contain sm:max-h-9" />
+        <img src={logo} alt={name || "Logo"} className="max-h-8 w-auto max-w-full object-contain sm:max-h-9" />
       ) : (
         <span className="text-xs font-medium tracking-wide" style={light ? { color: "#F4F4F5" } : undefined}>{name}</span>
       )}
@@ -462,7 +462,7 @@ function FaceStack({ start, theme, kind }: { start: QuizSchema["startScreen"]; t
 
 const BRAND_MARKS = ["A", "N", "S", "K"];
 
-export function GiftCard({ gift, dark, locked, action, label, channel = "page", width = "full" }: { gift: QuizGift; dark: boolean; locked?: boolean; action?: boolean; label?: string; channel?: DeliveryChannel; width?: "full" | "aside" }) {
+export function GiftCard({ gift, dark, locked, action, label, channel = "page", width = "full", language = "ru" }: { gift: QuizGift; dark: boolean; locked?: boolean; action?: boolean; label?: string; channel?: DeliveryChannel; width?: "full" | "aside"; language?: SiteLanguage }) {
   const direct = action && channel === "page";
   const aside = width === "aside";
   return (
@@ -472,7 +472,7 @@ export function GiftCard({ gift, dark, locked, action, label, channel = "page", 
         {label ? <p className="mb-1 text-[10px] uppercase tracking-[0.08em] opacity-55"><span>{label}</span></p> : null}
         <p className="truncate text-xs font-medium"><span>{gift.title}</span></p>
         {gift.subtitle ? <p className="truncate text-[11px] opacity-70"><span>{gift.subtitle}</span></p> : null}
-        {direct ? <GiftAction gift={gift} /> : null}
+        {direct ? <GiftAction gift={gift} language={language} /> : null}
       </div>
       {locked ? <Lock size={13} strokeWidth={1.5} className="shrink-0 opacity-70" /> : <GiftMark gift={gift} channel={channel} />}
     </div>
@@ -490,18 +490,19 @@ function Cover({ gift, dark }: { gift: QuizGift; dark: boolean }) {
   );
 }
 
-function GiftAction({ gift }: { gift: QuizGift }) {
+function GiftAction({ gift, language }: { gift: QuizGift; language: SiteLanguage }) {
+  const dict = getSiteDictionary(language);
   if (gift.type === "file" && gift.fileUrl) {
     return (
       <a className="mt-1 inline-flex text-[11px] font-medium underline underline-offset-2" href={gift.fileUrl} download={gift.fileName || undefined} target="_blank" rel="noreferrer">
-        <span>{gift.actionLabel || "Скачать файл"}</span>
+        <span>{gift.actionLabel || dict.downloadFile}</span>
       </a>
     );
   }
   if (gift.type === "link" && gift.actionUrl) {
     return (
       <a className="mt-1 inline-flex text-[11px] font-medium underline underline-offset-2" href={gift.actionUrl} target="_blank" rel="noreferrer">
-        <span>{gift.actionLabel || "Открыть каталог"}</span>
+        <span>{gift.actionLabel || dict.openCatalog}</span>
       </a>
     );
   }
@@ -509,6 +510,8 @@ function GiftAction({ gift }: { gift: QuizGift }) {
 }
 
 export function UnlockedGifts({ schema, palette }: { schema: QuizSchema; palette: QuizPalette }) {
+  const lang = normalizeSiteLanguage(schema.language);
+  const dict = getSiteDictionary(lang);
   const config = schema.giftsConfig;
   const channel = config.deliveryChannel;
   const gifts = config.showOnThankYou ? config.items : [];
@@ -516,7 +519,7 @@ export function UnlockedGifts({ schema, palette }: { schema: QuizSchema; palette
   if (gifts.length === 0 && channel === "page" && !hasResult) return null;
   if (gifts.length === 0 && !hasResult) return null;
   const dark = palette.bg === "#0A0A0C";
-  const status = channel === "messenger" ? "Отправляем в мессенджер" : channel === "email" ? "Отправлено на email" : "Доступ открыт";
+  const status = channel === "messenger" ? dict.deliveryStatusMessenger : channel === "email" ? dict.deliveryStatusEmail : dict.deliveryStatusPage;
   const StatusIcon = channel === "email" ? Mail : channel === "messenger" ? ArrowUpRight : CheckCircle2;
   const messenger = httpUrl(config.messengerUrl);
   return (
@@ -527,22 +530,22 @@ export function UnlockedGifts({ schema, palette }: { schema: QuizSchema; palette
       </p>
       {channel === "email" ? (
         <p className="mb-3 rounded-2xl px-3 py-3 text-sm leading-6" style={glass(dark)}>
-          <span>{config.emailNote?.trim() || "Проверьте «Входящие» или папку «Спам» — отправили расчёт и файл."}</span>
+          <span>{config.emailNote?.trim() || dict.deliveryEmailFallback}</span>
         </p>
       ) : null}
       {channel === "messenger" && !messenger ? (
         <p className="mb-3 text-sm leading-6" style={{ color: palette.muted }}>
-          <span>Материал направляется в мессенджер, в котором вы оставили контакт.</span>
+          <span>{dict.deliveryMessengerFallback}</span>
         </p>
       ) : null}
       {gifts.length > 0 ? (
         <div className="grid gap-2">
-          {gifts.map((gift) => <GiftCard key={gift.id} gift={gift} dark={dark} channel={channel} action={channel === "page"} />)}
+          {gifts.map((gift) => <GiftCard key={gift.id} gift={gift} dark={dark} channel={channel} action={channel === "page"} language={lang} />)}
         </div>
       ) : null}
       {channel === "messenger" && messenger ? (
         <a className="mt-3 inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold text-[#fff]" href={messenger} target="_blank" rel="noreferrer" style={{ background: palette.accent }}>
-          <span>Открыть мессенджер</span>
+          <span>{dict.openMessenger}</span>
           <ArrowUpRight size={16} strokeWidth={1.75} />
         </a>
       ) : null}
@@ -629,8 +632,8 @@ function glass(dark: boolean): CSSProperties {
     : { background: "rgba(255,255,255,0.74)", border: "1px solid rgba(9,9,11,0.10)", color: "#09090B" };
 }
 
-function liveMicro(text: string, count: number) {
-  return text.replace(/\d+\s*вопрос(?:а|ов)?/i, questionPhrase(count));
+function liveMicro(text: string, count: number, language: SiteLanguage) {
+  return replaceMicroQuestionCount(text, count, language);
 }
 
 function heroFrame(theme: ThemeConfig, mode: HeroContrastMode | undefined): ThemeConfig {

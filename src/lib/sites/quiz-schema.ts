@@ -1,6 +1,7 @@
 import type { MessengerOption } from "@/lib/sites/contact-channels";
+import { formatQuizMicroText, getSiteDictionary, getSiteLanguageConfig, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 
-export type { MessengerOption };
+export type { MessengerOption, SiteLanguage };
 
 export type ThemePreset = "dark_premium" | "light_minimal" | "editorial_warm";
 
@@ -230,18 +231,20 @@ export type QuizCalculatingConfig = {
 export const DEFAULT_CALC_TITLE = "Готовим ваш персональный расчёт…";
 export const DEFAULT_CALC_STEPS = ["Анализируем ваши ответы", "Подбираем подходящие варианты", "Формируем расчёт и бонус"];
 
-export function resolveCalculating(config?: QuizCalculatingConfig) {
+export function resolveCalculating(config?: QuizCalculatingConfig, language: SiteLanguage = "ru") {
+  const dict = getSiteDictionary(language);
   const steps = (config?.steps ?? []).map((item) => item.trim()).filter(Boolean).slice(0, 4);
   const duration: CalcDuration = config?.durationMs === 1500 || config?.durationMs === 4000 ? config.durationMs : 2500;
   return {
     enabled: config?.enabled === true,
-    title: config?.title?.trim() || DEFAULT_CALC_TITLE,
-    steps: steps.length > 0 ? steps : [...DEFAULT_CALC_STEPS],
+    title: config?.title?.trim() || dict.calculatingTitle,
+    steps: steps.length > 0 ? steps : [...dict.calculatingSteps],
     durationMs: duration,
   };
 }
 
 export type QuizSchema = {
+  language?: SiteLanguage;
   startScreen: StartScreen;
   giftsConfig: GiftsConfig;
   steps: QuizStep[];
@@ -339,59 +342,56 @@ export function emptySeo(title = ""): SeoConfig {
   return { title, description: "", ogImageUrl: "", faviconUrl: "" };
 }
 
-export function blankQuiz(title = "Новый квиз"): QuizSchema {
+export function blankQuiz(title?: string, language: SiteLanguage = "ru"): QuizSchema {
+  const lang = normalizeSiteLanguage(language);
+  const dict = getSiteDictionary(lang);
+  const langConfig = getSiteLanguageConfig(lang);
+  const resolvedTitle = title?.trim() || dict.blankQuizTitle;
+  const starterSteps = dict.blankSteps.map((item, order) => step(item.id, order, item.title, "single_choice", [...item.options]));
   return {
+    language: lang,
     startScreen: {
       enabled: true,
       layout: "cinematic_hero",
       brand: { show: true, name: "", logoUrl: "" },
-      eyebrow: { show: true, text: "2 минуты" },
-      trustBadge: { show: true, primaryText: "Без обязательств", secondaryText: "" },
+      eyebrow: { show: true, text: dict.blankEyebrow },
+      trustBadge: { show: true, primaryText: dict.trustNoObligation, secondaryText: "" },
       trustBadgePosition: "below_cta",
       trustBadgeVariant: "avatars",
       trustBadgeRating: "4.9",
       trustBadgeAvatars: [],
       heroContrastMode: "theme",
-      headline: title,
+      headline: resolvedTitle,
       highlightStyle: "badge",
-      subheadline: { show: true, text: "Ответьте на несколько вопросов. Мы посчитаем ориентир и свяжемся с вами." },
+      subheadline: { show: true, text: dict.blankSubheadline },
       bullets: {
         show: true,
         iconStyle: "check",
         layout: "auto",
-        items: [
-          bullet("b1", "Ориентир **за 2 минуты**"),
-          bullet("b2", "Без созвона, пока сами не попросите"),
-          bullet("b3", "Цифра в ответе, не презентация"),
-          bullet("b4", "Дальше пишет живой менеджер"),
-        ],
+        items: dict.blankBullets.map((textValue, index) => bullet(`b${index + 1}`, textValue)),
       },
-      ctaText: "Начать",
+      ctaText: dict.startCta,
       ctaAnimation: "sheen",
-      ctaMicroText: { show: true, text: "3 вопроса · займёт 45 сек" },
+      ctaMicroText: { show: true, text: formatQuizMicroText(starterSteps.length, lang) },
       media: { type: "none", url: null, overlayOpacity: 60, focalPoint: "center" },
     },
     giftsConfig: {
       showOnStart: true,
       showInProgress: true,
       showOnThankYou: true,
-      sectionLabel: "Бонус после прохождения",
+      sectionLabel: dict.bonusSectionLabel,
       deliveryChannel: "page",
       messengerUrl: null,
       emailNote: null,
-      items: [gift("gift-1", "file", "Чек-лист перед решением", "PDF · короткий разбор", "Скачать PDF")],
+      items: [gift("gift-1", "file", dict.blankGiftTitle, dict.blankGiftSubtitle, dict.downloadFile)],
     },
-    steps: [
-      step("budget", 0, "Какой бюджет вы рассматриваете?", "single_choice", ["До 1 млн", "1–3 млн", "3–8 млн", "От 8 млн"]),
-      step("timing", 1, "Когда планируете начать?", "single_choice", ["В этом месяце", "В этом квартале", "Просто сравниваю"]),
-      step("goal", 2, "Что для вас главное?", "single_choice", ["Цена", "Срок", "Качество", "Под ключ"]),
-    ],
-    calculator: { enabled: false, basePrice: 0, currency: "₽", label: "Ориентир" },
+    steps: starterSteps,
+    calculator: { enabled: false, basePrice: 0, currency: langConfig.defaultCurrency.symbol, label: dict.blankCalculatorLabel },
     leadScreen: {
-      headline: "Куда отправить результат?",
-      subheadline: "Менеджер напишет с конкретным следующим шагом.",
+      headline: dict.blankLeadHeadline,
+      subheadline: dict.blankLeadSubheadline,
       bonusText: "",
-      ctaText: "Получить расчёт",
+      ctaText: dict.blankLeadCta,
       askName: true,
       nameRequired: false,
       askPhone: true,
@@ -400,18 +400,18 @@ export function blankQuiz(title = "Новый квиз"): QuizSchema {
       emailRequired: false,
       askMessenger: true,
       messengers: ["whatsapp", "telegram", "phone"],
-      privacyText: "Нажимая кнопку, вы соглашаетесь на обработку контакта.",
+      privacyText: dict.privacyDefault,
     },
     thankYouScreen: {
-      headline: "Заявка принята",
-      subheadline: "Мы уже смотрим ответы и скоро напишем.",
+      headline: dict.thanksDefaultHeadline,
+      subheadline: dict.thanksDefaultSubheadline,
       showSummary: true,
       primaryAction: { label: "", url: "", type: "none" },
     },
     hideBranding: false,
     footer: emptyFooter(),
-    resultPreview: disabledResult(),
-    consultant: defaultConsultant(false),
+    resultPreview: disabledResult(lang),
+    consultant: defaultConsultant(false, lang),
   };
 }
 
@@ -443,29 +443,39 @@ function gift(id: string, type: GiftType, title: string, subtitle: string, actio
   return { id, type, title, subtitle, coverUrl: null, fileUrl: null, fileName: null, actionUrl: null, actionLabel };
 }
 
-export function newStep(order: number): QuizStep {
+export function newStep(order: number, language: SiteLanguage = "ru"): QuizStep {
+  const dict = getSiteDictionary(language);
   const id = `q-${Math.random().toString(36).slice(2, 8)}`;
-  return step(id, order, "Новый вопрос", "single_choice", ["Вариант 1", "Вариант 2", "Вариант 3"]);
+  return step(id, order, dict.newQuestionTitle, "single_choice", [
+    `${dict.optionPlaceholderPrefix} 1`,
+    `${dict.optionPlaceholderPrefix} 2`,
+    `${dict.optionPlaceholderPrefix} 3`,
+  ]);
 }
 
-export function parseQuizSchema(value: unknown): QuizSchema {
-  const fallback = blankQuiz();
-  if (!value || typeof value !== "object" || Array.isArray(value)) return fallback;
+export function parseQuizSchema(value: unknown, fallbackLanguage?: SiteLanguage): QuizSchema {
+  const defaultLang = normalizeSiteLanguage(fallbackLanguage);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return blankQuiz(undefined, defaultLang);
   const record = value as Record<string, unknown>;
-  const steps = Array.isArray(record.steps) ? record.steps.map(readStep).filter((item): item is QuizStep => item !== null) : [];
+  const language = normalizeSiteLanguage(record.language ?? defaultLang);
+  const fallback = blankQuiz(undefined, language);
+  const steps = Array.isArray(record.steps)
+    ? record.steps.map((item) => readStep(item, language)).filter((item): item is QuizStep => item !== null)
+    : [];
   const startScreen = readStart(record.startScreen, fallback.startScreen);
   return {
+    language,
     startScreen,
-    giftsConfig: readGifts(record.giftsConfig, legacyBonus(record.startScreen)),
+    giftsConfig: readGifts(record.giftsConfig, legacyBonus(record.startScreen), language),
     steps: (steps.length > 0 ? steps : fallback.steps).slice(0, 12).map((item, index) => ({ ...item, order: index })),
-    calculator: readCalculator(record.calculator),
+    calculator: readCalculator(record.calculator, language),
     ...optionalCalculating(record.calculatingScreen),
     leadScreen: readLead(record.leadScreen, fallback.leadScreen),
     thankYouScreen: readThanks(record.thankYouScreen, fallback.thankYouScreen),
-    resultPreview: readResult(record.resultPreview),
-    consultant: readConsultant(record.consultant),
+    resultPreview: readResult(record.resultPreview, language),
+    consultant: readConsultant(record.consultant, language),
     hideBranding: record.hideBranding === true,
-    footer: readFooter(record.footer),
+    footer: readFooter(record.footer, language),
     ...optionalIntegrations(record.integrations),
   };
 }
@@ -627,18 +637,19 @@ function readBullet(value: unknown): StartBullet | null {
   return { id: (text(record.id, "") || `b-${Math.random().toString(36).slice(2, 7)}`).slice(0, 40), text: line.slice(0, 120), ...(icon ? { icon: icon.slice(0, 20) } : {}) };
 }
 
-function readGifts(value: unknown, bonusBadge: string): GiftsConfig {
+function readGifts(value: unknown, bonusBadge: string, language: SiteLanguage = "ru"): GiftsConfig {
+  const dict = getSiteDictionary(language);
   const record = asRecord(value);
-  const items = Array.isArray(record.items) ? record.items.map(readGift).filter((item): item is QuizGift => item !== null).slice(0, 3) : [];
+  const items = Array.isArray(record.items) ? record.items.map((item) => readGift(item, language)).filter((item): item is QuizGift => item !== null).slice(0, 3) : [];
   if (items.length === 0 && bonusBadge.trim()) {
-    items.push(gift("legacy-bonus", "discount", bonusBadge.trim().slice(0, 120), "", "Открыть"));
+    items.push(gift("legacy-bonus", "discount", bonusBadge.trim().slice(0, 120), "", dict.openAction));
   }
   const channel = record.deliveryChannel === "messenger" || record.deliveryChannel === "email" ? record.deliveryChannel : "page";
   return {
     showOnStart: record.showOnStart !== false,
     showInProgress: record.showInProgress !== false,
     showOnThankYou: record.showOnThankYou !== false,
-    sectionLabel: text(record.sectionLabel, "Бонус после прохождения").slice(0, 60),
+    sectionLabel: text(record.sectionLabel, dict.bonusSectionLabel).slice(0, 60),
     deliveryChannel: channel,
     messengerUrl: text(record.messengerUrl, "").slice(0, 300) || null,
     emailNote: text(record.emailNote, "").slice(0, 180) || null,
@@ -646,7 +657,8 @@ function readGifts(value: unknown, bonusBadge: string): GiftsConfig {
   };
 }
 
-function readGift(value: unknown): QuizGift | null {
+function readGift(value: unknown, language: SiteLanguage = "ru"): QuizGift | null {
+  const dict = getSiteDictionary(language);
   const record = asRecord(value);
   const title = text(record.title, "");
   if (!title) return null;
@@ -660,11 +672,12 @@ function readGift(value: unknown): QuizGift | null {
     fileUrl: text(record.fileUrl, "") || null,
     fileName: text(record.fileName, "") || null,
     actionUrl: text(record.actionUrl, "") || null,
-    actionLabel: text(record.actionLabel, type === "link" ? "Открыть каталог" : type === "file" ? "Скачать PDF" : "Открыть").slice(0, 40),
+    actionLabel: text(record.actionLabel, type === "link" ? dict.openCatalog : type === "file" ? dict.downloadFile : dict.openAction).slice(0, 40),
   };
 }
 
-function readStep(value: unknown): QuizStep | null {
+function readStep(value: unknown, language: SiteLanguage = "ru"): QuizStep | null {
+  const dict = getSiteDictionary(language);
   const record = asRecord(value);
   const title = text(record.title, text(record.question, ""));
   if (!title) return null;
@@ -682,7 +695,7 @@ function readStep(value: unknown): QuizStep | null {
     required: typeof record.required === "boolean" ? record.required : !dated,
     type,
     ...(allowMultiple ? { allowMultiple: true } : {}),
-    options: options.length > 0 ? options : [option(`${id}-1`, "Да"), option(`${id}-2`, "Нет")],
+    options: options.length > 0 ? options : [option(`${id}-1`, dict.yesLabel), option(`${id}-2`, dict.noLabel)],
     sliderConfig: readSlider(record.sliderConfig),
     ...optionalSliderColor(record.sliderColor),
     ...optionalFileHint(record.fileHint),
@@ -783,13 +796,15 @@ function readSlider(value: unknown): SliderConfig {
   };
 }
 
-function readCalculator(value: unknown): QuizSchema["calculator"] {
+function readCalculator(value: unknown, language: SiteLanguage = "ru"): QuizSchema["calculator"] {
+  const dict = getSiteDictionary(language);
+  const langConfig = getSiteLanguageConfig(language);
   const record = asRecord(value);
   return {
     enabled: record.enabled === true,
     basePrice: Math.max(0, number(record.basePrice, 0)),
-    currency: text(record.currency, "₽").slice(0, 8),
-    label: text(record.label, "Ориентир").slice(0, 40),
+    currency: text(record.currency, langConfig.defaultCurrency.symbol).slice(0, 8),
+    label: text(record.label, dict.blankCalculatorLabel).slice(0, 40),
   };
 }
 
@@ -864,15 +879,18 @@ function readThanks(value: unknown, fallback: QuizSchema["thankYouScreen"]): Qui
   };
 }
 
-export function defaultConsultant(enabled = false): QuizConsultant {
+export function defaultConsultant(enabled = false, language: SiteLanguage = "ru"): QuizConsultant {
+  const lang = normalizeSiteLanguage(language);
+  const dict = getSiteDictionary(lang);
+  const aiVoiceLocale: VoiceLocale = lang === "en" || lang === "es" || lang === "de" ? lang : lang === "ru" ? "ru" : "en";
   return {
     enabled,
     defaultMode: "text",
-    name: "Алексей Громов",
-    role: "Эксперт",
+    name: lang === "ru" || lang === "uk" ? "Алексей Громов" : "Alexey Gromov",
+    role: dict.consultantDefaultRole,
     avatarUrl: null,
     aiAvatarId: "alexei",
-    aiVoiceLocale: "ru",
+    aiVoiceLocale,
     showOnLeadScreen: false,
   };
 }
@@ -888,12 +906,12 @@ export function emptyHelper(): StepHelper {
   };
 }
 
-function readConsultant(value: unknown): QuizConsultant {
+function readConsultant(value: unknown, language: SiteLanguage = "ru"): QuizConsultant {
   const record = asRecord(value);
-  if (Object.keys(record).length === 0) return defaultConsultant(false);
-  const base = defaultConsultant(false);
+  const base = defaultConsultant(false, language);
+  if (Object.keys(record).length === 0) return base;
   const mode: ConsultantMode = record.defaultMode === "ai_avatar" || record.defaultMode === "custom_video" ? record.defaultMode : "text";
-  const locale: VoiceLocale = record.aiVoiceLocale === "en" || record.aiVoiceLocale === "es" || record.aiVoiceLocale === "de" ? record.aiVoiceLocale : "ru";
+  const locale: VoiceLocale = record.aiVoiceLocale === "en" || record.aiVoiceLocale === "es" || record.aiVoiceLocale === "de" || record.aiVoiceLocale === "ru" ? record.aiVoiceLocale : base.aiVoiceLocale;
   return {
     enabled: record.enabled === true,
     defaultMode: mode,
@@ -932,13 +950,15 @@ function readHelper(value: unknown, expertTip: string): StepHelper {
   };
 }
 
-export function disabledResult(): ResultPreview {
+export function disabledResult(language: SiteLanguage = "ru"): ResultPreview {
+  const dict = getSiteDictionary(language);
+  const langConfig = getSiteLanguageConfig(language);
   return {
     enabled: false,
     template: "financial_forecast",
-    loader: { enabled: true, durationMs: 1300, steps: ["Анализируем ваши параметры…", "Рассчитываем сценарии…", "Расчёт готов"] },
-    currency: { symbol: "$", position: "before", decimals: 0 },
-    eyebrow: "Ваш результат",
+    loader: { enabled: true, durationMs: 1300, steps: [...dict.calculatingSteps] },
+    currency: { symbol: langConfig.defaultCurrency.symbol, position: langConfig.defaultCurrency.position, decimals: 0 },
+    eyebrow: dict.resultEyebrow,
     defaultHeadline: "",
     defaultDescription: "",
     rules: [],
@@ -946,16 +966,16 @@ export function disabledResult(): ResultPreview {
     table: null,
     matches: null,
     audit: null,
-    lockBadgeText: "Полный расчёт — в WhatsApp",
-    footnote: "Предварительный расчёт. Точные условия зафиксируем в мессенджере.",
+    lockBadgeText: dict.resultLockBadge,
+    footnote: dict.resultFootnote,
     revealFullResultOnThankYou: false,
   };
 }
 
-function readResult(value: unknown): ResultPreview {
+function readResult(value: unknown, language: SiteLanguage = "ru"): ResultPreview {
   const record = asRecord(value);
-  if (Object.keys(record).length === 0) return disabledResult();
-  const base = disabledResult();
+  const base = disabledResult(language);
+  if (Object.keys(record).length === 0) return base;
   const template: ResultTemplate =
     record.template === "estimate_breakdown" || record.template === "curated_match" || record.template === "diagnostic_audit" || record.template === "financial_forecast"
       ? record.template
@@ -972,8 +992,8 @@ function readResult(value: unknown): ResultPreview {
       steps: steps.length > 0 ? steps : base.loader.steps,
     },
     currency: {
-      symbol: text(currency.symbol, "$").slice(0, 8),
-      position: currency.position === "after" ? "after" : "before",
+      symbol: text(currency.symbol, base.currency.symbol).slice(0, 8),
+      position: currency.position === "after" ? "after" : currency.position === "before" ? "before" : base.currency.position,
       decimals: Math.min(2, Math.max(0, Math.round(number(currency.decimals, 0)))),
     },
     eyebrow: text(record.eyebrow, base.eyebrow).slice(0, 40),
@@ -1155,9 +1175,11 @@ export function parseSeo(value: unknown, title = ""): SeoConfig {
   };
 }
 
-function readFooter(value: unknown): QuizFooterConfig {
+function readFooter(value: unknown, language: SiteLanguage = "ru"): QuizFooterConfig {
   const record = asRecord(value);
-  const links = Array.isArray(record.links) ? record.links.map(readFooterLink).filter((item): item is QuizFooterLink => item !== null).slice(0, 12) : [];
+  const links = Array.isArray(record.links)
+    ? record.links.map((item) => readFooterLink(item, language)).filter((item): item is QuizFooterLink => item !== null).slice(0, 12)
+    : [];
   return {
     enabled: record.enabled === true,
     companyName: text(record.companyName, "").slice(0, 120),
@@ -1168,7 +1190,8 @@ function readFooter(value: unknown): QuizFooterConfig {
   };
 }
 
-function readFooterLink(value: unknown): QuizFooterLink | null {
+function readFooterLink(value: unknown, language: SiteLanguage = "ru"): QuizFooterLink | null {
+  const dict = getSiteDictionary(language);
   const record = asRecord(value);
   const label = text(record.label, "").slice(0, 80);
   const url = text(record.url, "").slice(0, 400);
@@ -1176,7 +1199,7 @@ function readFooterLink(value: unknown): QuizFooterLink | null {
   if (!label && !url && !content) return null;
   return {
     id: (text(record.id, "") || `doc-${Math.random().toString(36).slice(2, 8)}`).slice(0, 40),
-    label: label || "Документ",
+    label: label || dict.footerDocumentFallbackLabel,
     mode: record.mode === "url" ? "url" : "modal",
     url,
     content,

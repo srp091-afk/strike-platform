@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Lock, Unlock } from "lucide-react";
 
+import { getSiteDictionary, type SiteLanguage } from "@/lib/sites/i18n";
 import type { ComputedQuizResult } from "@/lib/sites/quiz-calculator";
 import type { ThemeConfig } from "@/lib/sites/quiz-schema";
 import type { QuizPalette } from "@/lib/sites/theme";
@@ -37,6 +38,7 @@ export function ResultPreviewCard({
   result,
   theme,
   palette,
+  language = "ru",
   unlocked = false,
   compact = false,
   onBack,
@@ -44,26 +46,28 @@ export function ResultPreviewCard({
   result: ComputedQuizResult;
   theme: ThemeConfig;
   palette: QuizPalette;
+  language?: SiteLanguage;
   unlocked?: boolean;
   compact?: boolean;
   onBack?: () => void;
 }) {
+  const dict = getSiteDictionary(language);
   const surface = kpiSurface(theme.preset);
   return (
     <section className="grid gap-4">
       <div className="flex items-center justify-between gap-3">
         {onBack ? (
           <button type="button" className="text-sm" style={{ color: palette.muted }} onClick={onBack}>
-            <span>← Назад</span>
+            <span>{`← ${dict.back}`}</span>
           </button>
         ) : <span />}
         {unlocked ? (
           <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium" style={{ background: "#DCFCE7", color: "#166534" }}>
             <Unlock size={12} />
-            <span>Полный расчёт открыт</span>
+            <span>{dict.resultUnlocked}</span>
           </span>
         ) : (
-          <span className="text-xs" style={{ color: palette.muted }}><span>Расчёт готов</span></span>
+          <span className="text-xs" style={{ color: palette.muted }}><span>{dict.resultReady}</span></span>
         )}
       </div>
       <p className="text-[11px] font-semibold tracking-[0.16em]" style={{ color: palette.accent }}>

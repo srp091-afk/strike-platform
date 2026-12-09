@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { Pause, Play, Volume2, VolumeX, X } from "lucide-react";
 
 import { AI_AVATARS, consultantPortrait, findAvatar } from "@/lib/sites/ai-avatars";
+import { getSiteDictionary, type SiteLanguage } from "@/lib/sites/i18n";
 import type { ConsultantMode, QuizConsultant, QuizStep, StepHelper, ThemePreset } from "@/lib/sites/quiz-schema";
 import type { QuizPalette } from "@/lib/sites/theme";
 
@@ -89,6 +90,7 @@ export function ConsultantHost({
   stepId,
   variant,
   tone,
+  language = "ru",
 }: {
   resolved: ResolvedConsultant;
   palette: QuizPalette;
@@ -97,12 +99,13 @@ export function ConsultantHost({
   stepId: string;
   variant: "card" | "bubble";
   tone: NoteTone;
+  language?: SiteLanguage;
 }) {
   if (variant === "bubble") {
     if (resolved.mode !== "video") return null;
-    return <VideoBubble resolved={resolved} palette={palette} framed={framed} stepId={stepId} />;
+    return <VideoBubble resolved={resolved} palette={palette} framed={framed} stepId={stepId} language={language} />;
   }
-  return <StepConsultantWidget resolved={resolved} palette={palette} compact={compact} framed={framed} stepId={stepId} tone={tone} />;
+  return <StepConsultantWidget resolved={resolved} palette={palette} compact={compact} framed={framed} stepId={stepId} tone={tone} language={language} />;
 }
 
 export function StepConsultantWidget({
@@ -112,6 +115,7 @@ export function StepConsultantWidget({
   framed,
   stepId,
   tone,
+  language = "ru",
 }: {
   resolved: ResolvedConsultant;
   palette: QuizPalette;
@@ -119,9 +123,10 @@ export function StepConsultantWidget({
   framed: boolean;
   stepId: string;
   tone: NoteTone;
+  language?: SiteLanguage;
 }) {
   void framed;
-  return <Editorial resolved={resolved} palette={palette} compact={compact} stepId={stepId} tone={tone} />;
+  return <Editorial resolved={resolved} palette={palette} compact={compact} stepId={stepId} tone={tone} language={language} />;
 }
 
 export function ExpertSign({ consultant, palette }: { consultant: QuizConsultant; palette: QuizPalette }) {
@@ -137,23 +142,24 @@ export function ExpertSign({ consultant, palette }: { consultant: QuizConsultant
   );
 }
 
-function Editorial({ resolved, palette, compact, stepId, tone }: { resolved: ResolvedConsultant; palette: QuizPalette; compact: boolean; stepId: string; tone: NoteTone }) {
+function Editorial({ resolved, palette, compact, stepId, tone, language }: { resolved: ResolvedConsultant; palette: QuizPalette; compact: boolean; stepId: string; tone: NoteTone; language: SiteLanguage }) {
+  const dict = getSiteDictionary(language);
   const ink = NOTES[tone];
   const copy = (
     <div key={stepId} className={compact ? "mt-2" : "mt-2 lg:mt-0"} style={{ animation: "quiz-note-in 220ms ease-out" }}>
       {resolved.placeholder ? (
-        <p className="break-words text-[14px] italic leading-[1.65]" style={{ color: ink.placeholder }}><span>Добавьте комментарий эксперта в панели справа…</span></p>
+        <p className="break-words text-[14px] italic leading-[1.65]" style={{ color: ink.placeholder }}><span>{dict.consultantPlaceholder}</span></p>
       ) : resolved.text ? (
         <p className="break-words text-[14px] leading-[1.65]"><Rich text={resolved.text} body={ink.body} strong={ink.strong} /></p>
       ) : null}
     </div>
   );
   const video = resolved.mode === "video" ? (
-    <PortraitVideo src={resolved.videoUrl} poster={resolved.poster} stepId={stepId} className={compact ? "mt-3 aspect-video w-full max-w-[160px]" : "mt-3 aspect-video w-full max-w-[160px] lg:mb-5 lg:mt-0 lg:aspect-[4/5] lg:max-w-[220px]"} />
+    <PortraitVideo src={resolved.videoUrl} poster={resolved.poster} stepId={stepId} language={language} className={compact ? "mt-3 aspect-video w-full max-w-[160px]" : "mt-3 aspect-video w-full max-w-[160px] lg:mb-5 lg:mt-0 lg:aspect-[4/5] lg:max-w-[220px]"} />
   ) : null;
   return (
     <aside className={`flex min-w-0 flex-col ${compact ? "" : "lg:border-l lg:py-1 lg:pl-7"}`} style={compact ? undefined : { borderColor: ink.line }}>
-      <p className={`mb-3 text-[10.5px] font-medium uppercase tracking-[0.14em] ${compact ? "hidden" : "hidden lg:block"}`} style={{ color: ink.label }}><span>Комментарий эксперта</span></p>
+      <p className={`mb-3 text-[10.5px] font-medium uppercase tracking-[0.14em] ${compact ? "hidden" : "hidden lg:block"}`} style={{ color: ink.label }}><span>{dict.consultantLabel}</span></p>
       {video}
       {resolved.placeholder || resolved.text ? copy : null}
       <div className={compact ? "order-first" : "order-first lg:order-none"}>
@@ -186,13 +192,14 @@ function Caption({ text, palette }: { text: string; palette: QuizPalette }) {
   );
 }
 
-function VideoBubble({ resolved, palette, framed, stepId }: { resolved: ResolvedConsultant; palette: QuizPalette; framed: boolean; stepId: string }) {
-  const [open, setOpen] = useState(false);
+function VideoBubble({ resolved, palette, framed, stepId, language }: { resolved: ResolvedConsultant; palette: QuizPalette; framed: boolean; stepId: string; language: SiteLanguage }) {
+  const dict = getSiteDictionary(language);
+  const [openStepId, setOpenStepId] = useState<string | null>(null);
+  const open = openStepId === stepId;
   const preview = useRef<HTMLVideoElement>(null);
   const modal = useRef<HTMLVideoElement>(null);
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
-    setOpen(false);
     const node = preview.current;
     return () => {
       if (!node) return;
@@ -206,23 +213,23 @@ function VideoBubble({ resolved, palette, framed, stepId }: { resolved: Resolved
       <button
         type="button"
         className={`${framed ? "absolute" : "fixed"} bottom-4 right-4 z-20 grid justify-items-end gap-1`}
-        onClick={() => setOpen(true)}
+        onClick={() => setOpenStepId(stepId)}
       >
         <span className="relative grid h-[60px] w-[60px] place-items-center overflow-hidden rounded-full" style={{ boxShadow: `0 0 0 1px ${palette.accent}` }}>
           <video ref={preview} src={resolved.videoUrl} poster={resolved.poster ?? undefined} muted autoPlay loop playsInline className="h-full w-full object-cover" onLoadedMetadata={(event) => setSeconds(Math.round(event.currentTarget.duration || 0))} />
           <Play className="absolute h-4 w-4" color="#fff" fill="#fff" />
         </span>
-        <span className="text-[10px]" style={{ color: palette.muted }}><span>{`Подсказка · ${clock(seconds)}`}</span></span>
+        <span className="text-[10px]" style={{ color: palette.muted }}><span>{`${dict.consultantVideoHint} · ${clock(seconds)}`}</span></span>
       </button>
       {open ? (
         <div className={`${framed ? "absolute" : "fixed"} inset-0 z-30 flex items-end justify-center`} style={{ background: "rgba(0,0,0,0.55)" }}>
           <div className="w-full max-w-sm rounded-t-2xl p-4" style={{ background: palette.bg, color: palette.fg }}>
             <div className="mb-3 flex justify-end">
-              <button type="button" aria-label="Закрыть" onClick={() => { modal.current?.pause(); setOpen(false); }}>
+              <button type="button" aria-label={dict.closeAria} onClick={() => { modal.current?.pause(); setOpenStepId(null); }}>
                 <X className="h-4 w-4" color={palette.fg} />
               </button>
             </div>
-            <PortraitVideo src={resolved.videoUrl} poster={resolved.poster} stepId={stepId} className="aspect-[4/5] w-full" startWithSound videoRef={modal} />
+            <PortraitVideo src={resolved.videoUrl} poster={resolved.poster} stepId={stepId} language={language} className="aspect-[4/5] w-full" startWithSound videoRef={modal} />
             {resolved.text ? <div className="mt-3"><Caption text={resolved.text} palette={palette} /></div> : null}
           </div>
         </div>
@@ -235,6 +242,7 @@ function PortraitVideo({
   src,
   poster,
   stepId,
+  language,
   className,
   startWithSound = false,
   videoRef,
@@ -242,10 +250,12 @@ function PortraitVideo({
   src: string;
   poster: string | null;
   stepId: string;
+  language: SiteLanguage;
   className: string;
   startWithSound?: boolean;
   videoRef?: RefObject<HTMLVideoElement | null>;
 }) {
+  const dict = getSiteDictionary(language);
   const local = useRef<HTMLVideoElement>(null);
   const ref = videoRef ?? local;
   const [sound, setSound] = useState(startWithSound);
@@ -310,7 +320,7 @@ function PortraitVideo({
           ) : (
             <button type="button" className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px]" style={{ background: "rgba(0,0,0,0.45)", color: "#fff" }} onClick={enableSound}>
               <Volume2 className="h-3.5 w-3.5" color="#fff" />
-              <span>Включить звук</span>
+              <span>{dict.unmuteVideo}</span>
             </button>
           )}
           {sound ? (

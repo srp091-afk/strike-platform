@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, ArrowUpRight, Check, Copy, CopyPlus, FilePlus2, Inbox, Loader2, Trash2 } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, ChevronDown, Copy, CopyPlus, FilePlus2, Globe, Inbox, Loader2, Trash2 } from "lucide-react";
 
 import { createManualLanding, createManualQuiz, deleteSite, duplicateSite } from "@/app/funnels/site-actions";
 import { toast } from "@/components/ui/toaster";
 import type { LandingListItem } from "@/lib/landing-types";
+import { detectPromptLanguage, getSiteDictionary, getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 import type { SiteCardPreview } from "@/lib/sites/site-preview";
@@ -60,6 +61,8 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
   const [format, setFormat] = useState<(typeof SITE_FORMATS)[number]["id"]>("quiz");
   const [prompt, setPrompt] = useState("");
   const [preset, setPreset] = useState<ThemePreset>("dark_premium");
+  const [language, setLanguage] = useState<SiteLanguage>("ru");
+  const [languageManual, setLanguageManual] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [creatingBlank, setCreatingBlank] = useState(false);
   const [error, setError] = useState("");
@@ -102,12 +105,23 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
     router.push(!quiz ? `/funnels/builder?id=${site.id}` : kind === "leads" ? `/crm?siteId=${site.id}` : `/funnels/${site.id}`);
   }
 
+  function updatePrompt(nextValue: string) {
+    setPrompt(nextValue);
+    if (languageManual) return;
+    if (!nextValue.trim()) {
+      setLanguage("ru");
+      return;
+    }
+    const detected = detectPromptLanguage(nextValue);
+    if (detected) setLanguage(detected);
+  }
+
   async function generate() {
     const text = prompt.trim();
     if (text.length < 8 || generating || creatingBlank || (format !== "quiz" && format !== "landing")) return;
     if (format === "landing") {
       setGenerating(true);
-      router.push(`/funnels/builder?prompt=${encodeURIComponent(text)}`);
+      router.push(`/funnels/builder?prompt=${encodeURIComponent(text)}&lang=${encodeURIComponent(language)}`);
       return;
     }
     setGenerating(true);
@@ -115,7 +129,7 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
     const response = await fetch("/api/sites/generate-quiz", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ prompt: text, preset }),
+      body: JSON.stringify({ prompt: text, preset, language }),
     });
     const body = (await response.json()) as { id?: string; error?: string };
     if (!response.ok || !body.id) {
@@ -131,9 +145,10 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
     setCreatingBlank(true);
     setError("");
     try {
+      const dict = getSiteDictionary(language);
       const result = format === "landing"
-        ? await createManualLanding("Новый лендинг", preset)
-        : await createManualQuiz("Новый квиз", preset);
+        ? await createManualLanding(dict.blankLandingTitle, preset, language)
+        : await createManualQuiz(dict.blankQuizTitle, preset, language);
       router.push(format === "landing" ? `/funnels/builder?id=${result.id}` : `/funnels/${result.id}`);
     } catch (cause) {
       setCreatingBlank(false);
@@ -197,7 +212,7 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
             value={prompt}
             placeholder={format === "landing" ? PLACEHOLDER.landing : PLACEHOLDER.quiz}
             className="studio-plain min-h-[132px] w-full resize-none border-0 bg-transparent px-6 pb-4 pt-6 text-[16px] leading-relaxed text-zinc-950 outline-none placeholder:text-zinc-400"
-            onChange={(event) => setPrompt(event.target.value)}
+            onChange={(event) => updatePrompt(event.target.value)}
             onKeyDown={(event) => {
               if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
                 event.preventDefault();
@@ -205,17 +220,26 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
               }
             }}
           />
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-zinc-100 px-5 py-3.5">
-            <div className="inline-flex items-center rounded-xl border border-zinc-200/60 bg-zinc-100/80 p-1" role="radiogroup" aria-label="Тема">
-              {THEMES.map((item) => {
-                const selected = preset === item.id;
-                return (
-                  <button key={item.id} type="button" role="radio" aria-checked={selected} className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-all duration-150 active:scale-[0.98] ${selected ? "bg-white text-zinc-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950"}`} onClick={() => setPreset(item.id)}>
-                    <span className={`h-2.5 w-2.5 rounded-full ${item.swatch}`} />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 px-5 py-3.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center rounded-xl border border-zinc-200/60 bg-zinc-100/80 p-1" role="radiogroup" aria-label="Тема">
+                {THEMES.map((item) => {
+                  const selected = preset === item.id;
+                  return (
+                    <button key={item.id} type="button" role="radio" aria-checked={selected} className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-all duration-150 active:scale-[0.98] ${selected ? "bg-white text-zinc-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950"}`} onClick={() => setPreset(item.id)}>
+                      <span className={`h-2.5 w-2.5 rounded-full ${item.swatch}`} />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <LanguagePicker
+                value={language}
+                onChange={(next) => {
+                  setLanguage(next);
+                  setLanguageManual(true);
+                }}
+              />
             </div>
             <div className="flex items-center gap-2">
               <button type="button" className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 text-[13.5px] font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all duration-150 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950 active:scale-[0.98]" onClick={() => void blank()}>
@@ -243,7 +267,7 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
         {presets.map((item) => {
           const active = prompt === item.prompt;
           return (
-            <button key={item.label} type="button" className={`group inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12.5px] font-medium transition-all duration-150 active:scale-[0.98] ${active ? "border-zinc-300 bg-zinc-50 text-zinc-950" : "border-zinc-200 bg-transparent text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"}`} onClick={() => { setPrompt(item.prompt); field.current?.focus(); }}>
+            <button key={item.label} type="button" className={`group inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12.5px] font-medium transition-all duration-150 active:scale-[0.98] ${active ? "border-zinc-300 bg-zinc-50 text-zinc-950" : "border-zinc-200 bg-transparent text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"}`} onClick={() => { updatePrompt(item.prompt); field.current?.focus(); }}>
               <span>{item.label}</span>
               <ArrowUpRight className="h-3 w-3 text-zinc-400 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-zinc-700" />
             </button>
@@ -343,6 +367,8 @@ function SiteCover({ site }: { site: LandingListItem }) {
   const headline = stripMarkers(preview.headline || site.title);
   const brand = stripMarkers(preview.brandName);
   const published = site.status === "published";
+  const lang = normalizeSiteLanguage(preview.language);
+  const startLabel = getSiteDictionary(lang).startCta;
   return (
     <div className="relative h-[168px] overflow-hidden" style={{ background: surface.bg, color: surface.fg }}>
       {preview.backgroundImageUrl ? (
@@ -364,18 +390,95 @@ function SiteCover({ site }: { site: LandingListItem }) {
           <span className={`h-1.5 w-1.5 rounded-full ${published ? "bg-emerald-500" : "bg-zinc-400"}`} />
           <span>{published ? "Опубликован" : site.status === "paused" ? "Пауза" : "Черновик"}</span>
         </span>
+        {lang !== "ru" ? (
+          <span className="rounded-full bg-white/80 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-800 backdrop-blur-md">
+            <span>{lang}</span>
+          </span>
+        ) : null}
       </div>
       <div className="absolute inset-x-3 bottom-3">
         {brand && brand !== headline ? <p className="mb-1 truncate text-[10px] font-medium uppercase tracking-[0.14em]" style={{ color: surface.muted }}><span>{brand}</span></p> : null}
         <p className="line-clamp-2 text-[15px] font-semibold leading-5 tracking-tight" style={{ color: surface.fg }}><span>{headline}</span></p>
-        <span className="mt-2 inline-flex h-6 items-center rounded-full px-2.5 text-[10px] font-semibold" style={{ background: preview.accentColor, color: contrastInk(preview.accentColor) }}><span>Начать</span></span>
+        <span className="mt-2 inline-flex h-6 items-center rounded-full px-2.5 text-[10px] font-semibold" style={{ background: preview.accentColor, color: contrastInk(preview.accentColor) }}><span>{startLabel}</span></span>
       </div>
+    </div>
+  );
+}
+
+function LanguagePicker({ value, onChange }: { value: SiteLanguage; onChange: (language: SiteLanguage) => void }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const current = getSiteLanguageConfig(value);
+  const options = getSiteLanguageOptions();
+
+  useEffect(() => {
+    if (!open) return;
+    function onDocClick(event: MouseEvent) {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        aria-label="Язык сайта"
+        aria-expanded={open}
+        title="Язык сайта"
+        className="inline-flex h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-zinc-200/70 bg-zinc-100/80 px-3 text-[13px] font-medium text-zinc-800 transition-colors hover:border-zinc-300 hover:bg-zinc-100 active:scale-[0.98]"
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <Globe className="h-3.5 w-3.5 text-zinc-500" />
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">{current.shortLabel}</span>
+        <span className="max-w-[110px] truncate">{current.nativeName}</span>
+        <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+      </button>
+      {open ? (
+        <div
+          role="listbox"
+          aria-label="Выбор языка сайта"
+          className="absolute left-0 z-40 mt-1.5 max-h-72 w-60 overflow-y-auto rounded-xl border border-zinc-200 bg-white p-1.5 shadow-[0_14px_34px_-12px_rgba(0,0,0,0.22)]"
+        >
+          {options.map((option) => {
+            const selected = option.value === value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors ${selected ? "bg-zinc-100 font-medium text-zinc-950" : "text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950"}`}
+                onClick={() => {
+                  onChange(option.value);
+                  setOpen(false);
+                }}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="w-6 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">{option.shortLabel}</span>
+                  <span className="truncate">{option.label}</span>
+                </span>
+                {selected ? <Check className="h-3.5 w-3.5 shrink-0 text-zinc-900" /> : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 }
 
 function coverOf(site: LandingListItem): SiteCardPreview {
   return site.preview ?? {
+    language: "ru",
     preset: "dark_premium",
     accentColor: "#cf0234",
     backgroundImageUrl: null,

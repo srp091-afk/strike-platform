@@ -2,13 +2,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { Languages, Loader2, Sparkles } from "lucide-react";
 
 import { saveLandingDraft } from "@/app/funnels/actions";
 import { LandingView } from "@/components/landing-view";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select-field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toast } from "@/components/ui/toaster";
 import type { LandingRecord } from "@/lib/landing-types";
+import { getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 
 type AgentOption = { id: string; name: string };
 type ChatLine = { role: "user" | "assistant"; content: string };
@@ -20,10 +23,12 @@ export function FunnelStudio({
   agents,
   initialLanding,
   initialPrompt,
+  initialLanguage = "ru",
 }: {
   agents: AgentOption[];
   initialLanding: LandingRecord | null;
   initialPrompt: string;
+  initialLanguage?: SiteLanguage;
 }) {
   const [landing, setLanding] = useState<LandingRecord | null>(initialLanding);
   const [lines, setLines] = useState<ChatLine[]>(() =>
@@ -33,8 +38,10 @@ export function FunnelStudio({
   );
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
+  const [translating, setTranslating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const started = useRef(false);
+  const activeLanguage = normalizeSiteLanguage(landing?.document.language ?? initialLanguage);
 
   useEffect(() => {
     if (!initialPrompt || initialLanding || started.current) return;
@@ -57,6 +64,7 @@ export function FunnelStudio({
           prompt: text,
           landingId: landing?.id,
           agentId: landing?.agentId ?? null,
+          language: activeLanguage,
         }),
       });
       const payload = (await response.json()) as { landing?: LandingRecord; error?: string };
@@ -77,6 +85,34 @@ export function FunnelStudio({
     }
   }
 
+  async function translate(targetLanguage: SiteLanguage) {
+    if (!landing || translating) return;
+    setTranslating(true);
+    setNotice(null);
+    try {
+      const response = await fetch(`/api/funnels/${landing.id}/translate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetLanguage, landing }),
+      });
+      const payload = (await response.json().catch(() => null)) as { ok?: boolean; error?: string; landing?: LandingRecord } | null;
+      if (!response.ok || !payload?.ok || !payload.landing) {
+        const message = payload?.error || "Не удалось перевести лендинг.";
+        setNotice(message);
+        toast.error(message);
+        return;
+      }
+      setLanding(payload.landing);
+      const message = `Лендинг переведён на ${getSiteLanguageConfig(targetLanguage).nativeName}`;
+      setNotice(message);
+      toast.success(message);
+    } catch {
+      setNotice("Не удалось перевести лендинг.");
+      toast.error("Не удалось перевести лендинг.");
+    } finally {
+      setTranslating(false);
+    }
+  }
   async function persist(next: LandingRecord, published?: boolean) {
     setNotice(null);
     const document = {
@@ -168,7 +204,9 @@ export function FunnelStudio({
                 landing={landing}
                 agents={agents}
                 notice={notice}
+                translating={translating}
                 onChange={setLanding}
+                onTranslate={(targetLanguage) => void translate(targetLanguage)}
                 onSave={() => void persist(landing)}
                 onPublish={() => void persist(landing, true)}
               />
@@ -206,23 +244,49 @@ function SettingsForm({
   landing,
   agents,
   notice,
+  translating,
   onChange,
+  onTranslate,
   onSave,
   onPublish,
 }: {
   landing: LandingRecord;
   agents: AgentOption[];
   notice: string | null;
+  translating: boolean;
   onChange: (landing: LandingRecord) => void;
+  onTranslate: (targetLanguage: SiteLanguage) => void;
   onSave: () => void;
   onPublish: () => void;
 }) {
   function patch(partial: Partial<LandingRecord>) {
     onChange({ ...landing, ...partial });
   }
+  const currentLanguage = normalizeSiteLanguage(landing.document.language);
+  const languageOptions = getSiteLanguageOptions();
 
   return (
     <div className="grid gap-4 pb-6">
+      <div className="grid gap-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3.5">
+        <div className="flex items-center gap-2 text-xs font-semibold text-zinc-200">
+          <Languages className="size-3.5 text-zinc-400" />
+          <span>Язык сайта и перевод</span>
+        </div>
+        <SelectField
+          value={currentLanguage}
+          options={languageOptions.map((item) => ({ value: item.value, label: item.label }))}
+          onChange={(next) =>
+            onChange({
+              ...landing,
+              document: { ...landing.document, language: normalizeSiteLanguage(next) },
+            })
+          }
+        />
+        <Button type="button" variant="outline" disabled={translating} onClick={() => onTranslate(currentLanguage)}>
+          {translating ? <Loader2 className="mr-2 size-3.5 animate-spin" /> : <Sparkles className="mr-2 size-3.5" />}
+          {translating ? "Переводим…" : `Перевести весь сайт с ИИ (${getSiteLanguageConfig(currentLanguage).shortLabel})`}
+        </Button>
+      </div>
       <label className="grid gap-2">
         <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">Название</span>
         <input className={fieldClass} value={landing.title} onChange={(event) => patch({ title: event.target.value })} />

@@ -1,4 +1,5 @@
 import { detectCurrency } from "@/lib/sites/currency";
+import { formatQuestionCount, formatQuizMicroText, getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { emptyHelper, type QuizSchema, type QuizStep, type StartBullet } from "@/lib/sites/quiz-schema";
 
 const GENERIC_TITLES = new Set([
@@ -50,18 +51,75 @@ export function isQuestionHeadline(headline: string, firstQuestion = "") {
   return Boolean(question) && offer === question;
 }
 
-export function questionPhrase(count: number) {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  const word = mod10 === 1 && mod100 !== 11 ? "вопрос" : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? "вопроса" : "вопросов";
-  return `${count} ${word}`;
+export function questionPhrase(count: number, language: SiteLanguage = "ru") {
+  return formatQuestionCount(count, language);
 }
 
 export function isGenericQuiz(steps: QuizStep[]) {
   return steps.length < 4 || steps.every((step) => GENERIC_TITLES.has(step.title));
 }
 
-export function polishGeneratedQuiz(schema: QuizSchema, prompt: string, rawTitle = ""): { schema: QuizSchema; title: string; subdomainSeed: string; replacedSteps: boolean } {
+export function polishGeneratedQuiz(
+  schema: QuizSchema,
+  prompt: string,
+  rawTitle = "",
+  language?: SiteLanguage,
+): { schema: QuizSchema; title: string; subdomainSeed: string; replacedSteps: boolean } {
+  const lang = normalizeSiteLanguage(language ?? schema.language);
+  const dict = getSiteDictionary(lang);
+  const moneySource = `${prompt}\n${schema.steps.map((step) => `${step.title} ${step.options.map((option) => option.label).join(" ")}`).join("\n")}`;
+
+  if (lang !== "ru") {
+    const steps = schema.steps;
+    const rawHeadline = schema.startScreen.headline.trim();
+    const headline = rawHeadline
+      ? (isQuestionHeadline(rawHeadline, steps[0]?.title ?? "") ? clampAccent(rawHeadline.replace(/\?+$/, "")) : tightenHeadline(rawHeadline))
+      : clampAccent(dict.blankQuizTitle);
+    const sub = schema.startScreen.subheadline.text.trim() || dict.blankSubheadline;
+    const bullets = schema.startScreen.bullets.items.length >= 2
+      ? schema.startScreen.bullets.items.slice(0, 4)
+      : dict.blankBullets.map((text, index) => bullet(`b${index + 1}`, text));
+    const cleanTitle = stripMarkers(rawTitle).split(/\s+/).filter(Boolean).slice(0, 4).join(" ") || dict.blankQuizTitle;
+    const brand = shortBrand(schema.startScreen.brand.name, headline, cleanTitle);
+    const trustMeta = generatedTrust(prompt, lang);
+    const money = detectCurrency(moneySource, lang);
+    return {
+      replacedSteps: false,
+      title: cleanTitle.slice(0, 80),
+      subdomainSeed: "quiz",
+      schema: {
+        ...schema,
+        language: lang,
+        steps,
+        startScreen: {
+          ...schema.startScreen,
+          layout: "cinematic_hero",
+          headline,
+          highlightStyle: "badge",
+          brand: { ...schema.startScreen.brand, show: true, name: brand },
+          subheadline: { show: true, text: sub },
+          bullets: { ...schema.startScreen.bullets, show: true, layout: "auto", items: bullets },
+          ctaText: schema.startScreen.ctaText.trim() || dict.startCta,
+          ctaMicroText: { show: true, text: formatQuizMicroText(steps.length, lang) },
+          trustBadge: {
+            ...schema.startScreen.trustBadge,
+            show: true,
+            primaryText: schema.startScreen.trustBadge.primaryText || dict.trustNoObligation,
+            secondaryText: schema.startScreen.trustBadge.secondaryText || trustMeta.secondary,
+          },
+          trustBadgeVariant: trustMeta.variant,
+          trustBadgePosition: "below_cta",
+          trustBadgeRating: schema.startScreen.trustBadgeRating || "4.9",
+        },
+        calculator: { ...schema.calculator, currency: money.symbol },
+        resultPreview: {
+          ...schema.resultPreview,
+          currency: { ...schema.resultPreview.currency, symbol: money.symbol, position: money.position },
+        },
+      },
+    };
+  }
+
   const niche = nichePack(prompt);
   const replacedSteps = isGenericQuiz(schema.steps);
   const steps = replacedSteps ? niche.steps : schema.steps;
@@ -73,13 +131,15 @@ export function polishGeneratedQuiz(schema: QuizSchema, prompt: string, rawTitle
   const weakSub = !sub.trim() || /ответьте на несколько вопросов/i.test(sub);
   const brand = shortBrand(schema.startScreen.brand.name, headline, niche.brand);
   const cleanTitle = stripMarkers(rawTitle).split(/\s+/).filter(Boolean).slice(0, 4).join(" ") || niche.title;
-  const money = detectCurrency(`${prompt}\n${steps.map((step) => `${step.title} ${step.options.map((option) => option.label).join(" ")}`).join("\n")}`);
+  const money = detectCurrency(`${prompt}\n${steps.map((step) => `${step.title} ${step.options.map((option) => option.label).join(" ")}`).join("\n")}`, "ru");
+  const trustMeta = generatedTrust(prompt, "ru");
   return {
     replacedSteps,
     title: cleanTitle.slice(0, 80),
     subdomainSeed: niche.slug,
     schema: {
       ...schema,
+      language: "ru",
       steps,
       startScreen: {
         ...schema.startScreen,
@@ -89,14 +149,14 @@ export function polishGeneratedQuiz(schema: QuizSchema, prompt: string, rawTitle
         brand: { ...schema.startScreen.brand, show: true, name: brand },
         subheadline: { show: true, text: weakSub ? niche.subheadline : sub },
         bullets: { ...schema.startScreen.bullets, show: true, layout: "auto", items: bullets },
-        ctaMicroText: { show: true, text: `${questionPhrase(steps.length)} · займёт 45 сек` },
+        ctaMicroText: { show: true, text: formatQuizMicroText(steps.length, "ru") },
         trustBadge: {
           ...schema.startScreen.trustBadge,
           show: true,
-          primaryText: schema.startScreen.trustBadge.primaryText || "Без обязательств",
-          secondaryText: schema.startScreen.trustBadge.secondaryText || generatedTrust(prompt).secondary,
+          primaryText: schema.startScreen.trustBadge.primaryText || dict.trustNoObligation,
+          secondaryText: schema.startScreen.trustBadge.secondaryText || trustMeta.secondary,
         },
-        trustBadgeVariant: generatedTrust(prompt).variant,
+        trustBadgeVariant: trustMeta.variant,
         trustBadgePosition: "below_cta",
         trustBadgeRating: schema.startScreen.trustBadgeRating || "4.9",
       },
@@ -122,12 +182,13 @@ function shortBrand(name: string | undefined, headline: string, fallback: string
   return words.slice(0, 3).join(" ");
 }
 
-function generatedTrust(prompt: string): { variant: "avatars" | "brands" | "rating" | "dot"; secondary: string } {
+function generatedTrust(prompt: string, language: SiteLanguage = "ru"): { variant: "avatars" | "brands" | "rating" | "dot"; secondary: string } {
+  const dict = getSiteDictionary(language);
   const text = prompt.toLowerCase();
-  const b2b = /аудит|агентств|b2b|консалт|saas|маркетинг|лид|реклам/.test(text);
-  if (b2b) return { variant: /бренд|логотип|клиент/.test(text) ? "brands" : "dot", secondary: "без обязательств" };
-  if (/отзыв|рейтинг|google|клиник|стомат|медицина/.test(text)) return { variant: "rating", secondary: "по отзывам клиентов" };
-  return { variant: "avatars", secondary: "уже получили расчёт" };
+  const b2b = /аудит|агентств|b2b|консалт|saas|маркетинг|лид|реклам|audit|agency|marketing|consult|lead/i.test(text);
+  if (b2b) return { variant: /бренд|логотип|клиент|brand|logo|client/i.test(text) ? "brands" : "dot", secondary: dict.trustSecondaryB2B };
+  if (/отзыв|рейтинг|google|клиник|стомат|медицин|review|rating|clinic|dental/i.test(text)) return { variant: "rating", secondary: dict.trustSecondaryRating };
+  return { variant: "avatars", secondary: dict.trustSecondaryDefault };
 }
 
 type Pack = { title: string; slug: string; brand: string; headline: string; subheadline: string; bullets: StartBullet[]; steps: QuizStep[] };

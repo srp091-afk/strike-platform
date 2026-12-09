@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowUp, BarChart3, Check, Copy, ExternalLink, Globe, ImagePlus, Loader2, Monitor, PanelLeft, PanelRight, Play, Search, Smartphone, Sparkles, Trash2, X, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, BarChart3, Check, Copy, ExternalLink, Globe, ImagePlus, Languages, Loader2, Monitor, PanelLeft, PanelRight, Play, Search, Smartphone, Sparkles, Trash2, X, Zap } from "lucide-react";
 
 import { AccentField, LogoField } from "@/components/sites/design-fields";
 import { LeadIntegrations } from "@/components/sites/lead-integrations";
@@ -12,10 +12,12 @@ import { DeliveryFields, StartInspector } from "@/components/sites/start-inspect
 import { ResultInspector } from "@/components/sites/result-inspector";
 import { ConsultantSettings, HelperInspector } from "@/components/sites/consultant-inspector";
 import { saveQuiz } from "@/app/funnels/site-actions";
+import { toast as appToast } from "@/components/ui/toaster";
 import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
+import { getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
-import { DEFAULT_MESSENGER_OPTIONS, MESSENGER_PRESETS, resolveMessengerOptions, sameMessengerOptions, type MessengerOption } from "@/lib/sites/contact-channels";
-import { DEFAULT_CALC_STEPS, DEFAULT_CALC_TITLE, emptyFooter, newStep, stepAllowsMultiple, type AnalyticsConfig, type CalcDuration, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
+import { defaultMessengerOptions, messengerPresets, resolveMessengerOptions, sameMessengerOptions, type MessengerOption } from "@/lib/sites/contact-channels";
+import { emptyFooter, newStep, resolveCalculating, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { THEME_LABEL } from "@/lib/sites/theme";
@@ -57,7 +59,6 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [walk, setWalk] = useState(false);
-  const [saved, setSaved] = useState(true);
   const [status, setStatus] = useState(site.status);
   const [publishing, setPublishing] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -66,7 +67,12 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
   const [testOpen, setTestOpen] = useState(false);
   const [testVars, setTestVars] = useState<Record<string, number>>({});
   const [calcPreview, setCalcPreview] = useState(0);
+  const [translating, setTranslating] = useState(false);
+  const [translateNotice, setTranslateNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const currentLanguage = normalizeSiteLanguage(draft.language);
   const snapshot = useMemo(() => JSON.stringify({ title, draft, theme, analytics, seo, agentId, subdomain, customDomain }), [title, draft, theme, analytics, seo, agentId, subdomain, customDomain]);
+  const [savedSnapshot, setSavedSnapshot] = useState(snapshot);
+  const saved = savedSnapshot === snapshot;
   const [baseline, setBaseline] = useState(snapshot);
   const chain = useRef(Promise.resolve());
   const patch = { title, subdomain, customDomain, theme, draft, analytics, seo, agentId: agentId || null };
@@ -78,21 +84,25 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
   }
 
   useEffect(() => {
-    if (window.localStorage.getItem(LEFT_KEY) === "false") setLeftOpen(false);
-    if (window.localStorage.getItem(RIGHT_KEY) === "false") setRightOpen(false);
+    const frame = window.requestAnimationFrame(() => {
+      if (window.localStorage.getItem(LEFT_KEY) === "false") setLeftOpen(false);
+      if (window.localStorage.getItem(RIGHT_KEY) === "false") setRightOpen(false);
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, []);
 
   useEffect(() => {
-    setSaved(false);
+    if (snapshot === savedSnapshot) return;
     const timer = window.setTimeout(() => {
       void enqueue(async () => {
         const result = await saveQuiz(site.id, patch);
-        setSaved(result.ok);
+        if (result.ok) setSavedSnapshot(snapshot);
         if (!result.ok && result.error) setErrorText(result.error);
       });
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [snapshot, site.id, title, subdomain, customDomain, theme, draft, analytics, seo, agentId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapshot, savedSnapshot, site.id]);
 
   const step = draft.steps.find((item) => item.id === screen) ?? null;
   const liveHost = normalizeSubdomain(subdomain);
@@ -123,7 +133,7 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
     try {
       await enqueue(async () => {
         const savedResult = await saveQuiz(site.id, patch);
-        setSaved(savedResult.ok);
+        if (savedResult.ok) setSavedSnapshot(snapshot);
         if (!savedResult.ok) throw new Error(savedResult.error ?? "Не удалось сохранить черновик.");
         const response = await fetch(`/api/sites/${site.id}/publish`, {
           method: "POST",
@@ -160,6 +170,58 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
     setDraft((current) => ({ ...current, steps: current.steps.map((item) => (item.id === next.id ? next : item)) }));
   }
 
+  function changeLanguage(nextLanguage: SiteLanguage) {
+    setTranslateNotice(null);
+    setDraft((current) => ({ ...current, language: nextLanguage }));
+  }
+
+  async function translateSite(targetLanguage: SiteLanguage) {
+    if (translating) return;
+    setTranslating(true);
+    setTranslateNotice(null);
+    setErrorText("");
+    try {
+      await enqueue(async () => {
+        const response = await fetch(`/api/funnels/${site.id}/translate`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            targetLanguage,
+            title,
+            seo,
+            draft,
+          }),
+        });
+        const payload = (await response.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+          title?: string;
+          seo?: SeoConfig;
+          draft?: QuizSchema;
+        } | null;
+        if (!response.ok || !payload?.ok || !payload.draft) {
+          throw new Error(payload?.error || `Не удалось перевести сайт (${response.status}).`);
+        }
+        const nextTitle = payload.title ?? title;
+        const nextSeo = payload.seo ?? seo;
+        if (payload.title) setTitle(payload.title);
+        if (payload.seo) setSeo(payload.seo);
+        setDraft(payload.draft);
+        setSavedSnapshot(JSON.stringify({ title: nextTitle, draft: payload.draft, theme, analytics, seo: nextSeo, agentId, subdomain, customDomain }));
+        const langLabel = getSiteLanguageConfig(targetLanguage).nativeName;
+        const message = `Сайт полностью переведён на ${langLabel}`;
+        setTranslateNotice({ kind: "success", text: message });
+        appToast.success(message);
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Не удалось перевести сайт.";
+      setTranslateNotice({ kind: "error", text: message });
+      appToast.error(message);
+    } finally {
+      setTranslating(false);
+    }
+  }
+
   const showLeft = leftOpen && panel !== "settings";
   const showRight = rightOpen && panel !== "settings";
   const showTest = screen === "lead" && draft.resultPreview.enabled && !walk;
@@ -168,6 +230,11 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
       siteId={site.id}
       subdomain={subdomain}
       customDomain={customDomain}
+      language={currentLanguage}
+      translating={translating}
+      translateNotice={translateNotice}
+      onLanguage={changeLanguage}
+      onTranslate={(target) => void translateSite(target)}
       agents={agents}
       agentId={agentId}
       analytics={analytics}
@@ -286,7 +353,7 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
                       <button type="button" className="text-xs text-[#71717a]" onClick={() => move(index, 1)}><span>↓</span></button>
                     </div>
                   ))}
-                  <button type="button" className="px-3 py-2 text-left text-sm text-[#cf0234]" onClick={() => { const created = newStep(draft.steps.length); setDraft({ ...draft, steps: [...draft.steps, created] }); setScreen(created.id); }}>
+                  <button type="button" className="px-3 py-2 text-left text-sm text-[#cf0234]" onClick={() => { const created = newStep(draft.steps.length, currentLanguage); setDraft({ ...draft, steps: [...draft.steps, created] }); setScreen(created.id); }}>
                     <span>+ Добавить вопрос</span>
                   </button>
                   <FlowButton active={screen === "lead"} label="Контакт" onClick={() => setScreen("lead")} />
@@ -313,7 +380,7 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
           {showRight ? (
             <aside className="w-[320px] shrink-0 overflow-y-auto border-l border-[#e4e4e7] bg-[#fff] p-4">
               {screen === "start" ? <StartInspector siteId={site.id} title={title} preset={theme.preset} draft={draft} onChange={setDraft} /> : null}
-              {step ? <StepInspector siteId={site.id} title={title} preset={theme.preset} nicheHint={stripMarkers(draft.startScreen.headline)} accentColor={theme.accentColor} step={step} steps={draft.steps} consultant={draft.consultant} calculatorOpen={draft.resultPreview.enabled} onChange={updateStep} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} onDelete={() => { setDraft((current) => ({ ...current, steps: current.steps.filter((item) => item.id !== step.id) })); setScreen("start"); }} /> : null}
+              {step ? <StepInspector siteId={site.id} title={title} language={currentLanguage} preset={theme.preset} nicheHint={stripMarkers(draft.startScreen.headline)} accentColor={theme.accentColor} step={step} steps={draft.steps} consultant={draft.consultant} calculatorOpen={draft.resultPreview.enabled} onChange={updateStep} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} onDelete={() => { setDraft((current) => ({ ...current, steps: current.steps.filter((item) => item.id !== step.id) })); setScreen("start"); }} /> : null}
               {screen === "lead" ? <LeadInspector siteId={site.id} title={title} draft={draft} onChange={setDraft} onPreview={() => setCalcPreview((value) => value + 1)} /> : null}
               {screen === "thanks" ? <ThanksInspector draft={draft} onChange={setDraft} /> : null}
             </aside>
@@ -367,6 +434,11 @@ function Settings(props: {
   siteId: string;
   subdomain: string;
   customDomain: string;
+  language: SiteLanguage;
+  translating: boolean;
+  translateNotice: { kind: "success" | "error"; text: string } | null;
+  onLanguage: (value: SiteLanguage) => void;
+  onTranslate: (targetLanguage: SiteLanguage) => void;
   agents: { id: string; name: string }[];
   agentId: string;
   analytics: AnalyticsConfig;
@@ -388,11 +460,13 @@ function Settings(props: {
   const check = normalizeSubdomain(props.subdomain);
   const domain = normalizeCustomDomain(props.customDomain);
   const openUrl = check.ok ? getPublicSiteUrl(check.slug) : "";
+  const languageOptions = getSiteLanguageOptions();
+  const targetConfig = getSiteLanguageConfig(props.language);
   return (
     <div className="mx-auto w-full max-w-[740px] space-y-5 px-6 py-8 pb-20">
       <header>
         <h2 className="text-[20px] font-semibold tracking-tight text-zinc-950"><span>Настройки сайта</span></h2>
-        <p className="mt-1 text-[13px] text-zinc-500"><span>Домен, обработка заявок, аналитика, SEO и юридический подвал</span></p>
+        <p className="mt-1 text-[13px] text-zinc-500"><span>Домен, язык, обработка заявок, аналитика, SEO и юридический подвал</span></p>
       </header>
 
       <SettingsCard icon={Globe} title="Адрес и домен" hint="Публичный адрес квиза и подключение своего домена">
@@ -431,6 +505,39 @@ function Settings(props: {
             </div>
           ) : null}
         </label>
+      </SettingsCard>
+
+      <SettingsCard icon={Languages} title="Язык сайта и перевод" hint="Язык интерфейса сайта и полный маркетинговый перевод контента с ИИ">
+        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+          <label className="block">
+            <span className={labelClass}>Язык сайта</span>
+            <StudioSelect
+              ariaLabel="Язык сайта"
+              value={props.language}
+              disabled={props.translating}
+              options={languageOptions.map((item) => ({ value: item.value, label: item.label }))}
+              onChange={(next) => props.onLanguage(next as SiteLanguage)}
+            />
+          </label>
+          <button
+            type="button"
+            disabled={props.translating}
+            aria-busy={props.translating}
+            className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 text-[13px] font-medium text-white transition hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-65"
+            onClick={() => props.onTranslate(props.language)}
+          >
+            {props.translating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+            <span>{props.translating ? "Переводим сайт…" : `Перевести весь сайт с ИИ (${targetConfig.shortLabel})`}</span>
+          </button>
+        </div>
+        <p className="mt-2.5 text-[11.5px] leading-5 text-zinc-500">
+          <span>Смена языка сразу переключает системные кнопки, счётчики и валидацию форм. Нажмите «Перевести весь сайт с ИИ», чтобы перевести весь контент: заголовки, вопросы, варианты, бонусы, консультанта, экран «Спасибо», подвал и SEO.</span>
+        </p>
+        {props.translateNotice ? (
+          <p className={`mt-3 rounded-xl border px-3 py-2 text-[12.5px] font-medium ${props.translateNotice.kind === "success" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-red-200 bg-red-50 text-red-700"}`}>
+            <span>{props.translateNotice.text}</span>
+          </p>
+        ) : null}
       </SettingsCard>
 
       <SettingsCard icon={Zap} title="Заявки и интеграции" hint="Куда уходит заявка и кто продолжает диалог">
@@ -527,12 +634,14 @@ function stepFormat(step: QuizSchema["steps"][number]): StepFormat {
   return "list";
 }
 
-function StepInspector({ siteId, title, preset, nicheHint, accentColor, step, steps, consultant, calculatorOpen, onChange, onConsultant, onDelete }: { siteId: string; title: string; preset: ThemePreset; nicheHint: string; accentColor: string; step: QuizSchema["steps"][number]; steps: QuizSchema["steps"]; consultant: QuizSchema["consultant"]; calculatorOpen: boolean; onChange: (step: QuizSchema["steps"][number]) => void; onConsultant: (consultant: QuizSchema["consultant"]) => void; onDelete: () => void }) {
+function StepInspector({ siteId, title, language, preset, nicheHint, accentColor, step, steps, consultant, calculatorOpen, onChange, onConsultant, onDelete }: { siteId: string; title: string; language: SiteLanguage; preset: ThemePreset; nicheHint: string; accentColor: string; step: QuizSchema["steps"][number]; steps: QuizSchema["steps"]; consultant: QuizSchema["consultant"]; calculatorOpen: boolean; onChange: (step: QuizSchema["steps"][number]) => void; onConsultant: (consultant: QuizSchema["consultant"]) => void; onDelete: () => void }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [batch, setBatch] = useState<{ done: number; total: number } | null>(null);
   const stepRef = useRef(step);
-  stepRef.current = step;
+  useEffect(() => {
+    stepRef.current = step;
+  }, [step]);
   const format = stepFormat(step);
   const multiple = stepAllowsMultiple(step);
   const choice = format === "cards" || format === "list";
@@ -765,7 +874,7 @@ function StepInspector({ siteId, title, preset, nicheHint, accentColor, step, st
           </label>
         </div>
       </details>
-      <HelperInspector siteId={siteId} title={title} step={step} consultant={consultant} onChange={onChange} onConsultant={onConsultant} />
+      <HelperInspector siteId={siteId} title={title} language={language} step={step} consultant={consultant} onChange={onChange} onConsultant={onConsultant} />
       {steps.length > 1 ? <button type="button" className="text-left text-sm text-[#cf0234]" onClick={onDelete}><span>Удалить вопрос</span></button> : null}
     </div>
   );
@@ -788,13 +897,13 @@ function SliderColorField({ value, accent, onChange, onReset }: { value?: string
   const accentHex = hexColor(accent) ?? "#cf0234";
   const custom = hexColor(value ?? "");
   const parsed = custom ?? accentHex;
-  const [draft, setDraft] = useState(parsed);
-  useEffect(() => setDraft(parsed), [parsed]);
+  const [edited, setEdited] = useState<{ base: string; value: string } | null>(null);
+  const draft = edited?.base === parsed ? edited.value : parsed;
   const swatches = [accentHex, ...SLIDER_SWATCHES.filter((hex) => hex !== accentHex)];
   function apply(next: string) {
     const hex = hexColor(next);
     if (!hex) return;
-    setDraft(hex);
+    setEdited(null);
     if (hex === accentHex) onReset();
     else onChange(hex);
   }
@@ -812,13 +921,13 @@ function SliderColorField({ value, accent, onChange, onReset }: { value?: string
           aria-label="HEX шкалы"
           className="studio-plain h-full min-w-0 flex-1 bg-transparent font-mono text-[13px] uppercase text-zinc-900 outline-none"
           onChange={(event) => {
-            setDraft(event.target.value);
+            setEdited({ base: parsed, value: event.target.value });
             const hex = hexColor(event.target.value);
             if (!hex) return;
             if (hex === accentHex) onReset();
             else onChange(hex);
           }}
-          onBlur={() => setDraft(parsed)}
+          onBlur={() => setEdited(null)}
         />
       </div>
       <div className="mt-2 grid grid-cols-8 gap-1.5">
@@ -923,9 +1032,10 @@ async function uploadOptionImage(siteId: string, file: File, onBusy: (value: boo
   onChange(payload.url);
 }
 
-function messengerPatch(lead: QuizSchema["leadScreen"], next: MessengerOption[]): Partial<QuizSchema["leadScreen"]> {
-  if (sameMessengerOptions(next, DEFAULT_MESSENGER_OPTIONS)) {
-    return { messengerOptions: undefined, messengers: DEFAULT_MESSENGER_OPTIONS.map((item) => item.id) };
+function messengerPatch(lead: QuizSchema["leadScreen"], next: MessengerOption[], language: SiteLanguage): Partial<QuizSchema["leadScreen"]> {
+  const defaults = defaultMessengerOptions(language);
+  if (sameMessengerOptions(next, defaults)) {
+    return { messengerOptions: undefined, messengers: defaults.map((item) => item.id) };
   }
   return { messengerOptions: next, messengers: next.map((item) => item.id) };
 }
@@ -933,9 +1043,11 @@ function messengerPatch(lead: QuizSchema["leadScreen"], next: MessengerOption[])
 function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: string; title: string; draft: QuizSchema; onChange: (draft: QuizSchema) => void; onPreview: () => void }) {
   const [channelFocus, setChannelFocus] = useState("");
   const lead = draft.leadScreen;
+  const language = normalizeSiteLanguage(draft.language);
   const calc = draft.calculatingScreen;
   const calcOpen = calc?.enabled ? calc : null;
-  const calcSteps = calc?.steps?.length ? calc.steps : [...DEFAULT_CALC_STEPS];
+  const resolvedCalc = resolveCalculating(calc, language);
+  const calcSteps = calc?.steps?.length ? calc.steps : resolvedCalc.steps;
   function patch(next: Partial<QuizSchema["leadScreen"]>) {
     onChange({ ...draft, leadScreen: { ...lead, ...next } });
   }
@@ -958,18 +1070,18 @@ function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: 
         <StudioToggle label="Email" checked={lead.askEmail} onChange={(askEmail) => patch({ askEmail })} />
         {lead.askEmail ? <StudioToggle label="Email обязательно" checked={lead.emailRequired} onChange={(emailRequired) => patch({ emailRequired })} /> : null}
         <StudioToggle label="Выбор способа связи" checked={lead.askMessenger} onChange={(askMessenger) => patch({ askMessenger })} />
-        {lead.askMessenger ? <ChannelOptions lead={lead} focusId={channelFocus} onFocus={setChannelFocus} onChange={(messengerOptions) => patch(messengerPatch(lead, messengerOptions))} /> : null}
+        {lead.askMessenger ? <ChannelOptions lead={lead} language={language} focusId={channelFocus} onFocus={setChannelFocus} onChange={(messengerOptions) => patch(messengerPatch(lead, messengerOptions, language))} /> : null}
       </div>
       <div className="grid gap-3 rounded-xl border border-[#e4e4e7] p-3">
         <StudioToggle label="Предзагрузка (расчёт)" checked={calc?.enabled === true} onChange={(enabled) => setCalc({
           enabled,
-          title: calc?.title?.trim() ? calc.title : DEFAULT_CALC_TITLE,
+          title: calc?.title?.trim() ? calc.title : resolvedCalc.title,
           steps: calcSteps,
           durationMs: calc?.durationMs === 1500 || calc?.durationMs === 4000 ? calc.durationMs : 2500,
         })} />
         {calcOpen ? (
           <>
-            <Text label="Заголовок" value={calcOpen.title ?? DEFAULT_CALC_TITLE} onChange={(nextTitle) => setCalc({ enabled: true, title: nextTitle, steps: calcSteps, durationMs: calcOpen.durationMs ?? 2500 })} />
+            <Text label="Заголовок" value={calcOpen.title ?? resolvedCalc.title} onChange={(nextTitle) => setCalc({ enabled: true, title: nextTitle, steps: calcSteps, durationMs: calcOpen.durationMs ?? 2500 })} />
             <div className="grid gap-2">
               <p className="text-xs text-[#52525b]"><span>Этапы расчёта</span></p>
               {calcSteps.map((step, index) => (
@@ -1013,8 +1125,9 @@ function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: 
   );
 }
 
-function ChannelOptions({ lead, focusId, onFocus, onChange }: { lead: QuizSchema["leadScreen"]; focusId: string; onFocus: (id: string) => void; onChange: (next: MessengerOption[]) => void }) {
-  const options = resolveMessengerOptions(lead);
+function ChannelOptions({ lead, language, focusId, onFocus, onChange }: { lead: QuizSchema["leadScreen"]; language: SiteLanguage; focusId: string; onFocus: (id: string) => void; onChange: (next: MessengerOption[]) => void }) {
+  const options = resolveMessengerOptions(lead, language);
+  const presets = messengerPresets(language);
   const taken = new Set(options.map((item) => item.label.trim().toLowerCase()));
   function update(next: MessengerOption[]) {
     onChange(next.slice(0, 6));
@@ -1053,7 +1166,7 @@ function ChannelOptions({ lead, focusId, onFocus, onChange }: { lead: QuizSchema
       ))}
       {options.length < 6 ? (
         <div className="flex flex-wrap gap-1">
-          {MESSENGER_PRESETS.filter((preset) => !options.some((item) => item.id === preset.id) && !taken.has(preset.label.toLowerCase())).map((preset) => (
+          {presets.filter((preset) => !options.some((item) => item.id === preset.id) && !taken.has(preset.label.toLowerCase())).map((preset) => (
             <button key={preset.id} type="button" className="rounded-full border border-[#e4e4e7] bg-[#fff] px-2 py-1 text-[11px] text-[#3f3f46]" onClick={() => update([...options, preset])}>
               <span>+ {preset.label}</span>
             </button>

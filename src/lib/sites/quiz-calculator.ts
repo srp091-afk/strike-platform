@@ -1,5 +1,6 @@
-import type { CompareOp, QuizSchema, ResultPreview, ValueFormat } from "@/lib/sites/quiz-schema";
 import { detectCurrency } from "@/lib/sites/currency";
+import { getSiteDictionary, getSiteLanguageConfig, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
+import type { CompareOp, QuizSchema, ResultPreview, ValueFormat } from "@/lib/sites/quiz-schema";
 import { neutralForTemplate, templateFromHint } from "@/lib/sites/result-presets";
 
 export type QuizAnswerInput = { optionIds?: string[]; text?: string; value?: number };
@@ -279,32 +280,34 @@ function midpoint(step: QuizSchema["steps"][number]) {
   return step.defaultNumericValue ?? 0;
 }
 
-export function formatValue(value: number, format: ValueFormat, currency: ResultPreview["currency"]) {
+export function formatValue(value: number, format: ValueFormat, currency: ResultPreview["currency"], language: SiteLanguage = "ru") {
   if (!Number.isFinite(value)) return "0";
-  if (format === "percent") return `${trimNumber(value, Math.max(currency.decimals, value % 1 === 0 ? 0 : 1))}%`;
-  if (format === "text" || format === "number") return grouped(value, format === "number" ? currency.decimals : 0);
-  const compact = compactCurrency(value, currency.decimals);
+  if (format === "percent") return `${trimNumber(value, Math.max(currency.decimals, value % 1 === 0 ? 0 : 1), language)}%`;
+  if (format === "text" || format === "number") return grouped(value, format === "number" ? currency.decimals : 0, language);
+  const compact = compactCurrency(value, currency.decimals, language);
   return currency.position === "before" ? `${currency.symbol}${compact}` : `${compact} ${currency.symbol}`;
 }
 
-function grouped(value: number, decimals: number) {
-  return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: decimals, minimumFractionDigits: decimals }).format(value);
+function grouped(value: number, decimals: number, language: SiteLanguage = "ru") {
+  const intlLocale = getSiteLanguageConfig(language).intlLocale;
+  return new Intl.NumberFormat(intlLocale, { maximumFractionDigits: decimals, minimumFractionDigits: decimals }).format(value);
 }
 
-function trimNumber(value: number, decimals: number) {
-  return grouped(value, decimals);
+function trimNumber(value: number, decimals: number, language: SiteLanguage = "ru") {
+  return grouped(value, decimals, language);
 }
 
-function compactCurrency(value: number, decimals: number) {
+function compactCurrency(value: number, decimals: number, language: SiteLanguage = "ru") {
+  const dict = getSiteDictionary(language);
   const abs = Math.abs(value);
-  if (abs >= 1_000_000_000) return `${smart(value / 1_000_000_000)} млрд`;
-  if (abs >= 1_000_000) return `${smart(value / 1_000_000)} млн`;
-  return grouped(value, decimals);
+  if (abs >= 1_000_000_000) return `${smart(value / 1_000_000_000, language)} ${dict.billionShort}`;
+  if (abs >= 1_000_000) return `${smart(value / 1_000_000, language)} ${dict.millionShort}`;
+  return grouped(value, decimals, language);
 }
 
-function smart(value: number) {
+function smart(value: number, language: SiteLanguage = "ru") {
   const places = Math.abs(value - Math.round(value)) < 0.05 ? 0 : 1;
-  return trimNumber(places === 0 ? Math.round(value) : value, places);
+  return trimNumber(places === 0 ? Math.round(value) : value, places, language);
 }
 
 function isMath(source: string) {
@@ -315,7 +318,14 @@ function isMath(source: string) {
   return /^[0-9a-z_+\-*/().,\s]+$/i.test(raw) && (/[+\-*/()]/.test(raw) || /^[a-z_][a-z0-9_]*$/i.test(raw) || /^-?\d/.test(raw));
 }
 
-export function renderPiece(source: string, vars: Record<string, number>, labels: Record<string, string>, currency: ResultPreview["currency"], format: ValueFormat = "currency") {
+export function renderPiece(
+  source: string,
+  vars: Record<string, number>,
+  labels: Record<string, string>,
+  currency: ResultPreview["currency"],
+  format: ValueFormat = "currency",
+  language: SiteLanguage = "ru",
+) {
   const raw = source.trim();
   if (!raw) return { text: "", raw: null as number | null, ok: true };
   if (raw.includes("{{")) {
@@ -326,15 +336,15 @@ export function renderPiece(source: string, vars: Record<string, number>, labels
       const result = evaluateExpr(expr, vars);
       if (!result.ok) ok = false;
       const money = format === "currency" && (/^(budget|ad_spend|price|cost|amount|aov|revenue)$/.test(key) || raw.trim() === `{{${expr.trim()}}}`);
-      if (money) return formatValue(result.value, "currency", currency);
-      if (format === "percent" && raw.trim() === `{{${expr.trim()}}}`) return formatValue(result.value, "percent", currency);
-      return grouped(result.value, 0);
+      if (money) return formatValue(result.value, "currency", currency, language);
+      if (format === "percent" && raw.trim() === `{{${expr.trim()}}}`) return formatValue(result.value, "percent", currency, language);
+      return grouped(result.value, 0, language);
     });
     return { text, raw: null, ok };
   }
   if (isMath(raw)) {
     const result = evaluateExpr(raw, vars);
-    return { text: format === "text" ? result.value.toString() : formatValue(result.value, format, currency), raw: result.value, ok: result.ok };
+    return { text: format === "text" ? result.value.toString() : formatValue(result.value, format, currency, language), raw: result.value, ok: result.ok };
   }
   return { text: raw, raw: null, ok: true };
 }
@@ -352,6 +362,8 @@ export function computeQuizResult(
   answers: Record<string, QuizAnswerInput>,
   options?: { useSampleFallback?: boolean; overrides?: Record<string, number> },
 ): ComputedQuizResult {
+  const lang = normalizeSiteLanguage(schema.language);
+  const dict = getSiteDictionary(lang);
   const preview = schema.resultPreview ?? {
     enabled: false,
     template: "financial_forecast" as const,
@@ -384,7 +396,7 @@ export function computeQuizResult(
     if (rule.overrideVariables) variables = { ...variables, ...rule.overrideVariables };
     break;
   }
-  const fill = (source: string, format: ValueFormat = "currency") => renderPiece(source, variables, extracted.labels, preview.currency, format);
+  const fill = (source: string, format: ValueFormat = "currency") => renderPiece(source, variables, extracted.labels, preview.currency, format, lang);
   const kpis = preview.kpis.slice(0, 3).map((item) => {
     const rendered = fill(item.valueExpr, item.format);
     return { id: item.id, label: item.label, text: rendered.text, raw: rendered.raw, accent: item.accent === true };
@@ -432,12 +444,12 @@ export function computeQuizResult(
   const headlineText = fill(headline, "currency").text;
   const descriptionText = fill(description, "text").text;
   const lines = [
-    matchedRuleName ? `Программа: ${matchedRuleName}` : "",
+    matchedRuleName ? `${dict.resultSummaryProgram}: ${matchedRuleName}` : "",
     headlineText,
     descriptionText,
     ...kpis.map((item) => `${item.label}: ${item.text}`),
-    ...(table ? table.rows.flatMap((row) => [`${row.cells.map((cell) => cell.text).join(" | ")}${row.locked ? " (скрыто до заявки)" : ""}`]) : []),
-    ...(matches ? matches.items.map((item) => `${item.title}: ${item.price}${item.locked ? " (скрыто до заявки)" : ""}`) : []),
+    ...(table ? table.rows.flatMap((row) => [`${row.cells.map((cell) => cell.text).join(" | ")}${row.locked ? ` ${dict.resultSummaryLocked}` : ""}`]) : []),
+    ...(matches ? matches.items.map((item) => `${item.title}: ${item.price}${item.locked ? ` ${dict.resultSummaryLocked}` : ""}`) : []),
     ...(audit ? [`${audit.scoreLabel}: ${audit.score}`, audit.impact, ...audit.insights.map((item) => `${item.title}: ${item.detail}`)] : []),
   ].filter(Boolean);
   return {
@@ -477,21 +489,22 @@ export function previewFormulasOk(schema: QuizSchema) {
   return hasBody;
 }
 
-export function repairGeneratedPreview(schema: QuizSchema, hint: string): QuizSchema {
+export function repairGeneratedPreview(schema: QuizSchema, hint: string, language?: SiteLanguage): QuizSchema {
+  const lang = normalizeSiteLanguage(language ?? schema.language);
   const hasBody = schema.resultPreview.kpis.length > 0 || Boolean(schema.resultPreview.table) || Boolean(schema.resultPreview.matches) || Boolean(schema.resultPreview.audit);
   const template = hasBody ? schema.resultPreview.template : templateFromHint(hint);
-  const turnedOn: QuizSchema = { ...schema, resultPreview: { ...schema.resultPreview, template, enabled: true } };
-  const lead = turnedOn.leadScreen.headline === "Куда отправить результат?"
+  const turnedOn: QuizSchema = { ...schema, language: lang, resultPreview: { ...schema.resultPreview, template, enabled: true } };
+  const lead = lang === "ru" && turnedOn.leadScreen.headline === "Куда отправить результат?"
     ? { ...turnedOn.leadScreen, headline: "Куда прислать полный расчёт?" }
     : turnedOn.leadScreen;
   if (hasBody && previewFormulasOk(turnedOn)) return { ...turnedOn, leadScreen: lead };
   const key = schema.steps.find((step) => step.variableKey)?.variableKey || "budget";
-  const money = detectCurrency(hint);
+  const money = detectCurrency(hint, lang);
   return {
     ...turnedOn,
     leadScreen: lead,
     resultPreview: {
-      ...neutralForTemplate(template, key, { symbol: money.symbol, position: money.position, decimals: 0 }),
+      ...neutralForTemplate(template, key, { symbol: money.symbol, position: money.position, decimals: 0 }, lang),
       enabled: true,
       loader: schema.resultPreview.loader,
     },
