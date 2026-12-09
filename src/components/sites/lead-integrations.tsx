@@ -5,6 +5,12 @@ import { Check, Copy, Loader2, ShieldCheck } from "lucide-react";
 
 import { IconSwitch } from "@/components/sites/studio-controls";
 import { DEFAULT_TELEGRAM_TEMPLATE } from "@/lib/sites/contact-channels";
+import {
+  DEFAULT_EMAIL_SUBJECT,
+  DEFAULT_EMAIL_TEMPLATE,
+  MAX_EMAIL_RECIPIENTS,
+  parseEmailRecipients,
+} from "@/lib/sites/email-lead";
 import { copyText } from "@/lib/sites/public-url";
 import {
   DEFAULT_EXISTING_SHEET_NAME,
@@ -29,6 +35,8 @@ export function LeadIntegrations({
 }) {
   const telegram = integrations?.telegram ?? { enabled: false, chatId: "", template: "" };
   const sheets = integrations?.googleSheets ?? { enabled: false, webhookUrl: "" };
+  const email = integrations?.email ?? { enabled: false, recipients: "" };
+  const emailParsed = parseEmailRecipients(email.recipients);
   const sheetMode = normalizeGoogleSheetsMode(sheets.mode);
   const defaultSheetForMode = sheetMode === "existing_sheet" ? DEFAULT_EXISTING_SHEET_NAME : DEFAULT_NEW_SHEET_NAME;
   const sheetNameValue = sheets.sheetName ?? defaultSheetForMode;
@@ -42,7 +50,22 @@ export function LeadIntegrations({
       !merged.googleSheets?.webhookUrl.trim() &&
       !merged.googleSheets?.mode &&
       !merged.googleSheets?.sheetName?.trim();
-    onChange(telegramOff && sheetsOff ? undefined : merged);
+    const emailOff =
+      !merged.email?.enabled &&
+      !merged.email?.recipients.trim() &&
+      !merged.email?.subject?.trim() &&
+      !merged.email?.template?.trim();
+    if (telegramOff && sheetsOff && emailOff) {
+      onChange(undefined);
+      return;
+    }
+    if (emailOff) {
+      const { email: _omitted, ...withoutEmail } = merged;
+      void _omitted;
+      onChange(withoutEmail);
+      return;
+    }
+    onChange(merged);
   }
 
   function selectSheetMode(nextMode: GoogleSheetsMode) {
@@ -221,13 +244,102 @@ export function LeadIntegrations({
           </div>
         ) : null}
       </section>
+
+      <section className="rounded-xl border border-zinc-100 bg-zinc-50/80 px-3.5 py-3.5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[13.5px] font-medium text-zinc-900"><span>Уведомления на Email</span></p>
+            <p className="mt-0.5 text-[11.5px] leading-snug text-zinc-400"><span>Каждая новая заявка сразу приходит на указанные почтовые ящики</span></p>
+          </div>
+          <IconSwitch
+            checked={email.enabled}
+            label="Уведомления на Email"
+            onChange={(enabled) => patch({ email: { ...email, enabled } })}
+          />
+        </div>
+        {email.enabled ? (
+          <div className="mt-3.5 space-y-3">
+            <label className="block">
+              <span className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">Почта получателей</span>
+              <input
+                className={inputClass}
+                value={email.recipients}
+                placeholder="sales@company.com, manager@company.com"
+                onChange={(event) => patch({ email: { ...email, recipients: event.target.value.slice(0, 1000) } })}
+              />
+              <p className="mt-1 text-[11px] leading-snug text-zinc-400">
+                <span>Можно указать несколько адресов через запятую или с новой строки (до {MAX_EMAIL_RECIPIENTS} получателей).</span>
+              </p>
+              {emailParsed.invalid.length > 0 ? (
+                <p className="mt-1 text-[11.5px] leading-4 text-[#b91c1c]">
+                  <span>Проверьте формат адреса: {emailParsed.invalid.slice(0, 3).join(", ")}</span>
+                </p>
+              ) : null}
+              {emailParsed.truncated ? (
+                <p className="mt-1 text-[11.5px] leading-4 text-amber-700">
+                  <span>Будут использованы первые {MAX_EMAIL_RECIPIENTS} уникальных адресов.</span>
+                </p>
+              ) : null}
+            </label>
+
+            <label className="block">
+              <span className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">Тема письма</span>
+              <input
+                className={inputClass}
+                value={email.subject ?? DEFAULT_EMAIL_SUBJECT}
+                placeholder={DEFAULT_EMAIL_SUBJECT}
+                onChange={(event) => patch({ email: { ...email, subject: event.target.value.slice(0, 200) } })}
+              />
+            </label>
+
+            <TemplateField
+              summaryLabel="Шаблон письма"
+              maxLength={4000}
+              value={email.template ?? DEFAULT_EMAIL_TEMPLATE}
+              onChange={(template) =>
+                patch({
+                  email: {
+                    ...email,
+                    template: template === DEFAULT_EMAIL_TEMPLATE ? undefined : template,
+                  },
+                })
+              }
+              onReset={() => patch({ email: { ...email, template: undefined } })}
+            />
+
+            <TestButton
+              siteId={siteId}
+              kind="email"
+              payload={{
+                recipients: email.recipients,
+                subject: email.subject ?? DEFAULT_EMAIL_SUBJECT,
+                template: email.template ?? DEFAULT_EMAIL_TEMPLATE,
+              }}
+              idle="Отправить тестовое письмо"
+              done="Тестовое письмо отправлено ✓"
+            />
+          </div>
+        ) : null}
+      </section>
     </div>
   );
 }
 
 const TEMPLATE_VARS = ["{site}", "{name}", "{phone}", "{email}", "{messenger}", "{answers}", "{bonus}", "{crm_url}"];
 
-function TemplateField({ value, onChange, onReset }: { value: string; onChange: (value: string) => void; onReset: () => void }) {
+function TemplateField({
+  value,
+  onChange,
+  onReset,
+  summaryLabel = "Шаблон уведомления",
+  maxLength = 2000,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onReset: () => void;
+  summaryLabel?: string;
+  maxLength?: number;
+}) {
   const field = useRef<HTMLTextAreaElement>(null);
   function insert(token: string) {
     const area = field.current;
@@ -247,7 +359,7 @@ function TemplateField({ value, onChange, onReset }: { value: string; onChange: 
   }
   return (
     <details className="rounded-lg border border-zinc-200 bg-white px-3 py-2">
-      <summary className="cursor-pointer text-[12.5px] font-medium text-zinc-700"><span>Шаблон уведомления</span></summary>
+      <summary className="cursor-pointer text-[12.5px] font-medium text-zinc-700"><span>{summaryLabel}</span></summary>
       <div className="mt-2 space-y-2">
         <div className="flex flex-wrap gap-1">
           {TEMPLATE_VARS.map((token) => (
@@ -265,7 +377,7 @@ function TemplateField({ value, onChange, onReset }: { value: string; onChange: 
           ref={field}
           className="h-40 w-full resize-none rounded-lg border border-zinc-200 px-2.5 py-2 text-[12px] leading-5 text-zinc-800 outline-none"
           value={value}
-          onChange={(event) => onChange(event.target.value.slice(0, 2000))}
+          onChange={(event) => onChange(event.target.value.slice(0, maxLength))}
         />
         <button type="button" className="text-[12px] font-medium text-zinc-500" onClick={onReset}><span>Сбросить по умолчанию</span></button>
       </div>
@@ -309,8 +421,8 @@ function TestButton({
   done,
 }: {
   siteId: string;
-  kind: "telegram" | "sheets";
-  payload: { chatId?: string; webhookUrl?: string; template?: string };
+  kind: "telegram" | "sheets" | "email";
+  payload: { chatId?: string; webhookUrl?: string; recipients?: string; subject?: string; template?: string };
   idle: string;
   done: string;
 }) {
@@ -350,6 +462,11 @@ function TestButton({
         {status === "busy" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
         <span>{status === "ok" ? done : idle}</span>
       </button>
+      {status === "ok" ? (
+        <p className="mt-1.5 rounded-lg border border-emerald-200 bg-emerald-50/80 px-2.5 py-1.5 text-[12px] font-medium leading-4 text-emerald-800">
+          <span>{done}</span>
+        </p>
+      ) : null}
       {status === "error" ? <p className="mt-1.5 text-[12px] leading-5 text-[#b91c1c]"><span>{error}</span></p> : null}
     </div>
   );

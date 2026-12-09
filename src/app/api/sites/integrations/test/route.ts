@@ -1,14 +1,22 @@
 import { connection } from "next/server";
 
 import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
-import { sendSiteSheet, sendSiteTelegram, type SiteLeadNotice } from "@/lib/sites/lead-delivery";
+import { sendSiteEmail, sendSiteSheet, sendSiteTelegram, type SiteLeadNotice } from "@/lib/sites/lead-delivery";
 import { getOwnedSite } from "@/lib/sites/store";
 
 export async function POST(request: Request) {
   await connection();
   try {
     await getEffectiveUserId();
-    const body = (await request.json().catch(() => null)) as { siteId?: string; kind?: string; chatId?: string; webhookUrl?: string; template?: string } | null;
+    const body = (await request.json().catch(() => null)) as {
+      siteId?: string;
+      kind?: string;
+      chatId?: string;
+      webhookUrl?: string;
+      recipients?: string;
+      subject?: string;
+      template?: string;
+    } | null;
     const siteId = body?.siteId?.trim() ?? "";
     const site = siteId ? await getOwnedSite(siteId) : null;
     if (!site || site.siteType !== "quiz") return Response.json({ error: "Квиз не найден." }, { status: 404 });
@@ -20,6 +28,13 @@ export async function POST(request: Request) {
     if (body?.kind === "sheets") {
       const sent = await sendSiteSheet(body.webhookUrl ?? "", { ...lead, name: "Тест из Студии" });
       return sent.ok ? Response.json({ ok: true, message: "Тестовая строка добавлена ✓" }) : Response.json({ error: sent.error }, { status: 400 });
+    }
+    if (body?.kind === "email") {
+      const sent = await sendSiteEmail(
+        { recipients: body.recipients ?? "", subject: body.subject, template: body.template },
+        lead,
+      );
+      return sent.ok ? Response.json({ ok: true, message: "Тестовое письмо отправлено ✓" }) : Response.json({ error: sent.error }, { status: 400 });
     }
     return Response.json({ error: "Неизвестная проверка." }, { status: 400 });
   } catch (error) {

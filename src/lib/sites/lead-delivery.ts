@@ -1,7 +1,10 @@
 import "server-only";
 
+import { Resend } from "resend";
+
 import type { CrmAnswer } from "@/lib/crm/leads";
 import { renderTelegramNotice } from "@/lib/sites/contact-channels";
+import { parseEmailRecipients, renderSiteLeadEmail } from "@/lib/sites/email-lead";
 import type { QuizIntegrations } from "@/lib/sites/quiz-schema";
 import { sendTelegramNotification } from "@/lib/telegram-notify";
 
@@ -29,6 +32,17 @@ export async function deliverSiteLead(integrations: QuizIntegrations | undefined
     tasks.push(sendSiteSheet(integrations.googleSheets.webhookUrl, lead).then((result) => {
       if (!result.ok) console.error("[site-sheets]", result.error);
     }));
+  }
+  if (integrations?.email?.enabled && integrations.email.recipients.trim()) {
+    tasks.push(
+      sendSiteEmail(integrations.email, lead)
+        .then((result) => {
+          if (!result.ok) console.error("[site-email]", result.error);
+        })
+        .catch((error) => {
+          console.error("[site-email]", error instanceof Error ? error.message : error);
+        }),
+    );
   }
   await Promise.allSettled(tasks);
 }
@@ -75,6 +89,66 @@ export async function sendSiteSheet(webhookUrl: string, lead: SiteLeadNotice) {
     console.error("[site-sheets]", message);
     return { ok: false as const, error: message };
   }
+}
+
+export async function sendSiteEmail(
+  config: { recipients: string; subject?: string; template?: string },
+  lead: SiteLeadNotice,
+) {
+  const parsed = parseEmailRecipients(config.recipients);
+  if (lead.test && parsed.invalid.length > 0) {
+    return { ok: false as const, error: `Неверный формат email: ${parsed.invalid.slice(0, 3).join(", ")}` };
+  }
+  if (parsed.valid.length === 0) {
+    return {
+      ok: false as const,
+      error: parsed.invalid.length > 0
+        ? `Неверный формат email: ${parsed.invalid[0]}`
+        : "Укажите хотя бы один корректный email получателя.",
+    };
+  }
+
+  const apiKey = process.env.RESEND_API_KEY?.trim() ?? "";
+  if (!apiKey) {
+    console.warn("[site-email] RESEND_API_KEY не задан.");
+    return { ok: false as const, error: "Почтовый сервис не настроен: не задан RESEND_API_KEY." };
+  }
+
+  const rendered = renderSiteLeadEmail({
+    subject: config.subject,
+    template: config.template,
+    lead,
+  });
+
+  try {
+    const resend = new Resend(apiKey);
+    const { error } = await resend.emails.send({
+      from: resolveLeadsEmailFrom(),
+      to: parsed.valid,
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+      ...(rendered.replyTo ? { replyTo: rendered.replyTo } : {}),
+    });
+    if (error) {
+      console.error("[site-email]", error.message);
+      return { ok: false as const, error: error.message };
+    }
+    return { ok: true as const };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Не удалось отправить письмо.";
+    console.error("[site-email]", message);
+    return { ok: false as const, error: message };
+  }
+}
+
+function resolveLeadsEmailFrom() {
+  return (
+    process.env.LEADS_EMAIL_FROM?.trim() ||
+    process.env.RESEND_FROM_EMAIL?.trim() ||
+    process.env.RESEND_FROM?.trim() ||
+    "STRIKE <leads@strikeplatform.io>"
+  );
 }
 
 function telegramCard(lead: SiteLeadNotice, template?: string) {

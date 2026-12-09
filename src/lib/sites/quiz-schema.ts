@@ -286,6 +286,7 @@ export type QuizSchema = {
 export type QuizIntegrations = {
   telegram?: { enabled: boolean; chatId: string; template?: string };
   googleSheets?: { enabled: boolean; webhookUrl: string; mode?: GoogleSheetsMode; sheetName?: string };
+  email?: { enabled: boolean; recipients: string; subject?: string; template?: string };
 };
 
 export type ThemeConfig = {
@@ -485,13 +486,18 @@ function optionalIntegrations(value: unknown): { integrations: QuizIntegrations 
   const record = asRecord(value);
   const telegram = asRecord(record.telegram);
   const sheets = asRecord(record.googleSheets);
+  const email = asRecord(record.email);
   const chatId = text(telegram.chatId, "").replace(/[^\d-]/g, "").slice(0, 24);
   const webhookUrl = text(sheets.webhookUrl, "").slice(0, 300);
   const template = text(telegram.template, "").slice(0, 2000);
   const sheetMode: GoogleSheetsMode | undefined =
     sheets.mode === "existing_sheet" ? "existing_sheet" : sheets.mode === "new_sheet" ? "new_sheet" : undefined;
   const sheetName = text(sheets.sheetName, "").slice(0, 100);
-  if (telegram.enabled !== true && sheets.enabled !== true && !chatId && !webhookUrl && !template && !sheetMode && !sheetName) return {};
+  const recipients = text(email.recipients, "").slice(0, 1000);
+  const emailSubject = text(email.subject, "").slice(0, 200);
+  const emailTemplate = text(email.template, "").slice(0, 4000);
+  const hasEmail = email.enabled === true || Boolean(recipients || emailSubject || emailTemplate);
+  if (telegram.enabled !== true && sheets.enabled !== true && !chatId && !webhookUrl && !template && !sheetMode && !sheetName && !hasEmail) return {};
   return {
     integrations: {
       telegram: { enabled: telegram.enabled === true, chatId, ...(template ? { template } : {}) },
@@ -501,6 +507,16 @@ function optionalIntegrations(value: unknown): { integrations: QuizIntegrations 
         ...(sheetMode ? { mode: sheetMode } : {}),
         ...(sheetName ? { sheetName } : {}),
       },
+      ...(hasEmail
+        ? {
+            email: {
+              enabled: email.enabled === true,
+              recipients,
+              ...(emailSubject ? { subject: emailSubject } : {}),
+              ...(emailTemplate ? { template: emailTemplate } : {}),
+            },
+          }
+        : {}),
     },
   };
 }
