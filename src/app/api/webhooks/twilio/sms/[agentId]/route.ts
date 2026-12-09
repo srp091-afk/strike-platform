@@ -3,7 +3,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { after, connection, type NextRequest } from "next/server";
 
 import { isBotPauseActive, normalizeAgentModel, readMessageLimit } from "@/lib/agent-models";
-import { pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
+import { pauseIfBotLoopDetected, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
 import { withKnowledge } from "@/lib/knowledge";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
@@ -121,6 +121,9 @@ export async function POST(request: NextRequest, context: { params: Promise<{ ag
         total: readMessageLimit(agent.limit_total_messages),
       })
     ) {
+      return twiml();
+    }
+    if (await pauseIfBotLoopDetected(supabase, conversation.id, String(agent.id))) {
       return twiml();
     }
 

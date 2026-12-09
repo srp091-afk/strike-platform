@@ -3,7 +3,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { readHandoffDuration, readMessageLimit, isBotPauseActive } from "@/lib/agent-models";
-import { pauseBotForHandoff, pauseIfDialogueOverLimit } from "@/lib/bot-state";
+import { pauseBotForHandoff, pauseIfBotLoopDetected, pauseIfDialogueOverLimit } from "@/lib/bot-state";
 import { openChannelConversation } from "@/lib/channel-inbox";
 import { completeChannelReply } from "@/lib/channel-turn";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
@@ -105,6 +105,9 @@ async function handleEvent(event: Incoming) {
       total: readMessageLimit(agent.limit_total_messages),
     })
   ) {
+    return;
+  }
+  if (await pauseIfBotLoopDetected(supabase, conversation.id, String(agent.id))) {
     return;
   }
 

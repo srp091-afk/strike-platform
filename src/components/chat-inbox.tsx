@@ -170,12 +170,17 @@ export function ChatInbox({
     if (!selected || deleting) return;
     const conversationId = selected.id;
     const previous = selected.botActive;
+    const previousReason = selected.pausedReason ?? null;
     if (previous === active) return;
 
     const seq = ++toggleSeqRef.current;
     botOverrideRef.current.set(conversationId, active);
     setThreads((current) =>
-      current.map((thread) => (thread.id === conversationId ? { ...thread, botActive: active } : thread)),
+      current.map((thread) =>
+        thread.id === conversationId
+          ? { ...thread, botActive: active, pausedReason: active ? null : thread.pausedReason }
+          : thread,
+      ),
     );
     setBotSaving(true);
     setError(null);
@@ -187,7 +192,7 @@ export function ChatInbox({
         botOverrideRef.current.set(conversationId, previous);
         setThreads((current) =>
           current.map((thread) =>
-            thread.id === conversationId ? { ...thread, botActive: previous } : thread,
+            thread.id === conversationId ? { ...thread, botActive: previous, pausedReason: previousReason } : thread,
           ),
         );
         setError(result.error);
@@ -197,7 +202,7 @@ export function ChatInbox({
       botOverrideRef.current.set(conversationId, previous);
       setThreads((current) =>
         current.map((thread) =>
-          thread.id === conversationId ? { ...thread, botActive: previous } : thread,
+          thread.id === conversationId ? { ...thread, botActive: previous, pausedReason: previousReason } : thread,
         ),
       );
       setError(failure instanceof Error ? failure.message : "Не удалось переключить агента.");
@@ -388,9 +393,15 @@ export function ChatInbox({
                 </div>
               </header>
               {!selected.botActive ? (
-                <p className="border-b border-zinc-800 bg-zinc-900 px-5 py-2 text-xs text-zinc-300">
-                  Агент не отвечает в этом диалоге. Входящие сообщения сохраняются.
-                </p>
+                selected.pausedReason === "bot_detected" ? (
+                  <p className="border-b border-amber-500/30 bg-amber-950/35 px-5 py-2 text-xs text-amber-200">
+                    Агент автоматически остановлен: похоже на бота (быстрые автоответы). Входящие сообщения сохраняются.
+                  </p>
+                ) : (
+                  <p className="border-b border-zinc-800 bg-zinc-900 px-5 py-2 text-xs text-zinc-300">
+                    Агент не отвечает в этом диалоге. Входящие сообщения сохраняются.
+                  </p>
+                )
               ) : null}
               <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-black/40 px-5 py-5">
                 {messages.length === 0 ? (

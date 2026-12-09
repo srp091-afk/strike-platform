@@ -1,3 +1,4 @@
+import type { AntiBotSettings } from "@/lib/agents/anti-bot";
 import type { HumanizeSettings } from "@/lib/agents/humanize-text";
 
 export type AgentType = "text" | "voice";
@@ -188,6 +189,7 @@ export type AgentRecord = {
   followup_max_count: number;
   followup_template: string | null;
   humanize: HumanizeSettings;
+  anti_bot: AntiBotSettings;
   read_links_in_chat: boolean;
   waInstanceId: string | null;
   waApiToken: string | null;

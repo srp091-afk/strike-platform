@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, Copy, GripVertical, Info, Link2, Loader2, Maximize, MessageSquareHeart, MessageSquareText, Mic, Pause, Play, Shield, Sparkles, TextQuote, Timer, Trash, Trash2 } from "lucide-react";
+import { Bell, Copy, GripVertical, Info, Link2, Loader2, Maximize, MessageSquareHeart, MessageSquareText, Mic, Pause, Play, Shield, ShieldAlert, Sparkles, TextQuote, Timer, Trash, Trash2 } from "lucide-react";
 import {
   DndContext,
   KeyboardSensor,
@@ -32,6 +32,12 @@ import { deleteAgent, reorderAgents, saveAgent, saveAgentDirect, type SaveState 
 import { disconnectInstagram, disconnectTelegram, disconnectWhatsApp, saveWhatsAppPhone } from "@/app/agents/channels";
 import { TelegramConnectModal } from "@/components/TelegramConnectModal";
 import { WidgetConnectModal } from "@/components/WidgetConnectModal";
+import {
+  ANTI_BOT_LIMITS,
+  DEFAULT_ANTI_BOT,
+  sameAntiBot,
+  type AntiBotSettings,
+} from "@/lib/agents/anti-bot";
 import {
   DEFAULT_HUMANIZE,
   HUMANIZE_PREVIEW_BEFORE,
@@ -2564,6 +2570,7 @@ function AgentDialog({
     data.set("followup_max_count", current.followup_max_count);
     data.set("followup_template", current.followup_template);
     data.set("humanize", JSON.stringify(current.humanize));
+    data.set("anti_bot", JSON.stringify(current.anti_bot));
     data.set("read_links_in_chat", current.read_links_in_chat ? "true" : "false");
     data.set("wa_instance_id", current.wa_instance_id);
     data.set("wa_api_token", current.wa_api_token);
@@ -2880,6 +2887,10 @@ function AgentDialog({
                       totalLimit={draft.limit_total_messages}
                       onChange={patchDraft}
                     />
+                    <AntiBotField
+                      value={draft.anti_bot}
+                      onChange={(anti_bot) => patchDraft({ anti_bot })}
+                    />
                     <SplitMessagesField
                       enabled={draft.split_messages}
                       pauseMin={draft.split_pause_min_sec}
@@ -3055,6 +3066,7 @@ type AgentDraft = {
   followup_max_count: string;
   followup_template: string;
   humanize: HumanizeSettings;
+  anti_bot: AntiBotSettings;
   read_links_in_chat: boolean;
   wa_instance_id: string;
   wa_api_token: string;
@@ -3129,6 +3141,7 @@ function draftFromAgent(agent: AgentRecord | null): AgentDraft {
     followup_max_count: String(agent?.followup_max_count ?? 2),
     followup_template: agent?.followup_template ?? "",
     humanize: agent?.humanize ?? { ...DEFAULT_HUMANIZE },
+    anti_bot: agent?.anti_bot ?? { ...DEFAULT_ANTI_BOT },
     read_links_in_chat: agent?.read_links_in_chat ?? false,
     wa_instance_id: agent?.waInstanceId ?? "",
     wa_api_token: agent?.waApiToken ?? "",
@@ -3196,6 +3209,7 @@ function sameDraft(left: AgentDraft, right: AgentDraft) {
     left.followup_enabled === right.followup_enabled &&
     left.followup_template.trim() === right.followup_template.trim() &&
     sameHumanize(left.humanize, right.humanize) &&
+    sameAntiBot(left.anti_bot, right.anti_bot) &&
     left.read_links_in_chat === right.read_links_in_chat &&
     sameNumber(left.followup_interval_hours, right.followup_interval_hours) &&
     sameNumber(left.followup_max_count, right.followup_max_count) &&
@@ -5141,6 +5155,119 @@ function LimitInput({
         step={1}
         value={value}
         onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
+function AntiBotField({
+  value,
+  onChange,
+}: {
+  value: AntiBotSettings;
+  onChange: (value: AntiBotSettings) => void;
+}) {
+  function patch(next: Partial<AntiBotSettings>) {
+    onChange({ ...value, ...next });
+  }
+
+  return (
+    <BehaviorAccordion
+      title="Защита от ботов и автоответчиков"
+      description="Останавливает агента в диалоге, если собеседник серийно отвечает как робот."
+      status={value.antiBotEnabled ? "Включено" : "Выключено"}
+      active={value.antiBotEnabled}
+      icon={
+        <BehaviorIcon tone="bg-[#D97706]/10">
+          <ShieldAlert className="size-4 text-[#D97706]" strokeWidth={2} aria-hidden />
+        </BehaviorIcon>
+      }
+    >
+      <input type="hidden" name="anti_bot" value={JSON.stringify(value)} />
+      <label className="flex items-center justify-between gap-3 py-1">
+        <span className="text-sm font-medium text-zinc-200">Включить защиту от ботов</span>
+        <Switch
+          checked={value.antiBotEnabled}
+          onCheckedChange={(antiBotEnabled) => patch({ antiBotEnabled })}
+          aria-label="Включить защиту от ботов"
+        />
+      </label>
+      {value.antiBotEnabled ? (
+        <div className="grid gap-3 pt-1">
+          <AntiBotNumberInput
+            label="Быстрых ответов для остановки"
+            min={ANTI_BOT_LIMITS.maxFastReplies.min}
+            max={ANTI_BOT_LIMITS.maxFastReplies.max}
+            value={value.antiBotMaxFastReplies}
+            onChange={(antiBotMaxFastReplies) => patch({ antiBotMaxFastReplies })}
+          />
+          <AntiBotNumberInput
+            label="За период (минут)"
+            min={ANTI_BOT_LIMITS.windowMinutes.min}
+            max={ANTI_BOT_LIMITS.windowMinutes.max}
+            value={value.antiBotWindowMinutes}
+            onChange={(antiBotWindowMinutes) => patch({ antiBotWindowMinutes })}
+          />
+          <AntiBotNumberInput
+            label="Считать ответ быстрым, если пришёл быстрее (сек)"
+            min={ANTI_BOT_LIMITS.maxReplySeconds.min}
+            max={ANTI_BOT_LIMITS.maxReplySeconds.max}
+            value={value.antiBotMaxReplySeconds}
+            onChange={(antiBotMaxReplySeconds) => patch({ antiBotMaxReplySeconds })}
+          />
+        </div>
+      ) : null}
+      <p className="text-sm leading-6 text-zinc-400">
+        {`Если собеседник ${value.antiBotMaxFastReplies} раза подряд отвечает быстрее ${value.antiBotMaxReplySeconds} сек в течение ${value.antiBotWindowMinutes} мин после сообщений агента, агент автоматически отключится в этом диалоге. Несколько сообщений подряд от живого клиента считаются за один ответ.`}
+      </p>
+    </BehaviorAccordion>
+  );
+}
+
+function AntiBotNumberInput({
+  label,
+  min,
+  max,
+  value,
+  onChange,
+}: {
+  label: string;
+  min: number;
+  max: number;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  const [editing, setEditing] = useState<{ base: number; text: string } | null>(null);
+  const display = editing && editing.base === value ? editing.text : String(value);
+
+  return (
+    <label className="grid gap-2">
+      <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">{label}</span>
+      <input
+        className={fieldClass}
+        type="number"
+        min={min}
+        max={max}
+        step={1}
+        value={display}
+        onChange={(event) => {
+          const text = event.target.value;
+          const parsed = Number(text.trim());
+          if (text.trim() !== "" && Number.isInteger(parsed) && parsed >= min && parsed <= max) {
+            setEditing(null);
+            onChange(parsed);
+            return;
+          }
+          setEditing({ base: value, text });
+        }}
+        onBlur={() => {
+          if (!editing) return;
+          const parsed = Number(editing.text.trim());
+          setEditing(null);
+          if (Number.isFinite(parsed) && editing.text.trim() !== "") {
+            onChange(Math.min(max, Math.max(min, Math.round(parsed))));
+          }
+        }}
       />
     </label>
   );

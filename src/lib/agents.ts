@@ -22,6 +22,7 @@ import {
 import { getEffectiveUserId } from "@/lib/account-context";
 import { readPublicAnalytics } from "@/lib/widget-analytics";
 import type { ChatAgentOption } from "@/lib/chat-types";
+import { readAntiBot } from "@/lib/agents/anti-bot";
 import { readHumanize } from "@/lib/agents/humanize-text";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -202,6 +203,7 @@ export async function listAgents(): Promise<AgentRecord[]> {
     igRows,
     emailRows,
     humanizeRows,
+    antiBotRows,
     linkRows,
     calendarRows,
     webhookRows,
@@ -222,6 +224,7 @@ export async function listAgents(): Promise<AgentRecord[]> {
     supabase.from("agents").select("id, instagram_account_id, instagram_username, instagram_avatar_url").eq("user_id", userId),
     supabase.from("agents").select("id, notify_email_enabled, notify_email_address").eq("user_id", userId),
     supabase.from("agents").select("id, humanize").eq("user_id", userId),
+    supabase.from("agents").select("id, anti_bot").eq("user_id", userId),
     supabase.from("agents").select("id, read_links_in_chat").eq("user_id", userId),
     supabase.from("agents").select("id, gcal_refresh_token, gcal_timezone").eq("user_id", userId),
     supabase.from("agents").select("id, webhook_url, webhook_secret").eq("user_id", userId),
@@ -268,6 +271,9 @@ export async function listAgents(): Promise<AgentRecord[]> {
 
   const humanizeById = new Map<string, unknown>(
     humanizeRows.error ? [] : (humanizeRows.data ?? []).map((row) => [String(row.id), row.humanize] as const),
+  );
+  const antiBotById = new Map<string, unknown>(
+    antiBotRows.error ? [] : (antiBotRows.data ?? []).map((row) => [String(row.id), row.anti_bot] as const),
   );
   const readLinksById = new Map<string, boolean>(
     linkRows.error ? [] : (linkRows.data ?? []).map((row) => [String(row.id), row.read_links_in_chat === true] as const),
@@ -492,6 +498,7 @@ export async function listAgents(): Promise<AgentRecord[]> {
     followup_max_count: readFollowupMaxCount("followup_max_count" in row ? row.followup_max_count : undefined),
     followup_template: "followup_template" in row && row.followup_template ? String(row.followup_template) : null,
     humanize: readHumanize(humanizeById.get(String(row.id)) ?? null),
+    anti_bot: readAntiBot(antiBotById.get(String(row.id)) ?? null),
     read_links_in_chat: readLinksById.get(String(row.id)) ?? false,
     waInstanceId: "wa_instance_id" in row && row.wa_instance_id ? String(row.wa_instance_id) : null,
     waApiToken: "wa_api_token" in row && row.wa_api_token ? String(row.wa_api_token) : null,

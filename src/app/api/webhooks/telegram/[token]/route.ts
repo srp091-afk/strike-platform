@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 
 import { normalizeAgentModel, readChannelDelays, readMessageLimit } from "@/lib/agent-models";
-import { pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
+import { pauseIfBotLoopDetected, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
 import { withKnowledge } from "@/lib/knowledge";
 import { interpolatePrompt } from "@/lib/utils/prompt-parser";
@@ -112,6 +112,9 @@ async function handleUpdate(token: string, body: unknown) {
     })
   ) {
     console.log("Остановка: превышен лимит сообщений");
+    return;
+  }
+  if (await pauseIfBotLoopDetected(supabase, conversation.id, String(agent.id))) {
     return;
   }
 

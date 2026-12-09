@@ -1,3 +1,4 @@
+import type { BotPauseReason } from "@/lib/agents/anti-bot";
 import type { IntegrationProvider } from "@/lib/integration-catalog";
 
 export type ChatProvider = IntegrationProvider | "unknown";
@@ -22,6 +23,7 @@ export type ChatThread = {
   preview: string;
   lastMessageAt: string | null;
   botActive: boolean;
+  pausedReason?: BotPauseReason | null;
   /** Имя оператора виджета. У остальных каналов пусто. */
   operatorName: string | null;
 };

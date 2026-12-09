@@ -5,7 +5,7 @@ import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 
 import { isBotPauseActive, readMessageLimit } from "@/lib/agent-models";
-import { pauseIfDialogueOverLimit } from "@/lib/bot-state";
+import { pauseIfBotLoopDetected, pauseIfDialogueOverLimit } from "@/lib/bot-state";
 import { openChannelConversation } from "@/lib/channel-inbox";
 import { completeChannelReply } from "@/lib/channel-turn";
 import { replyChunks, sleep, splitPauseMs, stripMarkdown } from "@/lib/reply";
@@ -224,6 +224,9 @@ async function handleMail(
       total: readMessageLimit(agent.limit_total_messages),
     })
   ) {
+    return;
+  }
+  if (await pauseIfBotLoopDetected(supabase, conversation.id, String(agent.id))) {
     return;
   }
 

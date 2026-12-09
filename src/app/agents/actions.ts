@@ -26,6 +26,7 @@ import { assertCanCreateAgent } from "@/lib/access";
 import { EVOLUTION_TOKEN, isEvolutionInstance } from "@/lib/evolution-api";
 import { ensureGreenIncomingWebhook, getGreenPhone } from "@/lib/green-api";
 import { leadEmailSettingsSchema } from "@/lib/lead-notify";
+import { readAntiBot, type AntiBotSettings } from "@/lib/agents/anti-bot";
 import { readHumanize, type HumanizeSettings } from "@/lib/agents/humanize-text";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -58,6 +59,7 @@ function readAgentFields(formData: FormData) {
   const followupMaxCount = readPositiveInt(formData.get("followup_max_count"), 2, 0, 20);
   const followupTemplate = String(formData.get("followup_template") ?? "").trim().slice(0, 2000);
   const humanize = readHumanizeField(formData.get("humanize"));
+  const antiBot = readAntiBotField(formData.get("anti_bot"));
   const readLinks = formData.has("read_links_in_chat") ? formData.get("read_links_in_chat") === "true" : null;
   const id = String(formData.get("id") ?? "").trim();
   const activeChannels = readChannels(formData.get("active_channels"));
@@ -360,6 +362,7 @@ function readAgentFields(formData: FormData) {
     messengerProvided,
     messengerEnabled,
     humanize,
+    antiBot,
     readLinks,
   };
 }
@@ -417,6 +420,15 @@ function readHumanizeField(value: FormDataEntryValue | null): HumanizeSettings |
   if (typeof value !== "string" || !value.trim()) return null;
   try {
     return readHumanize(JSON.parse(value));
+  } catch {
+    return null;
+  }
+}
+
+function readAntiBotField(value: FormDataEntryValue | null): AntiBotSettings | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    return readAntiBot(JSON.parse(value));
   } catch {
     return null;
   }
@@ -480,6 +492,7 @@ async function persistAgent(formData: FormData): Promise<SaveState> {
       followup_max_count: fields.followupMaxCount,
       followup_template: fields.followupTemplate || null,
       ...(fields.humanize ? { humanize: fields.humanize } : {}),
+      ...(fields.antiBot ? { anti_bot: fields.antiBot } : {}),
       ...(fields.readLinks !== null ? { read_links_in_chat: fields.readLinks } : {}),
       telegram_chat_id: fields.telegramChatId || null,
       notify_email_enabled: fields.notifyEmailEnabled,
@@ -695,10 +708,16 @@ function dropUnavailableColumns<T extends Record<string, unknown>>(
     const enabled = Boolean(stored && typeof stored === "object" && (stored as { enabled?: unknown }).enabled === true);
     if (enabled) return null;
   }
+  if (missingAntiBotColumn(message)) {
+    const stored = payload.anti_bot;
+    const enabled = Boolean(stored && typeof stored === "object" && (stored as { antiBotEnabled?: unknown }).antiBotEnabled === true);
+    if (enabled) return null;
+  }
   if (missingReadLinksColumn(message) && payload.read_links_in_chat === true) return null;
   const known =
     missingReadLinksColumn(message) ||
     missingHumanizeColumn(message) ||
+    missingAntiBotColumn(message) ||
     missingEmailColumn(message) ||
     missingWebhookColumn(message) ||
     missingAmoColumn(message) ||
@@ -717,6 +736,10 @@ function dropUnavailableColumns<T extends Record<string, unknown>>(
   let changed = false;
   if (missingHumanizeColumn(message)) {
     delete next.humanize;
+    changed = true;
+  }
+  if (missingAntiBotColumn(message)) {
+    delete next.anti_bot;
     changed = true;
   }
   if (missingReadLinksColumn(message)) {
@@ -892,9 +915,14 @@ function missingHumanizeColumn(message: string) {
   return message.includes("humanize") && (message.includes("does not exist") || message.includes("schema cache") || message.includes("Could not find"));
 }
 
+function missingAntiBotColumn(message: string) {
+  return message.includes("anti_bot") && (message.includes("does not exist") || message.includes("schema cache") || message.includes("Could not find"));
+}
+
 function columnError(message: string) {
   if (missingReadLinksColumn(message)) return "Чтобы сохранить «Чтение ссылок из чата», выполните миграцию 20261201_chat_link_context.sql.";
   if (missingHumanizeColumn(message)) return "Чтобы сохранить «Живое общение», выполните миграцию 20261130_agent_humanize.sql.";
+  if (missingAntiBotColumn(message)) return "Чтобы сохранить «Защиту от ботов», выполните миграцию 20261209_anti_bot_protection.sql.";
   if (missingMessengerColumn(message)) return "Чтобы подключить Facebook Messenger, выполните миграцию 20261122_agent_messenger.sql.";
   if (missingViberColumn(message) || missingMailChannelColumn(message)) {
     return "Чтобы подключить Viber или почту, выполните миграцию 20261122_agent_viber_email.sql.";

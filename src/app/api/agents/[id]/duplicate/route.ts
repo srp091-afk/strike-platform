@@ -28,6 +28,7 @@ const TEXT_AGENT_COPY_COLUMNS = [
   "followup_max_count",
   "followup_template",
   "humanize",
+  "anti_bot",
   "read_links_in_chat",
   "widget_position",
   "widget_agent_name",

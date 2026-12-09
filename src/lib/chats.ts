@@ -1,7 +1,7 @@
 import "server-only";
 
 import { getEffectiveUserId } from "@/lib/account-context";
-import { isBotMarker, readBotFlags, writeBotFlag } from "@/lib/bot-state";
+import { isBotMarker, readBotStates, writeBotFlag } from "@/lib/bot-state";
 import type { ChatMessage, ChatProvider, ChatThread } from "@/lib/chat-types";
 import { integrationProviders } from "@/lib/integration-catalog";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -12,7 +12,7 @@ export async function listConversations(agentId?: string | null): Promise<ChatTh
 
   const supabase = createSupabaseAdminClient();
   const rows = await loadConversationRows(supabase, userId, agentId);
-  const flags = await readBotFlags(
+  const states = await readBotStates(
     supabase,
     rows.map((row) => row.id as string),
   );
@@ -25,6 +25,7 @@ export async function listConversations(agentId?: string | null): Promise<ChatTh
     const id = row.id as string;
     const provider = readProvider(row.integrations);
     const agentId = typeof row.agent_id === "string" ? row.agent_id : null;
+    const state = states.get(id);
     return {
       id,
       agentId,
@@ -33,7 +34,8 @@ export async function listConversations(agentId?: string | null): Promise<ChatTh
       provider,
       preview: stringValue(row.last_message_preview),
       lastMessageAt: typeof row.last_message_at === "string" ? row.last_message_at : null,
-      botActive: flags.get(id) ?? true,
+      botActive: state?.active ?? true,
+      pausedReason: state?.pausedReason ?? null,
       operatorName: provider === "widget" && agentId ? speakers.get(agentId) ?? null : null,
     } satisfies ChatThread;
   });
@@ -110,6 +112,11 @@ export async function deleteConversation(conversationId: string) {
 
   if (!clearError) {
     await supabase.from("conversations").update({ link_context: null }).eq("id", conversationId).eq("user_id", userId);
+    await supabase
+      .from("conversations")
+      .update({ bot_paused_reason: null, bot_resumed_at: null })
+      .eq("id", conversationId)
+      .eq("user_id", userId);
     return { ok: true as const };
   }
   if (!clearError.message.includes("context_cleared_at")) {

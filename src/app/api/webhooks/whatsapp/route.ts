@@ -3,7 +3,7 @@ import { after, type NextRequest } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 import { normalizeAgentModel, readChannelDelays, readHandoffDuration, readMessageLimit } from "@/lib/agent-models";
-import { pauseBotForHandoff, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
+import { pauseBotForHandoff, pauseIfBotLoopDetected, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
 import { isEvolutionInstance, sendTextMessage } from "@/lib/evolution-api";
 import { readEvolutionContent, type EvolutionInboundMedia } from "@/lib/evolution-inbound";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
@@ -265,6 +265,9 @@ async function processIncomingAi(job: IncomingJob) {
     }
     if (await dialogueOverLimit(supabase, job.conversationId, agent)) {
       console.log("Остановка: превышен лимит сообщений");
+      return;
+    }
+    if (await pauseIfBotLoopDetected(supabase, job.conversationId, String(agent.id))) {
       return;
     }
 

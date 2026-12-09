@@ -1,7 +1,7 @@
 import { after, type NextRequest } from "next/server";
 
 import { normalizeAgentModel, readActiveChannels, readChannelDelays, readMessageLimit } from "@/lib/agent-models";
-import { pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
+import { pauseIfBotLoopDetected, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
 import { deliverChunk } from "@/lib/deliver";
 import { GRAPH, graphJson, verifySignature } from "@/lib/instagram";
 import { processMessengerWebhook } from "@/lib/messenger-inbound";
@@ -164,6 +164,9 @@ async function handleMessage(message: IncomingEvent) {
       total: readMessageLimit(agent.limit_total_messages),
     })
   ) {
+    return;
+  }
+  if (await pauseIfBotLoopDetected(supabase, conversation.id, String(agent.id))) {
     return;
   }
 

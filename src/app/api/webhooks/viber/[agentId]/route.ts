@@ -1,7 +1,7 @@
 import { after, connection, type NextRequest } from "next/server";
 
 import { isBotPauseActive, readMessageLimit } from "@/lib/agent-models";
-import { pauseIfDialogueOverLimit } from "@/lib/bot-state";
+import { pauseIfBotLoopDetected, pauseIfDialogueOverLimit } from "@/lib/bot-state";
 import { openChannelConversation } from "@/lib/channel-inbox";
 import { completeChannelReply } from "@/lib/channel-turn";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
@@ -101,6 +101,9 @@ export async function POST(request: NextRequest, context: { params: Promise<{ ag
         total: readMessageLimit(agent.limit_total_messages),
       })
     ) {
+      return Response.json({ ok: true });
+    }
+    if (await pauseIfBotLoopDetected(supabase, conversation.id, String(agent.id))) {
       return Response.json({ ok: true });
     }
 
