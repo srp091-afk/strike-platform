@@ -17,7 +17,7 @@ const STATUS_TONE: Record<OutreachStatus, string> = {
   draft: "border-neutral-200 bg-neutral-100 text-neutral-700",
   active: "border-emerald-200 bg-emerald-50 text-emerald-700",
   paused: "border-amber-200 bg-amber-50 text-amber-700",
-  completed: "border-sky-200 bg-sky-50 text-sky-700",
+  completed: "border-neutral-200 bg-neutral-100 text-neutral-600",
 };
 
 const HOLD_BADGE: Record<CampaignHold, { label: string; tone: string }> = {
@@ -79,8 +79,20 @@ export function CampaignStatusBadge({
       : null;
   const tone = hold ? HOLD_BADGE[hold].tone : STATUS_TONE[status];
   const label = hold ? HOLD_BADGE[hold].label : OUTREACH_STATUS_LABEL[status];
+  const liveActive = status === "active" && hold === null;
   return (
-    <span className={cn("inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium", tone)}>
+    <span
+      className={cn(
+        "inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 text-[11px] font-medium leading-none",
+        tone,
+      )}
+    >
+      {liveActive ? (
+        <span className="relative mr-1.5 flex size-1.5 shrink-0" aria-hidden="true">
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75 motion-reduce:animate-none" />
+          <span className="relative inline-flex size-1.5 rounded-full bg-emerald-500" />
+        </span>
+      ) : null}
       {label}
     </span>
   );
@@ -121,6 +133,16 @@ export function RatioBar({
   );
 }
 
-export function ProgressBar({ sent, failed, total }: { sent: number; failed: number; total: number }) {
-  return <RatioBar value={sent + failed} max={total} />;
+export function ProgressBar({
+  sent,
+  failed,
+  total,
+  barClassName,
+}: {
+  sent: number;
+  failed: number;
+  total: number;
+  barClassName?: string;
+}) {
+  return <RatioBar value={sent + failed} max={total} barClassName={barClassName} />;
 }

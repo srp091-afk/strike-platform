@@ -11,22 +11,28 @@ import {
 } from "@dnd-kit/core";
 import {
   SortableContext,
-  arrayMove,
   sortableKeyboardCoordinates,
   useSortable,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Copy, GripVertical, Loader2, Pause, Play, Send, Square, Trash2 } from "lucide-react";
+import { ChevronDown, Copy, GripVertical, Loader2, Pause, Play, Send, Square, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
-import useSWR, { type KeyedMutator } from "swr";
+import useSWR from "swr";
 
 import { controlCampaign, createCampaignDraft, deleteCampaign, reorderCampaigns } from "@/app/leads/actions";
-import { CampaignStatusBadge, ProgressBar, cardClass } from "@/components/outreach/outreach-ui";
+import { CampaignStatusBadge, ProgressBar } from "@/components/outreach/outreach-ui";
 import { useAdoptDefaultTimeZone } from "@/components/outreach/timezone-field";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
+import {
+  groupAndSortCampaigns,
+  isDailyLimitCampaign,
+  reorderCampaignIdsWithinSection,
+  type CampaignFilterKey,
+  type CampaignSectionKey,
+} from "@/lib/outreach-campaigns-order";
 import { browserTimeZone } from "@/lib/outreach-schedule";
 import {
   OUTREACH_CHANNELS,
@@ -35,14 +41,28 @@ import {
   type OutreachStatus,
 } from "@/lib/outreach-types";
 import { jsonFetcher, useClientReady } from "@/lib/swr";
+import { cn } from "@/lib/utils";
 
 type CampaignList = { campaigns: OutreachCampaignCard[] };
 type ControlAction = "start" | "pause" | "stop";
+type PendingControl = { action: ControlAction; from: OutreachStatus };
 
 const NEXT_STATUS: Record<ControlAction, OutreachStatus> = {
   start: "active",
   pause: "paused",
   stop: "completed",
+};
+
+const SECTION_META: ReadonlyArray<{ key: CampaignSectionKey; title: string; collapsible?: boolean }> = [
+  { key: "active", title: "В работе" },
+  { key: "paused", title: "На паузе" },
+  { key: "completed", title: "Завершённые", collapsible: true },
+];
+
+const EMPTY_FILTER_MESSAGE: Record<CampaignSectionKey, string> = {
+  active: "Нет кампаний в работе. Запустите любую кампанию из раздела «На паузе».",
+  paused: "Нет кампаний на паузе или в черновиках.",
+  completed: "Завершённых кампаний пока нет.",
 };
 
 function NewCampaignButton() {
@@ -75,7 +95,10 @@ export function OutreachPageClient() {
 
   // Локальный порядок карточек: применяется сразу при перетаскивании, не дожидаясь ответа сервера.
   const [orderIds, setOrderIds] = useState<string[] | null>(null);
+  const [statusFilter, setStatusFilter] = useState<CampaignFilterKey>("all");
+  const [completedCollapsed, setCompletedCollapsed] = useState(false);
   const [duplicatingIds, setDuplicatingIds] = useState<Set<string>>(() => new Set());
+  const [pendingControls, setPendingControls] = useState<Record<string, PendingControl>>({});
 
   const orderedCampaigns = useMemo(() => {
     if (!orderIds) return campaigns;
@@ -84,19 +107,25 @@ export function OutreachPageClient() {
     return [...campaigns].sort((a, b) => (position.get(a.id) ?? -1) - (position.get(b.id) ?? -1));
   }, [campaigns, orderIds]);
 
+  const grouped = useMemo(() => groupAndSortCampaigns(orderedCampaigns), [orderedCampaigns]);
+
+  const visibleSections = useMemo(() => {
+    const keys = statusFilter === "all" ? SECTION_META : SECTION_META.filter((item) => item.key === statusFilter);
+    return keys
+      .map((meta) => ({ ...meta, items: grouped[meta.key] }))
+      .filter((section) => section.items.length > 0);
+  }, [grouped, statusFilter]);
+
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  async function handleDragEnd(event: DragEndEvent) {
+  async function handleSectionDragEnd(section: CampaignSectionKey, event: DragEndEvent) {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const ids = orderedCampaigns.map((campaign) => campaign.id);
-    const from = ids.indexOf(String(active.id));
-    const to = ids.indexOf(String(over.id));
-    if (from < 0 || to < 0) return;
-    const next = arrayMove(ids, from, to);
+    const next = reorderCampaignIdsWithinSection(grouped, section, String(active.id), String(over.id));
+    if (!next) return;
     const previous = orderIds;
     setOrderIds(next);
     try {
@@ -106,6 +135,56 @@ export function OutreachPageClient() {
     } catch (caught) {
       setOrderIds(previous);
       toast.error(caught instanceof Error ? caught.message : "Не удалось сохранить порядок.");
+    }
+  }
+
+  async function handleControl(campaign: OutreachCampaignCard, action: ControlAction) {
+    if (pendingControls[campaign.id]) return;
+    const previousStatus = campaign.status;
+    setPendingControls((current) => ({ ...current, [campaign.id]: { action, from: previousStatus } }));
+    await mutate(
+      (current) =>
+        current && {
+          campaigns: current.campaigns.map((item) =>
+            item.id === campaign.id ? { ...item, status: NEXT_STATUS[action] } : item,
+          ),
+        },
+      { revalidate: false },
+    );
+    try {
+      const result = await controlCampaign(campaign.id, action);
+      if (result.ok) {
+        toast.success(result.message ?? "Готово");
+        void mutate();
+      } else {
+        toast.error(result.error);
+        await mutate(
+          (current) =>
+            current && {
+              campaigns: current.campaigns.map((item) =>
+                item.id === campaign.id ? { ...item, status: previousStatus } : item,
+              ),
+            },
+          { revalidate: true },
+        );
+      }
+    } catch {
+      toast.error("Не удалось обновить статус кампании.");
+      await mutate(
+        (current) =>
+          current && {
+            campaigns: current.campaigns.map((item) =>
+              item.id === campaign.id ? { ...item, status: previousStatus } : item,
+            ),
+          },
+        { revalidate: true },
+      );
+    } finally {
+      setPendingControls((current) => {
+        const next = { ...current };
+        delete next[campaign.id];
+        return next;
+      });
     }
   }
 
@@ -154,24 +233,32 @@ export function OutreachPageClient() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-7xl px-6 py-10">
+    <div className="mx-auto w-full max-w-7xl min-w-0 px-4 py-8 sm:px-6 sm:py-10">
       <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-        <div className="max-w-2xl">
-          <h1 className="font-sans text-[26px] font-semibold tracking-[-0.015em] leading-snug text-neutral-900">Лидогенерация</h1>
+        <div className="min-w-0 max-w-2xl">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-500">Рассылки</p>
+          <h1 className="mt-1 font-sans text-[26px] font-semibold leading-snug tracking-[-0.015em] text-neutral-900">
+            Лидогенерация
+          </h1>
           <p className="mt-1.5 text-sm leading-6 text-neutral-500">
-            Загрузите базу, выберите агента и канал: ИИ изучит сайт каждого контакта и отправит персональное первое сообщение.
-            Ответы клиентов подхватит агент.
+            Загрузите базу, выберите агента и канал: ИИ изучит сайт каждого контакта и отправит персональное первое
+            сообщение. Ответы клиентов подхватит агент.
           </p>
         </div>
         <NewCampaignButton />
       </header>
 
       {error ? (
-        <p className="mt-8 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error.message}</p>
+        <p className="mt-8 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+          {error.message}
+        </p>
       ) : !ready ? null : isLoading && !data ? (
-        <div className="mt-8 grid gap-3.5">
+        <div className="mt-8 grid gap-2.5">
           {Array.from({ length: 3 }, (_, index) => (
-            <div key={index} className="h-28 animate-pulse rounded-2xl border border-neutral-200/80 bg-neutral-100/80" />
+            <div
+              key={index}
+              className="h-24 animate-pulse rounded-2xl border border-neutral-200/80 bg-neutral-100/80"
+            />
           ))}
         </div>
       ) : orderedCampaigns.length === 0 ? (
@@ -186,22 +273,133 @@ export function OutreachPageClient() {
           </div>
         </div>
       ) : (
-        <DndContext id="outreach-campaigns-dnd" sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-          <SortableContext items={orderedCampaigns.map((campaign) => campaign.id)} strategy={verticalListSortingStrategy}>
-            <ul className="mt-8 grid gap-3.5">
-              {orderedCampaigns.map((campaign) => (
-                <SortableCampaignCard
-                  key={campaign.id}
-                  campaign={campaign}
-                  mutate={mutate}
-                  duplicating={duplicatingIds.has(campaign.id)}
-                  onDuplicate={() => void duplicate(campaign)}
-                  onRemove={() => void remove(campaign)}
-                />
-              ))}
-            </ul>
-          </SortableContext>
-        </DndContext>
+        <>
+          <div
+            className="mt-6 flex flex-wrap items-center gap-2"
+            role="tablist"
+            aria-label="Фильтр кампаний по статусу"
+          >
+            {(
+              [
+                { value: "all", label: "Все", count: grouped.counts.all },
+                { value: "active", label: "В работе", count: grouped.counts.active },
+                { value: "paused", label: "На паузе", count: grouped.counts.paused },
+                { value: "completed", label: "Завершённые", count: grouped.counts.completed },
+              ] as const
+            ).map((item) => {
+              const active = statusFilter === item.value;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setStatusFilter(item.value)}
+                  className={cn(
+                    "inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors",
+                    active
+                      ? "border-strike bg-strike text-[#ffffff] shadow-xs"
+                      : "border-neutral-200/90 bg-[#ffffff] text-neutral-600 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900",
+                  )}
+                >
+                  <span>{item.label}</span>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums",
+                      active ? "bg-[#ffffff]/20 text-[#ffffff]" : "bg-neutral-100 text-neutral-600",
+                    )}
+                  >
+                    {item.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {visibleSections.length === 0 && statusFilter !== "all" ? (
+            <p className="mt-6 rounded-2xl border border-dashed border-neutral-200 bg-[#ffffff] px-6 py-12 text-center text-sm text-neutral-500">
+              {EMPTY_FILTER_MESSAGE[statusFilter]}
+            </p>
+          ) : (
+            <div className="mt-6 min-w-0 space-y-6">
+              {visibleSections.map((section) => {
+                const isCollapsible = Boolean(section.collapsible) && statusFilter !== section.key;
+                const isCollapsed = isCollapsible && completedCollapsed;
+                const hasLiveActive =
+                  section.key === "active" && section.items.some((item) => !isDailyLimitCampaign(item));
+
+                return (
+                  <section key={section.key} className="min-w-0">
+                    {isCollapsible ? (
+                      <button
+                        type="button"
+                        aria-expanded={!isCollapsed}
+                        onClick={() => setCompletedCollapsed((current) => !current)}
+                        className="group flex w-full items-center gap-2.5 px-1 py-0.5 text-left"
+                      >
+                        <span className="font-sans text-[11px] font-semibold uppercase tracking-wider text-neutral-400 transition-colors group-hover:text-neutral-600">
+                          {section.title}
+                        </span>
+                        <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-neutral-500">
+                          {section.items.length}
+                        </span>
+                        <span className="h-px flex-1 bg-neutral-200/70" aria-hidden="true" />
+                        <ChevronDown
+                          className={cn(
+                            "size-4 shrink-0 text-neutral-400 transition-transform duration-200 group-hover:text-neutral-600",
+                            !isCollapsed && "rotate-180",
+                          )}
+                        />
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-2.5 px-1 py-0.5">
+                        {hasLiveActive ? (
+                          <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+                        ) : null}
+                        <h2 className="font-sans text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+                          {section.title}
+                        </h2>
+                        <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-neutral-500">
+                          {section.items.length}
+                        </span>
+                        <span className="h-px flex-1 bg-neutral-200/70" aria-hidden="true" />
+                      </div>
+                    )}
+
+                    {!isCollapsed ? (
+                      <DndContext
+                        id={`outreach-campaigns-dnd-${section.key}`}
+                        sensors={sensors}
+                        collisionDetection={closestCenter}
+                        onDragEnd={(event) => void handleSectionDragEnd(section.key, event)}
+                      >
+                        <SortableContext
+                          items={section.items.map((campaign) => campaign.id)}
+                          strategy={verticalListSortingStrategy}
+                        >
+                          <ul className="mt-3 flex w-full max-w-full min-w-0 flex-col gap-2.5">
+                            {section.items.map((campaign) => (
+                              <SortableCampaignCard
+                                key={campaign.id}
+                                campaign={campaign}
+                                section={section.key}
+                                pendingControl={pendingControls[campaign.id] ?? null}
+                                onControl={(action) => void handleControl(campaign, action)}
+                                duplicating={duplicatingIds.has(campaign.id)}
+                                onDuplicate={() => void duplicate(campaign)}
+                                onRemove={() => void remove(campaign)}
+                              />
+                            ))}
+                          </ul>
+                        </SortableContext>
+                      </DndContext>
+                    ) : null}
+                  </section>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -209,13 +407,17 @@ export function OutreachPageClient() {
 
 function SortableCampaignCard({
   campaign,
-  mutate,
+  section,
+  pendingControl,
+  onControl,
   duplicating,
   onDuplicate,
   onRemove,
 }: {
   campaign: OutreachCampaignCard;
-  mutate: KeyedMutator<CampaignList>;
+  section: CampaignSectionKey;
+  pendingControl: PendingControl | null;
+  onControl: (action: ControlAction) => void;
   duplicating: boolean;
   onDuplicate: () => void;
   onRemove: () => void;
@@ -227,31 +429,50 @@ function SortableCampaignCard({
   const channel = OUTREACH_CHANNELS.find((item) => item.value === campaign.channel_type)?.label;
   const totalDonePct = campaign.total > 0 ? Math.min(100, Math.round(((campaign.sent + campaign.failed) / campaign.total) * 100)) : 0;
   const remainingToday = campaign.remaining_today ?? computeRemainingToday(campaign.daily_limit, campaign.sent_today);
+  const dailyLimitReached = isDailyLimitCampaign(campaign);
+  const isActiveLive = section === "active" && !dailyLimitReached;
+  const isCompleted = section === "completed";
+
+  const surfaceClass = isActiveLive
+    ? "border-emerald-200/90 bg-[#ffffff] ring-1 ring-emerald-500/[0.08] hover:border-emerald-300 hover:shadow-sm"
+    : isCompleted
+      ? "border-neutral-200/70 bg-neutral-50/60 hover:border-neutral-300/90 hover:bg-[#ffffff]"
+      : "border-neutral-200/80 bg-[#ffffff] hover:border-neutral-300 hover:shadow-sm";
+
+  const progressBarClass = isCompleted
+    ? "bg-neutral-400"
+    : isActiveLive
+      ? "bg-emerald-500"
+      : dailyLimitReached
+        ? "bg-orange-400"
+        : "bg-strike";
 
   return (
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`${cardClass} relative p-5 transition-colors duration-150 hover:border-neutral-300 hover:shadow-sm ${
-        isDragging ? "z-10 border-neutral-300 shadow-lg ring-1 ring-neutral-200/80" : ""
-      }`}
+      className={cn(
+        "relative w-full max-w-full min-w-0 overflow-hidden rounded-2xl border px-4 py-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-all duration-150 sm:px-5",
+        surfaceClass,
+        isDragging && "z-10 border-neutral-300 shadow-lg ring-1 ring-neutral-200/80",
+      )}
     >
-      <div className="flex items-start gap-2.5 lg:items-center">
+      <div className="flex w-full min-w-0 items-start gap-2 lg:items-center">
         <button
           type="button"
           ref={setActivatorNodeRef}
           aria-label={`Перетащить кампанию ${campaign.name}`}
           title="Перетащите, чтобы изменить порядок"
-          className="-ml-1.5 mt-0.5 flex h-8 w-6 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-600 active:cursor-grabbing lg:mt-0"
+          className="-ml-1 mt-0.5 flex h-8 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-600 active:cursor-grabbing lg:mt-0"
           {...attributes}
           {...listeners}
         >
-          <GripVertical className="size-5" strokeWidth={1.75} />
+          <GripVertical className="size-4" strokeWidth={1.75} />
         </button>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-5 lg:flex-row lg:items-center lg:gap-6">
+        <div className="flex min-w-0 flex-1 flex-col gap-3.5 lg:flex-row lg:items-center lg:gap-4 xl:gap-5">
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5">
               <CampaignStatusBadge
                 status={campaign.status}
                 sentToday={campaign.sent_today}
@@ -261,17 +482,27 @@ function SortableCampaignCard({
                 timezone={campaign.timezone}
                 timezoneIsDefault={campaign.timezone_is_default}
               />
-              <span className="text-xs text-neutral-500">
-                Агент: <span className="font-medium text-neutral-700">{campaign.agent_name ?? "не выбран"}</span>
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-neutral-500">
+                <span>Агент:</span>
+                <span
+                  title={campaign.agent_name ?? undefined}
+                  className="max-w-[180px] truncate font-medium text-neutral-700"
+                >
+                  {campaign.agent_name ?? "не выбран"}
+                </span>
               </span>
-              <span className="text-neutral-300">·</span>
-              <span className="text-xs text-neutral-500">
+              <span className="text-neutral-300" aria-hidden="true">
+                ·
+              </span>
+              <span className="text-neutral-500">
                 Канал: <span className="font-medium text-neutral-700">{channel ?? "не выбран"}</span>
               </span>
               {campaign.created_at ? (
                 <>
-                  <span className="text-neutral-300">·</span>
-                  <span className="text-xs tabular-nums text-neutral-400" suppressHydrationWarning>
+                  <span className="text-neutral-300" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="tabular-nums text-neutral-400" suppressHydrationWarning>
                     {formatDate(campaign.created_at)}
                   </span>
                 </>
@@ -280,83 +511,103 @@ function SortableCampaignCard({
             <Link
               href={`/leads/${campaign.id}`}
               title={campaign.name}
-              className="mt-2 block truncate font-sans text-[17px] font-semibold tracking-[-0.01em] leading-snug text-neutral-900 transition-colors hover:text-strike"
+              className={cn(
+                "mt-1.5 block truncate font-sans text-[15.5px] font-semibold leading-snug tracking-[-0.01em] transition-colors hover:text-strike",
+                isCompleted ? "text-neutral-600" : "text-neutral-900",
+              )}
             >
               {campaign.name}
             </Link>
           </div>
 
-          <div className="w-full shrink-0 lg:w-[310px] xl:w-[340px]">
-            <div className="flex items-baseline justify-between gap-2">
-              <p className="text-[13px] font-semibold tabular-nums text-neutral-900">
-                {campaign.sent} / {campaign.total} <span className="font-normal text-neutral-500">всего</span>
-                {campaign.failed > 0 ? (
-                  <span className="ml-2 text-xs font-medium tabular-nums text-rose-600">ошибок: {campaign.failed}</span>
-                ) : null}
-              </p>
-              <span className="text-xs font-medium tabular-nums text-neutral-500">{totalDonePct}%</span>
-            </div>
-            <div className="mt-2">
-              <ProgressBar sent={campaign.sent} failed={campaign.failed} total={campaign.total} />
-            </div>
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-              {campaign.daily_limit > 0 ? (
-                <span className="text-xs text-neutral-500">
-                  Сегодня:{" "}
-                  <span className="font-semibold tabular-nums text-neutral-900">
-                    {campaign.sent_today} / {campaign.daily_limit}
-                  </span>
-                </span>
-              ) : (
-                <span className="text-xs text-neutral-500">
-                  Сегодня: <span className="font-semibold tabular-nums text-neutral-900">{campaign.sent_today}</span>
-                </span>
-              )}
-              {campaign.daily_limit > 0 && remainingToday !== null ? (
-                remainingToday === 0 ? (
-                  <span className="inline-flex items-center rounded-full border border-amber-200/90 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                    Лимит на сегодня исчерпан
+          <div className="flex min-w-0 shrink-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between lg:justify-end lg:gap-4 xl:gap-5">
+            <div className="w-full shrink-0 sm:w-[220px] lg:w-[210px] xl:w-[240px]">
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-[12.5px] font-semibold tabular-nums text-neutral-900">
+                  {campaign.sent} / {campaign.total} <span className="font-normal text-neutral-500">всего</span>
+                  {campaign.failed > 0 ? (
+                    <span className="ml-1.5 text-[11px] font-medium tabular-nums text-rose-600">
+                      ошибок: {campaign.failed}
+                    </span>
+                  ) : null}
+                </p>
+                <span className="text-[11px] font-medium tabular-nums text-neutral-500">{totalDonePct}%</span>
+              </div>
+              <div className="mt-1.5">
+                <ProgressBar
+                  sent={campaign.sent}
+                  failed={campaign.failed}
+                  total={campaign.total}
+                  barClassName={progressBarClass}
+                />
+              </div>
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
+                {campaign.daily_limit > 0 ? (
+                  <span className="text-neutral-500">
+                    Сегодня:{" "}
+                    <span className="font-semibold tabular-nums text-neutral-800">
+                      {campaign.sent_today} / {campaign.daily_limit}
+                    </span>
                   </span>
                 ) : (
-                  <span className="inline-flex items-center rounded-full border border-neutral-200/80 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium tabular-nums text-neutral-700">
-                    Осталось: {remainingToday}
+                  <span className="text-neutral-500">
+                    Сегодня: <span className="font-semibold tabular-nums text-neutral-800">{campaign.sent_today}</span>
                   </span>
-                )
-              ) : null}
+                )}
+                {campaign.daily_limit > 0 && remainingToday !== null ? (
+                  remainingToday === 0 ? (
+                    <span
+                      title="Лимит на сегодня исчерпан"
+                      className="inline-flex shrink-0 items-center rounded-full border border-amber-200/90 bg-amber-50 px-2 py-0.5 text-[10.5px] font-medium text-amber-800"
+                    >
+                      Лимит исчерпан
+                    </span>
+                  ) : (
+                    <span className="inline-flex shrink-0 items-center rounded-full border border-neutral-200/80 bg-neutral-50 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-neutral-600">
+                      Осталось: {remainingToday}
+                    </span>
+                  )
+                ) : null}
+              </div>
             </div>
-          </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <CampaignControls campaign={campaign} mutate={mutate} />
-            <Button
-              asChild
-              className="h-9 rounded-xl bg-strike px-3.5 font-sans text-[13px] font-medium tracking-normal text-[#ffffff] hover:brightness-110 hover:shadow-none"
-            >
-              <Link href={`/leads/${campaign.id}`}>Открыть</Link>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              disabled={duplicating}
-              className="size-9 rounded-xl border-neutral-200 bg-[#ffffff] text-neutral-600 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
-              aria-label={`Дублировать ${campaign.name}`}
-              title="Дублировать кампанию"
-              onClick={onDuplicate}
-            >
-              {duplicating ? <Loader2 className="size-4 animate-spin" /> : <Copy className="size-4" />}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              className="size-9 rounded-xl border-neutral-200 bg-[#ffffff] text-neutral-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-              aria-label={`Удалить ${campaign.name}`}
-              title="Удалить кампанию"
-              onClick={onRemove}
-            >
-              <Trash2 className="size-4" />
-            </Button>
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:flex-nowrap">
+              <CampaignControls
+                campaign={campaign}
+                pending={pendingControl}
+                onControl={onControl}
+              />
+              <Button
+                asChild
+                variant="outline"
+                className="h-8 rounded-lg border-neutral-200 bg-[#ffffff] px-3 font-sans text-xs font-medium tracking-normal text-neutral-800 shadow-none hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-950"
+              >
+                <Link href={`/leads/${campaign.id}`}>Открыть</Link>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                disabled={duplicating}
+                className="size-8 rounded-lg border-neutral-200 bg-[#ffffff] text-neutral-500 shadow-none hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+                aria-label={`Дублировать ${campaign.name}`}
+                title="Дублировать кампанию"
+                onClick={onDuplicate}
+              >
+                {duplicating ? <Loader2 className="size-3.5 animate-spin" /> : <Copy className="size-3.5" />}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="size-8 rounded-lg border-neutral-200 bg-[#ffffff] text-neutral-500 shadow-none hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                aria-label={`Удалить ${campaign.name}`}
+                title="Удалить кампанию"
+                onClick={onRemove}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            </div>
           </div>
         </div>
       </div>
@@ -364,50 +615,30 @@ function SortableCampaignCard({
   );
 }
 
-/** Тот же controlCampaign, что на вкладке «Мониторинг». Бейдж меняется сразу, откатывается, если сервер ответил ошибкой. */
-function CampaignControls({ campaign, mutate }: { campaign: OutreachCampaignCard; mutate: KeyedMutator<CampaignList> }) {
-  const [pending, setPending] = useState<{ action: ControlAction; from: OutreachStatus } | null>(null);
+/** Тот же controlCampaign, что на вкладке «Мониторинг». Бейдж и секция меняются сразу, откатываются при ошибке сервера. */
+function CampaignControls({
+  campaign,
+  pending,
+  onControl,
+}: {
+  campaign: OutreachCampaignCard;
+  pending: PendingControl | null;
+  onControl: (action: ControlAction) => void;
+}) {
   const controllable = campaign.status === "active" || campaign.status === "paused";
   if (!controllable && !pending) return null;
 
   const shown = pending?.from ?? campaign.status;
   const actions: ControlAction[] = shown === "paused" ? ["start", "stop"] : ["pause", "stop"];
 
-  async function run(action: ControlAction) {
-    if (pending) return;
-    setPending({ action, from: campaign.status });
-    const previous = campaign.status;
-    await mutate(
-      (current) =>
-        current && {
-          campaigns: current.campaigns.map((item) => (item.id === campaign.id ? { ...item, status: NEXT_STATUS[action] } : item)),
-        },
-      { revalidate: false },
-    );
-    const result = await controlCampaign(campaign.id, action);
-    if (result.ok) {
-      toast.success(result.message ?? "Готово");
-      void mutate();
-    } else {
-      toast.error(result.error);
-      await mutate(
-        (current) =>
-          current && {
-            campaigns: current.campaigns.map((item) => (item.id === campaign.id ? { ...item, status: previous } : item)),
-          },
-        { revalidate: true },
-      );
-    }
-    setPending(null);
-  }
-
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex shrink-0 items-center gap-1.5">
       {actions.map((action) => {
         const busy = pending?.action === action;
         const play = action === "start";
-        const label = play ? "Запустить" : action === "pause" ? "Пауза" : "Остановить";
-        const Icon = busy ? Loader2 : play ? Play : action === "pause" ? Pause : Square;
+        const pause = action === "pause";
+        const label = play ? "Запустить" : pause ? "Поставить на паузу" : "Остановить кампанию";
+        const Icon = busy ? Loader2 : play ? Play : pause ? Pause : Square;
         return (
           <Button
             key={action}
@@ -416,15 +647,17 @@ function CampaignControls({ campaign, mutate }: { campaign: OutreachCampaignCard
             variant={play ? "default" : "outline"}
             className={
               play
-                ? "size-9 rounded-xl bg-strike text-[#ffffff] hover:brightness-110 hover:shadow-none"
-                : "size-9 rounded-xl border-neutral-200 bg-[#ffffff] text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+                ? "size-8 rounded-lg border-0 bg-neutral-900 text-[#ffffff] shadow-none hover:bg-neutral-800 hover:shadow-none"
+                : pause
+                  ? "size-8 rounded-lg border-amber-200/90 bg-amber-50/80 text-amber-800 shadow-none hover:border-amber-300 hover:bg-amber-100/80"
+                  : "size-8 rounded-lg border-neutral-200 bg-[#ffffff] text-neutral-500 shadow-none hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
             }
             disabled={pending !== null}
             aria-label={label}
             title={label}
-            onClick={() => void run(action)}
+            onClick={() => onControl(action)}
           >
-            <Icon className={busy ? "size-4 animate-spin" : "size-4"} />
+            <Icon className={busy ? "size-3.5 animate-spin" : "size-3.5"} />
           </Button>
         );
       })}

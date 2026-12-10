@@ -37,7 +37,7 @@ export function AppShell({
     <div className="portal flex min-h-screen flex-1 bg-gray-50 text-gray-600">
       {sidebar}
       <div className="flex min-w-0 flex-1 flex-col pt-12 lg:pt-0">
-        <main className="flex-1">{children}</main>
+        <main className="min-w-0 flex-1">{children}</main>
         <footer className="border-t border-gray-200 px-6 py-3">
           <LegalLinks className="justify-center sm:justify-end" />
         </footer>
