@@ -256,10 +256,11 @@ export function VoiceAgentDialog({
   }, [ambiencePreviewPlaying, draft.config.ambience_preset, draft.config.ambience_volume, ensurePreviewAmbienceEngine, stopAmbiencePreview]);
 
   const triggerFoleyPreview = useCallback(
-    (kind: "typing" | "click" | "connect") => {
+    (kind: "typing_thinking" | "typing_notes" | "click" | "connect") => {
       const engine = ensurePreviewAmbienceEngine();
       if (!engine) return;
-      if (kind === "typing") void engine.playThinkingTypingBurst();
+      if (kind === "typing_thinking") void engine.playThinkingTypingBurst();
+      else if (kind === "typing_notes") void engine.playNotesBurst();
       else if (kind === "click") void engine.playActionClick();
       else void engine.playCallConnect();
     },
@@ -1812,14 +1813,14 @@ export function VoiceAgentDialog({
                                 {
                                   key: "foley_typing_thinking",
                                   title: "Клавиатура при поиске ответа",
-                                  desc: "Тихий набор на ноутбуке, когда агент ищет информацию в базе знаний",
-                                  previewKind: "typing" as const,
+                                  desc: "Деловой набор только в паузе ожидания после вопроса клиента; гаснет при старте речи агента",
+                                  previewKind: "typing_thinking" as const,
                                 },
                                 {
                                   key: "foley_typing_notes",
                                   title: "Короткие заметки во время речи",
-                                  desc: "Редкие приглушённые нажатия клавиш на длинных репликах клиента",
-                                  previewKind: "typing" as const,
+                                  desc: "Редкие тихие нажатия клавиш только пока говорит клиент (никогда не звучат поверх ответа)",
+                                  previewKind: "typing_notes" as const,
                                 },
                                 {
                                   key: "foley_action_click",

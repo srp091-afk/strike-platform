@@ -26,10 +26,10 @@ export const AMBIENCE_DUCK_FACTOR = 0.72;
 
 export const FOLEY_TIMINGS = {
   thinkingTypingDelayMs: 900,
-  thinkingTypingMinDurMs: 1100,
-  thinkingTypingMaxDurMs: 2100,
+  thinkingTypingMinDurMs: 1000,
+  thinkingTypingMaxDurMs: 1550,
   notesMinSpeechMs: 3800,
-  notesCooldownMs: 16000,
+  notesCooldownMs: 18000,
   notesBackchannelGuardMs: 2500,
   actionClickCooldownMs: 2000,
 } as const;
@@ -46,6 +46,8 @@ export function computeAmbienceGain(volumePercent: number, ducked = false): numb
   return Number((ducked ? curved * AMBIENCE_DUCK_FACTOR : curved).toFixed(5));
 }
 
+export type TypingBurstMode = "thinking" | "notes";
+
 export type TypingKeyStep = {
   delayMs: number;
   keyIndex: number;
@@ -53,8 +55,18 @@ export type TypingKeyStep = {
   gain: number;
 };
 
-/** Генерирует живой, немеханический ритм нажатий ноутбучной клавиатуры. */
-export function buildTypingBurstPlan(keyCount: number, rng: () => number = Math.random): TypingKeyStep[] {
+/**
+ * Генерирует живой, немеханический ритм нажатий клавиатуры:
+ * - "thinking": ровный деловой темп поиска ответа (1.0–1.5 сек);
+ * - "notes": редкие, приглушённые и неторопливые пометки во время речи клиента.
+ */
+export function buildTypingBurstPlan(
+  keyCount: number,
+  modeOrRng: TypingBurstMode | (() => number) = "thinking",
+  maybeRng?: () => number,
+): TypingKeyStep[] {
+  const mode: TypingBurstMode = typeof modeOrRng === "function" ? "thinking" : modeOrRng;
+  const rng: () => number = typeof modeOrRng === "function" ? modeOrRng : (maybeRng ?? Math.random);
   const safeCount = Math.max(1, Math.min(20, Math.round(keyCount)));
   const plan: TypingKeyStep[] = [];
   let cursorMs = 0;
@@ -62,10 +74,15 @@ export function buildTypingBurstPlan(keyCount: number, rng: () => number = Math.
 
   for (let i = 0; i < safeCount; i += 1) {
     if (i > 0) {
-      // Неравномерные интервалы 65–160 мс и лёгкие паузы между «словами»
-      const isWordGap = i % 4 === 0 && rng() < 0.55;
-      const step = isWordGap ? 145 + rng() * 95 : 65 + rng() * 95;
-      cursorMs += Math.round(step);
+      if (mode === "notes") {
+        const isPause = i % 2 === 0 && rng() < 0.45;
+        const step = isPause ? 260 + rng() * 100 : 145 + rng() * 130;
+        cursorMs += Math.round(step);
+      } else {
+        const isWordGap = i % 5 === 0 && rng() < 0.55;
+        const step = isWordGap ? 135 + rng() * 50 : 68 + rng() * 44;
+        cursorMs += Math.round(step);
+      }
     }
 
     let keyIndex = Math.floor(rng() * VOICE_FOLEY_URLS.keys.length);
@@ -74,8 +91,14 @@ export function buildTypingBurstPlan(keyCount: number, rng: () => number = Math.
     }
     lastKey = keyIndex;
 
-    const playbackRate = Number((0.94 + rng() * 0.13).toFixed(3));
-    const gain = Number((0.72 + rng() * 0.28).toFixed(3));
+    const playbackRate =
+      mode === "notes"
+        ? Number((0.9 + rng() * 0.12).toFixed(3))
+        : Number((0.95 + rng() * 0.12).toFixed(3));
+    const gain =
+      mode === "notes"
+        ? Number((0.5 + rng() * 0.24).toFixed(3))
+        : Number((0.78 + rng() * 0.22).toFixed(3));
     plan.push({ delayMs: cursorMs, keyIndex, playbackRate, gain });
   }
 
@@ -84,7 +107,8 @@ export function buildTypingBurstPlan(keyCount: number, rng: () => number = Math.
 
 /**
  * Чистый анти-спам планировщик событийных звуков присутствия (Foley).
- * Гарантирует кулдауны, отсутствие наложений на поддакивания и отмену печати при старте ответа TTS.
+ * Жёстко разводит заметки во время речи клиента и печать в паузе ожидания ответа,
+ * гарантируя отсутствие наложений на речь ассистента и поддакивания.
  */
 export class FoleyScheduler {
   private thinkingFiredForTurn = false;
@@ -110,8 +134,17 @@ export class FoleyScheduler {
     this.speechStartedForTurn = true;
   }
 
-  canFireThinkingTyping(input: { enabled: boolean; elapsedWaitMs: number }): boolean {
+  canFireThinkingTyping(input: {
+    enabled: boolean;
+    elapsedWaitMs: number;
+    isAssistantSpeaking?: boolean;
+    isUserSpeaking?: boolean;
+    awaitingResponse?: boolean;
+  }): boolean {
     if (!input.enabled) return false;
+    if (input.isAssistantSpeaking === true) return false;
+    if (input.isUserSpeaking === true) return false;
+    if (input.awaitingResponse === false) return false;
     if (this.thinkingFiredForTurn || this.speechStartedForTurn) return false;
     if (input.elapsedWaitMs < FOLEY_TIMINGS.thinkingTypingDelayMs - 50) return false;
     this.thinkingFiredForTurn = true;
@@ -120,12 +153,17 @@ export class FoleyScheduler {
 
   canFireUserSpeechNotes(input: {
     enabled: boolean;
+    isUserSpeaking?: boolean;
+    isAssistantSpeaking?: boolean;
+    isAssistantReplying?: boolean;
     speechMs: number;
     nowMs: number;
     lastBackchannelAtMs: number;
     backchannelPlaying: boolean;
   }): boolean {
     if (!input.enabled) return false;
+    if (input.isUserSpeaking === false) return false;
+    if (input.isAssistantSpeaking === true || input.isAssistantReplying === true) return false;
     if (input.speechMs < FOLEY_TIMINGS.notesMinSpeechMs) return false;
     if (input.backchannelPlaying) return false;
     if (input.lastBackchannelAtMs > 0 && input.nowMs - input.lastBackchannelAtMs < FOLEY_TIMINGS.notesBackchannelGuardMs) {
@@ -201,8 +239,10 @@ export class VoiceAmbienceEngine {
 
   private thinkingGain: GainNode | null = null;
   private thinkingTimers: Array<ReturnType<typeof setTimeout>> = [];
+  private thinkingEpoch = 0;
   private notesGain: GainNode | null = null;
   private notesTimers: Array<ReturnType<typeof setTimeout>> = [];
+  private notesEpoch = 0;
 
   constructor(options: {
     getContext: () => AudioContext | null;
@@ -327,29 +367,30 @@ export class VoiceAmbienceEngine {
     }
   }
 
-  /** Тихая ноутбучная печать (1.0–2.1 сек) + завершающий клик во время поиска ответа в БЗ. */
+  /** Деловой ровный набор на клавиатуре (1.0–1.5 сек) строго в паузе ожидания ответа, мгновенно гаснет при старте речи. */
   async playThinkingTypingBurst(): Promise<void> {
     this.cancelThinkingTyping(60);
+    const epoch = ++this.thinkingEpoch;
     const ctx = this.getContext();
     if (!ctx) return;
 
     const buffers = await Promise.all(VOICE_FOLEY_URLS.keys.map((url) => loadAudioBuffer(ctx, url)));
-    const clickBuf = await loadAudioBuffer(ctx, VOICE_FOLEY_URLS.click);
+    if (epoch !== this.thinkingEpoch) return;
     const availableKeys = buffers.filter((b): b is AudioBuffer => Boolean(b));
     if (availableKeys.length === 0) return;
 
     const bus = ctx.createGain();
-    bus.gain.value = 0.22;
+    bus.gain.value = 0.21;
     bus.connect(this.getDestination(ctx));
     this.thinkingGain = bus;
 
-    const keyCount = 8 + Math.floor(Math.random() * 5);
-    const plan = buildTypingBurstPlan(keyCount);
+    const keyCount = 10 + Math.floor(Math.random() * 4);
+    const plan = buildTypingBurstPlan(keyCount, "thinking");
     const lastDelay = plan[plan.length - 1]?.delayMs ?? 0;
 
     for (const step of plan) {
       const timer = setTimeout(() => {
-        if (this.thinkingGain !== bus) return;
+        if (this.thinkingGain !== bus || epoch !== this.thinkingEpoch) return;
         const buf = buffers[step.keyIndex] ?? availableKeys[0];
         if (!buf) return;
         this.playOneShot(ctx, bus, buf, step.gain, step.playbackRate);
@@ -357,23 +398,16 @@ export class VoiceAmbienceEngine {
       this.thinkingTimers.push(timer);
     }
 
-    if (clickBuf) {
-      const clickTimer = setTimeout(() => {
-        if (this.thinkingGain !== bus) return;
-        this.playOneShot(ctx, bus, clickBuf, 0.45, 1.0);
-      }, lastDelay + 170);
-      this.thinkingTimers.push(clickTimer);
-    }
-
     const cleanupTimer = setTimeout(() => {
-      if (this.thinkingGain === bus) {
-        this.cancelThinkingTyping(140);
+      if (this.thinkingGain === bus && epoch === this.thinkingEpoch) {
+        this.cancelThinkingTyping(120);
       }
-    }, Math.min(FOLEY_TIMINGS.thinkingTypingMaxDurMs, lastDelay + 360));
+    }, Math.min(FOLEY_TIMINGS.thinkingTypingMaxDurMs, lastDelay + 180));
     this.thinkingTimers.push(cleanupTimer);
   }
 
-  cancelThinkingTyping(fadeMs = 120): void {
+  cancelThinkingTyping(fadeMs = 100): void {
+    this.thinkingEpoch += 1;
     for (const timer of this.thinkingTimers) clearTimeout(timer);
     this.thinkingTimers = [];
     const bus = this.thinkingGain;
@@ -391,28 +425,30 @@ export class VoiceAmbienceEngine {
     }
   }
 
-  /** Короткая серия из 3–6 тихих нажатий клавиш, когда клиент делает заметки/диктует длинную речь. */
+  /** Редкие тихие 3–5 нажатий клавиш (заметки) строго во время активной речи клиента. */
   async playNotesBurst(): Promise<void> {
     this.cancelNotesBurst(50);
+    const epoch = ++this.notesEpoch;
     const ctx = this.getContext();
     if (!ctx) return;
 
     const buffers = await Promise.all(VOICE_FOLEY_URLS.keys.map((url) => loadAudioBuffer(ctx, url)));
+    if (epoch !== this.notesEpoch) return;
     const availableKeys = buffers.filter((b): b is AudioBuffer => Boolean(b));
     if (availableKeys.length === 0) return;
 
     const bus = ctx.createGain();
-    bus.gain.value = 0.16;
+    bus.gain.value = 0.13;
     bus.connect(this.getDestination(ctx));
     this.notesGain = bus;
 
-    const keyCount = 3 + Math.floor(Math.random() * 4);
-    const plan = buildTypingBurstPlan(keyCount);
+    const keyCount = 3 + Math.floor(Math.random() * 3);
+    const plan = buildTypingBurstPlan(keyCount, "notes");
     const lastDelay = plan[plan.length - 1]?.delayMs ?? 0;
 
     for (const step of plan) {
       const timer = setTimeout(() => {
-        if (this.notesGain !== bus) return;
+        if (this.notesGain !== bus || epoch !== this.notesEpoch) return;
         const buf = buffers[step.keyIndex] ?? availableKeys[0];
         if (!buf) return;
         this.playOneShot(ctx, bus, buf, step.gain, step.playbackRate);
@@ -421,14 +457,15 @@ export class VoiceAmbienceEngine {
     }
 
     const cleanupTimer = setTimeout(() => {
-      if (this.notesGain === bus) {
-        this.cancelNotesBurst(160);
+      if (this.notesGain === bus && epoch === this.notesEpoch) {
+        this.cancelNotesBurst(140);
       }
     }, lastDelay + 220);
     this.notesTimers.push(cleanupTimer);
   }
 
   cancelNotesBurst(fadeMs = 80): void {
+    this.notesEpoch += 1;
     for (const timer of this.notesTimers) clearTimeout(timer);
     this.notesTimers = [];
     const bus = this.notesGain;
@@ -451,7 +488,7 @@ export class VoiceAmbienceEngine {
     if (!ctx) return;
     const buf = await loadAudioBuffer(ctx, VOICE_FOLEY_URLS.click);
     if (!buf) return;
-    this.playOneShot(ctx, this.getDestination(ctx), buf, 0.16, 1.0);
+    this.playOneShot(ctx, this.getDestination(ctx), buf, 0.14, 1.0);
   }
 
   async playCallConnect(): Promise<void> {
@@ -462,7 +499,7 @@ export class VoiceAmbienceEngine {
     }
     const buf = await loadAudioBuffer(ctx, VOICE_FOLEY_URLS.connect);
     if (!buf) return;
-    this.playOneShot(ctx, this.getDestination(ctx), buf, 0.24, 1.0);
+    this.playOneShot(ctx, this.getDestination(ctx), buf, 0.2, 1.0);
   }
 
   private playOneShot(

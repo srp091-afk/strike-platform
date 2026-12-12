@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 
 import {
   buildTypingBurstPlan,
@@ -145,27 +147,131 @@ function runTests() {
     scheduler.resetSession();
     assert.equal(scheduler.canFireCallConnect({ enabled: true }), true);
 
+    // Thinking typing: requires awaitingResponse, !isAssistantSpeaking, !isUserSpeaking
     scheduler.beginTurn();
-    assert.equal(scheduler.canFireThinkingTyping({ enabled: true, elapsedWaitMs: 400 }), false);
     assert.equal(
-      scheduler.canFireThinkingTyping({ enabled: true, elapsedWaitMs: FOLEY_TIMINGS.thinkingTypingDelayMs }),
+      scheduler.canFireThinkingTyping({
+        enabled: true,
+        elapsedWaitMs: 400,
+        isAssistantSpeaking: false,
+        isUserSpeaking: false,
+        awaitingResponse: true,
+      }),
+      false,
+    );
+    assert.equal(
+      scheduler.canFireThinkingTyping({
+        enabled: true,
+        elapsedWaitMs: FOLEY_TIMINGS.thinkingTypingDelayMs,
+        isAssistantSpeaking: true,
+        isUserSpeaking: false,
+        awaitingResponse: true,
+      }),
+      false,
+    );
+    assert.equal(
+      scheduler.canFireThinkingTyping({
+        enabled: true,
+        elapsedWaitMs: FOLEY_TIMINGS.thinkingTypingDelayMs,
+        isAssistantSpeaking: false,
+        isUserSpeaking: true,
+        awaitingResponse: true,
+      }),
+      false,
+    );
+    assert.equal(
+      scheduler.canFireThinkingTyping({
+        enabled: true,
+        elapsedWaitMs: FOLEY_TIMINGS.thinkingTypingDelayMs,
+        isAssistantSpeaking: false,
+        isUserSpeaking: false,
+        awaitingResponse: false,
+      }),
+      false,
+    );
+    assert.equal(
+      scheduler.canFireThinkingTyping({
+        enabled: true,
+        elapsedWaitMs: FOLEY_TIMINGS.thinkingTypingDelayMs,
+        isAssistantSpeaking: false,
+        isUserSpeaking: false,
+        awaitingResponse: true,
+      }),
       true,
     );
     // Once per turn
     assert.equal(
-      scheduler.canFireThinkingTyping({ enabled: true, elapsedWaitMs: 1500 }),
+      scheduler.canFireThinkingTyping({
+        enabled: true,
+        elapsedWaitMs: 1500,
+        isAssistantSpeaking: false,
+        isUserSpeaking: false,
+        awaitingResponse: true,
+      }),
       false,
     );
 
     // If TTS already started, thinking typing never fires
     scheduler.beginTurn();
     scheduler.markSpeechStarted();
-    assert.equal(scheduler.canFireThinkingTyping({ enabled: true, elapsedWaitMs: 1500 }), false);
+    assert.equal(
+      scheduler.canFireThinkingTyping({
+        enabled: true,
+        elapsedWaitMs: 1500,
+        isAssistantSpeaking: false,
+        isUserSpeaking: false,
+        awaitingResponse: true,
+      }),
+      false,
+    );
 
-    // User notes: requires >= 3.8s speech, no collision with backchannel, >= 16s cooldown
+    // User notes: strictly allowed ONLY while user is speaking AND assistant is silent/idle,
+    // >= 3.8s speech, no collision with backchannel, >= 18s cooldown
     assert.equal(
       scheduler.canFireUserSpeechNotes({
         enabled: true,
+        isUserSpeaking: false,
+        isAssistantSpeaking: false,
+        isAssistantReplying: false,
+        speechMs: 5000,
+        nowMs: 10000,
+        lastBackchannelAtMs: 0,
+        backchannelPlaying: false,
+      }),
+      false,
+    );
+    assert.equal(
+      scheduler.canFireUserSpeechNotes({
+        enabled: true,
+        isUserSpeaking: true,
+        isAssistantSpeaking: true,
+        isAssistantReplying: false,
+        speechMs: 5000,
+        nowMs: 10000,
+        lastBackchannelAtMs: 0,
+        backchannelPlaying: false,
+      }),
+      false,
+    );
+    assert.equal(
+      scheduler.canFireUserSpeechNotes({
+        enabled: true,
+        isUserSpeaking: true,
+        isAssistantSpeaking: false,
+        isAssistantReplying: true,
+        speechMs: 5000,
+        nowMs: 10000,
+        lastBackchannelAtMs: 0,
+        backchannelPlaying: false,
+      }),
+      false,
+    );
+    assert.equal(
+      scheduler.canFireUserSpeechNotes({
+        enabled: true,
+        isUserSpeaking: true,
+        isAssistantSpeaking: false,
+        isAssistantReplying: false,
         speechMs: 2500,
         nowMs: 10000,
         lastBackchannelAtMs: 0,
@@ -176,6 +282,9 @@ function runTests() {
     assert.equal(
       scheduler.canFireUserSpeechNotes({
         enabled: true,
+        isUserSpeaking: true,
+        isAssistantSpeaking: false,
+        isAssistantReplying: false,
         speechMs: 4100,
         nowMs: 10000,
         lastBackchannelAtMs: 9000,
@@ -186,6 +295,9 @@ function runTests() {
     assert.equal(
       scheduler.canFireUserSpeechNotes({
         enabled: true,
+        isUserSpeaking: true,
+        isAssistantSpeaking: false,
+        isAssistantReplying: false,
         speechMs: 4100,
         nowMs: 14000,
         lastBackchannelAtMs: 9000,
@@ -196,8 +308,11 @@ function runTests() {
     assert.equal(
       scheduler.canFireUserSpeechNotes({
         enabled: true,
+        isUserSpeaking: true,
+        isAssistantSpeaking: false,
+        isAssistantReplying: false,
         speechMs: 4200,
-        nowMs: 22000,
+        nowMs: 24000,
         lastBackchannelAtMs: 0,
         backchannelPlaying: false,
       }),
@@ -209,19 +324,47 @@ function runTests() {
     assert.equal(scheduler.canFireActionClick({ enabled: true, nowMs: 2200 }), false);
     assert.equal(scheduler.canFireActionClick({ enabled: true, nowMs: 3200 }), true);
 
-    // Irregular human typing burst (never identical keys twice in a row)
-    let seed = 42;
-    const rng = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 4294967296;
+    // Distinct typing profiles ("thinking" vs "notes") & non-identical consecutive keys
+    const makeRng = () => {
+      let seed = 42;
+      return () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
     };
-    const burst = buildTypingBurstPlan(6, rng);
-    assert.equal(burst.length, 6);
-    for (let i = 1; i < burst.length; i += 1) {
-      assert.notEqual(burst[i]!.keyIndex, burst[i - 1]!.keyIndex);
-      assert.ok(burst[i]!.delayMs - burst[i - 1]!.delayMs >= 65);
+    const thinkingBurst = buildTypingBurstPlan(6, "thinking", makeRng());
+    const notesBurst = buildTypingBurstPlan(6, "notes", makeRng());
+    assert.equal(thinkingBurst.length, 6);
+    assert.equal(notesBurst.length, 6);
+    for (let i = 1; i < thinkingBurst.length; i += 1) {
+      assert.notEqual(thinkingBurst[i]!.keyIndex, thinkingBurst[i - 1]!.keyIndex);
+      assert.ok(thinkingBurst[i]!.delayMs - thinkingBurst[i - 1]!.delayMs >= 68);
+      assert.notEqual(notesBurst[i]!.keyIndex, notesBurst[i - 1]!.keyIndex);
+      assert.ok(notesBurst[i]!.delayMs - notesBurst[i - 1]!.delayMs >= 145);
     }
-    pass("FoleyScheduler enforces cooldowns, turn/backchannel guards, and organic typing plan");
+    const thinkingDuration = thinkingBurst[thinkingBurst.length - 1]!.delayMs;
+    const notesDuration = notesBurst[notesBurst.length - 1]!.delayMs;
+    assert.ok(notesDuration > thinkingDuration);
+
+    const avgThinkingGain = thinkingBurst.reduce((acc, s) => acc + s.gain, 0) / thinkingBurst.length;
+    const avgNotesGain = notesBurst.reduce((acc, s) => acc + s.gain, 0) / notesBurst.length;
+    assert.ok(avgNotesGain < avgThinkingGain);
+
+    // Verify all real CC0 audio assets & SOURCES.md exist on disk and are non-empty
+    const publicDir = path.join(process.cwd(), "public");
+    const requiredAssets = [
+      ...Object.values(VOICE_AMBIENCE_URLS),
+      ...VOICE_FOLEY_URLS.keys,
+      VOICE_FOLEY_URLS.click,
+      VOICE_FOLEY_URLS.connect,
+      "/assets/voice-ambience/SOURCES.md",
+    ];
+    for (const rel of requiredAssets) {
+      const fullPath = path.join(publicDir, rel.replace(/^\//, ""));
+      assert.ok(fs.existsSync(fullPath), `Missing audio asset ${rel}`);
+      assert.ok(fs.statSync(fullPath).size > 500, `Empty audio asset ${rel}`);
+    }
+    pass("FoleyScheduler enforces strict assistant-speech exclusion, distinct rhythms, and real assets exist");
   }
 
   console.log(`\nALL ${passed} VOICE AMBIENCE & BACKCHANNEL TESTS PASSED`);

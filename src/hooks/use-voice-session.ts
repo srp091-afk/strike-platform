@@ -474,12 +474,20 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const setReplyingState = useCallback((next: boolean) => {
     isReplyingRef.current = next;
     setIsReplying(next);
+    if (next) {
+      ambienceEngineRef.current?.cancelNotesBurst(60);
+    }
   }, []);
 
   const setSpeakingState = useCallback((next: boolean) => {
     isSpeakingRef.current = next;
     setIsSpeaking(next);
     ambienceEngineRef.current?.setDucked(next);
+    if (next) {
+      foleySchedulerRef.current.markSpeechStarted();
+      ambienceEngineRef.current?.cancelThinkingTyping(95);
+      ambienceEngineRef.current?.cancelNotesBurst(60);
+    }
   }, []);
 
   const syncSttEchoShield = useCallback((speaking: boolean) => {
@@ -2406,6 +2414,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       const fillerCfg = cfg.thinkingFillers;
       const recentBackchannelPlayed = performance.now() - lastBackchannelAtRef.current < 2500;
       foleySchedulerRef.current.beginTurn();
+      ambienceEngineRef.current?.cancelNotesBurst(60);
 
       let thinkingTypingTimer: ReturnType<typeof setTimeout> | null = null;
       const stopTurnThinkingFoley = () => {
@@ -2414,7 +2423,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           thinkingTypingTimer = null;
         }
         foleySchedulerRef.current.markSpeechStarted();
-        ambienceEngineRef.current?.cancelThinkingTyping(120);
+        ambienceEngineRef.current?.cancelThinkingTyping(95);
       };
 
       if (cfg.foleyTypingThinking && !(cfg.target.kind === "widget" && cfg.target.previewMode)) {
@@ -2424,6 +2433,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             foleySchedulerRef.current.canFireThinkingTyping({
               enabled: Boolean(configRef.current.foleyTypingThinking),
               elapsedWaitMs: FOLEY_TIMINGS.thinkingTypingDelayMs,
+              isAssistantSpeaking: isSpeakingRef.current,
+              isUserSpeaking: userSpeakingRef.current,
+              awaitingResponse: isReplyingRef.current && !firstMainClipReady,
             })
           ) {
             void getAmbienceEngine().playThinkingTypingBurst();
@@ -3690,6 +3702,8 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       const busy = isReplyingRef.current || isSpeakingRef.current;
 
       if (busy) {
+        userSpeechStartedAtRef.current = 0;
+        ambienceEngineRef.current?.cancelNotesBurst(60);
         const allowBargeIn = cfg.allowInterruptions || isCheckInTurnRef.current;
         const speakerGuardOk = !isSpeakingRef.current || now - lastPlaybackStartAtRef.current >= 320;
         const preview = cfg.target.kind === "widget" && cfg.target.previewMode;
@@ -3718,6 +3732,8 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           lastUserSpeechActivityAtRef.current = now;
           lastCommittedSpeechMsRef.current = backchannelTrackerRef.current.getAccumulatedSpeechMs();
           lastCommittedAtRef.current = now;
+          userSpeechStartedAtRef.current = 0;
+          ambienceEngineRef.current?.cancelNotesBurst(60);
           backchannelTrackerRef.current.resetTurn();
           recorderCtrlRef.current?.stop(true);
         } else if (action === "idle_restart" && srHadResultRef.current) {
@@ -3728,12 +3744,13 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         } else if (action === "discard" || action === "idle_restart") {
           lastCommittedSpeechMsRef.current = 0;
           userSpeechStartedAtRef.current = 0;
+          ambienceEngineRef.current?.cancelNotesBurst(60);
           backchannelTrackerRef.current.resetTurn();
           recorderCtrlRef.current?.stop(false);
         }
 
         const isActiveUserSpeech = vadRef.current.isUserSpeaking();
-        if (isActiveUserSpeech) {
+        if (isActiveUserSpeech && !isSpeakingRef.current && !isReplyingRef.current) {
           if (userSpeechStartedAtRef.current === 0) userSpeechStartedAtRef.current = now;
           const continuousSpeechMs = now - userSpeechStartedAtRef.current;
           if (
@@ -3741,6 +3758,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             !(cfg.target.kind === "widget" && cfg.target.previewMode) &&
             foleySchedulerRef.current.canFireUserSpeechNotes({
               enabled: true,
+              isUserSpeaking: true,
+              isAssistantSpeaking: isSpeakingRef.current,
+              isAssistantReplying: isReplyingRef.current,
               speechMs: continuousSpeechMs,
               nowMs: now,
               lastBackchannelAtMs: lastBackchannelAtRef.current,
@@ -3751,6 +3771,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           }
         } else {
           userSpeechStartedAtRef.current = 0;
+          ambienceEngineRef.current?.cancelNotesBurst(60);
         }
 
         if (
@@ -3801,7 +3822,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           sttWsClientRef.current?.unmute({ flushPreRollMs: 250 });
         }
         const wsUserSpeaking = userSpeakingRef.current || vadRef.current.isUserSpeaking();
-        if (wsUserSpeaking) {
+        if (wsUserSpeaking && !isSpeakingRef.current && !isReplyingRef.current) {
           if (userSpeechStartedAtRef.current === 0) userSpeechStartedAtRef.current = now;
           const continuousSpeechMs = now - userSpeechStartedAtRef.current;
           if (
@@ -3809,6 +3830,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             !(cfg.target.kind === "widget" && cfg.target.previewMode) &&
             foleySchedulerRef.current.canFireUserSpeechNotes({
               enabled: true,
+              isUserSpeaking: true,
+              isAssistantSpeaking: isSpeakingRef.current,
+              isAssistantReplying: isReplyingRef.current,
               speechMs: continuousSpeechMs,
               nowMs: now,
               lastBackchannelAtMs: lastBackchannelAtRef.current,
@@ -3819,6 +3843,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           }
         } else {
           userSpeechStartedAtRef.current = 0;
+          ambienceEngineRef.current?.cancelNotesBurst(60);
         }
         if (
           cfg.backchanneling.enabled &&
