@@ -8,6 +8,7 @@ import { DemoPoweredBadge } from "@/components/demo/demo-powered-badge";
 import type { PlasmaState } from "@/components/demo/plasma-sphere";
 import { demoAuthHeaders } from "@/lib/demo-token-client";
 import { cn } from "@/lib/utils";
+import { resolveMicButtonVisualState } from "@/lib/voice/widget-message";
 
 // three.js тяжёлый и нужен только в браузере — грузим отдельным чанком, без SSR.
 const PlasmaSphere = dynamic(() => import("@/components/demo/plasma-sphere").then((module) => module.PlasmaSphere), {
@@ -118,6 +119,7 @@ export function VoiceAgentDemo() {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [supported, setSupported] = useState(true);
+  const [isMicPaused, setIsMicPaused] = useState(false);
   const [debug, setDebug] = useState(false);
   const [siteHost, setSiteHost] = useState<string | null>(null);
   // Лимит считается исчерпанным, когда отправлено MAX_TURNS реплик и агент договорил последний ответ.
@@ -545,10 +547,12 @@ export function VoiceAgentDemo() {
     if (isRecording) {
       releaseMic();
       setIsRecording(false);
+      setIsMicPaused(true);
       setInterim("");
       return;
     }
     setError(null);
+    setIsMicPaused(false);
     micOnRef.current = true;
     setIsRecording(true);
     // Первый запуск микрофона: агент сам начинает разговор скрытым триггером.
@@ -690,6 +694,13 @@ export function VoiceAgentDemo() {
     };
   }
   const userSpeaking = isRecording && interim !== "";
+  const micVisual = resolveMicButtonVisualState({
+    supported,
+    micDenied: error === MIC_DENIED,
+    isRecording,
+    isMicPaused,
+    limitReached,
+  });
   const sphereState: PlasmaState = isSpeaking ? "speaking" : isReplying ? "thinking" : userSpeaking ? "listening" : "idle";
   const caption = limitReached
     ? LIMIT_MESSAGE
@@ -785,22 +796,27 @@ export function VoiceAgentDemo() {
               type="button"
               onClick={toggleMic}
               disabled={!supported || limitReached}
-              aria-pressed={isRecording}
-              aria-label={isRecording ? "Выключить микрофон" : "Включить микрофон"}
+              aria-pressed={micVisual.state === "active"}
+              aria-label={micVisual.label}
+              title={micVisual.tooltip}
               className={cn(
-                "relative grid size-12 place-items-center rounded-full text-white transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-40",
-                isRecording
-                  ? "bg-strike shadow-[0_0_24px_-6px_rgba(207,2,52,0.8)] hover:brightness-110"
-                  : "bg-strike/90 shadow-[0_0_30px_-4px_rgba(207,2,52,0.9)] hover:brightness-110",
+                "relative grid size-12 place-items-center rounded-full transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-40",
+                micVisual.state === "muted"
+                  ? "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                  : micVisual.state === "denied"
+                    ? "bg-rose-950/70 text-rose-300"
+                    : micVisual.state === "active"
+                      ? "bg-strike text-white shadow-[0_0_24px_-6px_rgba(207,2,52,0.8)] hover:brightness-110"
+                      : "bg-strike/90 text-white shadow-[0_0_30px_-4px_rgba(207,2,52,0.9)] hover:brightness-110",
               )}
             >
-              {!isRecording || userSpeaking ? (
+              {micVisual.state === "idle" || userSpeaking ? (
                 <span aria-hidden className="absolute inset-0 animate-ping rounded-full bg-strike/50" />
               ) : null}
-              {isRecording && !limitReached ? (
-                <Mic className="relative size-5" strokeWidth={1.75} />
-              ) : (
+              {micVisual.showMicOffIcon ? (
                 <MicOff className="relative size-5" strokeWidth={1.75} />
+              ) : (
+                <Mic className="relative size-5" strokeWidth={1.75} />
               )}
             </button>
           </div>

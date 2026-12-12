@@ -709,6 +709,22 @@ button[role="switch"] > span[aria-hidden="true"] {
   animation: voice-hook-dot-wave 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
+@keyframes voice-cta-halo {
+  0%,
+  100% {
+    transform: scale(0.98);
+    opacity: 0.24;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.44;
+  }
+}
+
+@utility animate-voice-cta-halo {
+  animation: voice-cta-halo 3.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .strike-badge::after,
   .cta-shell-sheen .cta-face::before,
@@ -724,7 +740,8 @@ button[role="switch"] > span[aria-hidden="true"] {
   .animate-voice-pulse,
   .animate-voice-wave,
   .animate-voice-hook,
-  .animate-voice-hook-dot {
+  .animate-voice-hook-dot,
+  .animate-voice-cta-halo {
     animation: none;
   }
 }

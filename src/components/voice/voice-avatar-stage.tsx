@@ -666,3 +666,176 @@ export function VoiceHookBubble({
     />
   );
 }
+
+export type VoiceLiveBarState = "connecting" | "listening" | "thinking" | "speaking" | "paused";
+
+const LIVE_BAR_LABELS: Record<VoiceLiveBarState, string> = {
+  connecting: "Подключаю микрофон…",
+  listening: "Слушаю вас…",
+  thinking: "Думает…",
+  speaking: "Говорит…",
+  paused: "Микрофон на паузе",
+};
+
+const BAR_FACTORS = [0.58, 0.92, 0.72, 1.0, 0.76, 0.88, 0.54] as const;
+
+/** Компактная живая полоса подтверждения речи над полем ввода с реальной волной от микрофона/аудио. */
+export function VoiceLiveStatusBar({
+  visible,
+  state,
+  micAnalyserRef,
+  playbackAnalyserRef,
+  accentColor,
+  isLight,
+  onResume,
+}: {
+  visible: boolean;
+  state: VoiceLiveBarState;
+  micAnalyserRef: RefObject<AnalyserNode | null>;
+  playbackAnalyserRef: RefObject<AnalyserNode | null>;
+  accentColor: string;
+  isLight: boolean;
+  onResume?: () => void;
+}) {
+  const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const timeDataRef = useRef<Float32Array<ArrayBuffer> | null>(null);
+  const freqDataRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+
+  useEffect(() => {
+    if (!visible) return;
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (reducedMotion || state === "paused") {
+      BAR_FACTORS.forEach((factor, idx) => {
+        const el = barRefs.current[idx];
+        if (!el) return;
+        const scale = state === "paused" ? 0.24 : 0.35 + factor * 0.35;
+        el.style.transform = `scaleY(${scale.toFixed(3)})`;
+      });
+      return;
+    }
+
+    let rafId = 0;
+    let smoothed = 0.08;
+    const startedAt = performance.now();
+
+    const tick = (now: number) => {
+      const t = (now - startedAt) / 1000;
+      let target = 0.1;
+
+      if (state === "listening") {
+        const micAnalyser = micAnalyserRef.current;
+        if (micAnalyser) {
+          const size = micAnalyser.fftSize;
+          if (!timeDataRef.current || timeDataRef.current.length !== size) {
+            timeDataRef.current = new Float32Array(new ArrayBuffer(size * 4));
+          }
+          micAnalyser.getFloatTimeDomainData(timeDataRef.current);
+          let sumSq = 0;
+          for (let i = 0; i < timeDataRef.current.length; i += 1) {
+            const sample = timeDataRef.current[i] ?? 0;
+            sumSq += sample * sample;
+          }
+          const rms = Math.sqrt(sumSq / Math.max(1, timeDataRef.current.length));
+          const normalized = Math.min(1, rms * 10);
+          target = Math.max(0.12, normalized);
+        } else {
+          target = 0.14 + 0.08 * (0.5 + 0.5 * Math.sin(t * 2.8));
+        }
+      } else if (state === "speaking") {
+        const playbackAnalyser = playbackAnalyserRef.current;
+        if (playbackAnalyser) {
+          const bins = playbackAnalyser.frequencyBinCount;
+          if (!freqDataRef.current || freqDataRef.current.length !== bins) {
+            freqDataRef.current = new Uint8Array(new ArrayBuffer(bins));
+          }
+          playbackAnalyser.getByteFrequencyData(freqDataRef.current);
+          let sum = 0;
+          const limit = Math.min(32, freqDataRef.current.length);
+          for (let i = 0; i < limit; i += 1) {
+            sum += freqDataRef.current[i] ?? 0;
+          }
+          const level = limit > 0 ? sum / (limit * 255) : 0;
+          target = Math.min(1, Math.max(0.2, level * 1.6));
+        } else {
+          target = 0.42 + 0.22 * Math.abs(Math.sin(t * 6.4));
+        }
+      } else {
+        target = 0.2 + 0.14 * (0.5 + 0.5 * Math.sin(t * 4.2));
+      }
+
+      smoothed += (target - smoothed) * 0.28;
+
+      for (let i = 0; i < BAR_FACTORS.length; i += 1) {
+        const el = barRefs.current[i];
+        if (!el) continue;
+        const ripple = 0.5 + 0.5 * Math.sin(t * (state === "speaking" ? 8.5 : 4.2) + i * 0.85);
+        const factor = BAR_FACTORS[i] ?? 0.7;
+        const scale = Math.min(1, Math.max(0.2, 0.18 + smoothed * factor * (0.55 + 0.45 * ripple)));
+        el.style.transform = `scaleY(${scale.toFixed(3)})`;
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [micAnalyserRef, playbackAnalyserRef, state, visible]);
+
+  if (!visible) return null;
+
+  const effectiveAccent = accentColor || "#cf0234";
+
+  return (
+    <div
+      className={cn(
+        "flex items-center justify-between gap-2.5 rounded-xl border px-3 py-1.5 transition-colors",
+        isLight
+          ? "border-zinc-200/80 bg-zinc-50/90 text-zinc-700"
+          : "border-white/10 bg-white/[0.04] text-zinc-200",
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span aria-hidden="true" className="flex h-4 shrink-0 items-center gap-[2.5px]">
+          {BAR_FACTORS.map((_, idx) => (
+            <span
+              key={idx}
+              ref={(el) => {
+                barRefs.current[idx] = el;
+              }}
+              className={cn(
+                "h-3.5 w-[2.5px] origin-center rounded-full transition-opacity",
+                state === "paused" ? "opacity-40" : "opacity-90",
+              )}
+              style={{
+                backgroundColor: state === "paused" ? (isLight ? "#71717a" : "#71717a") : effectiveAccent,
+                transform: "scaleY(0.28)",
+              }}
+            />
+          ))}
+        </span>
+        <span className="truncate text-[11.5px] font-medium leading-tight">
+          {LIVE_BAR_LABELS[state]}
+        </span>
+      </div>
+
+      {state === "paused" && onResume ? (
+        <button
+          type="button"
+          onClick={onResume}
+          className={cn(
+            "shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-semibold transition-colors",
+            isLight
+              ? "bg-zinc-900 text-[#ffffff] hover:bg-zinc-700"
+              : "bg-white/12 text-[#ffffff] hover:bg-white/20",
+          )}
+        >
+          Включить
+        </button>
+      ) : null}
+    </div>
+  );
+}

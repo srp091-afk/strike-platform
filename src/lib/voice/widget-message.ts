@@ -406,3 +406,83 @@ export function computeSpeechRevealState(
     isComplete: totalWords === 0 || revealedWords >= totalWords,
   };
 }
+
+export type MicButtonVisualState = "idle" | "connecting" | "active" | "muted" | "denied";
+
+export type MicButtonVisualInfo = {
+  state: MicButtonVisualState;
+  showMicOffIcon: boolean;
+  label: string;
+  tooltip: string;
+};
+
+/**
+ * Единая логика состояния и иконки кнопки микрофона для виджета и демо-страниц:
+ * перечёркнутый MicOff показывается только при паузе/муте во время сессии или при запрете доступа.
+ */
+export function resolveMicButtonVisualState(input: {
+  supported: boolean;
+  micDenied?: boolean;
+  isConnecting?: boolean;
+  isRecording: boolean;
+  isMicPaused?: boolean;
+  limitReached?: boolean;
+}): MicButtonVisualInfo {
+  if (!input.supported || input.micDenied) {
+    return {
+      state: "denied",
+      showMicOffIcon: true,
+      label: "Нет доступа к микрофону",
+      tooltip: "Нет доступа к микрофону",
+    };
+  }
+  if (input.isConnecting) {
+    return {
+      state: "connecting",
+      showMicOffIcon: false,
+      label: "Подключаю микрофон…",
+      tooltip: "Подключаю микрофон…",
+    };
+  }
+  if (input.isRecording && !input.limitReached) {
+    return {
+      state: "active",
+      showMicOffIcon: false,
+      label: "Микрофон включён — нажмите, чтобы поставить на паузу",
+      tooltip: "Микрофон включён — нажмите, чтобы поставить на паузу",
+    };
+  }
+  if (input.isMicPaused && !input.limitReached) {
+    return {
+      state: "muted",
+      showMicOffIcon: true,
+      label: "Микрофон на паузе — нажмите, чтобы включить",
+      tooltip: "Микрофон на паузе — нажмите, чтобы включить",
+    };
+  }
+  return {
+    state: "idle",
+    showMicOffIcon: false,
+    label: "Нажмите, чтобы говорить",
+    tooltip: "Нажмите, чтобы говорить",
+  };
+}
+
+/**
+ * Определяет показ воздушного приглашения к голосовому вопросу в пустой области чата.
+ */
+export function shouldShowVoiceStartPrompt(input: {
+  isChatView: boolean;
+  hasUserMessages: boolean;
+  isSessionActive: boolean;
+  isConnecting: boolean;
+  hasDraftText: boolean;
+}): boolean {
+  return (
+    input.isChatView &&
+    !input.hasUserMessages &&
+    !input.isSessionActive &&
+    !input.isConnecting &&
+    !input.hasDraftText
+  );
+}

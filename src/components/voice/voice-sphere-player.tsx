@@ -4,7 +4,7 @@ import { ArrowUp, ArrowUpRight, MessageSquareText, Mic, MicOff, Sparkles, Volume
 import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 
-import { VoiceAvatarStage, VoiceHeaderAvatar } from "@/components/voice/voice-avatar-stage";
+import { VoiceAvatarStage, VoiceHeaderAvatar, VoiceLiveStatusBar, type VoiceLiveBarState } from "@/components/voice/voice-avatar-stage";
 import { VoiceChatFeed } from "@/components/voice/voice-chat-feed";
 import type { VoiceSphereState } from "@/components/voice/voice-sphere";
 import { useVoiceSession } from "@/hooks/use-voice-session";
@@ -21,7 +21,13 @@ import {
   type VoiceWidgetDialogMode,
   type VoiceWidgetVisualMode,
 } from "@/lib/voice/types";
-import { messageHasLinks, parseWidgetMessageSegments, sanitizeTextForTts } from "@/lib/voice/widget-message";
+import {
+  messageHasLinks,
+  parseWidgetMessageSegments,
+  resolveMicButtonVisualState,
+  sanitizeTextForTts,
+  shouldShowVoiceStartPrompt,
+} from "@/lib/voice/widget-message";
 
 const VoiceSphere = dynamic(() => import("@/components/voice/voice-sphere").then((mod) => mod.VoiceSphere), {
   ssr: false,
@@ -81,6 +87,7 @@ export function VoiceSpherePlayer({
 
   const {
     isRecording,
+    isBooting,
     isReplying,
     isSpeaking,
     userSpeaking,
@@ -88,12 +95,15 @@ export function VoiceSpherePlayer({
     lastReply,
     messages,
     isMuted,
+    isMicPaused,
+    micDenied,
     activeSpokenMessageId,
     idleNotice,
     error,
     supported,
     limitReached,
     analyserRef,
+    micAnalyserRef,
     toggleMic,
     toggleMute,
     getSpeechPlaybackSnapshot,
@@ -180,15 +190,51 @@ export function VoiceSpherePlayer({
   const canInterruptNow = isRecording && (isSpeaking || isReplying) && settings.allowInterruptions;
   const sphereClickable = !limitReached && supported && (!isRecording || canInterruptNow);
 
-  const liveStatusLabel = userSpeaking
-    ? "Слушает…"
-    : isReplying && !isSpeaking
-      ? "Думает…"
+  const micVisual = resolveMicButtonVisualState({
+    supported,
+    micDenied,
+    isConnecting: isBooting,
+    isRecording,
+    isMicPaused,
+    limitReached,
+  });
+
+  const hasUserMessages = previewMode || messages.some((msg) => msg.role === "user");
+  const showVoiceStartPrompt =
+    supported &&
+    !limitReached &&
+    shouldShowVoiceStartPrompt({
+      isChatView: isHybridView,
+      hasUserMessages,
+      isSessionActive: isRecording || isMicPaused,
+      isConnecting: isBooting,
+      hasDraftText: Boolean(draft.trim()),
+    });
+
+  const liveBarVisible = isHybridView && !limitReached && (isRecording || isBooting || isMicPaused);
+  const liveBarState: VoiceLiveBarState = isBooting
+    ? "connecting"
+    : isMicPaused && !isRecording
+      ? "paused"
       : isSpeaking
-        ? "Говорит…"
-        : isRecording
-          ? "На связи · слушает"
-          : settings.subtitle || "Голосовой ассистент";
+        ? "speaking"
+        : isReplying
+          ? "thinking"
+          : "listening";
+
+  const liveStatusLabel = isBooting
+    ? "Подключает микрофон…"
+    : isMicPaused && !isRecording
+      ? "Микрофон на паузе"
+      : userSpeaking
+        ? "Слушает…"
+        : isReplying && !isSpeaking
+          ? "Думает…"
+          : isSpeaking
+            ? "Говорит…"
+            : isRecording
+              ? "На связи · слушает"
+              : settings.subtitle || "Голосовой ассистент";
 
   const rawStageSubtitle = error
     ? null
@@ -367,6 +413,8 @@ export function VoiceSpherePlayer({
           accentColor={settings.accentColor}
           bubbleStyle={settings.bubbleStyle ?? "soft"}
           previewMode={previewMode}
+          showVoiceStartPrompt={showVoiceStartPrompt}
+          onStartVoice={toggleMic}
           onSelectChip={handleChip}
         />
       ) : (
@@ -493,6 +541,16 @@ export function VoiceSpherePlayer({
           </div>
         ) : null}
 
+        <VoiceLiveStatusBar
+          visible={liveBarVisible}
+          state={liveBarState}
+          micAnalyserRef={micAnalyserRef}
+          playbackAnalyserRef={analyserRef}
+          accentColor={settings.accentColor}
+          isLight={isLight}
+          onResume={toggleMic}
+        />
+
         <div className="flex items-center gap-2">
           {settings.allowTextInput ? (
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -508,7 +566,7 @@ export function VoiceSpherePlayer({
                     handleSubmit();
                   }
                 }}
-                placeholder={isHybridView ? "Напишите сообщение..." : "Или напишите вопрос..."}
+                placeholder="Или напишите текстом…"
                 aria-label="Сообщение голосовому агенту"
                 className={cn(
                   "min-w-0 flex-1 rounded-xl border px-3 py-2 text-xs outline-none transition-colors disabled:opacity-40",
@@ -532,7 +590,7 @@ export function VoiceSpherePlayer({
             </div>
           ) : (
             <p className={cn("flex-1 text-xs", isLight ? "text-zinc-500" : "text-zinc-400")}>
-              {isRecording ? "Нажмите, чтобы завершить" : "Нажмите на микрофон для разговора"}
+              {isRecording ? "Нажмите, чтобы поставить на паузу" : "Нажмите на микрофон для разговора"}
             </p>
           )}
 
@@ -540,15 +598,38 @@ export function VoiceSpherePlayer({
             type="button"
             onClick={toggleMic}
             disabled={!supported || limitReached}
-            aria-pressed={isRecording}
-            aria-label={isRecording ? "Выключить микрофон" : "Включить микрофон"}
-            className="relative grid size-10 shrink-0 place-items-center rounded-full text-[#ffffff] shadow-lg transition-transform active:scale-95 disabled:opacity-40"
-            style={{ backgroundColor: settings.accentColor }}
+            aria-pressed={micVisual.state === "active"}
+            aria-label={micVisual.label}
+            title={micVisual.tooltip}
+            className={cn(
+              "relative grid size-10 shrink-0 place-items-center rounded-full shadow-lg transition-transform active:scale-95 disabled:opacity-40",
+              micVisual.state === "muted"
+                ? isLight
+                  ? "bg-zinc-200 text-zinc-700 hover:bg-zinc-300"
+                  : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                : micVisual.state === "denied"
+                  ? isLight
+                    ? "bg-rose-100 text-rose-600"
+                    : "bg-rose-950/70 text-rose-300"
+                  : "text-[#ffffff]",
+            )}
+            style={
+              micVisual.state === "idle" || micVisual.state === "connecting" || micVisual.state === "active"
+                ? { backgroundColor: settings.accentColor }
+                : undefined
+            }
           >
-            {isRecording && !limitReached ? (
-              <Mic className="size-4" strokeWidth={2} />
+            {micVisual.state === "connecting" || micVisual.state === "active" ? (
+              <span
+                aria-hidden="true"
+                className="animate-voice-pulse pointer-events-none absolute -inset-0.5 rounded-full border-2"
+                style={{ borderColor: settings.accentColor }}
+              />
+            ) : null}
+            {micVisual.showMicOffIcon ? (
+              <MicOff className="relative size-4" strokeWidth={2} />
             ) : (
-              <MicOff className="size-4" strokeWidth={2} />
+              <Mic className="relative size-4" strokeWidth={2} />
             )}
           </button>
         </div>

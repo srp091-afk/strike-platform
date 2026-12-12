@@ -302,6 +302,8 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const [isBooting, setIsBooting] = useState(false);
   const [messages, setMessages] = useState<VoiceWidgetMessage[]>([]);
   const [isMuted, setIsMuted] = useState(false);
+  const [isMicPaused, setIsMicPaused] = useState(false);
+  const [micDenied, setMicDenied] = useState(false);
   const [activeSpokenMessageId, setActiveSpokenMessageId] = useState<string | null>(null);
 
   const supported = useSyncExternalStore(subscribeNoop, getClientMediaSupport, () => true);
@@ -4010,6 +4012,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
     }
     if (isRecordingRef.current) {
       releaseMic();
+      setIsMicPaused(true);
       return;
     }
 
@@ -4017,6 +4020,8 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
     setCheckInAttempts(0);
     setIdleNotice(null);
     setError(null);
+    setIsMicPaused(false);
+    setMicDenied(false);
 
     if (cfg.target.kind === "widget" && cfg.target.previewMode) {
       micOnRef.current = true;
@@ -4229,6 +4234,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       } catch (failure) {
         localStream?.getTracks().forEach((track) => track.stop());
         releaseMic();
+        if (failure instanceof DOMException) {
+          setMicDenied(true);
+        }
         setError(failure instanceof DOMException ? MIC_DENIED : failure instanceof Error ? failure.message : MIC_DENIED);
       } finally {
         isBootingRef.current = false;
@@ -4272,6 +4280,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
 
   return {
     isRecording,
+    isBooting,
     isReplying,
     isSpeaking,
     userSpeaking,
@@ -4279,12 +4288,15 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
     lastReply,
     messages,
     isMuted,
+    isMicPaused,
+    micDenied,
     activeSpokenMessageId,
     idleNotice,
     error,
     supported,
     limitReached,
     analyserRef,
+    micAnalyserRef,
     toggleMic,
     toggleMute,
     getSpeechPlaybackSnapshot,

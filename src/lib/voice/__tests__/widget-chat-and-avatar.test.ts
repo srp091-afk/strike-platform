@@ -14,7 +14,9 @@ import {
   hasUnclosedMarkdownLink,
   messageHasLinks,
   parseWidgetMessageSegments,
+  resolveMicButtonVisualState,
   sanitizeTextForTts,
+  shouldShowVoiceStartPrompt,
   stripTrailingUnclosedMarkdownLink,
 } from "@/lib/voice/widget-message";
 import { StreamingTtsTextChunker } from "@/lib/voice/ws-stream-engine";
@@ -325,6 +327,98 @@ function runTests() {
     assert.equal(advanceHookDisplayPhase(startTyping, "Подберу шины"), "revealed");
     assert.equal(advanceHookDisplayPhase(startTyping, "  "), "none");
     pass("buildApplyHookVariantPatch preserves launcher label by default and hook typing phase advances cleanly");
+  }
+
+  // 8. Unified mic button visual state & Option A voice start prompt visibility
+  {
+    const idle = resolveMicButtonVisualState({ supported: true, isRecording: false });
+    assert.equal(idle.state, "idle");
+    assert.equal(idle.showMicOffIcon, false);
+    assert.equal(idle.tooltip, "Нажмите, чтобы говорить");
+
+    const connecting = resolveMicButtonVisualState({
+      supported: true,
+      isConnecting: true,
+      isRecording: false,
+    });
+    assert.equal(connecting.state, "connecting");
+    assert.equal(connecting.showMicOffIcon, false);
+
+    const active = resolveMicButtonVisualState({ supported: true, isRecording: true });
+    assert.equal(active.state, "active");
+    assert.equal(active.showMicOffIcon, false);
+
+    const muted = resolveMicButtonVisualState({
+      supported: true,
+      isRecording: false,
+      isMicPaused: true,
+    });
+    assert.equal(muted.state, "muted");
+    assert.equal(muted.showMicOffIcon, true);
+
+    const denied = resolveMicButtonVisualState({ supported: false, isRecording: false });
+    assert.equal(denied.state, "denied");
+    assert.equal(denied.showMicOffIcon, true);
+
+    const permissionDenied = resolveMicButtonVisualState({
+      supported: true,
+      micDenied: true,
+      isRecording: false,
+    });
+    assert.equal(permissionDenied.state, "denied");
+    assert.equal(permissionDenied.showMicOffIcon, true);
+
+    assert.equal(
+      shouldShowVoiceStartPrompt({
+        isChatView: true,
+        hasUserMessages: false,
+        isSessionActive: false,
+        isConnecting: false,
+        hasDraftText: false,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldShowVoiceStartPrompt({
+        isChatView: false,
+        hasUserMessages: false,
+        isSessionActive: false,
+        isConnecting: false,
+        hasDraftText: false,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldShowVoiceStartPrompt({
+        isChatView: true,
+        hasUserMessages: true,
+        isSessionActive: false,
+        isConnecting: false,
+        hasDraftText: false,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldShowVoiceStartPrompt({
+        isChatView: true,
+        hasUserMessages: false,
+        isSessionActive: true,
+        isConnecting: false,
+        hasDraftText: false,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldShowVoiceStartPrompt({
+        isChatView: true,
+        hasUserMessages: false,
+        isSessionActive: false,
+        isConnecting: false,
+        hasDraftText: true,
+      }),
+      false,
+    );
+    pass("resolveMicButtonVisualState and shouldShowVoiceStartPrompt handle all states consistently");
   }
 
   console.log(`\nALL ${passed} WIDGET CHAT & AVATAR TESTS PASSED`);

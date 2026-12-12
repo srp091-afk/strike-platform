@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, Globe } from "lucide-react";
+import { ArrowUpRight, Globe, Mic } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import type { SpeechPlaybackSnapshot, VoiceWidgetMessage } from "@/hooks/use-voice-session";
@@ -312,6 +312,8 @@ export function VoiceChatFeed({
   accentColor,
   bubbleStyle = "soft",
   previewMode = false,
+  showVoiceStartPrompt = false,
+  onStartVoice,
   onSelectChip,
 }: {
   messages: VoiceWidgetMessage[];
@@ -334,6 +336,8 @@ export function VoiceChatFeed({
   accentColor: string;
   bubbleStyle?: VoiceWidgetBubbleStyle;
   previewMode?: boolean;
+  showVoiceStartPrompt?: boolean;
+  onStartVoice?: () => void;
   onSelectChip: (chip: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -480,6 +484,8 @@ export function VoiceChatFeed({
   }, [demoReveal, displayMessages, interim, isReplying, isSpeaking, liveReveal, userSpeaking]);
 
   const showChipsInFeed = messages.length === 0 && chips.length > 0;
+  const hasUserMessages = displayMessages.some((msg) => msg.role === "user");
+  const effectiveAccent = accentColor || "#cf0234";
   const liveUserBubble = resolveBubbleAppearance({
     isUser: true,
     isLight,
@@ -591,9 +597,71 @@ export function VoiceChatFeed({
         </div>
       ) : null}
 
+      {/* Вариант А: воздушное голосовое приглашение в пустой центральной/нижней области чата */}
+      {!hasUserMessages && supported && !limitReached && onStartVoice ? (
+        <div
+          aria-hidden={!showVoiceStartPrompt}
+          className={cn(
+            "flex flex-col items-center justify-end transition-all duration-200 ease-out",
+            showVoiceStartPrompt
+              ? "flex-1 pb-2 pt-4 opacity-100 translate-y-0 scale-100"
+              : "pointer-events-none max-h-0 flex-none overflow-hidden py-0 opacity-0 translate-y-2 scale-95",
+          )}
+        >
+          <div className="relative flex flex-col items-center gap-2 text-center">
+            <span
+              aria-hidden="true"
+              className="animate-voice-cta-halo pointer-events-none absolute -inset-x-3 -top-1.5 h-12 rounded-full blur-xl"
+              style={{ backgroundColor: effectiveAccent }}
+            />
+            <button
+              type="button"
+              onClick={onStartVoice}
+              tabIndex={showVoiceStartPrompt ? 0 : -1}
+              className={cn(
+                "group relative inline-flex items-center gap-2.5 rounded-full border py-2 pr-4 pl-2 text-[13px] font-semibold shadow-lg transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.98]",
+                isLight
+                  ? "border-neutral-200/90 bg-[#ffffff] text-neutral-900 shadow-[0_12px_30px_-12px_rgba(15,23,42,0.2)] hover:border-neutral-300"
+                  : "border-white/15 bg-zinc-900/95 text-[#ffffff] shadow-[0_14px_32px_-12px_rgba(0,0,0,0.7)] hover:border-white/25",
+              )}
+            >
+              <span
+                className="grid size-7 shrink-0 place-items-center rounded-full text-[#ffffff] shadow-xs transition-transform duration-150 group-hover:scale-105"
+                style={{ backgroundColor: effectiveAccent }}
+              >
+                <Mic className="size-3.5" strokeWidth={2.2} />
+              </span>
+              <span className="tracking-[-0.01em]">Нажмите и спросите голосом</span>
+              <span aria-hidden="true" className="inline-flex h-3 items-end gap-[2px]">
+                <span
+                  className="h-2 w-[2px] rounded-full animate-voice-eq"
+                  style={{ backgroundColor: effectiveAccent, animationDelay: "0ms" }}
+                />
+                <span
+                  className="h-3 w-[2px] rounded-full animate-voice-eq"
+                  style={{ backgroundColor: effectiveAccent, animationDelay: "160ms" }}
+                />
+                <span
+                  className="h-2 w-[2px] rounded-full animate-voice-eq"
+                  style={{ backgroundColor: effectiveAccent, animationDelay: "320ms" }}
+                />
+              </span>
+            </button>
+            <p className={cn("relative text-[11px]", isLight ? "text-neutral-500" : "text-zinc-400")}>
+              Микрофон включится сразу
+            </p>
+          </div>
+        </div>
+      ) : null}
+
       {/* Чипсы-подсказки в пустом чате */}
       {showChipsInFeed ? (
-        <div className="mt-auto flex flex-wrap gap-1.5 pt-2">
+        <div
+          className={cn(
+            "flex flex-wrap gap-1.5 pt-2",
+            showVoiceStartPrompt ? "justify-center" : "mt-auto",
+          )}
+        >
           {chips.map((chip) => (
             <button
               key={chip}

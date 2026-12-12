@@ -9,6 +9,7 @@ import { PlasmaSphere, type PlasmaState } from "@/components/demo/plasma-sphere"
 import { useVoiceSession } from "@/hooks/use-voice-session";
 import { cn } from "@/lib/utils";
 import type { PublicDemoPayload } from "@/lib/voice/demo";
+import { resolveMicButtonVisualState } from "@/lib/voice/widget-message";
 
 function getAccentContrastText(hex: string): string {
   const clean = hex.replace("#", "");
@@ -31,11 +32,14 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
 
   const {
     isRecording,
+    isBooting,
     isReplying,
     isSpeaking,
     userSpeaking,
     interim,
     lastReply,
+    isMicPaused,
+    micDenied,
     idleNotice,
     error,
     supported,
@@ -75,6 +79,14 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
 
   const isLight = demo.theme === "light";
   const accentFg = getAccentContrastText(demo.accentColor);
+  const micVisual = resolveMicButtonVisualState({
+    supported,
+    micDenied,
+    isConnecting: isBooting,
+    isRecording,
+    isMicPaused,
+    limitReached,
+  });
   const sphereState: PlasmaState = isSpeaking
     ? "speaking"
     : isReplying
@@ -231,28 +243,44 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
               type="button"
               onClick={toggleMic}
               disabled={!supported || limitReached}
-              aria-pressed={isRecording}
-              aria-label={isRecording ? "Выключить микрофон" : "Включить микрофон"}
-              style={{
-                backgroundColor: demo.accentColor,
-                color: accentFg,
-                boxShadow: isLight
-                  ? `0 10px 26px -8px ${demo.accentColor}99`
-                  : `0 0 28px -4px ${demo.accentColor}CC`,
-              }}
-              className="relative grid size-12 place-items-center rounded-full transition-all hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+              aria-pressed={micVisual.state === "active"}
+              aria-label={micVisual.label}
+              title={micVisual.tooltip}
+              style={
+                micVisual.state === "idle" || micVisual.state === "connecting" || micVisual.state === "active"
+                  ? {
+                      backgroundColor: demo.accentColor,
+                      color: accentFg,
+                      boxShadow: isLight
+                        ? `0 10px 26px -8px ${demo.accentColor}99`
+                        : `0 0 28px -4px ${demo.accentColor}CC`,
+                    }
+                  : undefined
+              }
+              className={cn(
+                "relative grid size-12 place-items-center rounded-full transition-all hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40",
+                micVisual.state === "muted"
+                  ? isLight
+                    ? "bg-slate-200 text-slate-700"
+                    : "bg-zinc-800 text-zinc-300"
+                  : micVisual.state === "denied"
+                    ? isLight
+                      ? "bg-rose-100 text-rose-600"
+                      : "bg-rose-950/70 text-rose-300"
+                    : "",
+              )}
             >
-              {!isRecording || userSpeaking ? (
+              {micVisual.state === "idle" || micVisual.state === "connecting" || userSpeaking ? (
                 <span
                   aria-hidden
                   className="absolute inset-0 animate-ping rounded-full opacity-40"
                   style={{ backgroundColor: demo.accentColor }}
                 />
               ) : null}
-              {isRecording && !limitReached ? (
-                <Mic className="relative size-5" strokeWidth={1.75} />
-              ) : (
+              {micVisual.showMicOffIcon ? (
                 <MicOff className="relative size-5" strokeWidth={1.75} />
+              ) : (
+                <Mic className="relative size-5" strokeWidth={1.75} />
               )}
             </button>
           </div>
