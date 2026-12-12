@@ -6,6 +6,13 @@ import {
   normalizeAgentModel,
   type AgentModel,
 } from "@/lib/agent-models";
+import {
+  DEFAULT_VOICE_NEW_SHEET_NAME,
+  normalizeVoiceSheetName,
+  normalizeVoiceSheetsMode,
+  VOICE_SHEETS_MODES,
+  type VoiceSheetsMode,
+} from "@/lib/voice/lead-integrations";
 
 export const VOICE_ENGINES = [
   { value: "cascade_elevenlabs", label: "Потоковый WebSocket (Realtime STT + LLM + ElevenLabs WS)" },
@@ -496,6 +503,15 @@ export type VoiceAgentConfig = {
   sc_per_minute: number;
   crm_leads_enabled: boolean;
   notify_on_lead: boolean;
+  telegram_enabled: boolean | null;
+  telegram_template: string;
+  email_recipients: string;
+  email_subject: string;
+  email_template: string;
+  sheets_enabled: boolean;
+  sheets_mode: VoiceSheetsMode;
+  sheets_sheet_name: string;
+  sheets_webhook_url: string;
   demo: VoiceDemoConfig;
 };
 
@@ -568,6 +584,15 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   sc_per_minute: 10,
   crm_leads_enabled: true,
   notify_on_lead: true,
+  telegram_enabled: null,
+  telegram_template: "",
+  email_recipients: "",
+  email_subject: "",
+  email_template: "",
+  sheets_enabled: false,
+  sheets_mode: "new_sheet",
+  sheets_sheet_name: DEFAULT_VOICE_NEW_SHEET_NAME,
+  sheets_webhook_url: "",
   demo: DEFAULT_VOICE_DEMO_CONFIG,
 };
 
@@ -769,6 +794,15 @@ export const voiceConfigInputSchema = z.object({
   sc_per_minute: z.number().int().min(1).max(1000).optional(),
   crm_leads_enabled: z.boolean().optional(),
   notify_on_lead: z.boolean().optional(),
+  telegram_enabled: z.boolean().nullable().optional(),
+  telegram_template: z.string().max(2000).nullable().optional(),
+  email_recipients: z.string().max(1000).nullable().optional(),
+  email_subject: z.string().trim().max(200).nullable().optional(),
+  email_template: z.string().max(4000).nullable().optional(),
+  sheets_enabled: z.boolean().optional(),
+  sheets_mode: z.enum(VOICE_SHEETS_MODES).optional(),
+  sheets_sheet_name: z.string().trim().max(100).nullable().optional(),
+  sheets_webhook_url: z.string().trim().max(600).nullable().optional(),
   demo: z
     .object({
       enabled: z.boolean().optional(),
@@ -848,6 +882,7 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     ? (source.launcher_animation as VoiceWidgetLauncherAnimation)
     : DEFAULT_VOICE_CONFIG.launcher_animation;
   const hookStyle: VoiceWidgetHookStyle = source.hook_style === "minimal" ? "minimal" : "classic";
+  const sheetsMode = normalizeVoiceSheetsMode(source.sheets_mode);
 
   return {
     language: readString(source.language, DEFAULT_VOICE_CONFIG.language, 16),
@@ -902,6 +937,15 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     sc_per_minute: clampInt(source.sc_per_minute, DEFAULT_VOICE_CONFIG.sc_per_minute, 1, 1000),
     crm_leads_enabled: source.crm_leads_enabled !== false,
     notify_on_lead: source.notify_on_lead !== false,
+    telegram_enabled: typeof source.telegram_enabled === "boolean" ? source.telegram_enabled : null,
+    telegram_template: readStringAllowEmpty(source.telegram_template, DEFAULT_VOICE_CONFIG.telegram_template, 2000),
+    email_recipients: readStringAllowEmpty(source.email_recipients, DEFAULT_VOICE_CONFIG.email_recipients, 1000),
+    email_subject: readStringAllowEmpty(source.email_subject, DEFAULT_VOICE_CONFIG.email_subject, 200),
+    email_template: readStringAllowEmpty(source.email_template, DEFAULT_VOICE_CONFIG.email_template, 4000),
+    sheets_enabled: source.sheets_enabled === true,
+    sheets_mode: sheetsMode,
+    sheets_sheet_name: normalizeVoiceSheetName(source.sheets_sheet_name, sheetsMode),
+    sheets_webhook_url: readStringAllowEmpty(source.sheets_webhook_url, DEFAULT_VOICE_CONFIG.sheets_webhook_url, 600),
     demo: readVoiceDemoConfig(source),
   };
 }

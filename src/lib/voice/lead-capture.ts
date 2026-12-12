@@ -2,9 +2,13 @@ import "server-only";
 
 import type OpenAI from "openai";
 
-import { sendLeadEmail } from "@/lib/email-notify";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
-import { sendTelegramNotification } from "@/lib/telegram-notify";
+import { sendVoiceEmail, sendVoiceSheet, sendVoiceTelegram } from "@/lib/voice/lead-delivery";
+import {
+  isVoiceTelegramEnabled,
+  resolveVoiceEmailRecipients,
+  type VoiceLeadTemplateData,
+} from "@/lib/voice/lead-integrations";
 import type { VoiceAgentConfig, VoiceTranscriptEntry } from "@/lib/voice/types";
 
 const notifyDescription =
@@ -104,49 +108,15 @@ function pickField(fields: Record<string, string>, candidates: string[]): string
   return "";
 }
 
-function escapeHtml(value: string) {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-}
-
-function formatTelegramMessage(input: {
-  agentName: string;
-  reason: string;
-  originHost: string | null;
-  fields: Record<string, string>;
-  transcript: VoiceTranscriptEntry[];
-}) {
-  const lines = [
-    "<b>Новый лид (Голосовой агент)</b>",
-    `<b>Агент:</b> ${escapeHtml(input.agentName)}`,
-    `<b>Причина:</b> ${escapeHtml(input.reason)}`,
-  ];
-  if (input.originHost) lines.push(`<b>Сайт:</b> ${escapeHtml(input.originHost)}`);
-
-  const entries = Object.entries(input.fields);
-  if (entries.length > 0) {
-    lines.push("", "<b>Собранные данные</b>");
-    for (const [key, value] of entries) {
-      lines.push(`• ${escapeHtml(key)}: ${escapeHtml(value)}`);
-    }
-  }
-
-  const recent = input.transcript.slice(-8);
-  if (recent.length > 0) {
-    lines.push("", "<b>Транскрипт</b>");
-    for (const item of recent) {
-      const who = item.role === "user" ? "Клиент" : "Агент";
-      lines.push(`${who}: ${escapeHtml(item.text.slice(0, 220))}`);
-    }
-  }
-
-  return lines.join("\n").slice(0, 3900);
+function formatSummaryText(reason: string, fields: Record<string, string>): string {
+  const detailPairs = Object.entries(fields).map(([key, value]) => `${key}: ${value}`);
+  return [reason, ...detailPairs].filter(Boolean).join("\n").slice(0, 1200);
 }
 
 /**
- * Обрабатывает вызов `notify_manager` в голосовом диалоге:
+ * Обрабатывает фиксацию лида в голосовом диалоге:
  * - сохраняет лид в `site_submissions` (`source_type = 'voice'`, `agent_id`), обновляя запись при повторном вызове в сессии;
- * - отправляет уведомление в Telegram и/или Email с транскриптом разговора;
- * - не бросает исключение наружу, чтобы не прервать устный ответ клиенту.
+ * - параллельно доставляет уведомления в Telegram, на Email (до 10 получателей) и в Google Таблицы без блокировки устного ответа.
  */
 export async function captureVoiceLead(input: {
   agent: VoiceLeadAgentInfo;
@@ -193,122 +163,152 @@ export async function captureVoiceLead(input: {
     .join("\n")
     .slice(0, 4000);
 
+  const leadData: VoiceLeadTemplateData = {
+    agentId: agent.id,
+    agentName: agent.name,
+    name: contactName,
+    phone: contactPhone,
+    email: contactEmail,
+    summary: formatSummaryText(parsed.event_reason, parsed.extracted_data),
+    transcript: input.transcript
+      .slice(-12)
+      .map((item) => `${item.role === "user" ? "Клиент" : "Агент"}: ${item.text.slice(0, 260)}`)
+      .join("\n")
+      .slice(0, 2200),
+    date: new Date().toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }),
+    source: session.pageUrl || session.originHost || "Голосовой виджет",
+  };
+
   let crmSaved = false;
   let notified = false;
   const admin = createSupabaseAdminClient();
 
-  if (agent.config.crm_leads_enabled) {
-    try {
-      const existingSession = await admin
+  const crmTask = (async () => {
+    if (!agent.config.crm_leads_enabled) {
+      await admin.from("voice_sessions").update({ lead_captured: true }).eq("id", session.id);
+      return;
+    }
+
+    const existingSession = await admin
+      .from("voice_sessions")
+      .select("lead_submission_id")
+      .eq("id", session.id)
+      .maybeSingle();
+
+    const existingLeadId =
+      typeof existingSession.data?.lead_submission_id === "string" ? existingSession.data.lead_submission_id : null;
+
+    if (existingLeadId) {
+      const updated = await admin
+        .from("site_submissions")
+        .update({
+          ...(contactName ? { contact_name: contactName } : {}),
+          ...(contactPhone ? { contact_phone: contactPhone } : {}),
+          ...(contactEmail ? { contact_email: contactEmail } : {}),
+          ...(messenger ? { preferred_messenger: messenger } : {}),
+          answers,
+          notes,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", existingLeadId)
+        .eq("user_id", agent.userId);
+      crmSaved = !updated.error;
+      return;
+    }
+
+    const inserted = await admin
+      .from("site_submissions")
+      .insert({
+        site_id: null,
+        agent_id: agent.id,
+        user_id: agent.userId,
+        site_type: "voice",
+        source_type: "voice",
+        source_title: `Голосовой агент: ${agent.name}`.slice(0, 160),
+        status: "new",
+        contact_name: contactName || null,
+        contact_phone: contactPhone || null,
+        contact_email: contactEmail || null,
+        preferred_messenger: messenger || null,
+        answers,
+        notes,
+        page_url: session.pageUrl?.slice(0, 500) || null,
+        meta: {
+          voiceSessionId: session.id,
+          originHost: session.originHost,
+          eventReason: parsed.event_reason,
+        },
+        updated_at: new Date().toISOString(),
+      })
+      .select("id")
+      .single();
+
+    if (!inserted.error && inserted.data?.id) {
+      crmSaved = true;
+      await admin
         .from("voice_sessions")
-        .select("lead_submission_id")
-        .eq("id", session.id)
-        .maybeSingle();
-
-      const existingLeadId =
-        typeof existingSession.data?.lead_submission_id === "string" ? existingSession.data.lead_submission_id : null;
-
-      if (existingLeadId) {
-        const updated = await admin
-          .from("site_submissions")
-          .update({
-            ...(contactName ? { contact_name: contactName } : {}),
-            ...(contactPhone ? { contact_phone: contactPhone } : {}),
-            ...(contactEmail ? { contact_email: contactEmail } : {}),
-            ...(messenger ? { preferred_messenger: messenger } : {}),
-            answers,
-            notes,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", existingLeadId)
-          .eq("user_id", agent.userId);
-        crmSaved = !updated.error;
-      } else {
-        const inserted = await admin
-          .from("site_submissions")
-          .insert({
-            site_id: null,
-            agent_id: agent.id,
-            user_id: agent.userId,
-            site_type: "voice",
-            source_type: "voice",
-            source_title: `Голосовой агент: ${agent.name}`.slice(0, 160),
-            status: "new",
-            contact_name: contactName || null,
-            contact_phone: contactPhone || null,
-            contact_email: contactEmail || null,
-            preferred_messenger: messenger || null,
-            answers,
-            notes,
-            page_url: session.pageUrl?.slice(0, 500) || null,
-            meta: {
-              voiceSessionId: session.id,
-              originHost: session.originHost,
-              eventReason: parsed.event_reason,
-            },
-            updated_at: new Date().toISOString(),
-          })
-          .select("id")
-          .single();
-
-        if (!inserted.error && inserted.data?.id) {
-          crmSaved = true;
-          await admin
-            .from("voice_sessions")
-            .update({
-              lead_captured: true,
-              lead_submission_id: String(inserted.data.id),
-            })
-            .eq("id", session.id);
-        } else if (inserted.error) {
-          console.error("[voice lead] site_submissions insert", inserted.error.message);
-        }
-      }
-    } catch (error) {
-      console.error("[voice lead] crm", error instanceof Error ? error.message : error);
+        .update({
+          lead_captured: true,
+          lead_submission_id: String(inserted.data.id),
+        })
+        .eq("id", session.id);
+    } else if (inserted.error) {
+      console.error("[voice lead] site_submissions insert", inserted.error.message);
     }
-  } else {
-    await admin.from("voice_sessions").update({ lead_captured: true }).eq("id", session.id);
+  })().catch((error) => {
+    console.error("[voice lead] crm", error instanceof Error ? error.message : error);
+  });
+
+  const tasks: Promise<void>[] = [crmTask];
+
+  if (isVoiceTelegramEnabled(agent.config, agent.telegramChatId) && agent.telegramChatId?.trim()) {
+    tasks.push(
+      sendVoiceTelegram(agent.telegramChatId, leadData, agent.config.telegram_template)
+        .then((res) => {
+          if (res.ok) notified = true;
+          else console.error("[voice-telegram]", res.error);
+        })
+        .catch((error) => {
+          console.error("[voice-telegram]", error instanceof Error ? error.message : error);
+        }),
+    );
   }
 
-  if (agent.config.notify_on_lead) {
-    try {
-      if (agent.telegramChatId) {
-        const tg = await sendTelegramNotification(
-          agent.telegramChatId,
-          formatTelegramMessage({
-            agentName: agent.name,
-            reason: parsed.event_reason,
-            originHost: session.originHost,
-            fields: parsed.extracted_data,
-            transcript: input.transcript,
-          }),
-        );
-        if (tg.ok) notified = true;
-      }
-
-      if (agent.notifyEmailEnabled && agent.notifyEmailAddress) {
-        const email = await sendLeadEmail({
-          to: agent.notifyEmailAddress,
-          agentName: agent.name,
-          reason: parsed.event_reason,
-          channel: "Голосовой виджет",
-          clientName: contactName || null,
-          contact: contactPhone || contactEmail || session.originHost || "Посетитель сайта",
-          contactUrl: session.pageUrl || null,
-          fields: parsed.extracted_data,
-          paused: false,
-          history: input.transcript.slice(-14).map((item) => ({
-            role: item.role,
-            content: item.text,
-          })),
-        });
-        if (email.ok) notified = true;
-      }
-    } catch (error) {
-      console.error("[voice lead] notify", error instanceof Error ? error.message : error);
-    }
+  const emailRecipients = resolveVoiceEmailRecipients(agent.config.email_recipients, agent.notifyEmailAddress);
+  if (agent.notifyEmailEnabled && emailRecipients) {
+    tasks.push(
+      sendVoiceEmail(
+        {
+          recipients: emailRecipients,
+          subject: agent.config.email_subject,
+          template: agent.config.email_template,
+        },
+        leadData,
+      )
+        .then((res) => {
+          if (res.ok) notified = true;
+          else console.error("[voice-email]", res.error);
+        })
+        .catch((error) => {
+          console.error("[voice-email]", error instanceof Error ? error.message : error);
+        }),
+    );
   }
+
+  if (agent.config.sheets_enabled && agent.config.sheets_webhook_url.trim()) {
+    tasks.push(
+      sendVoiceSheet(agent.config.sheets_webhook_url, leadData)
+        .then((res) => {
+          if (res.ok) notified = true;
+          else console.error("[voice-sheets]", res.error);
+        })
+        .catch((error) => {
+          console.error("[voice-sheets]", error instanceof Error ? error.message : error);
+        }),
+    );
+  }
+
+  await Promise.allSettled(tasks);
 
   return { ok: true, crmSaved, notified };
 }

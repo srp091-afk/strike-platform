@@ -6,6 +6,7 @@ import { assertCanCreateAgent } from "@/lib/access";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getDemoVoiceSecondsUsed, isDemoSlugAvailable } from "@/lib/voice/demo";
+import { parseEmailRecipients } from "@/lib/voice/lead-integrations";
 import {
   DEFAULT_VOICE_CONFIG,
   DEFAULT_VOICE_SYSTEM_PROMPT,
@@ -34,9 +35,16 @@ function isMissingVoiceMigration(message: string) {
   return /agent_type|voice_agent_configs|schema cache/i.test(message);
 }
 
+function isMissingLeadIntegrationsMigration(message: string) {
+  return /telegram_enabled|telegram_template|email_recipients|email_subject|email_template|sheets_enabled|sheets_mode|sheets_sheet_name|sheets_webhook_url/i.test(
+    message,
+  );
+}
+
 function isMissingOptionalConfigColumn(message: string) {
   return (
     isMissingDemoMigration(message) ||
+    isMissingLeadIntegrationsMigration(message) ||
     /thinking_fillers|backchanneling|silence_reengage|visual_mode|avatar_url|show_avatar_on_launcher|dialog_mode|allow_view_switch|bubble_style|sync_text_with_speech|launcher_style|launcher_animation|hook_enabled|hook_style|hook_text|hook_subtext|hook_delay_sec|hook_show_wave|hook_typing_intro/i.test(
       message,
     )
@@ -122,6 +130,20 @@ function buildFallbackConfigPayload(
       503,
     );
   }
+  if (
+    isMissingLeadIntegrationsMigration(errorMessage) &&
+    (Boolean(config.telegram_template.trim()) ||
+      Boolean(config.email_subject.trim()) ||
+      Boolean(config.email_template.trim()) ||
+      config.sheets_enabled ||
+      Boolean(config.sheets_webhook_url.trim()) ||
+      parseEmailRecipients(config.email_recipients).valid.length > 1)
+  ) {
+    throw new VoiceAgentError(
+      "Примените миграцию 20261212_voice_agent_lead_integrations.sql, чтобы сохранять шаблоны уведомлений, несколько Email и Google Таблицы.",
+      503,
+    );
+  }
 
   const next = { ...payload };
   if (/thinking_fillers/i.test(errorMessage)) delete next.thinking_fillers;
@@ -130,6 +152,17 @@ function buildFallbackConfigPayload(
   if (/bubble_style/i.test(errorMessage)) delete next.bubble_style;
   if (/sync_text_with_speech/i.test(errorMessage)) delete next.sync_text_with_speech;
   if (/hook_style/i.test(errorMessage)) delete next.hook_style;
+  if (isMissingLeadIntegrationsMigration(errorMessage)) {
+    delete next.telegram_enabled;
+    delete next.telegram_template;
+    delete next.email_recipients;
+    delete next.email_subject;
+    delete next.email_template;
+    delete next.sheets_enabled;
+    delete next.sheets_mode;
+    delete next.sheets_sheet_name;
+    delete next.sheets_webhook_url;
+  }
   if (isMissingLauncherHooksMigration(errorMessage)) {
     delete next.launcher_style;
     delete next.launcher_animation;
@@ -340,7 +373,7 @@ export async function createVoiceAgent(rawInput: unknown): Promise<VoiceAgentRec
     .select("*")
     .single();
 
-  for (let pass = 0; pass < 10 && insertConfig.error && isMissingOptionalConfigColumn(insertConfig.error.message); pass += 1) {
+  for (let pass = 0; pass < 11 && insertConfig.error && isMissingOptionalConfigColumn(insertConfig.error.message); pass += 1) {
     try {
       insertPayload = buildFallbackConfigPayload(insertPayload, mergedConfig, insertConfig.error.message);
     } catch (error) {
@@ -451,7 +484,7 @@ export async function updateVoiceAgent(agentId: string, rawInput: unknown): Prom
     .select("*")
     .single();
 
-  for (let pass = 0; pass < 10 && upsertedConfig.error && isMissingOptionalConfigColumn(upsertedConfig.error.message); pass += 1) {
+  for (let pass = 0; pass < 11 && upsertedConfig.error && isMissingOptionalConfigColumn(upsertedConfig.error.message); pass += 1) {
     upsertPayload = buildFallbackConfigPayload(upsertPayload, nextConfig, upsertedConfig.error.message);
     upsertedConfig = await admin
       .from("voice_agent_configs")

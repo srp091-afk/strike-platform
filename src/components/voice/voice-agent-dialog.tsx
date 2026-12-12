@@ -54,6 +54,12 @@ import {
   type VoiceTemplateIcon,
 } from "@/lib/voice/templates";
 import {
+  isVoiceTelegramEnabled,
+  normalizeGoogleAppsScriptUrl,
+  parseEmailRecipients,
+  resolveVoiceEmailRecipients,
+} from "@/lib/voice/lead-integrations";
+import {
   DEFAULT_VOICE_CONFIG,
   DEFAULT_VOICE_SYSTEM_PROMPT,
   findVoiceTtsModelOption,
@@ -381,15 +387,35 @@ export function VoiceAgentDialog({
     }
 
     const tgId = draft.telegram_chat_id.trim();
+    const tgEnabled = isVoiceTelegramEnabled(draft.config, tgId);
     if (tgId && !/^-?\d{5,20}$/.test(tgId)) {
       toast.error("ID чата Telegram должен быть числом, например -1001234567890.");
       setActiveTab("limits");
       return null;
     }
+    if (tgEnabled && !tgId) {
+      toast.error("Укажите Chat ID группы Telegram или выключите уведомления в Telegram.");
+      setActiveTab("limits");
+      return null;
+    }
 
-    const email = draft.notify_email_address.trim().toLowerCase();
-    if (draft.notify_email_enabled && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      toast.error("Укажите корректный email для уведомлений о лидах.");
+    const emailRecipients = resolveVoiceEmailRecipients(draft.config.email_recipients, draft.notify_email_address);
+    const emailParsed = parseEmailRecipients(emailRecipients);
+    if (draft.notify_email_enabled) {
+      if (emailParsed.invalid.length > 0) {
+        toast.error(`Проверьте формат email: ${emailParsed.invalid.slice(0, 2).join(", ")}`);
+        setActiveTab("limits");
+        return null;
+      }
+      if (emailParsed.valid.length === 0) {
+        toast.error("Укажите хотя бы один корректный email для уведомлений о лидах.");
+        setActiveTab("limits");
+        return null;
+      }
+    }
+
+    if (draft.config.sheets_enabled && !normalizeGoogleAppsScriptUrl(draft.config.sheets_webhook_url)) {
+      toast.error("Укажите корректный URL веб-приложения Google Apps Script (https://script.google.com/macros/s/.../exec).");
       setActiveTab("limits");
       return null;
     }
@@ -404,8 +430,13 @@ export function VoiceAgentDialog({
         system_prompt: draft.system_prompt,
         telegram_chat_id: tgId || null,
         notify_email_enabled: draft.notify_email_enabled,
-        notify_email_address: email || null,
-        config: draft.config,
+        notify_email_address: emailParsed.valid[0] ?? (draft.notify_email_address.trim().toLowerCase() || null),
+        config: {
+          ...draft.config,
+          email_recipients: emailRecipients,
+          notify_on_lead:
+            draft.config.notify_on_lead || tgEnabled || draft.notify_email_enabled || draft.config.sheets_enabled,
+        },
       };
 
       const url = persistedId ? `/api/voice/agents/${encodeURIComponent(persistedId)}` : "/api/voice/agents";
@@ -1731,6 +1762,8 @@ export function VoiceAgentDialog({
                   {/* 6. ЛИМИТЫ И ЛИДЫ */}
                   <TabsContent value="limits">
                     <VoiceLimitsTab
+                      agentId={persistedId}
+                      agentName={draft.name}
                       config={draft.config}
                       telegramChatId={draft.telegram_chat_id}
                       notifyEmailEnabled={draft.notify_email_enabled}
