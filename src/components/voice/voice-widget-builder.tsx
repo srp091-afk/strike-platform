@@ -429,6 +429,40 @@ export function VoiceWidgetBuilder({
               onChange={(widget_accent_color) => onChange({ widget_accent_color })}
             />
           </div>
+
+          <div className="grid gap-2">
+            <span className={labelClass}>Стиль сообщений</span>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { value: "soft", label: "Мягкий" },
+                  { value: "user_accent", label: "Акцент клиента" },
+                  { value: "assistant_accent", label: "Выделение ИИ" },
+                ] as const
+              ).map((item) => {
+                const active = config.bubble_style === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    onClick={() => onChange({ bubble_style: item.value })}
+                    className={`rounded-xl border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                      active
+                        ? "border-white bg-white text-black"
+                        : "border-zinc-800 bg-black text-zinc-300 hover:border-zinc-700 hover:text-white"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-xs leading-5 text-zinc-400">
+              {config.dialog_mode === "hybrid"
+                ? "Управляет оформлением пузырей в ленте чата: по умолчанию спокойный нейтральный стиль, а акцент остаётся на кнопках и ссылках."
+                : "Применяется в режиме «Голос + Чат» (включается ниже в блоке «Поведение»)."}
+            </p>
+          </div>
         </section>
 
         <section className={cardClass}>
@@ -695,6 +729,7 @@ export function VoiceWidgetBuilder({
                     avatarUrl: config.avatar_url,
                     dialogMode: config.dialog_mode,
                     allowViewSwitch: config.allow_view_switch,
+                    bubbleStyle: config.bubble_style,
                     greetingText: config.greeting_text,
                     chips: config.widget_chips,
                     allowTextInput: config.widget_allow_text_input,

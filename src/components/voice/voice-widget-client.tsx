@@ -85,6 +85,7 @@ export function VoiceWidgetClient({
             avatarUrl: config.avatar_url,
             dialogMode: config.dialog_mode,
             allowViewSwitch: config.allow_view_switch,
+            bubbleStyle: config.bubble_style,
             greetingText: config.greeting_text,
             chips: config.widget_chips,
             allowTextInput: config.widget_allow_text_input,

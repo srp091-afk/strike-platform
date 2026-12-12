@@ -129,6 +129,7 @@ export function VoiceTestDialog({
                 avatarUrl: agent.config.avatar_url,
                 dialogMode: agent.config.dialog_mode,
                 allowViewSwitch: agent.config.allow_view_switch,
+                bubbleStyle: agent.config.bubble_style,
                 greetingText: agent.config.greeting_text,
                 chips: agent.config.widget_chips,
                 allowTextInput: agent.config.widget_allow_text_input,

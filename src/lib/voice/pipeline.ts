@@ -61,6 +61,7 @@ export type PublicVoiceWidgetConfig = {
   show_avatar_on_launcher: boolean;
   dialog_mode: VoiceAgentConfig["dialog_mode"];
   allow_view_switch: boolean;
+  bubble_style: VoiceAgentConfig["bubble_style"];
   max_session_seconds: number;
 };
 
@@ -112,6 +113,7 @@ export function toPublicWidgetConfig(agent: LoadedVoiceAgent, maxSessionSecondsO
     show_avatar_on_launcher: config.show_avatar_on_launcher,
     dialog_mode: config.dialog_mode,
     allow_view_switch: config.allow_view_switch,
+    bubble_style: config.bubble_style,
     max_session_seconds: maxSessionSecondsOverride ?? config.max_session_seconds,
   };
 }

@@ -1,10 +1,11 @@
 "use client";
 
 import { ArrowUpRight, Globe } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 
 import type { VoiceWidgetMessage } from "@/hooks/use-voice-session";
 import { cn } from "@/lib/utils";
+import type { VoiceWidgetBubbleStyle } from "@/lib/voice/types";
 import { parseWidgetMessageSegments } from "@/lib/voice/widget-message";
 
 const PREVIEW_SAMPLE_MESSAGES: readonly VoiceWidgetMessage[] = [
@@ -23,14 +24,77 @@ const PREVIEW_SAMPLE_MESSAGES: readonly VoiceWidgetMessage[] = [
   },
 ];
 
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.trim().replace(/^#/, "");
+  if (!/^[0-9a-f]{6}$/i.test(clean)) {
+    return `rgba(207, 2, 52, ${alpha})`;
+  }
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function resolveBubbleAppearance({
+  isUser,
+  isLight,
+  bubbleStyle,
+  accentColor,
+}: {
+  isUser: boolean;
+  isLight: boolean;
+  bubbleStyle: VoiceWidgetBubbleStyle;
+  accentColor: string;
+}): {
+  className: string;
+  style?: CSSProperties;
+  isAccentUserBubble: boolean;
+} {
+  if (isUser) {
+    if (bubbleStyle === "user_accent") {
+      return {
+        className: "rounded-br-md text-[#ffffff] shadow-xs",
+        style: { backgroundColor: accentColor },
+        isAccentUserBubble: true,
+      };
+    }
+    return {
+      className: isLight
+        ? "rounded-br-md border border-neutral-300/90 bg-[#ffffff] text-neutral-900 shadow-2xs"
+        : "rounded-br-md border border-white/15 bg-zinc-800/95 text-[#ffffff]",
+      isAccentUserBubble: false,
+    };
+  }
+
+  if (bubbleStyle === "assistant_accent") {
+    return {
+      className: isLight
+        ? "rounded-bl-md border text-neutral-900 shadow-2xs"
+        : "rounded-bl-md border text-zinc-100",
+      style: {
+        backgroundColor: hexToRgba(accentColor, isLight ? 0.08 : 0.14),
+        borderColor: hexToRgba(accentColor, isLight ? 0.28 : 0.34),
+      },
+      isAccentUserBubble: false,
+    };
+  }
+
+  return {
+    className: isLight
+      ? "rounded-bl-md border border-neutral-200/80 bg-neutral-100 text-neutral-900"
+      : "rounded-bl-md border border-white/10 bg-zinc-900/90 text-zinc-100",
+    isAccentUserBubble: false,
+  };
+}
+
 function MessageBody({
   text,
-  isUser,
+  isAccentUserBubble,
   isLight,
   accentColor,
 }: {
   text: string;
-  isUser: boolean;
+  isAccentUserBubble: boolean;
   isLight: boolean;
   accentColor: string;
 }) {
@@ -52,7 +116,7 @@ function MessageBody({
                 key={index}
                 className={cn(
                   "font-medium underline decoration-dotted underline-offset-2",
-                  isUser ? "text-[#ffffff]" : isLight ? "text-zinc-900" : "text-white",
+                  isAccentUserBubble ? "text-[#ffffff]" : isLight ? "text-neutral-900" : "text-[#ffffff]",
                 )}
               >
                 {segment.label}
@@ -72,20 +136,24 @@ function MessageBody({
               rel="noopener noreferrer"
               className={cn(
                 "group flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-all duration-150",
-                isUser
+                isAccentUserBubble
                   ? "border-white/25 bg-black/20 text-[#ffffff] hover:bg-black/30"
                   : isLight
-                    ? "border-zinc-200/90 bg-zinc-50/90 text-zinc-900 hover:border-zinc-300 hover:bg-zinc-100"
-                    : "border-white/12 bg-white/[0.06] text-zinc-100 hover:border-white/25 hover:bg-white/[0.11]",
+                    ? "border-neutral-200/90 bg-[#ffffff] text-neutral-900 shadow-2xs hover:border-neutral-300 hover:bg-neutral-50"
+                    : "border-white/12 bg-black/35 text-zinc-100 hover:border-white/25 hover:bg-black/50",
               )}
             >
               <span className="flex min-w-0 items-center gap-2">
                 <span
                   className={cn(
                     "grid size-7 shrink-0 place-items-center rounded-lg",
-                    isUser ? "bg-white/15 text-[#ffffff]" : isLight ? "bg-white text-zinc-700 shadow-2xs" : "bg-black/40 text-zinc-200",
+                    isAccentUserBubble
+                      ? "bg-white/15 text-[#ffffff]"
+                      : isLight
+                        ? "bg-neutral-100 text-neutral-700"
+                        : "bg-white/[0.08] text-zinc-200",
                   )}
-                  style={!isUser ? { color: accentColor } : undefined}
+                  style={!isAccentUserBubble ? { color: accentColor } : undefined}
                 >
                   <Globe className="size-3.5" />
                 </span>
@@ -94,7 +162,7 @@ function MessageBody({
                   <span
                     className={cn(
                       "block truncate text-[10.5px] leading-tight",
-                      isUser ? "text-white/75" : isLight ? "text-zinc-500" : "text-zinc-400",
+                      isAccentUserBubble ? "text-white/75" : isLight ? "text-neutral-500" : "text-zinc-400",
                     )}
                   >
                     {link.domain}
@@ -104,11 +172,11 @@ function MessageBody({
               <span
                 className={cn(
                   "inline-flex shrink-0 items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] font-semibold transition-transform group-hover:translate-x-0.5",
-                  isUser
+                  isAccentUserBubble
                     ? "bg-white/15 text-[#ffffff]"
                     : isLight
-                      ? "bg-zinc-900 text-[#ffffff]"
-                      : "bg-white/10 text-white",
+                      ? "bg-neutral-900 text-[#ffffff]"
+                      : "bg-white/12 text-[#ffffff]",
                 )}
               >
                 Открыть
@@ -135,6 +203,7 @@ export function VoiceChatFeed({
   limitReached,
   isLight,
   accentColor,
+  bubbleStyle = "soft",
   previewMode = false,
   onSelectChip,
 }: {
@@ -150,6 +219,7 @@ export function VoiceChatFeed({
   limitReached: boolean;
   isLight: boolean;
   accentColor: string;
+  bubbleStyle?: VoiceWidgetBubbleStyle;
   previewMode?: boolean;
   onSelectChip: (chip: string) => void;
 }) {
@@ -173,31 +243,41 @@ export function VoiceChatFeed({
   }, [displayMessages, interim, isReplying, isSpeaking, userSpeaking]);
 
   const showChipsInFeed = messages.length === 0 && chips.length > 0;
+  const liveUserBubble = resolveBubbleAppearance({
+    isUser: true,
+    isLight,
+    bubbleStyle,
+    accentColor,
+  });
 
   return (
     <div
       ref={scrollRef}
       className={cn(
         "flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-4 py-3.5",
-        isLight ? "bg-zinc-50/75" : "bg-zinc-950/90",
+        isLight ? "bg-neutral-50/80" : "bg-zinc-950/90",
       )}
     >
       {displayMessages.map((msg) => {
         const isUser = msg.role === "user";
+        const appearance = resolveBubbleAppearance({
+          isUser,
+          isLight,
+          bubbleStyle,
+          accentColor,
+        });
         return (
           <div key={msg.id} className={cn("flex w-full", isUser ? "justify-end" : "justify-start")}>
             <div
-              className={cn(
-                "max-w-[86%] rounded-2xl px-3.5 py-2.5 shadow-2xs",
-                isUser
-                  ? "rounded-br-md text-[#ffffff]"
-                  : isLight
-                    ? "rounded-bl-md border border-zinc-200/90 bg-white text-zinc-900"
-                    : "rounded-bl-md border border-zinc-800/90 bg-zinc-900/95 text-zinc-100",
-              )}
-              style={isUser ? { backgroundColor: accentColor } : undefined}
+              className={cn("max-w-[86%] rounded-2xl px-3.5 py-2.5", appearance.className)}
+              style={appearance.style}
             >
-              <MessageBody text={msg.content} isUser={isUser} isLight={isLight} accentColor={accentColor} />
+              <MessageBody
+                text={msg.content}
+                isAccentUserBubble={appearance.isAccentUserBubble}
+                isLight={isLight}
+                accentColor={accentColor}
+              />
             </div>
           </div>
         );
@@ -207,11 +287,16 @@ export function VoiceChatFeed({
       {userSpeaking ? (
         <div className="flex justify-end">
           <div
-            className="max-w-[82%] rounded-2xl rounded-br-md px-3.5 py-2 text-[12.5px] text-[#ffffff] opacity-85"
-            style={{ backgroundColor: accentColor }}
+            className={cn("max-w-[82%] rounded-2xl px-3.5 py-2 text-[12.5px] opacity-90", liveUserBubble.className)}
+            style={liveUserBubble.style}
           >
             <span className="inline-flex items-center gap-1.5">
-              <span className="size-1.5 animate-pulse rounded-full bg-white" />
+              <span
+                className={cn(
+                  "size-1.5 animate-pulse rounded-full",
+                  liveUserBubble.isAccentUserBubble || !isLight ? "bg-[#ffffff]" : "bg-neutral-500",
+                )}
+              />
               <span>{interim || "Слушаю…"}</span>
             </span>
           </div>
@@ -224,7 +309,7 @@ export function VoiceChatFeed({
           <div
             className={cn(
               "inline-flex items-center gap-2 rounded-2xl rounded-bl-md border px-3 py-2 text-xs",
-              isLight ? "border-zinc-200 bg-white text-zinc-500" : "border-zinc-800 bg-zinc-900 text-zinc-400",
+              isLight ? "border-neutral-200 bg-neutral-100 text-neutral-500" : "border-white/10 bg-zinc-900 text-zinc-400",
             )}
           >
             <span className="flex gap-1">
@@ -249,7 +334,7 @@ export function VoiceChatFeed({
               className={cn(
                 "rounded-full border px-3 py-1.5 text-left text-xs font-medium transition-colors disabled:opacity-40",
                 isLight
-                  ? "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-100"
+                  ? "border-neutral-200 bg-[#ffffff] text-neutral-700 hover:border-neutral-300 hover:bg-neutral-100"
                   : "border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-700 hover:bg-zinc-800",
               )}
             >

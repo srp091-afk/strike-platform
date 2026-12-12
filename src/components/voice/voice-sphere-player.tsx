@@ -17,6 +17,7 @@ import {
   type VoiceSilenceReengageConfig,
   type VoiceSpeechPresetId,
   type VoiceThinkingFillersConfig,
+  type VoiceWidgetBubbleStyle,
   type VoiceWidgetDialogMode,
   type VoiceWidgetVisualMode,
 } from "@/lib/voice/types";
@@ -39,6 +40,7 @@ export type VoicePlayerSettings = {
   avatarUrl?: string | null;
   dialogMode?: VoiceWidgetDialogMode;
   allowViewSwitch?: boolean;
+  bubbleStyle?: VoiceWidgetBubbleStyle;
   greetingText: string;
   chips: string[];
   allowTextInput: boolean;
@@ -351,6 +353,7 @@ export function VoiceSpherePlayer({
           limitReached={limitReached}
           isLight={isLight}
           accentColor={settings.accentColor}
+          bubbleStyle={settings.bubbleStyle ?? "soft"}
           previewMode={previewMode}
           onSelectChip={handleChip}
         />

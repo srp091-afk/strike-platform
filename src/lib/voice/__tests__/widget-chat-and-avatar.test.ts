@@ -96,6 +96,7 @@ function runTests() {
     assert.equal(legacy.show_avatar_on_launcher, true);
     assert.equal(legacy.dialog_mode, "stage");
     assert.equal(legacy.allow_view_switch, true);
+    assert.equal(legacy.bubble_style, "soft");
 
     const updated = readVoiceConfig({
       visual_mode: "avatar",
@@ -103,23 +104,33 @@ function runTests() {
       show_avatar_on_launcher: false,
       dialog_mode: "hybrid",
       allow_view_switch: false,
+      bubble_style: "assistant_accent",
     });
     assert.equal(updated.visual_mode, "avatar");
     assert.equal(updated.avatar_url, "/assets/avatars/elena.jpg");
     assert.equal(updated.show_avatar_on_launcher, false);
     assert.equal(updated.dialog_mode, "hybrid");
     assert.equal(updated.allow_view_switch, false);
+    assert.equal(updated.bubble_style, "assistant_accent");
+
+    assert.equal(readVoiceConfig({ bubble_style: "user_accent" }).bubble_style, "user_accent");
+    assert.equal(readVoiceConfig({ bubble_style: "unexpected_value" }).bubble_style, "soft");
 
     assert.equal(readSafeWidgetAvatarUrl("/assets/avatars/alex.jpg"), "/assets/avatars/alex.jpg");
     assert.equal(readSafeWidgetAvatarUrl("https://cdn.example.com/avatar.webp"), "https://cdn.example.com/avatar.webp");
     assert.equal(readSafeWidgetAvatarUrl("/assets/avatars/../secret.jpg"), null);
     assert.equal(readSafeWidgetAvatarUrl("javascript:alert(1)"), null);
     assert.equal(voiceConfigInputSchema.safeParse({ avatar_url: "javascript:alert(1)" }).success, false);
+    assert.equal(voiceConfigInputSchema.safeParse({ bubble_style: "soft" }).success, true);
+    assert.equal(voiceConfigInputSchema.safeParse({ bubble_style: "user_accent" }).success, true);
+    assert.equal(voiceConfigInputSchema.safeParse({ bubble_style: "assistant_accent" }).success, true);
+    assert.equal(voiceConfigInputSchema.safeParse({ bubble_style: "neon" }).success, false);
     assert.equal(
       voiceConfigInputSchema.safeParse({
         visual_mode: "avatar",
         avatar_url: "/assets/avatars/anna.jpg",
         dialog_mode: "hybrid",
+        bubble_style: "soft",
       }).success,
       true,
     );
