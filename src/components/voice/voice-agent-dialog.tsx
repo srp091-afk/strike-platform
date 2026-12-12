@@ -261,7 +261,7 @@ export function VoiceAgentDialog({
       if (!engine) return;
       if (kind === "typing_thinking") void engine.playThinkingTypingBurst();
       else if (kind === "typing_notes") void engine.playNotesBurst();
-      else if (kind === "click") void engine.playActionClick();
+      else if (kind === "click") void engine.playRegularClickPreview();
       else void engine.playCallConnect();
     },
     [ensurePreviewAmbienceEngine],
@@ -281,6 +281,14 @@ export function VoiceAgentDialog({
 
   const effectiveAmbiencePreviewPlaying =
     ambiencePreviewPlaying && activeTab === "voice" && draft.config.ambience_preset !== "none";
+
+  useEffect(() => {
+    if (activeTab !== "voice") {
+      previewAmbienceEngineRef.current?.stopRegularClicks();
+      previewAmbienceEngineRef.current?.cancelThinkingTyping(60);
+      previewAmbienceEngineRef.current?.cancelNotesBurst(60);
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     if (!effectiveAmbiencePreviewPlaying) {
@@ -1824,8 +1832,8 @@ export function VoiceAgentDialog({
                                 },
                                 {
                                   key: "foley_action_click",
-                                  title: "Мягкий клик при отправке ссылки и лида",
-                                  desc: "Деликатный тактильный клик при действиях агента",
+                                  title: "Регулярные мягкие клики",
+                                  desc: "Тихие клики с разными интервалами во время разговора — создают ощущение работы менеджера за компьютером",
                                   previewKind: "click" as const,
                                 },
                                 {

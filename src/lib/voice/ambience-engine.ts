@@ -32,7 +32,46 @@ export const FOLEY_TIMINGS = {
   notesCooldownMs: 18000,
   notesBackchannelGuardMs: 2500,
   actionClickCooldownMs: 2000,
+  regularClickInitialMinMs: 2800,
+  regularClickInitialMaxMs: 6200,
+  regularClickMinDelayMs: 3600,
+  regularClickMaxDelayMs: 9800,
+  regularClickSpeakingDeferMinMs: 1200,
+  regularClickSpeakingDeferMaxMs: 2200,
+  regularClickDoubleGapMinMs: 140,
+  regularClickDoubleGapMaxMs: 250,
+  regularClickDoubleChance: 0.24,
 } as const;
+
+/**
+ * Рассчитывает неравномерный, живой интервал до следующего мягкого клика.
+ * Исключает «метрономность» за счёт минимального разброса от предыдущего интервала.
+ */
+export function computeNextRegularClickDelayMs(options?: {
+  previousDelayMs?: number | null;
+  isInitial?: boolean;
+  rng?: () => number;
+}): number {
+  const rng = options?.rng ?? Math.random;
+  const minMs = options?.isInitial ? FOLEY_TIMINGS.regularClickInitialMinMs : FOLEY_TIMINGS.regularClickMinDelayMs;
+  const maxMs = options?.isInitial ? FOLEY_TIMINGS.regularClickInitialMaxMs : FOLEY_TIMINGS.regularClickMaxDelayMs;
+  const span = maxMs - minMs;
+  let candidate = minMs + Math.round(rng() * span);
+
+  const prev = options?.previousDelayMs;
+  if (typeof prev === "number" && Number.isFinite(prev) && Math.abs(candidate - prev) < 1100) {
+    const mid = minMs + span / 2;
+    candidate = prev >= mid
+      ? minMs + Math.round(rng() * Math.max(400, span * 0.42))
+      : maxMs - Math.round(rng() * Math.max(400, span * 0.42));
+  }
+
+  return Math.max(minMs, Math.min(maxMs, candidate));
+}
+
+export function shouldPlayDoubleRegularClick(rng: () => number = Math.random): boolean {
+  return rng() < FOLEY_TIMINGS.regularClickDoubleChance;
+}
 
 /**
  * Безопасная перцептуальная кривая громкости атмосферы:
@@ -243,6 +282,13 @@ export class VoiceAmbienceEngine {
   private notesGain: GainNode | null = null;
   private notesTimers: Array<ReturnType<typeof setTimeout>> = [];
   private notesEpoch = 0;
+
+  private regularClicksActive = false;
+  private regularClickTimer: ReturnType<typeof setTimeout> | null = null;
+  private regularClickFollowupTimer: ReturnType<typeof setTimeout> | null = null;
+  private regularClickEpoch = 0;
+  private lastRegularClickDelayMs: number | null = null;
+  private regularClickDeferCount = 0;
 
   constructor(options: {
     getContext: () => AudioContext | null;
@@ -483,6 +529,128 @@ export class VoiceAmbienceEngine {
     }
   }
 
+  /** Запускает цикл мягких кликов с разными неравномерными интервалами на время активного звонка. */
+  startRegularClicks(): void {
+    if (this.regularClicksActive) return;
+    this.regularClicksActive = true;
+    this.regularClickEpoch += 1;
+    this.lastRegularClickDelayMs = null;
+    this.regularClickDeferCount = 0;
+    this.scheduleNextRegularClick(true);
+  }
+
+  /** Мгновенно останавливает цикл регулярных кликов и очищает отложенные таймеры. */
+  stopRegularClicks(): void {
+    this.regularClicksActive = false;
+    this.regularClickEpoch += 1;
+    this.regularClickDeferCount = 0;
+    if (this.regularClickTimer) {
+      clearTimeout(this.regularClickTimer);
+      this.regularClickTimer = null;
+    }
+    if (this.regularClickFollowupTimer) {
+      clearTimeout(this.regularClickFollowupTimer);
+      this.regularClickFollowupTimer = null;
+    }
+  }
+
+  isRegularClicksRunning(): boolean {
+    return this.regularClicksActive;
+  }
+
+  private scheduleNextRegularClick(isInitial: boolean, customDelayMs?: number): void {
+    if (!this.regularClicksActive) return;
+    if (this.regularClickTimer) {
+      clearTimeout(this.regularClickTimer);
+      this.regularClickTimer = null;
+    }
+    const delayMs =
+      customDelayMs ??
+      computeNextRegularClickDelayMs({
+        previousDelayMs: this.lastRegularClickDelayMs,
+        isInitial,
+      });
+    if (customDelayMs === undefined) {
+      this.lastRegularClickDelayMs = delayMs;
+    }
+    const epoch = this.regularClickEpoch;
+    this.regularClickTimer = setTimeout(() => {
+      void this.handleRegularClickTick(epoch);
+    }, delayMs);
+  }
+
+  private async handleRegularClickTick(epoch: number): Promise<void> {
+    this.regularClickTimer = null;
+    if (!this.regularClicksActive || epoch !== this.regularClickEpoch) return;
+
+    // Во время активной речи ассистента стараемся отложить клик до ближайшей естественной паузы.
+    if (this.ducked && this.regularClickDeferCount < 2) {
+      this.regularClickDeferCount += 1;
+      const deferMs =
+        FOLEY_TIMINGS.regularClickSpeakingDeferMinMs +
+        Math.round(
+          Math.random() *
+            (FOLEY_TIMINGS.regularClickSpeakingDeferMaxMs - FOLEY_TIMINGS.regularClickSpeakingDeferMinMs),
+        );
+      this.scheduleNextRegularClick(false, deferMs);
+      return;
+    }
+    this.regularClickDeferCount = 0;
+
+    const ctx = this.getContext();
+    if (!ctx) {
+      this.scheduleNextRegularClick(false);
+      return;
+    }
+
+    const buf = await loadAudioBuffer(ctx, VOICE_FOLEY_URLS.click);
+    if (!this.regularClicksActive || epoch !== this.regularClickEpoch) return;
+
+    if (buf) {
+      const baseGain = this.ducked ? 0.075 : 0.135;
+      const clickGain = Number((baseGain * (0.86 + Math.random() * 0.18)).toFixed(4));
+      const clickRate = Number((0.94 + Math.random() * 0.12).toFixed(3));
+      this.playOneShot(ctx, this.getDestination(ctx), buf, clickGain, clickRate);
+
+      if (!this.ducked && shouldPlayDoubleRegularClick()) {
+        if (this.regularClickFollowupTimer) {
+          clearTimeout(this.regularClickFollowupTimer);
+        }
+        const gapMs =
+          FOLEY_TIMINGS.regularClickDoubleGapMinMs +
+          Math.round(
+            Math.random() * (FOLEY_TIMINGS.regularClickDoubleGapMaxMs - FOLEY_TIMINGS.regularClickDoubleGapMinMs),
+          );
+        this.regularClickFollowupTimer = setTimeout(() => {
+          this.regularClickFollowupTimer = null;
+          if (!this.regularClicksActive || epoch !== this.regularClickEpoch) return;
+          this.playOneShot(ctx, this.getDestination(ctx), buf, Number((clickGain * 0.76).toFixed(4)), 1.04);
+        }, gapMs);
+      }
+    }
+
+    this.scheduleNextRegularClick(false);
+  }
+
+  /** Наглядное превью в настройках: два мягких клика с короткой естественной паузой. */
+  async playRegularClickPreview(): Promise<void> {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    if (this.regularClickFollowupTimer) {
+      clearTimeout(this.regularClickFollowupTimer);
+      this.regularClickFollowupTimer = null;
+    }
+    const buf = await loadAudioBuffer(ctx, VOICE_FOLEY_URLS.click);
+    if (!buf) return;
+    this.playOneShot(ctx, this.getDestination(ctx), buf, 0.145, 0.99);
+    const previewEpoch = this.regularClickEpoch;
+    this.regularClickFollowupTimer = setTimeout(() => {
+      this.regularClickFollowupTimer = null;
+      if (previewEpoch !== this.regularClickEpoch) return;
+      this.playOneShot(ctx, this.getDestination(ctx), buf, 0.115, 1.05);
+    }, 220);
+  }
+
   async playActionClick(): Promise<void> {
     const ctx = this.getContext();
     if (!ctx) return;
@@ -499,7 +667,7 @@ export class VoiceAmbienceEngine {
     }
     const buf = await loadAudioBuffer(ctx, VOICE_FOLEY_URLS.connect);
     if (!buf) return;
-    this.playOneShot(ctx, this.getDestination(ctx), buf, 0.2, 1.0);
+    this.playOneShot(ctx, this.getDestination(ctx), buf, 0.26, 1.0);
   }
 
   private playOneShot(
@@ -527,5 +695,6 @@ export class VoiceAmbienceEngine {
     this.stopAmbience(120);
     this.cancelThinkingTyping(60);
     this.cancelNotesBurst(60);
+    this.stopRegularClicks();
   }
 }

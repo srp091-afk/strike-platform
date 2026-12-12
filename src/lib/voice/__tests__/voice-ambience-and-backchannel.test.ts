@@ -5,11 +5,14 @@ import path from "node:path";
 import {
   buildTypingBurstPlan,
   computeAmbienceGain,
+  computeNextRegularClickDelayMs,
   FOLEY_TIMINGS,
   FoleyScheduler,
   MAX_AMBIENCE_GAIN,
+  shouldPlayDoubleRegularClick,
   VOICE_AMBIENCE_URLS,
   VOICE_FOLEY_URLS,
+  VoiceAmbienceEngine,
 } from "@/lib/voice/ambience-engine";
 import { BackchannelTracker } from "@/lib/voice/audio-engine";
 import { BACKCHANNEL_TIMING_MS } from "@/lib/voice/fillers";
@@ -365,6 +368,50 @@ function runTests() {
       assert.ok(fs.statSync(fullPath).size > 500, `Empty audio asset ${rel}`);
     }
     pass("FoleyScheduler enforces strict assistant-speech exclusion, distinct rhythms, and real assets exist");
+  }
+
+  // 5. Regular soft clicks uneven interval calculation & clean lifecycle shutdown
+  {
+    let clickSeed = 1337;
+    const clickRng = () => {
+      clickSeed = (clickSeed * 1664525 + 1013904223) >>> 0;
+      return clickSeed / 4294967296;
+    };
+
+    const initialDelay = computeNextRegularClickDelayMs({ isInitial: true, rng: clickRng });
+    assert.ok(
+      initialDelay >= FOLEY_TIMINGS.regularClickInitialMinMs &&
+        initialDelay <= FOLEY_TIMINGS.regularClickInitialMaxMs,
+    );
+
+    const sequence: number[] = [];
+    let prev: number | null = null;
+    for (let i = 0; i < 8; i += 1) {
+      const next = computeNextRegularClickDelayMs({ previousDelayMs: prev, isInitial: false, rng: clickRng });
+      assert.ok(next >= FOLEY_TIMINGS.regularClickMinDelayMs && next <= FOLEY_TIMINGS.regularClickMaxDelayMs);
+      if (prev !== null) {
+        assert.ok(Math.abs(next - prev) >= 1100, `Expected non-metronomic gap between ${prev} and ${next}`);
+      }
+      sequence.push(next);
+      prev = next;
+    }
+
+    assert.equal(shouldPlayDoubleRegularClick(() => 0.1), true);
+    assert.equal(shouldPlayDoubleRegularClick(() => 0.5), false);
+
+    const engine = new VoiceAmbienceEngine({ getContext: () => null });
+    assert.equal(engine.isRegularClicksRunning(), false);
+    engine.startRegularClicks();
+    assert.equal(engine.isRegularClicksRunning(), true);
+    engine.startRegularClicks();
+    assert.equal(engine.isRegularClicksRunning(), true);
+    engine.stopRegularClicks();
+    assert.equal(engine.isRegularClicksRunning(), false);
+    engine.startRegularClicks();
+    assert.equal(engine.isRegularClicksRunning(), true);
+    engine.dispose();
+    assert.equal(engine.isRegularClicksRunning(), false);
+    pass("Regular soft clicks compute non-metronomic intervals and clean up timers on stop/dispose");
   }
 
   console.log(`\nALL ${passed} VOICE AMBIENCE & BACKCHANNEL TESTS PASSED`);

@@ -53,7 +53,7 @@ import {
   FoleyScheduler,
   VoiceAmbienceEngine,
 } from "@/lib/voice/ambience-engine";
-import { messageHasLinks, sanitizeTextForTts } from "@/lib/voice/widget-message";
+import { sanitizeTextForTts } from "@/lib/voice/widget-message";
 import type {
   VoiceAmbiencePreset,
   VoiceBackchannelingConfig,
@@ -458,6 +458,16 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     if (!isRecordingRef.current) return;
     ambienceEngineRef.current?.updateAmbience(config.ambiencePreset ?? "none", config.ambienceVolume ?? 25);
   }, [config.ambiencePreset, config.ambienceVolume]);
+
+  useEffect(() => {
+    if (!isRecordingRef.current) return;
+    const preview = config.target.kind === "widget" && config.target.previewMode;
+    if (config.foleyActionClick && !isMuted && !preview) {
+      getAmbienceEngine().startRegularClicks();
+    } else {
+      ambienceEngineRef.current?.stopRegularClicks();
+    }
+  }, [config.foleyActionClick, config.target, getAmbienceEngine, isMuted]);
 
   useEffect(() => {
     vadRef.current.setSilenceTimeoutMs(config.silenceTimeoutMs);
@@ -1405,6 +1415,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     ambienceEngineRef.current?.stopAmbience(450);
     ambienceEngineRef.current?.cancelThinkingTyping(80);
     ambienceEngineRef.current?.cancelNotesBurst(60);
+    ambienceEngineRef.current?.stopRegularClicks();
     setIsRecording(false);
     setUserSpeakingState(false);
   }, [cancelBackchannel, setUserSpeakingState, stopLiveBackchannelTranscript, stopThinkingBridge, stopVadMonitorLoop]);
@@ -2762,15 +2773,6 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
                 current.map((item) => (item.id === replyMsgId ? { ...item, content: reply.content } : item)),
               );
               pushDeltaToOutput(ev.text);
-            } else if (ev.type === "lead_captured") {
-              if (
-                foleySchedulerRef.current.canFireActionClick({
-                  enabled: Boolean(configRef.current.foleyActionClick),
-                  nowMs: performance.now(),
-                })
-              ) {
-                void getAmbienceEngine().playActionClick();
-              }
             } else if (ev.type === "error") {
               throw new Error(ev.error);
             }
@@ -2855,16 +2857,6 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         ttftLinked.cleanup();
         stopTurnThinkingFoley();
         cancelPendingFiller();
-        if (reply.content.trim() && messageHasLinks(reply.content)) {
-          if (
-            foleySchedulerRef.current.canFireActionClick({
-              enabled: Boolean(configRef.current.foleyActionClick),
-              nowMs: performance.now(),
-            })
-          ) {
-            void getAmbienceEngine().playActionClick();
-          }
-        }
         if (cancelFillerRef.current === cancelPendingFiller) cancelFillerRef.current = null;
         if (pendingUserMessageRef.current === userEntry) {
           pendingUserMessageRef.current = null;
@@ -4239,6 +4231,13 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         }
         if ((activeCfg.ambiencePreset ?? "none") !== "none") {
           void ambienceEngine.startAmbience(activeCfg.ambiencePreset ?? "none", activeCfg.ambienceVolume ?? 25);
+        }
+        if (
+          activeCfg.foleyActionClick &&
+          !isMutedRef.current &&
+          !(activeCfg.target.kind === "widget" && activeCfg.target.previewMode)
+        ) {
+          ambienceEngine.startRegularClicks();
         }
 
         // Мониторинг стартует сразу до приветствия, чтобы перебивание (barge-in) работало даже на стартовой реплике.
