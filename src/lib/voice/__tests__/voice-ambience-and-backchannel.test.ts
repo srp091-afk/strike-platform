@@ -5,10 +5,12 @@ import path from "node:path";
 import {
   buildTypingBurstPlan,
   computeAmbienceGain,
+  computeAmbiencePreviewProgress,
   computeNextRegularClickDelayMs,
   FOLEY_TIMINGS,
   FoleyScheduler,
   MAX_AMBIENCE_GAIN,
+  resolveAmbiencePreviewButtonState,
   shouldPlayDoubleRegularClick,
   VOICE_AMBIENCE_URLS,
   VOICE_FOLEY_URLS,
@@ -412,6 +414,42 @@ function runTests() {
     engine.dispose();
     assert.equal(engine.isRegularClicksRunning(), false);
     pass("Regular soft clicks compute non-metronomic intervals and clean up timers on stop/dispose");
+  }
+
+  // 6. Ambience preview progress calculation & button state feedback
+  {
+    const start = computeAmbiencePreviewProgress({ elapsedSec: 0, durationSec: 16 });
+    assert.deepEqual(start, { ratio: 0, percent: 0, elapsedSec: 0, durationSec: 16, completed: false });
+
+    const mid = computeAmbiencePreviewProgress({ elapsedSec: 8, durationSec: 16 });
+    assert.equal(mid.ratio, 0.5);
+    assert.equal(mid.percent, 50);
+    assert.equal(mid.completed, false);
+
+    const end = computeAmbiencePreviewProgress({ elapsedSec: 16.4, durationSec: 16 });
+    assert.deepEqual(end, { ratio: 1, percent: 100, elapsedSec: 16, durationSec: 16, completed: true });
+
+    const looped = computeAmbiencePreviewProgress({ elapsedSec: 20, durationSec: 16, loop: true });
+    assert.equal(looped.elapsedSec, 4);
+    assert.equal(looped.percent, 25);
+    assert.equal(looped.completed, false);
+
+    const noneBtn = resolveAmbiencePreviewButtonState({ preset: "none", status: "idle", volumePercent: 25 });
+    assert.equal(noneBtn.disabled, true);
+    assert.ok(noneBtn.hint !== null);
+
+    const loadingBtn = resolveAmbiencePreviewButtonState({ preset: "quiet_office", status: "loading", volumePercent: 25 });
+    assert.equal(loadingBtn.disabled, true);
+    assert.equal(loadingBtn.label, "Загрузка…");
+
+    const playingBtn = resolveAmbiencePreviewButtonState({ preset: "quiet_office", status: "playing", volumePercent: 25 });
+    assert.equal(playingBtn.disabled, false);
+    assert.equal(playingBtn.label, "Остановить");
+    assert.equal(playingBtn.hint, null);
+
+    const zeroVolBtn = resolveAmbiencePreviewButtonState({ preset: "quiet_office", status: "playing", volumePercent: 0 });
+    assert.ok(zeroVolBtn.hint !== null);
+    pass("Ambience preview progress calculation & button states handle all edge cases cleanly");
   }
 
   console.log(`\nALL ${passed} VOICE AMBIENCE & BACKCHANNEL TESTS PASSED`);

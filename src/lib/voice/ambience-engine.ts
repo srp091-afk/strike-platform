@@ -23,6 +23,88 @@ export const VOICE_FOLEY_URLS = {
 
 export const MAX_AMBIENCE_GAIN = 0.22;
 export const AMBIENCE_DUCK_FACTOR = 0.72;
+export const AMBIENCE_PREVIEW_FALLBACK_DURATION_SEC = 16;
+export const AMBIENCE_PREVIEW_GAIN_MULTIPLIER = 2.4;
+
+export type AmbiencePreviewStatus = "idle" | "loading" | "playing" | "error";
+
+export type AmbiencePreviewProgress = {
+  ratio: number;
+  percent: number;
+  elapsedSec: number;
+  durationSec: number;
+  completed: boolean;
+};
+
+export type StartAmbienceResult =
+  | { ok: true; durationSec: number; preset: Exclude<VoiceAmbiencePreset, "none"> }
+  | { ok: false; reason: "none" | "no_context" | "suspended" | "load_failed" | "cancelled" };
+
+/**
+ * Рассчитывает прогресс проигрывания фонового превью (0..1 / 0..100%).
+ * При `loop: false` завершает цикл на границе длительности; при `loop: true` зацикливает внутри трека.
+ */
+export function computeAmbiencePreviewProgress(input: {
+  elapsedSec: number;
+  durationSec: number;
+  loop?: boolean;
+}): AmbiencePreviewProgress {
+  const safeDuration =
+    Number.isFinite(input.durationSec) && input.durationSec > 0
+      ? input.durationSec
+      : AMBIENCE_PREVIEW_FALLBACK_DURATION_SEC;
+  const rawElapsed = Number.isFinite(input.elapsedSec) ? Math.max(0, input.elapsedSec) : 0;
+
+  if (input.loop) {
+    const wrapped = rawElapsed % safeDuration;
+    const ratio = Math.min(1, Math.max(0, wrapped / safeDuration));
+    return {
+      ratio,
+      percent: Math.round(ratio * 100),
+      elapsedSec: wrapped,
+      durationSec: safeDuration,
+      completed: false,
+    };
+  }
+
+  const clampedElapsed = Math.min(safeDuration, rawElapsed);
+  const ratio = Math.min(1, Math.max(0, clampedElapsed / safeDuration));
+  return {
+    ratio,
+    percent: Math.round(ratio * 100),
+    elapsedSec: clampedElapsed,
+    durationSec: safeDuration,
+    completed: rawElapsed >= safeDuration,
+  };
+}
+
+/** Возвращает состояние, подпись и подсказку кнопки «Прослушать фон» для всех кейсов UX. */
+export function resolveAmbiencePreviewButtonState(input: {
+  preset: VoiceAmbiencePreset;
+  status: AmbiencePreviewStatus;
+  volumePercent: number;
+}): { disabled: boolean; label: string; hint: string | null } {
+  if (input.preset === "none") {
+    return {
+      disabled: true,
+      label: "Прослушать фон",
+      hint: "Выберите фоновую сцену ниже, чтобы прослушать её звучание",
+    };
+  }
+
+  const volumeHint =
+    input.volumePercent <= 0
+      ? "Громкость на 0% — передвиньте ползунок правее, чтобы услышать фон"
+      : null;
+
+  if (input.status === "loading") {
+    return { disabled: true, label: "Загрузка…", hint: null };
+  }
+  if (input.status === "playing") {
+    return { disabled: false, label: "Остановить", hint: volumeHint };
+  }
+  return { disabled: false, label: "Прослушать фон", hint: volumeHint };
+}
 
 export const FOLEY_TIMINGS = {
   thinkingTypingDelayMs: 900,
@@ -272,6 +354,9 @@ export class VoiceAmbienceEngine {
   private currentPreset: VoiceAmbiencePreset = "none";
   private volumePercent = 25;
   private ducked = false;
+  private ambienceLoop = true;
+  private ambienceGainMultiplier = 1;
+  private ambienceStartedAtCtxSec = 0;
   private loopSource: AudioBufferSourceNode | null = null;
   private loopGain: GainNode | null = null;
   private ambienceEpoch = 0;
@@ -298,59 +383,117 @@ export class VoiceAmbienceEngine {
     this.getDestination = options.getDestination ?? ((ctx) => ctx.destination);
   }
 
-  async startAmbience(preset: VoiceAmbiencePreset, volumePercent: number): Promise<void> {
+  private computeScaledAmbienceGain(volumePercent: number, ducked: boolean): number {
+    return Math.min(0.75, computeAmbienceGain(volumePercent, ducked) * this.ambienceGainMultiplier);
+  }
+
+  getAmbienceElapsedSec(): number | null {
+    const ctx = this.getContext();
+    if (!ctx || !this.loopSource) return null;
+    return Math.max(0, ctx.currentTime - this.ambienceStartedAtCtxSec);
+  }
+
+  async startAmbience(
+    preset: VoiceAmbiencePreset,
+    volumePercent: number,
+    options?: { loop?: boolean; gainMultiplier?: number; onEnded?: () => void },
+  ): Promise<StartAmbienceResult> {
     this.currentPreset = preset;
     this.volumePercent = volumePercent;
+    this.ambienceLoop = options?.loop ?? true;
+    this.ambienceGainMultiplier = options?.gainMultiplier ?? 1;
+
     if (preset === "none") {
       this.stopAmbience(250);
-      return;
+      return { ok: false, reason: "none" };
     }
 
     const ctx = this.getContext();
-    if (!ctx) return;
-    if (ctx.state === "suspended") {
-      void ctx.resume().catch(() => undefined);
+    if (!ctx) {
+      this.currentPreset = "none";
+      return { ok: false, reason: "no_context" };
     }
 
     const epoch = ++this.ambienceEpoch;
+    if (ctx.state === "suspended") {
+      try {
+        await ctx.resume();
+      } catch {
+        // обработаем состояние ниже
+      }
+      if (epoch !== this.ambienceEpoch || this.currentPreset !== preset) {
+        return { ok: false, reason: "cancelled" };
+      }
+      if (ctx.state === "suspended") {
+        this.currentPreset = "none";
+        return { ok: false, reason: "suspended" };
+      }
+    }
+
     const url = VOICE_AMBIENCE_URLS[preset];
     const buffer = await loadAudioBuffer(ctx, url);
-    if (!buffer || epoch !== this.ambienceEpoch || this.currentPreset !== preset) return;
+    if (epoch !== this.ambienceEpoch || this.currentPreset !== preset) {
+      return { ok: false, reason: "cancelled" };
+    }
+    if (!buffer) {
+      this.currentPreset = "none";
+      return { ok: false, reason: "load_failed" };
+    }
 
-    this.teardownLoopNodes(260);
+    this.teardownLoopNodes(180);
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.loop = true;
+    source.loop = this.ambienceLoop;
 
     const gain = ctx.createGain();
-    const targetGain = computeAmbienceGain(this.volumePercent, this.ducked);
+    const targetGain = this.computeScaledAmbienceGain(this.volumePercent, this.ducked);
     const now = ctx.currentTime;
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, targetGain), now + 0.6);
+    try {
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(targetGain, now + 0.32);
+    } catch {
+      gain.gain.value = targetGain;
+    }
+
+    if (!this.ambienceLoop) {
+      source.onended = () => {
+        if (epoch === this.ambienceEpoch && this.loopSource === source) {
+          this.loopSource = null;
+          this.loopGain = null;
+          this.currentPreset = "none";
+          options?.onEnded?.();
+        }
+      };
+    }
 
     source.connect(gain);
     gain.connect(this.getDestination(ctx));
     source.start(now);
 
+    this.ambienceStartedAtCtxSec = now;
     this.loopSource = source;
     this.loopGain = gain;
+    return { ok: true, durationSec: buffer.duration, preset };
   }
 
   updateAmbience(preset: VoiceAmbiencePreset, volumePercent: number): void {
     const presetChanged = preset !== this.currentPreset;
     this.volumePercent = volumePercent;
     if (presetChanged) {
-      void this.startAmbience(preset, volumePercent);
+      void this.startAmbience(preset, volumePercent, {
+        loop: this.ambienceLoop,
+        gainMultiplier: this.ambienceGainMultiplier,
+      });
       return;
     }
     const ctx = this.getContext();
     if (!ctx || !this.loopGain) return;
-    const targetGain = computeAmbienceGain(volumePercent, this.ducked);
+    const targetGain = this.computeScaledAmbienceGain(volumePercent, this.ducked);
     const now = ctx.currentTime;
     try {
       this.loopGain.gain.cancelScheduledValues(now);
-      this.loopGain.gain.setValueAtTime(Math.max(0.0001, this.loopGain.gain.value), now);
+      this.loopGain.gain.setValueAtTime(this.loopGain.gain.value, now);
       this.loopGain.gain.linearRampToValueAtTime(targetGain, now + 0.14);
     } catch {
       this.loopGain.gain.value = targetGain;
@@ -362,11 +505,11 @@ export class VoiceAmbienceEngine {
     this.ducked = ducked;
     const ctx = this.getContext();
     if (!ctx || !this.loopGain) return;
-    const targetGain = computeAmbienceGain(this.volumePercent, ducked);
+    const targetGain = this.computeScaledAmbienceGain(this.volumePercent, ducked);
     const now = ctx.currentTime;
     try {
       this.loopGain.gain.cancelScheduledValues(now);
-      this.loopGain.gain.setValueAtTime(Math.max(0.0001, this.loopGain.gain.value), now);
+      this.loopGain.gain.setValueAtTime(this.loopGain.gain.value, now);
       this.loopGain.gain.linearRampToValueAtTime(targetGain, now + (ducked ? 0.22 : 0.36));
     } catch {
       this.loopGain.gain.value = targetGain;

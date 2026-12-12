@@ -59,7 +59,15 @@ import {
   parseEmailRecipients,
   resolveVoiceEmailRecipients,
 } from "@/lib/voice/lead-integrations";
-import { VoiceAmbienceEngine } from "@/lib/voice/ambience-engine";
+import {
+  AMBIENCE_PREVIEW_FALLBACK_DURATION_SEC,
+  AMBIENCE_PREVIEW_GAIN_MULTIPLIER,
+  computeAmbiencePreviewProgress,
+  resolveAmbiencePreviewButtonState,
+  VoiceAmbienceEngine,
+  type AmbiencePreviewProgress,
+  type AmbiencePreviewStatus,
+} from "@/lib/voice/ambience-engine";
 import {
   DEFAULT_VOICE_CONFIG,
   DEFAULT_VOICE_SYSTEM_PROMPT,
@@ -82,6 +90,7 @@ import {
   VOICE_THINKING_FILLER_STYLES,
   type VoiceAgentConfig,
   type VoiceAgentRecord,
+  type VoiceAmbiencePreset,
   type VoiceBackchannelingConfig,
   type VoiceOption,
   type VoiceSilenceReengageConfig,
@@ -92,6 +101,21 @@ const fieldClass =
   "w-full rounded-xl border border-zinc-800 bg-black px-4 py-3 text-sm text-white outline-none transition-colors duration-200 placeholder:text-zinc-600 hover:border-zinc-700 focus:border-white";
 const labelClass = "text-[10px] font-semibold uppercase tracking-widest text-zinc-400";
 const tabCardClass = "grid gap-5 rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-sm";
+
+function formatPreviewTime(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(whole / 60);
+  const secs = whole % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+const INITIAL_AMBIENCE_PREVIEW_PROGRESS: AmbiencePreviewProgress = {
+  ratio: 0,
+  percent: 0,
+  elapsedSec: 0,
+  durationSec: AMBIENCE_PREVIEW_FALLBACK_DURATION_SEC,
+  completed: false,
+};
 
 const VOICE_TABS = [
   { value: "main", label: "Основные" },
@@ -200,9 +224,16 @@ export function VoiceAgentDialog({
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [promptFullscreenOpen, setPromptFullscreenOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
-  const [ambiencePreviewPlaying, setAmbiencePreviewPlaying] = useState(false);
+  const [ambiencePreviewStatus, setAmbiencePreviewStatus] = useState<AmbiencePreviewStatus>("idle");
+  const [ambiencePreviewError, setAmbiencePreviewError] = useState<string | null>(null);
+  const [ambiencePreviewProgress, setAmbiencePreviewProgress] = useState<AmbiencePreviewProgress>(
+    INITIAL_AMBIENCE_PREVIEW_PROGRESS,
+  );
   const previewAmbienceCtxRef = useRef<AudioContext | null>(null);
   const previewAmbienceEngineRef = useRef<VoiceAmbienceEngine | null>(null);
+  const ambiencePreviewRafRef = useRef<number | null>(null);
+  const ambiencePreviewRunIdRef = useRef(0);
+  const ambiencePreviewStartPerfRef = useRef(0);
 
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(baseline), [draft, baseline]);
 
@@ -239,21 +270,121 @@ export function VoiceAgentDialog({
     return previewAmbienceEngineRef.current;
   }, []);
 
-  const stopAmbiencePreview = useCallback(() => {
-    previewAmbienceEngineRef.current?.stopAmbience(240);
-    setAmbiencePreviewPlaying(false);
+  const cancelAmbienceProgressLoop = useCallback(() => {
+    if (ambiencePreviewRafRef.current !== null) {
+      window.cancelAnimationFrame(ambiencePreviewRafRef.current);
+      ambiencePreviewRafRef.current = null;
+    }
   }, []);
 
+  const stopAmbiencePreview = useCallback(() => {
+    ambiencePreviewRunIdRef.current += 1;
+    cancelAmbienceProgressLoop();
+    previewAmbienceEngineRef.current?.stopAmbience(200);
+    setAmbiencePreviewStatus("idle");
+    setAmbiencePreviewError(null);
+    setAmbiencePreviewProgress(INITIAL_AMBIENCE_PREVIEW_PROGRESS);
+  }, [cancelAmbienceProgressLoop]);
+
+  const startAmbiencePreview = useCallback(
+    async (preset: VoiceAmbiencePreset, volumePercent: number) => {
+      if (preset === "none") {
+        stopAmbiencePreview();
+        return;
+      }
+
+      const runId = ++ambiencePreviewRunIdRef.current;
+      cancelAmbienceProgressLoop();
+      setAmbiencePreviewStatus("loading");
+      setAmbiencePreviewError(null);
+      setAmbiencePreviewProgress(INITIAL_AMBIENCE_PREVIEW_PROGRESS);
+
+      const engine = ensurePreviewAmbienceEngine();
+      if (!engine) {
+        if (ambiencePreviewRunIdRef.current !== runId) return;
+        setAmbiencePreviewStatus("error");
+        setAmbiencePreviewError("Браузер не поддерживает Web Audio API для прослушивания.");
+        return;
+      }
+
+      const result = await engine.startAmbience(preset, volumePercent, {
+        loop: false,
+        gainMultiplier: AMBIENCE_PREVIEW_GAIN_MULTIPLIER,
+        onEnded: () => {
+          if (ambiencePreviewRunIdRef.current !== runId) return;
+          cancelAmbienceProgressLoop();
+          setAmbiencePreviewStatus("idle");
+          setAmbiencePreviewProgress(INITIAL_AMBIENCE_PREVIEW_PROGRESS);
+        },
+      });
+
+      if (ambiencePreviewRunIdRef.current !== runId) return;
+
+      if (!result.ok) {
+        if (result.reason === "cancelled") return;
+        setAmbiencePreviewStatus("error");
+        setAmbiencePreviewProgress(INITIAL_AMBIENCE_PREVIEW_PROGRESS);
+        setAmbiencePreviewError(
+          result.reason === "suspended"
+            ? "Браузер заблокировал воспроизведение — нажмите кнопку ещё раз."
+            : result.reason === "load_failed"
+              ? "Не удалось загрузить аудиофайл фона. Проверьте соединение."
+              : "Не удалось запустить предпрослушивание фона.",
+        );
+        return;
+      }
+
+      const durationSec = result.durationSec;
+      ambiencePreviewStartPerfRef.current = performance.now();
+      setAmbiencePreviewStatus("playing");
+      setAmbiencePreviewProgress(
+        computeAmbiencePreviewProgress({ elapsedSec: 0, durationSec, loop: false }),
+      );
+
+      const reducedMotion =
+        typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      let lastUiCommitAt = 0;
+
+      const tick = (nowMs: number) => {
+        if (ambiencePreviewRunIdRef.current !== runId) return;
+        const elapsedSec =
+          engine.getAmbienceElapsedSec() ?? Math.max(0, (nowMs - ambiencePreviewStartPerfRef.current) / 1000);
+        const nextProgress = computeAmbiencePreviewProgress({
+          elapsedSec,
+          durationSec,
+          loop: false,
+        });
+
+        if (!reducedMotion || nowMs - lastUiCommitAt >= 250 || nextProgress.completed) {
+          lastUiCommitAt = nowMs;
+          setAmbiencePreviewProgress(nextProgress);
+        }
+
+        if (nextProgress.completed) {
+          stopAmbiencePreview();
+          return;
+        }
+        ambiencePreviewRafRef.current = window.requestAnimationFrame(tick);
+      };
+
+      ambiencePreviewRafRef.current = window.requestAnimationFrame(tick);
+    },
+    [cancelAmbienceProgressLoop, ensurePreviewAmbienceEngine, stopAmbiencePreview],
+  );
+
   const toggleAmbiencePreview = useCallback(() => {
-    if (ambiencePreviewPlaying || draft.config.ambience_preset === "none") {
+    if (ambiencePreviewStatus === "playing" || ambiencePreviewStatus === "loading") {
       stopAmbiencePreview();
       return;
     }
-    const engine = ensurePreviewAmbienceEngine();
-    if (!engine) return;
-    void engine.startAmbience(draft.config.ambience_preset, draft.config.ambience_volume);
-    setAmbiencePreviewPlaying(true);
-  }, [ambiencePreviewPlaying, draft.config.ambience_preset, draft.config.ambience_volume, ensurePreviewAmbienceEngine, stopAmbiencePreview]);
+    void startAmbiencePreview(draft.config.ambience_preset, draft.config.ambience_volume);
+  }, [
+    ambiencePreviewStatus,
+    draft.config.ambience_preset,
+    draft.config.ambience_volume,
+    startAmbiencePreview,
+    stopAmbiencePreview,
+  ]);
 
   const triggerFoleyPreview = useCallback(
     (kind: "typing_thinking" | "typing_notes" | "click" | "connect") => {
@@ -271,32 +402,31 @@ export function VoiceAgentDialog({
 
   useEffect(() => {
     return () => {
+      cancelAmbienceProgressLoop();
       stopPreviewAudio();
       previewAmbienceEngineRef.current?.dispose();
       previewAmbienceEngineRef.current = null;
       void previewAmbienceCtxRef.current?.close().catch(() => undefined);
       previewAmbienceCtxRef.current = null;
     };
-  }, [stopPreviewAudio]);
-
-  const effectiveAmbiencePreviewPlaying =
-    ambiencePreviewPlaying && activeTab === "voice" && draft.config.ambience_preset !== "none";
+  }, [cancelAmbienceProgressLoop, stopPreviewAudio]);
 
   useEffect(() => {
-    if (activeTab !== "voice") {
+    if (activeTab !== "speech") {
+      cancelAmbienceProgressLoop();
+      previewAmbienceEngineRef.current?.stopAmbience(180);
       previewAmbienceEngineRef.current?.stopRegularClicks();
       previewAmbienceEngineRef.current?.cancelThinkingTyping(60);
       previewAmbienceEngineRef.current?.cancelNotesBurst(60);
     }
-  }, [activeTab]);
+  }, [activeTab, cancelAmbienceProgressLoop]);
 
   useEffect(() => {
-    if (!effectiveAmbiencePreviewPlaying) {
-      previewAmbienceEngineRef.current?.stopAmbience(180);
+    if (ambiencePreviewStatus !== "playing" || activeTab !== "speech" || draft.config.ambience_preset === "none") {
       return;
     }
     previewAmbienceEngineRef.current?.updateAmbience(draft.config.ambience_preset, draft.config.ambience_volume);
-  }, [draft.config.ambience_preset, draft.config.ambience_volume, effectiveAmbiencePreviewPlaying]);
+  }, [activeTab, ambiencePreviewStatus, draft.config.ambience_preset, draft.config.ambience_volume]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -840,7 +970,7 @@ export function VoiceAgentDialog({
                 <Tabs
               value={activeTab}
               onValueChange={(nextTab) => {
-                if (nextTab !== "voice") stopAmbiencePreview();
+                if (nextTab !== "speech") stopAmbiencePreview();
                 setActiveTab(nextTab);
               }}
               className="min-w-0 gap-0"
@@ -1717,35 +1847,104 @@ export function VoiceAgentDialog({
 
                       {/* Слой присутствия: атмосфера помещения и событийные Foley-звуки */}
                       <div className="grid gap-4 border-t border-zinc-800 pt-5">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <p className="text-sm font-medium text-white">Атмосфера и звуки присутствия</p>
-                              <ParamTooltip
-                                label="Атмосфера и звуки присутствия"
-                                text="Деликатная акустика помещения и приглушённые звуки действий (печать при поиске ответа, заметки, клик при отправке ссылки и сигнал подключения) создают ощущение живого разговора без перегруза."
-                              />
-                            </div>
-                            <p className="text-xs text-zinc-400">
-                              Лёгкий фон линии и естественные микро-звуки действий без ущерба разборчивости речи.
-                            </p>
-                          </div>
-                          {draft.config.ambience_preset !== "none" ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={toggleAmbiencePreview}
-                            >
-                              {effectiveAmbiencePreviewPlaying ? (
-                                <Square className="size-3.5" />
-                              ) : (
-                                <Play className="size-3.5" />
-                              )}
-                              {effectiveAmbiencePreviewPlaying ? "Остановить" : "Прослушать фон"}
-                            </Button>
-                          ) : null}
-                        </div>
+                        {(() => {
+                          const effectiveStatus: AmbiencePreviewStatus =
+                            activeTab === "speech" && draft.config.ambience_preset !== "none"
+                              ? ambiencePreviewStatus
+                              : "idle";
+                          const buttonState = resolveAmbiencePreviewButtonState({
+                            preset: draft.config.ambience_preset,
+                            status: effectiveStatus,
+                            volumePercent: draft.config.ambience_volume,
+                          });
+                          const selectedOption = VOICE_AMBIENCE_OPTIONS.find(
+                            (opt) => opt.value === draft.config.ambience_preset,
+                          );
+                          return (
+                            <>
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                  <div className="flex items-center gap-1.5">
+                                    <p className="text-sm font-medium text-white">Атмосфера и звуки присутствия</p>
+                                    <ParamTooltip
+                                      label="Атмосфера и звуки присутствия"
+                                      text="Деликатная акустика помещения и приглушённые звуки действий (печать при поиске ответа, заметки, регулярные клики и сигнал подключения) создают ощущение живого разговора без перегруза."
+                                    />
+                                  </div>
+                                  <p className="text-xs text-zinc-400">
+                                    Лёгкий фон линии и естественные микро-звуки действий без ущерба разборчивости речи.
+                                  </p>
+                                </div>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={buttonState.disabled}
+                                  onClick={toggleAmbiencePreview}
+                                  className={
+                                    effectiveStatus === "playing"
+                                      ? "border-rose-500/70 bg-rose-500/15 text-rose-100 hover:bg-rose-500/25 hover:text-white"
+                                      : undefined
+                                  }
+                                >
+                                  {effectiveStatus === "loading" ? (
+                                    <Loader2 className="size-3.5 animate-spin" />
+                                  ) : effectiveStatus === "playing" ? (
+                                    <Square className="size-3.5" />
+                                  ) : (
+                                    <Play className="size-3.5" />
+                                  )}
+                                  {buttonState.label}
+                                </Button>
+                              </div>
+
+                              {effectiveStatus === "playing" || effectiveStatus === "loading" ? (
+                                <div className="grid gap-2 rounded-xl border border-rose-500/30 bg-black/80 px-4 py-3">
+                                  <div className="flex items-center justify-between gap-3 text-xs">
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      <span className="size-2 shrink-0 animate-pulse rounded-full bg-[#cf0234] motion-reduce:animate-none" />
+                                      <span className="truncate font-medium text-zinc-100">
+                                        {effectiveStatus === "loading"
+                                          ? `Загрузка сцены «${selectedOption?.label ?? "Фон"}»…`
+                                          : `Воспроизводится: ${selectedOption?.label ?? "Фон"}`}
+                                      </span>
+                                    </div>
+                                    <span className="shrink-0 font-mono text-[11px] text-zinc-400 tabular-nums">
+                                      {formatPreviewTime(ambiencePreviewProgress.elapsedSec)} /{" "}
+                                      {formatPreviewTime(ambiencePreviewProgress.durationSec)}
+                                    </span>
+                                  </div>
+                                  <div
+                                    role="progressbar"
+                                    aria-label="Прогресс прослушивания фона"
+                                    aria-valuemin={0}
+                                    aria-valuemax={100}
+                                    aria-valuenow={ambiencePreviewProgress.percent}
+                                    className="relative h-2 w-full rounded-full bg-zinc-800/90"
+                                  >
+                                    <div
+                                      className="h-full rounded-full bg-gradient-to-r from-[#cf0234] to-rose-400 transition-none"
+                                      style={{ width: `${(ambiencePreviewProgress.ratio * 100).toFixed(2)}%` }}
+                                    />
+                                    {effectiveStatus === "playing" ? (
+                                      <div
+                                        className="pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-sm ring-2 ring-[#cf0234]"
+                                        style={{ left: `${(ambiencePreviewProgress.ratio * 100).toFixed(2)}%` }}
+                                      />
+                                    ) : null}
+                                  </div>
+                                </div>
+                              ) : effectiveStatus === "error" && ambiencePreviewError ? (
+                                <div className="flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+                                  <AlertTriangle className="size-3.5 shrink-0 text-amber-400" />
+                                  <span>{ambiencePreviewError}</span>
+                                </div>
+                              ) : buttonState.hint ? (
+                                <p className="text-[11px] text-zinc-500">{buttonState.hint}</p>
+                              ) : null}
+                            </>
+                          );
+                        })()}
 
                         <div className="grid gap-2">
                           <span className={labelClass}>Фон помещения</span>
@@ -1760,6 +1959,14 @@ export function VoiceAgentDialog({
                                     patchConfig({ ambience_preset: option.value });
                                     if (option.value === "none") {
                                       stopAmbiencePreview();
+                                    } else if (
+                                      ambiencePreviewStatus === "playing" ||
+                                      ambiencePreviewStatus === "loading"
+                                    ) {
+                                      void startAmbiencePreview(option.value, draft.config.ambience_volume);
+                                    } else {
+                                      setAmbiencePreviewError(null);
+                                      if (ambiencePreviewStatus === "error") setAmbiencePreviewStatus("idle");
                                     }
                                   }}
                                   className={`flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2.5 text-left transition-colors ${
