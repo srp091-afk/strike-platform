@@ -314,6 +314,7 @@ export type VoiceSessionRecord = {
   status: VoiceSessionStatus;
   started_at: string;
   ended_at: string | null;
+  updated_at?: string | null;
   duration_seconds: number;
   turns_count: number;
   tokens_used: number;
@@ -321,6 +322,10 @@ export type VoiceSessionRecord = {
   sc_spent: number;
   lead_captured: boolean;
   lead_submission_id: string | null;
+  has_recording?: boolean;
+  recording_mime_type?: string | null;
+  recording_duration_sec?: number | null;
+  recording_size_bytes?: number | null;
   transcript: VoiceTranscriptEntry[];
 };
 

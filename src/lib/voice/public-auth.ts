@@ -102,7 +102,7 @@ export async function authorizePublicVoiceSession(
   options?: { allowClosing?: boolean },
 ): Promise<{ ok: true; context: AuthorizedVoiceSession } | { ok: false; response: Response }> {
   const rawToken = extractBearerToken(request) ?? (fallbackToken?.trim() || null);
-  const verified = verifyVoiceSessionToken(rawToken);
+  const verified = verifyVoiceSessionToken(rawToken, { graceSeconds: options?.allowClosing ? 120 : 0 });
   if (!verified.ok) {
     return { ok: false, response: Response.json({ error: verified.error }, { status: verified.status }) };
   }
@@ -245,7 +245,7 @@ export async function authorizePublicVoiceSession(
   }
 
   const verifiedSession = await verifyActiveVoiceSession(verified.payload.sid, agent.id, {
-    maxSessionSeconds: agent.config.max_session_seconds,
+    maxSessionSeconds: options?.allowClosing ? undefined : agent.config.max_session_seconds,
     agentName: agent.name,
     scPerMinute: agent.config.sc_per_minute,
   });

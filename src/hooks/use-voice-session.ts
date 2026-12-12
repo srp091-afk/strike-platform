@@ -53,6 +53,7 @@ import {
   FoleyScheduler,
   VoiceAmbienceEngine,
 } from "@/lib/voice/ambience-engine";
+import { VoiceSessionRecorder } from "@/lib/voice/session-recorder";
 import { sanitizeTextForTts } from "@/lib/voice/widget-message";
 import type {
   VoiceAmbiencePreset,
@@ -341,10 +342,12 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const httpStreamEndedRef = useRef(false);
   const previewSpeechStartedAtRef = useRef<number | null>(null);
   const previewSpeechDurationSecRef = useRef(0);
+  const sessionIdRef = useRef<string | null>(null);
   const sessionTokenRef = useRef<string | null>(null);
   const sessionStartRef = useRef<number | null>(null);
   const sessionPromiseRef = useRef<Promise<string | null> | null>(null);
   const sessionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sessionRecorderRef = useRef<VoiceSessionRecorder | null>(null);
 
   const limitReachedRef = useRef(false);
   const micOnRef = useRef(false);
@@ -1420,31 +1423,63 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     setUserSpeakingState(false);
   }, [cancelBackchannel, setUserSpeakingState, stopLiveBackchannelTranscript, stopThinkingBridge, stopVadMonitorLoop]);
 
-  const endRemoteSession = useCallback((status: "completed" | "limit_reached" = "completed", beacon = false) => {
-    const token = sessionTokenRef.current;
-    if (!token) return;
-    sessionTokenRef.current = null;
-    if (sessionTimerRef.current) {
-      clearTimeout(sessionTimerRef.current);
-      sessionTimerRef.current = null;
-    }
-    const durationSeconds = sessionStartRef.current
-      ? Math.max(0, Math.round((Date.now() - sessionStartRef.current) / 1000))
-      : 0;
-    sessionStartRef.current = null;
+  const flushAndUploadRecording = useCallback(
+    async (sessionId: string | null, token: string, fallbackDurationSec: number) => {
+      const recorder = sessionRecorderRef.current;
+      sessionRecorderRef.current = null;
+      if (!recorder) return;
+      try {
+        const result = await recorder.stop();
+        if (!result || result.blob.size < 100 || !sessionId || !token) return;
+        const formData = new FormData();
+        formData.set("file", result.blob, `session.${result.mimeType.split("/")[1] ?? "webm"}`);
+        formData.set("durationSec", String(Math.max(result.durationSec, fallbackDurationSec)));
+        formData.set("sessionToken", token);
+        await fetch(`/api/voice/sessions/${encodeURIComponent(sessionId)}/recording`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+          body: formData,
+          keepalive: result.blob.size <= 55_000,
+        }).catch(() => undefined);
+      } catch {
+        // Ошибка сохранения записи не должна ломать завершение диалога
+      }
+    },
+    [],
+  );
 
-    const payload = JSON.stringify({ sessionToken: token, status, durationSeconds });
-    if (beacon && typeof navigator !== "undefined" && navigator.sendBeacon) {
-      navigator.sendBeacon("/api/voice/public/session/end", new Blob([payload], { type: "application/json" }));
-      return;
-    }
-    void fetch("/api/voice/public/session/end", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: payload,
-      keepalive: true,
-    }).catch(() => undefined);
-  }, []);
+  const endRemoteSession = useCallback(
+    (status: "completed" | "limit_reached" = "completed", beacon = false) => {
+      const token = sessionTokenRef.current;
+      const sessionId = sessionIdRef.current;
+      if (!token) return;
+      sessionTokenRef.current = null;
+      sessionIdRef.current = null;
+      if (sessionTimerRef.current) {
+        clearTimeout(sessionTimerRef.current);
+        sessionTimerRef.current = null;
+      }
+      const durationSeconds = sessionStartRef.current
+        ? Math.max(0, Math.round((Date.now() - sessionStartRef.current) / 1000))
+        : 0;
+      sessionStartRef.current = null;
+
+      void flushAndUploadRecording(sessionId, token, durationSeconds);
+
+      const payload = JSON.stringify({ sessionToken: token, status, durationSeconds });
+      if (beacon && typeof navigator !== "undefined" && navigator.sendBeacon) {
+        navigator.sendBeacon("/api/voice/public/session/end", new Blob([payload], { type: "application/json" }));
+        return;
+      }
+      void fetch("/api/voice/public/session/end", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+        keepalive: true,
+      }).catch(() => undefined);
+    },
+    [flushAndUploadRecording],
+  );
 
   const markSessionLimit = useCallback(
     (message: string) => {
@@ -1484,6 +1519,8 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       ambienceEngineRef.current?.dispose();
       ambienceEngineRef.current = null;
       endRemoteSession("completed", true);
+      sessionRecorderRef.current?.dispose();
+      sessionRecorderRef.current = null;
     };
   }, [endRemoteSession, releaseMic]);
 
@@ -1808,6 +1845,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           signal: linked.signal,
         });
         const payload = (await response.json().catch(() => null)) as {
+          sessionId?: string;
           sessionToken?: string;
           error?: string;
           reason?: string;
@@ -1828,6 +1866,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           throw new Error(payload?.error ?? "Не удалось запустить голосовую сессию.");
         }
 
+        sessionIdRef.current = typeof payload.sessionId === "string" ? payload.sessionId : null;
         sessionTokenRef.current = payload.sessionToken;
         sessionStartRef.current = Date.now();
         const maxSec =
@@ -4222,6 +4261,19 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         micCtxRef.current = context;
         micAnalyserRef.current = analyser;
         vadRef.current.resetSession();
+
+        // Параллельная запись единого двустороннего аудио (клиент + ассистент) без влияния на динамики.
+        if (!sessionRecorderRef.current && sessionIdRef.current && audioCtxRef.current) {
+          const rec = new VoiceSessionRecorder();
+          const started = rec.start({
+            audioContext: audioCtxRef.current,
+            assistantNode: limiterRef.current ?? mainGainRef.current,
+            micStream: stream,
+          });
+          if (started) {
+            sessionRecorderRef.current = rec;
+          }
+        }
 
         // Слой присутствия и атмосферы стартует перед приветствием, после успешного доступа к микрофону.
         const activeCfg = configRef.current;

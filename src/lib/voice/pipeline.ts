@@ -432,11 +432,13 @@ export async function closeVoiceSession(input: {
 
   if (!data) return false;
 
+  const recordedDuration = Math.max(0, Number(data.duration_seconds ?? 0));
   const serverElapsed = Math.max(0, Math.round((Date.now() - Date.parse(String(data.started_at))) / 1000));
-  const duration =
+  const reportedDuration =
     typeof input.durationSeconds === "number" && Number.isFinite(input.durationSeconds) && input.durationSeconds >= 0
       ? Math.min(serverElapsed + 5, Math.round(input.durationSeconds))
-      : Math.max(Number(data.duration_seconds ?? 0), serverElapsed);
+      : serverElapsed;
+  const duration = Math.max(recordedDuration, reportedDuration);
 
   await admin
     .from("voice_sessions")

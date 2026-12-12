@@ -208,7 +208,10 @@ export function signVoiceSessionToken(input: {
   return { token: `${encoded}.${signature}`, expiresAt: exp };
 }
 
-export function verifyVoiceSessionToken(token: string | null | undefined):
+export function verifyVoiceSessionToken(
+  token: string | null | undefined,
+  options?: { graceSeconds?: number },
+):
   | { ok: true; payload: VoiceSessionTokenPayload }
   | { ok: false; status: number; error: string } {
   if (!token || typeof token !== "string") {
@@ -255,7 +258,12 @@ export function verifyVoiceSessionToken(token: string | null | undefined):
     return { ok: false, status: 401, error: "Некорректные поля токена сессии." };
   }
 
-  if (Date.now() > exp) {
+  const graceMs =
+    typeof options?.graceSeconds === "number" && Number.isFinite(options.graceSeconds) && options.graceSeconds > 0
+      ? options.graceSeconds * 1000
+      : 0;
+
+  if (Date.now() > exp + graceMs) {
     return { ok: false, status: 401, error: "Время голосовой сессии истекло." };
   }
 

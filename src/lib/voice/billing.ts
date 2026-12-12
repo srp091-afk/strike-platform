@@ -2,7 +2,8 @@ import "server-only";
 
 import { readStrikeWallet } from "@/lib/strike-credits";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
-import type { VoiceAgentConfig } from "@/lib/voice/types";
+import { calculateTodayUsedMinutes, startOfUtcDayMs, type VoiceSessionDurationInput } from "@/lib/voice/sessions-utils";
+import type { VoiceAgentConfig, VoiceSessionStatus, VoiceTranscriptEntry } from "@/lib/voice/types";
 
 const MIN_BILLABLE_SECONDS_WITHOUT_TURNS = 5;
 
@@ -27,44 +28,56 @@ export function calculateVoiceSessionSc(durationSeconds: number, scPerMinute: nu
   return Math.max(1, Math.ceil((Math.max(1, safeDuration) / 60) * rate));
 }
 
-function startOfUtcDayIso(now = new Date()): string {
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0));
-  return start.toISOString();
+function lookbackUtcIso(now = new Date()): string {
+  return new Date(startOfUtcDayMs(now) - 86_400_000).toISOString();
+}
+
+function readRowStatus(value: unknown): VoiceSessionStatus {
+  if (value === "completed" || value === "limit_reached" || value === "error") return value;
+  return "active";
 }
 
 /**
  * Суммарная длительность (в секундах) голосовых сессий агента за текущие UTC-сутки.
- * Для активных сессий учитывает фактическое прошедшее время (в пределах max_session_seconds).
+ * Учитывает сохранённый duration_seconds, фолбэк ended_at - started_at, а также живые и зависшие active-сессии.
  */
 export async function getDailyVoiceSecondsUsed(agentId: string, maxSessionSeconds: number): Promise<number> {
   const admin = createSupabaseAdminClient();
-  const sinceIso = startOfUtcDayIso();
+  const sinceIso = lookbackUtcIso();
 
-  const { data, error } = await admin
+  let { data, error } = await admin
     .from("voice_sessions")
-    .select("status, started_at, duration_seconds")
+    .select("status, started_at, ended_at, updated_at, duration_seconds, transcript")
     .eq("agent_id", agentId)
     .gte("started_at", sinceIso)
     .limit(2000);
 
-  if (error || !data) return 0;
-
-  const nowMs = Date.now();
-  let totalSeconds = 0;
-  for (const row of data) {
-    const recorded = Math.max(0, Number(row.duration_seconds ?? 0));
-    if (row.status === "active" && typeof row.started_at === "string") {
-      const startedMs = Date.parse(row.started_at);
-      if (Number.isFinite(startedMs)) {
-        const elapsed = Math.min(maxSessionSeconds, Math.max(0, Math.round((nowMs - startedMs) / 1000)));
-        totalSeconds += Math.max(recorded, elapsed);
-        continue;
-      }
-    }
-    totalSeconds += recorded;
+  if (error && /updated_at|schema cache/i.test(error.message)) {
+    const fallback = await admin
+      .from("voice_sessions")
+      .select("status, started_at, ended_at, duration_seconds, transcript")
+      .eq("agent_id", agentId)
+      .gte("started_at", sinceIso)
+      .limit(2000);
+    data = fallback.data as typeof data;
+    error = fallback.error;
   }
 
-  return totalSeconds;
+  if (error || !data) return 0;
+
+  const normalized: VoiceSessionDurationInput[] = (data as Array<Record<string, unknown>>).map((row) => ({
+    status: readRowStatus(row.status),
+    started_at: String(row.started_at ?? ""),
+    ended_at: typeof row.ended_at === "string" ? row.ended_at : null,
+    updated_at: typeof row.updated_at === "string" ? row.updated_at : null,
+    duration_seconds: Math.max(0, Number(row.duration_seconds ?? 0)),
+    transcript: Array.isArray(row.transcript) ? (row.transcript as VoiceTranscriptEntry[]) : [],
+  }));
+
+  return calculateTodayUsedMinutes(normalized, {
+    dailyMinutesLimit: 0,
+    maxSessionSeconds,
+  }).todaySeconds;
 }
 
 export type VoiceStartAllowanceResult =

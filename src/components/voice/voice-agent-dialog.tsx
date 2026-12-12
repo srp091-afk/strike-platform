@@ -218,6 +218,8 @@ export function VoiceAgentDialog({
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [promptFullscreenOpen, setPromptFullscreenOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
+  const [sessionsRefreshKey, setSessionsRefreshKey] = useState(0);
+  const sessionsRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [ambiencePreviewStatus, setAmbiencePreviewStatus] = useState<AmbiencePreviewStatus>("idle");
   const [ambiencePreviewError, setAmbiencePreviewError] = useState<string | null>(null);
   const [ambiencePreviewProgress, setAmbiencePreviewProgress] = useState<AmbiencePreviewProgress>(
@@ -396,6 +398,10 @@ export function VoiceAgentDialog({
 
   useEffect(() => {
     return () => {
+      if (sessionsRefreshTimerRef.current) {
+        clearTimeout(sessionsRefreshTimerRef.current);
+        sessionsRefreshTimerRef.current = null;
+      }
       cancelAmbienceProgressLoop();
       stopPreviewAudio();
       previewAmbienceEngineRef.current?.dispose();
@@ -2219,7 +2225,11 @@ export function VoiceAgentDialog({
 
                   {/* 7. СЕССИИ */}
                   <TabsContent value="sessions">
-                    <VoiceSessionsTab agentId={persistedId} />
+                    <VoiceSessionsTab
+                      agentId={persistedId}
+                      active={activeTab === "sessions"}
+                      refreshKey={sessionsRefreshKey}
+                    />
                   </TabsContent>
                 </Tabs>
               )}
@@ -2272,7 +2282,14 @@ export function VoiceAgentDialog({
         <VoiceTestDialog
           agentId={persistedId}
           agentName={draft.name.trim() || "Голосовой агент"}
-          onClose={() => setTestOpen(false)}
+          onClose={() => {
+            setTestOpen(false);
+            setSessionsRefreshKey((k) => k + 1);
+            if (sessionsRefreshTimerRef.current) clearTimeout(sessionsRefreshTimerRef.current);
+            sessionsRefreshTimerRef.current = setTimeout(() => {
+              setSessionsRefreshKey((k) => k + 1);
+            }, 1300);
+          }}
         />
       ) : null}
     </div>
