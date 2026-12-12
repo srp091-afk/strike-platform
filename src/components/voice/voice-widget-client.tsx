@@ -1,8 +1,8 @@
 "use client";
 
-import { Mic } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { VoiceLauncherButton } from "@/components/voice/voice-avatar-stage";
 import { VoiceSpherePlayer } from "@/components/voice/voice-sphere-player";
 import type { PublicVoiceWidgetConfig } from "@/lib/voice/pipeline";
 import type { VoiceWidgetPosition } from "@/lib/voice/types";
@@ -64,8 +64,8 @@ export function VoiceWidgetClient({
         aria-hidden={!isOpen}
         className={`absolute bottom-3 transition-all duration-300 ease-out ${PANEL_POSITION[config.widget_position]} ${
           isOpen
-            ? "pointer-events-auto h-[min(560px,calc(100dvh-24px))] w-[min(388px,calc(100vw-24px))] scale-100 opacity-100"
-            : "pointer-events-none h-[min(560px,calc(100dvh-24px))] w-[min(388px,calc(100vw-24px))] scale-90 opacity-0"
+            ? "pointer-events-auto h-[min(580px,calc(100dvh-24px))] w-[min(392px,calc(100vw-24px))] scale-100 opacity-100"
+            : "pointer-events-none h-[min(580px,calc(100dvh-24px))] w-[min(392px,calc(100vw-24px))] scale-90 opacity-0"
         }`}
       >
         <VoiceSpherePlayer
@@ -81,6 +81,10 @@ export function VoiceWidgetClient({
             theme: config.widget_theme,
             accentColor: config.widget_accent_color,
             sphereColor: config.widget_sphere_color,
+            visualMode: config.visual_mode,
+            avatarUrl: config.avatar_url,
+            dialogMode: config.dialog_mode,
+            allowViewSwitch: config.allow_view_switch,
             greetingText: config.greeting_text,
             chips: config.widget_chips,
             allowTextInput: config.widget_allow_text_input,
@@ -100,32 +104,23 @@ export function VoiceWidgetClient({
       </section>
 
       {/* Свёрнутый лаунчер в углу */}
-      <button
-        type="button"
+      <VoiceLauncherButton
+        label={config.widget_launcher_label}
+        accentColor={config.widget_accent_color}
+        glowColor={config.widget_sphere_color}
+        visualMode={config.visual_mode}
+        avatarUrl={config.avatar_url}
+        showAvatarOnLauncher={config.show_avatar_on_launcher}
+        ariaHidden={isOpen}
+        tabIndex={isOpen ? -1 : 0}
         onClick={() => {
           touchedRef.current = true;
           open();
         }}
-        aria-label="Открыть голосовой виджет"
-        aria-hidden={isOpen}
-        tabIndex={isOpen ? -1 : 0}
-        className={`absolute bottom-3 flex items-center gap-2.5 rounded-full text-white shadow-xl transition-all duration-300 ease-out hover:scale-105 active:scale-95 ${LAUNCHER_POSITION[config.widget_position]} ${
-          hasLabel ? "h-14 pr-5 pl-2.5" : "size-14 justify-center"
-        } ${isOpen ? "pointer-events-none scale-75 opacity-0" : "pointer-events-auto scale-100 opacity-100"}`}
-        style={{
-          background: `radial-gradient(circle at 30% 30%, ${config.widget_sphere_color}, ${config.widget_accent_color})`,
-          boxShadow: `0 10px 30px -6px ${config.widget_accent_color}`,
-        }}
-      >
-        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-black/25 backdrop-blur-xs">
-          <Mic className="size-4" strokeWidth={2.2} />
-        </span>
-        {hasLabel ? (
-          <span className="max-w-[160px] truncate text-sm font-semibold tracking-tight">
-            {config.widget_launcher_label}
-          </span>
-        ) : null}
-      </button>
+        className={`absolute bottom-3 ${LAUNCHER_POSITION[config.widget_position]} ${
+          isOpen ? "pointer-events-none scale-75 opacity-0" : "pointer-events-auto scale-100 opacity-100"
+        }`}
+      />
     </div>
   );
 }

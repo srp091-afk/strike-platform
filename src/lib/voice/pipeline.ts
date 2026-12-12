@@ -56,6 +56,11 @@ export type PublicVoiceWidgetConfig = {
   widget_allow_text_input: boolean;
   widget_auto_open: boolean;
   widget_open_delay: number;
+  visual_mode: VoiceAgentConfig["visual_mode"];
+  avatar_url: string | null;
+  show_avatar_on_launcher: boolean;
+  dialog_mode: VoiceAgentConfig["dialog_mode"];
+  allow_view_switch: boolean;
   max_session_seconds: number;
 };
 
@@ -102,6 +107,11 @@ export function toPublicWidgetConfig(agent: LoadedVoiceAgent, maxSessionSecondsO
     widget_allow_text_input: config.widget_allow_text_input,
     widget_auto_open: config.widget_auto_open,
     widget_open_delay: config.widget_open_delay,
+    visual_mode: config.visual_mode,
+    avatar_url: config.avatar_url,
+    show_avatar_on_launcher: config.show_avatar_on_launcher,
+    dialog_mode: config.dialog_mode,
+    allow_view_switch: config.allow_view_switch,
     max_session_seconds: maxSessionSecondsOverride ?? config.max_session_seconds,
   };
 }
@@ -452,7 +462,12 @@ export function buildVoiceOralSystemPrompt(input: {
 - ЗАПРЕТ СОКРАЩЕНИЙ С ТОЧКАМИ И СИМВОЛОВ: никогда не пиши «г.», «руб.», «т.д.», «т.п.», «кв.м.», «%», «₽», «$» — пиши полностью словами («году», «рублей», «так далее», «квадратных метров», «процентов», «долларов»). Вместо «3D» пиши «тридэ», вместо «2D» — «двадэ».
 - Опирайся только на факты из инструкции и контекста базы знаний. Не выдумывай цены и условия.`;
 
-  return [input.basePrompt, oralRules, input.leadCaptureEnabled ? VOICE_LEAD_SYSTEM_RULE : ""]
+  const hybridChatRule =
+    input.config.dialog_mode === "hybrid" && !input.isCheckIn
+      ? `\n- ПАРАЛЛЕЛЬНЫЙ ТЕКСТОВЫЙ ЧАТ И ССЫЛКИ: клиент видит текстовую ленту чата параллельно с голосом. Если в твоих инструкциях или Базе знаний есть подходящие ссылки (на каталог, прайс, портфолио, запись или сайт) или короткий перечень условий, можешь вставить в ответ кликабельную Markdown-ссылку вида [Понятное название](https://example.com) — интерфейс покажет её красивой кнопкой-карточкой, а синтезатор речи автоматически озвучит только понятное название, не читая URL по буквам.`
+      : "";
+
+  return [input.basePrompt, oralRules, hybridChatRule, input.leadCaptureEnabled ? VOICE_LEAD_SYSTEM_RULE : ""]
     .filter(Boolean)
     .join("\n\n");
 }

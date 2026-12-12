@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+
+import { normalizeTextForVoiceTts } from "@/lib/voice/tts-normalizer";
+import { readSafeWidgetAvatarUrl, readVoiceConfig, voiceConfigInputSchema } from "@/lib/voice/types";
+import {
+  hasUnclosedMarkdownLink,
+  messageHasLinks,
+  parseWidgetMessageSegments,
+  sanitizeTextForTts,
+} from "@/lib/voice/widget-message";
+import { StreamingTtsTextChunker } from "@/lib/voice/ws-stream-engine";
+
+function runTests() {
+  let passed = 0;
+  const pass = (name: string) => {
+    passed += 1;
+    console.log(`PASS: ${name}`);
+  };
+
+  // 1. sanitizeTextForTts strips bare URLs & extracts readable Markdown link labels without breaking speech
+  {
+    assert.equal(
+      sanitizeTextForTts("Актуальные цены смотрите в [нашем каталоге](https://strikeplatform.io/catalog?ref=1)."),
+      "Актуальные цены смотрите в нашем каталоге.",
+    );
+    assert.equal(
+      sanitizeTextForTts("Вот ссылка на прайс: https://example.com/price-2026.pdf! Жду ваш ответ."),
+      "Вот ссылка на прайс! Жду ваш ответ.",
+    );
+    assert.equal(
+      sanitizeTextForTts("Details on [https://example.com/demo](https://example.com/demo) or www.example.com/test."),
+      "Details on or.",
+    );
+    assert.equal(
+      sanitizeTextForTts("Обычная русская фраза — без ссылок, с ёлками и тире!"),
+      "Обычная русская фраза — без ссылок, с ёлками и тире!",
+    );
+    assert.equal(sanitizeTextForTts("https://only-url.example.com/path"), "");
+
+    const spoken = normalizeTextForVoiceTts("Отправил [прайс на 2025 год](https://example.com/price). ");
+    assert.equal(spoken.includes("https"), false);
+    assert.equal(spoken.includes("example"), false);
+    assert.ok(spoken.includes("прайс"));
+    assert.ok(spoken.endsWith(" "));
+    pass("sanitizeTextForTts removes bare URLs, unwraps Markdown labels, and keeps speech clean");
+  }
+
+  // 2. parseWidgetMessageSegments parses valid http(s)/Markdown links and blocks XSS schemes
+  {
+    const segments = parseWidgetMessageSegments(
+      "Откройте [Прайс-лист](https://strikeplatform.io/pricing?plan=pro) или https://docs.strikeplatform.io/guide.",
+    );
+    assert.deepEqual(segments, [
+      { type: "text", text: "Откройте " },
+      {
+        type: "link",
+        label: "Прайс-лист",
+        url: "https://strikeplatform.io/pricing?plan=pro",
+        domain: "strikeplatform.io",
+      },
+      { type: "text", text: " или " },
+      {
+        type: "link",
+        label: "docs.strikeplatform.io/guide",
+        url: "https://docs.strikeplatform.io/guide",
+        domain: "docs.strikeplatform.io",
+      },
+      { type: "text", text: "." },
+    ]);
+    assert.equal(messageHasLinks("Смотрите [каталог](https://strikeplatform.io/catalog)"), true);
+    assert.equal(messageHasLinks("Обычное сообщение без ссылок"), false);
+
+    const xssMarkdown = parseWidgetMessageSegments("Нажмите [сюда](javascript:alert(1)) и [тут](data:text/html,<script>1</script>)");
+    assert.equal(
+      xssMarkdown.some((item) => item.type === "link"),
+      false,
+    );
+    assert.deepEqual(xssMarkdown, [{ type: "text", text: "Нажмите сюда и тут" }]);
+
+    const unsafeBare = parseWidgetMessageSegments("Тест javascript:alert(1) и vbscript:msgbox(1) <script>x</script>");
+    assert.equal(
+      unsafeBare.some((item) => item.type === "link"),
+      false,
+    );
+    pass("parseWidgetMessageSegments validates http(s) links and neutralizes javascript:/data:/vbscript: schemes");
+  }
+
+  // 3. Backwards compatibility for legacy widget config rows + avatar_url validation
+  {
+    const legacy = readVoiceConfig({
+      widget_title: "Старый агент",
+      widget_theme: "light",
+    });
+    assert.equal(legacy.visual_mode, "orb");
+    assert.equal(legacy.avatar_url, null);
+    assert.equal(legacy.show_avatar_on_launcher, true);
+    assert.equal(legacy.dialog_mode, "stage");
+    assert.equal(legacy.allow_view_switch, true);
+
+    const updated = readVoiceConfig({
+      visual_mode: "avatar",
+      avatar_url: "/assets/avatars/elena.jpg",
+      show_avatar_on_launcher: false,
+      dialog_mode: "hybrid",
+      allow_view_switch: false,
+    });
+    assert.equal(updated.visual_mode, "avatar");
+    assert.equal(updated.avatar_url, "/assets/avatars/elena.jpg");
+    assert.equal(updated.show_avatar_on_launcher, false);
+    assert.equal(updated.dialog_mode, "hybrid");
+    assert.equal(updated.allow_view_switch, false);
+
+    assert.equal(readSafeWidgetAvatarUrl("/assets/avatars/alex.jpg"), "/assets/avatars/alex.jpg");
+    assert.equal(readSafeWidgetAvatarUrl("https://cdn.example.com/avatar.webp"), "https://cdn.example.com/avatar.webp");
+    assert.equal(readSafeWidgetAvatarUrl("/assets/avatars/../secret.jpg"), null);
+    assert.equal(readSafeWidgetAvatarUrl("javascript:alert(1)"), null);
+    assert.equal(voiceConfigInputSchema.safeParse({ avatar_url: "javascript:alert(1)" }).success, false);
+    assert.equal(
+      voiceConfigInputSchema.safeParse({
+        visual_mode: "avatar",
+        avatar_url: "/assets/avatars/anna.jpg",
+        dialog_mode: "hybrid",
+      }).success,
+      true,
+    );
+    pass("readVoiceConfig preserves backwards-compatible defaults and validates avatar URLs safely");
+  }
+
+  // 4. StreamingTtsTextChunker does not split open Markdown links mid-URL
+  {
+    assert.equal(hasUnclosedMarkdownLink("Вот ссылка [Каталог"), true);
+    assert.equal(hasUnclosedMarkdownLink("Вот ссылка [Каталог](https://site.ru/price"), true);
+    assert.equal(hasUnclosedMarkdownLink("Вот ссылка [Каталог](https://site.ru/price)."), false);
+
+    const chunker = new StreamingTtsTextChunker();
+    const first = chunker.push("Вот наш подробный каталог [Каталог услуг](https://example.com/a. ");
+    assert.equal(first.length, 0);
+    const second = chunker.push("b/catalog). Продолжим оформление заказа!");
+    const combined = [...first, ...second, ...chunker.flush()].join("");
+    assert.ok(combined.includes("[Каталог услуг](https://example.com/a. b/catalog)"));
+    pass("StreamingTtsTextChunker keeps Markdown links intact before TTS normalization");
+  }
+
+  console.log(`\nALL ${passed} WIDGET CHAT & AVATAR TESTS PASSED`);
+}
+
+runTests();

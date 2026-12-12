@@ -7,6 +7,8 @@
  * или пропущенная буква «ё». При чисто английской фразе русские правила не применяются.
  */
 
+import { sanitizeTextForTts } from "@/lib/voice/widget-message";
+
 export type ElevenLabsPronunciationLocator = {
   pronunciation_dictionary_id: string;
   version_id?: string;
@@ -621,9 +623,14 @@ function normalizeRussianTextForTts(input: string): string {
  */
 export function normalizeTextForVoiceTts(text: string): string {
   if (!text) return text;
-  const hasCyrillic = /[А-Яа-яЁё]/.test(text);
+  const leadingSpace = /^\s/.test(text) ? " " : "";
+  const trailingSpace = /\s$/.test(text) ? " " : "";
+  const sanitized = sanitizeTextForTts(text);
+  if (!sanitized) return "";
+
+  const hasCyrillic = /[А-Яа-яЁё]/.test(sanitized);
   if (!hasCyrillic) {
-    return text.replace(/(?:\+\s*)?(?:\d[\d\s()–-]{6,}\d)/g, (match) => {
+    const normalizedEn = sanitized.replace(/(?:\+\s*)?(?:\d[\d\s()–-]{6,}\d)/g, (match) => {
       const hasPlus = match.trim().startsWith("+");
       const groups = match
         .replace(/^\+/, "")
@@ -634,6 +641,7 @@ export function normalizeTextForVoiceTts(text: string): string {
       const spokenGroups = groups.map((g) => g.split("").join(" ")).join(", ");
       return hasPlus ? `plus ${spokenGroups}` : spokenGroups;
     });
+    return `${leadingSpace}${normalizedEn}${trailingSpace}`;
   }
-  return normalizeRussianTextForTts(text);
+  return `${leadingSpace}${normalizeRussianTextForTts(sanitized)}${trailingSpace}`;
 }

@@ -131,6 +131,12 @@ export type VoiceWidgetPosition = (typeof VOICE_WIDGET_POSITIONS)[number];
 export const VOICE_WIDGET_THEMES = ["dark", "light"] as const;
 export type VoiceWidgetTheme = (typeof VOICE_WIDGET_THEMES)[number];
 
+export const VOICE_WIDGET_VISUAL_MODES = ["orb", "avatar"] as const;
+export type VoiceWidgetVisualMode = (typeof VOICE_WIDGET_VISUAL_MODES)[number];
+
+export const VOICE_WIDGET_DIALOG_MODES = ["stage", "hybrid"] as const;
+export type VoiceWidgetDialogMode = (typeof VOICE_WIDGET_DIALOG_MODES)[number];
+
 export type VoiceStyleTag = "business" | "friendly" | "energetic" | "calm" | "deep" | "conversational";
 
 export const VOICE_STYLE_LABELS: Record<VoiceStyleTag, string> = {
@@ -446,6 +452,11 @@ export type VoiceAgentConfig = {
   widget_allow_text_input: boolean;
   widget_auto_open: boolean;
   widget_open_delay: number;
+  visual_mode: VoiceWidgetVisualMode;
+  avatar_url: string | null;
+  show_avatar_on_launcher: boolean;
+  dialog_mode: VoiceWidgetDialogMode;
+  allow_view_switch: boolean;
   allowed_domains: string[];
   max_session_seconds: number;
   daily_minutes_limit: number;
@@ -502,6 +513,11 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   widget_allow_text_input: true,
   widget_auto_open: false,
   widget_open_delay: 5,
+  visual_mode: "orb",
+  avatar_url: null,
+  show_avatar_on_launcher: true,
+  dialog_mode: "stage",
+  allow_view_switch: true,
   allowed_domains: [],
   max_session_seconds: 300,
   daily_minutes_limit: 60,
@@ -678,6 +694,20 @@ export const voiceConfigInputSchema = z.object({
   widget_allow_text_input: z.boolean().optional(),
   widget_auto_open: z.boolean().optional(),
   widget_open_delay: z.number().int().min(1).max(60).optional(),
+  visual_mode: z.enum(VOICE_WIDGET_VISUAL_MODES).optional(),
+  avatar_url: z
+    .string()
+    .trim()
+    .max(600)
+    .nullable()
+    .optional()
+    .refine(
+      (value) => value === undefined || value === null || value === "" || readSafeWidgetAvatarUrl(value) !== null,
+      "Некорректный URL аватара.",
+    ),
+  show_avatar_on_launcher: z.boolean().optional(),
+  dialog_mode: z.enum(VOICE_WIDGET_DIALOG_MODES).optional(),
+  allow_view_switch: z.boolean().optional(),
   allowed_domains: z.array(z.string().trim().min(1).max(255)).max(50).optional(),
   max_session_seconds: z.number().int().min(30).max(1800).optional(),
   daily_minutes_limit: z.number().int().min(0).max(100000).optional(),
@@ -749,6 +779,8 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     ? (source.widget_position as VoiceWidgetPosition)
     : DEFAULT_VOICE_CONFIG.widget_position;
   const widgetTheme = source.widget_theme === "light" ? "light" : "dark";
+  const visualMode: VoiceWidgetVisualMode = source.visual_mode === "avatar" ? "avatar" : "orb";
+  const dialogMode: VoiceWidgetDialogMode = source.dialog_mode === "hybrid" ? "hybrid" : "stage";
 
   return {
     language: readString(source.language, DEFAULT_VOICE_CONFIG.language, 16),
@@ -781,6 +813,11 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     widget_allow_text_input: source.widget_allow_text_input !== false,
     widget_auto_open: source.widget_auto_open === true,
     widget_open_delay: clampInt(source.widget_open_delay, DEFAULT_VOICE_CONFIG.widget_open_delay, 1, 60),
+    visual_mode: visualMode,
+    avatar_url: readSafeWidgetAvatarUrl(source.avatar_url),
+    show_avatar_on_launcher: source.show_avatar_on_launcher !== false,
+    dialog_mode: dialogMode,
+    allow_view_switch: source.allow_view_switch !== false,
     allowed_domains: [...new Set(domains)],
     max_session_seconds: clampInt(source.max_session_seconds, DEFAULT_VOICE_CONFIG.max_session_seconds, 30, 1800),
     daily_minutes_limit: clampInt(source.daily_minutes_limit, DEFAULT_VOICE_CONFIG.daily_minutes_limit, 0, 100000),
@@ -870,6 +907,23 @@ export function readVoiceDemoConfig(rowOrRaw: unknown): VoiceDemoConfig {
     showPoweredBy: raw.showPoweredBy !== false,
     usageResetAt,
   };
+}
+
+const SAFE_LOCAL_AVATAR_RE = /^\/assets\/avatars\/[a-z0-9._-]+\.(?:jpg|jpeg|png|webp|avif)$/i;
+
+export function readSafeWidgetAvatarUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim().slice(0, 600);
+  if (!trimmed || /[\s\u0000-\u001f]/.test(trimmed) || trimmed.includes("..")) return null;
+  if (SAFE_LOCAL_AVATAR_RE.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (!parsed.hostname) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 function readSafeLogoUrl(value: unknown): string | null {

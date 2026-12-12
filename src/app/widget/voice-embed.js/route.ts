@@ -47,8 +47,8 @@ const VOICE_EMBED_SCRIPT = `(function () {
     var narrow = window.innerWidth < 440;
     var gap = "8px";
     if (open) {
-      style.width = narrow ? "calc(100vw - 16px)" : "min(412px, calc(100vw - 16px))";
-      style.height = "min(584px, calc(100dvh - 16px))";
+      style.width = narrow ? "calc(100vw - 16px)" : "min(416px, calc(100vw - 16px))";
+      style.height = "min(604px, calc(100dvh - 16px))";
     } else {
       style.width = hasLabel ? "264px" : "80px";
       style.height = "80px";

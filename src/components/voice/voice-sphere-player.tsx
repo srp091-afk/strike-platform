@@ -1,9 +1,11 @@
 "use client";
 
-import { ArrowUp, Mic, MicOff, Volume2, X } from "lucide-react";
+import { ArrowUp, ArrowUpRight, MessageSquareText, Mic, MicOff, Sparkles, Volume2, VolumeX, X } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
+import { VoiceAvatarStage, VoiceHeaderAvatar } from "@/components/voice/voice-avatar-stage";
+import { VoiceChatFeed } from "@/components/voice/voice-chat-feed";
 import type { VoiceSphereState } from "@/components/voice/voice-sphere";
 import { useVoiceSession } from "@/hooks/use-voice-session";
 import { cn } from "@/lib/utils";
@@ -15,7 +17,10 @@ import {
   type VoiceSilenceReengageConfig,
   type VoiceSpeechPresetId,
   type VoiceThinkingFillersConfig,
+  type VoiceWidgetDialogMode,
+  type VoiceWidgetVisualMode,
 } from "@/lib/voice/types";
+import { messageHasLinks, parseWidgetMessageSegments, sanitizeTextForTts } from "@/lib/voice/widget-message";
 
 const VoiceSphere = dynamic(() => import("@/components/voice/voice-sphere").then((mod) => mod.VoiceSphere), {
   ssr: false,
@@ -30,6 +35,10 @@ export type VoicePlayerSettings = {
   theme: VoicePlayerTheme;
   accentColor: string;
   sphereColor: string;
+  visualMode?: VoiceWidgetVisualMode;
+  avatarUrl?: string | null;
+  dialogMode?: VoiceWidgetDialogMode;
+  allowViewSwitch?: boolean;
   greetingText: string;
   chips: string[];
   allowTextInput: boolean;
@@ -58,6 +67,11 @@ export function VoiceSpherePlayer({
   onClose?: () => void;
 }) {
   const [draft, setDraft] = useState("");
+  const [viewOverride, setViewOverride] = useState<{
+    forMode: VoiceWidgetDialogMode;
+    view: VoiceWidgetDialogMode;
+    linkMsgId: string | null;
+  } | null>(null);
 
   const {
     isRecording,
@@ -66,12 +80,15 @@ export function VoiceSpherePlayer({
     userSpeaking,
     interim,
     lastReply,
+    messages,
+    isMuted,
     idleNotice,
     error,
     supported,
     limitReached,
     analyserRef,
     toggleMic,
+    toggleMute,
     handleSphereClick,
     sendTextTurn,
   } = useVoiceSession({
@@ -108,6 +125,42 @@ export function VoiceSpherePlayer({
   }
 
   const isLight = settings.theme === "light";
+  const visualMode: VoiceWidgetVisualMode = settings.visualMode === "avatar" ? "avatar" : "orb";
+  const dialogMode: VoiceWidgetDialogMode = settings.dialogMode === "hybrid" ? "hybrid" : "stage";
+  const canSwitchView = dialogMode === "hybrid" && settings.allowViewSwitch !== false;
+
+  const latestLinkedAssistantMsg = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const item = messages[i];
+      if (item && item.role === "assistant" && messageHasLinks(item.content)) {
+        return item;
+      }
+    }
+    return null;
+  }, [messages]);
+
+  const activeView: VoiceWidgetDialogMode = (() => {
+    if (dialogMode !== "hybrid") return "stage";
+    if (!canSwitchView) return "hybrid";
+    if (!viewOverride || viewOverride.forMode !== dialogMode) return "hybrid";
+    if (latestLinkedAssistantMsg && latestLinkedAssistantMsg.id !== viewOverride.linkMsgId) {
+      return "hybrid";
+    }
+    return viewOverride.view;
+  })();
+
+  const isHybridView = activeView === "hybrid";
+
+  function handleToggleView() {
+    if (!canSwitchView) return;
+    const nextView: VoiceWidgetDialogMode = activeView === "hybrid" ? "stage" : "hybrid";
+    setViewOverride({
+      forMode: dialogMode,
+      view: nextView,
+      linkMsgId: latestLinkedAssistantMsg?.id ?? null,
+    });
+  }
+
   const sphereState: VoiceSphereState = isSpeaking
     ? "speaking"
     : isReplying
@@ -119,7 +172,17 @@ export function VoiceSpherePlayer({
   const canInterruptNow = isRecording && (isSpeaking || isReplying) && settings.allowInterruptions;
   const sphereClickable = !limitReached && supported && (!isRecording || canInterruptNow);
 
-  const statusText = error
+  const liveStatusLabel = userSpeaking
+    ? "Слушает…"
+    : isReplying && !isSpeaking
+      ? "Думает…"
+      : isSpeaking
+        ? "Говорит…"
+        : isRecording
+          ? "На связи · слушает"
+          : settings.subtitle || "Голосовой ассистент";
+
+  const rawStageSubtitle = error
     ? null
     : userSpeaking
       ? interim
@@ -131,109 +194,270 @@ export function VoiceSpherePlayer({
             ? "Слушаю…"
             : idleNotice || lastReply || settings.greetingText;
 
+  const cleanStageSubtitle = useMemo(
+    () => (rawStageSubtitle ? sanitizeTextForTts(rawStageSubtitle) || rawStageSubtitle : null),
+    [rawStageSubtitle],
+  );
+
+  const stageLinks = useMemo(() => {
+    const sourceText = lastReply || settings.greetingText;
+    if (!sourceText) return [];
+    return parseWidgetMessageSegments(sourceText)
+      .filter((segment) => segment.type === "link")
+      .slice(0, 2);
+  }, [lastReply, settings.greetingText]);
+
+  const stageUsesLightCanvas = isLight && visualMode === "avatar";
+
   return (
     <div
       className={cn(
         "flex h-full w-full flex-col overflow-hidden rounded-2xl border shadow-2xl",
-        isLight ? "border-zinc-200 bg-white text-zinc-900" : "border-zinc-800 bg-zinc-950 text-white",
+        isLight
+          ? "studio-ink border-zinc-200/90 bg-white text-zinc-900"
+          : "theme-dark border-zinc-800 bg-zinc-950 text-white",
       )}
     >
       {/* Шапка */}
-      <div
+      <header
         className={cn(
-          "flex items-center justify-between gap-3 border-b px-4 py-3",
-          isLight ? "border-zinc-200 bg-zinc-50" : "border-zinc-800/80 bg-black/60",
+          "flex shrink-0 items-center justify-between gap-2.5 border-b px-4 py-3",
+          isLight ? "border-zinc-200/80 bg-white/95" : "border-zinc-800/80 bg-zinc-950/95",
         )}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            className="grid size-8 shrink-0 place-items-center rounded-full text-white"
-            style={{ backgroundColor: settings.accentColor }}
-          >
-            <Volume2 className="size-4" strokeWidth={2} />
-          </span>
+        <div className="flex min-w-0 items-center gap-3">
+          {isHybridView ? (
+            <VoiceHeaderAvatar
+              visualMode={visualMode}
+              avatarUrl={settings.avatarUrl}
+              title={settings.title || "Голосовой ассистент"}
+              state={sphereState}
+              accentColor={settings.accentColor}
+              glowColor={settings.sphereColor}
+              isLight={isLight}
+            />
+          ) : null}
+
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold leading-tight">{settings.title || "Голосовой ассистент"}</p>
-            {settings.subtitle ? (
-              <p className={cn("truncate text-[11px]", isLight ? "text-zinc-500" : "text-zinc-400")}>
-                {settings.subtitle}
+            <div className="flex items-center gap-1.5">
+              {!isHybridView ? (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "size-2 shrink-0 rounded-full transition-colors",
+                    sphereState === "speaking" || sphereState === "thinking"
+                      ? "animate-pulse"
+                      : isRecording
+                        ? "bg-emerald-400"
+                        : isLight
+                          ? "bg-emerald-500"
+                          : "bg-emerald-400/80",
+                  )}
+                  style={
+                    sphereState === "speaking" || sphereState === "thinking"
+                      ? { backgroundColor: settings.accentColor }
+                      : undefined
+                  }
+                />
+              ) : null}
+              <p className="truncate text-[13.5px] font-semibold leading-tight tracking-[-0.01em]">
+                {settings.title || "Голосовой ассистент"}
               </p>
+            </div>
+            <p
+              className={cn(
+                "mt-0.5 truncate text-[11px] leading-tight",
+                isLight ? "text-zinc-500" : "text-zinc-400",
+              )}
+            >
+              {liveStatusLabel}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={toggleMute}
+            aria-pressed={isMuted}
+            aria-label={isMuted ? "Включить звук ассистента" : "Отключить звук ассистента"}
+            title={isMuted ? "Включить звук" : "Выключить звук"}
+            className={cn(
+              "grid size-8 shrink-0 place-items-center rounded-lg transition-colors",
+              isMuted
+                ? isLight
+                  ? "bg-rose-50 text-rose-600 hover:bg-rose-100"
+                  : "bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"
+                : isLight
+                  ? "bg-zinc-100/80 text-zinc-600 hover:bg-zinc-200/80 hover:text-zinc-900"
+                  : "bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12] hover:text-white",
+            )}
+          >
+            {isMuted ? <VolumeX className="size-4" strokeWidth={2} /> : <Volume2 className="size-4" strokeWidth={2} />}
+          </button>
+
+          {canSwitchView ? (
+            <button
+              type="button"
+              onClick={handleToggleView}
+              aria-label={isHybridView ? "Переключиться на сцену" : "Переключиться в чат"}
+              title={isHybridView ? "Показать сцену" : "Открыть ленту чата"}
+              className={cn(
+                "grid size-8 shrink-0 place-items-center rounded-lg transition-colors",
+                isLight
+                  ? "bg-zinc-100/80 text-zinc-600 hover:bg-zinc-200/80 hover:text-zinc-900"
+                  : "bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12] hover:text-white",
+              )}
+            >
+              {isHybridView ? (
+                <Sparkles className="size-4" strokeWidth={2} />
+              ) : (
+                <MessageSquareText className="size-4" strokeWidth={2} />
+              )}
+            </button>
+          ) : null}
+
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Свернуть голосовой виджет"
+              title="Свернуть"
+              className={cn(
+                "grid size-8 shrink-0 place-items-center rounded-lg transition-colors",
+                isLight
+                  ? "bg-zinc-100/80 text-zinc-600 hover:bg-zinc-200/80 hover:text-zinc-900"
+                  : "bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12] hover:text-white",
+              )}
+            >
+              <X className="size-4" strokeWidth={2} />
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      {/* Центральная часть: либо режим «Сцена», либо лента «Голос + Чат» */}
+      {isHybridView ? (
+        <VoiceChatFeed
+          messages={messages}
+          greetingText={settings.greetingText}
+          chips={settings.chips}
+          userSpeaking={userSpeaking}
+          interim={interim}
+          isReplying={isReplying}
+          isSpeaking={isSpeaking}
+          error={error}
+          supported={supported}
+          limitReached={limitReached}
+          isLight={isLight}
+          accentColor={settings.accentColor}
+          previewMode={previewMode}
+          onSelectChip={handleChip}
+        />
+      ) : (
+        <div
+          className={cn(
+            "relative flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-2",
+            stageUsesLightCanvas
+              ? "bg-gradient-to-b from-zinc-50 via-white to-zinc-100/80 text-zinc-900"
+              : isLight
+                ? "bg-gradient-to-b from-zinc-950 via-zinc-900 to-zinc-950 text-white"
+                : "bg-black text-white",
+          )}
+        >
+          <button
+            type="button"
+            onClick={handleSphereClick}
+            disabled={!sphereClickable}
+            aria-label={
+              canInterruptNow
+                ? "Перебить агента и начать говорить"
+                : !isRecording
+                  ? "Начать голосовой диалог"
+                  : visualMode === "avatar"
+                    ? "Аватар голосового ассистента"
+                    : "Сфера голосового ассистента"
+            }
+            className={cn(
+              "flex w-full items-center justify-center rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-white/30 disabled:pointer-events-none",
+              sphereClickable ? "cursor-pointer" : "cursor-default",
+            )}
+          >
+            <div className="pointer-events-none flex w-full justify-center">
+              {visualMode === "avatar" ? (
+                <VoiceAvatarStage
+                  avatarUrl={settings.avatarUrl}
+                  title={settings.title || "Голосовой ассистент"}
+                  state={sphereState}
+                  analyserRef={analyserRef}
+                  glowColor={settings.sphereColor}
+                  accentColor={settings.accentColor}
+                  isLight={stageUsesLightCanvas}
+                />
+              ) : (
+                <VoiceSphere
+                  state={sphereState}
+                  analyserRef={analyserRef}
+                  sphereColor={settings.sphereColor}
+                  className="h-44 w-full shrink-0"
+                />
+              )}
+            </div>
+          </button>
+
+          <div className="mt-1 flex min-h-10 max-w-full flex-col items-center justify-center gap-2 px-2 text-center">
+            {error ? (
+              <p role="alert" className={cn("text-xs leading-snug", stageUsesLightCanvas ? "text-rose-600" : "text-red-400")}>
+                {error}
+              </p>
+            ) : !supported ? (
+              <p role="alert" className={cn("text-xs leading-snug", stageUsesLightCanvas ? "text-amber-700" : "text-amber-400")}>
+                Микрофон недоступен в этом браузере — используйте Chrome/Safari или текстовый ввод.
+              </p>
+            ) : cleanStageSubtitle ? (
+              <p
+                className={cn(
+                  "line-clamp-2 text-xs leading-relaxed",
+                  stageUsesLightCanvas ? "text-zinc-600" : "text-zinc-300",
+                )}
+              >
+                {cleanStageSubtitle}
+              </p>
+            ) : null}
+
+            {stageLinks.length > 0 ? (
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {stageLinks.map((link, index) => (
+                  <a
+                    key={`${link.url}-${index}`}
+                    href={link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={cn(
+                      "inline-flex max-w-[260px] items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors",
+                      stageUsesLightCanvas
+                        ? "border-zinc-200 bg-white text-zinc-900 shadow-2xs hover:border-zinc-300 hover:bg-zinc-50"
+                        : "border-white/15 bg-white/10 text-white hover:border-white/30 hover:bg-white/15",
+                    )}
+                  >
+                    <span className="truncate">{link.label}</span>
+                    <ArrowUpRight className="size-3 shrink-0" />
+                  </a>
+                ))}
+              </div>
             ) : null}
           </div>
         </div>
-        {onClose ? (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Свернуть голосовой виджет"
-            className={cn(
-              "grid size-8 shrink-0 place-items-center rounded-lg transition-colors",
-              isLight
-                ? "text-zinc-500 hover:bg-zinc-200 hover:text-zinc-900"
-                : "text-zinc-400 hover:bg-zinc-800 hover:text-white",
-            )}
-          >
-            <X className="size-4" strokeWidth={2} />
-          </button>
-        ) : null}
-      </div>
+      )}
 
-      {/* Центр со сферой и подписью */}
-      <div
-        className={cn(
-          "relative flex min-h-0 flex-1 flex-col items-center justify-center px-4 py-2",
-          isLight ? "bg-gradient-to-b from-zinc-950 via-zinc-900 to-zinc-950 text-white" : "bg-black",
-        )}
-      >
-        <button
-          type="button"
-          onClick={handleSphereClick}
-          disabled={!sphereClickable}
-          aria-label={
-            canInterruptNow
-              ? "Перебить агента и начать говорить"
-              : !isRecording
-                ? "Начать голосовой диалог"
-                : "Сфера голосового ассистента"
-          }
-          className={cn(
-            "w-full rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-white/30 disabled:pointer-events-none",
-            sphereClickable ? "cursor-pointer" : "cursor-default",
-          )}
-        >
-          <div className="pointer-events-none">
-            <VoiceSphere
-              state={sphereState}
-              analyserRef={analyserRef}
-              sphereColor={settings.sphereColor}
-              className="h-44 w-full shrink-0"
-            />
-          </div>
-        </button>
-
-        <div className="mt-1 flex min-h-10 max-w-full flex-col items-center justify-center px-2 text-center">
-          {error ? (
-            <p role="alert" className="text-xs leading-snug text-red-400">
-              {error}
-            </p>
-          ) : !supported ? (
-            <p role="alert" className="text-xs leading-snug text-amber-400">
-              Микрофон недоступен в этом браузере — используйте Chrome/Safari или текстовый ввод.
-            </p>
-          ) : statusText ? (
-            <p className="line-clamp-2 text-xs leading-relaxed text-zinc-300">{statusText}</p>
-          ) : null}
-        </div>
-      </div>
-
-      {/* Нижняя панель: чипсы + ввод + микрофон */}
+      {/* Нижняя панель: чипсы (в режиме сцены) + текстовый ввод + микрофон */}
       <div
         className={cn(
           "flex shrink-0 flex-col gap-2.5 border-t px-4 py-3",
-          isLight ? "border-zinc-200 bg-white" : "border-zinc-800/80 bg-zinc-950",
+          isLight ? "border-zinc-200/80 bg-white" : "border-zinc-800/80 bg-zinc-950",
         )}
       >
-        {settings.chips.length > 0 ? (
+        {!isHybridView && settings.chips.length > 0 ? (
           <div className="flex w-full flex-nowrap gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {settings.chips.map((chip) => (
               <button
@@ -269,7 +493,7 @@ export function VoiceSpherePlayer({
                     handleSubmit();
                   }
                 }}
-                placeholder="Или напишите вопрос..."
+                placeholder={isHybridView ? "Напишите сообщение..." : "Или напишите вопрос..."}
                 aria-label="Сообщение голосовому агенту"
                 className={cn(
                   "min-w-0 flex-1 rounded-xl border px-3 py-2 text-xs outline-none transition-colors disabled:opacity-40",
@@ -285,7 +509,7 @@ export function VoiceSpherePlayer({
                 aria-label="Отправить"
                 className={cn(
                   "grid size-9 shrink-0 place-items-center rounded-xl transition-all disabled:opacity-35",
-                  isLight ? "bg-zinc-900 text-white hover:bg-zinc-700" : "bg-zinc-800 text-white hover:bg-zinc-700",
+                  isLight ? "bg-zinc-900 text-[#ffffff] hover:bg-zinc-700" : "bg-zinc-800 text-[#ffffff] hover:bg-zinc-700",
                 )}
               >
                 <ArrowUp className="size-4" strokeWidth={2} />
@@ -303,7 +527,7 @@ export function VoiceSpherePlayer({
             disabled={!supported || limitReached}
             aria-pressed={isRecording}
             aria-label={isRecording ? "Выключить микрофон" : "Включить микрофон"}
-            className="relative grid size-10 shrink-0 place-items-center rounded-full text-white shadow-lg transition-transform active:scale-95 disabled:opacity-40"
+            className="relative grid size-10 shrink-0 place-items-center rounded-full text-[#ffffff] shadow-lg transition-transform active:scale-95 disabled:opacity-40"
             style={{ backgroundColor: settings.accentColor }}
           >
             {isRecording && !limitReached ? (

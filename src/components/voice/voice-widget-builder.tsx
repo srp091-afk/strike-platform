@@ -1,13 +1,16 @@
 "use client";
 
-import { AlertTriangle, Check, Copy, ExternalLink, Globe, Loader2, Mic, Plus, ShieldCheck, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, Check, Copy, ExternalLink, Globe, Loader2, Plus, ShieldCheck, Trash2, UploadCloud, X } from "lucide-react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toaster";
+import { VoiceLauncherButton } from "@/components/voice/voice-avatar-stage";
 import { VoiceDemoCard } from "@/components/voice/voice-demo-card";
 import { VoiceSpherePlayer } from "@/components/voice/voice-sphere-player";
+import { activeAccountHeader } from "@/lib/active-account";
+import { AI_AVATARS } from "@/lib/sites/ai-avatars";
 import {
   matchVoiceSpeechPreset,
   normalizeAllowedDomain,
@@ -55,6 +58,8 @@ export function VoiceWidgetBuilder({
   const [previewView, setPreviewView] = useState<"panel" | "launcher">("panel");
   const [liveTest, setLiveTest] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const origin = typeof window !== "undefined" ? window.location.origin : "https://www.strikeplatform.io";
   const embedCode = agentId
@@ -115,6 +120,51 @@ export function VoiceWidgetBuilder({
     }
   }
 
+  async function handleAvatarFileChange(file: File | null) {
+    if (!file) return;
+    if (!agentId) {
+      toast.error("Сначала сохраните голосового агента, чтобы загрузить своё фото.");
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      toast.error("Файл слишком большой: максимум 4 МБ.");
+      return;
+    }
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type.toLowerCase())) {
+      toast.error("Поддерживаются только PNG, JPG или WebP.");
+      return;
+    }
+
+    setUploadingAvatar(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const headers = new Headers();
+      const accountId = activeAccountHeader();
+      if (accountId) headers.set("x-account-id", accountId);
+
+      const response = await fetch(`/api/voice/agents/${encodeURIComponent(agentId)}/avatar`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+        body: formData,
+      });
+      const payload = (await response.json().catch(() => null)) as { url?: string; error?: string } | null;
+      if (!response.ok || !payload?.url) {
+        toast.error(payload?.error ?? "Не удалось загрузить аватар.");
+        return;
+      }
+      onChange({ visual_mode: "avatar", avatar_url: payload.url });
+      toast.success("Аватар загружен. Не забудьте сохранить изменения.");
+    } catch {
+      toast.error("Не удалось загрузить аватар.");
+    } finally {
+      setUploadingAvatar(false);
+    }
+  }
+
+  const isPresetAvatar = Boolean(config.avatar_url && AI_AVATARS.some((item) => item.previewImageUrl === config.avatar_url));
+  const hasCustomAvatar = Boolean(config.avatar_url && !isPresetAvatar);
   const canRunLiveTest = Boolean(agentId) && !hasUnsavedChanges && config.widget_enabled;
 
   return (
@@ -229,9 +279,147 @@ export function VoiceWidgetBuilder({
             </div>
           </div>
 
+          <div className="grid gap-2">
+            <span className={labelClass}>Образ ассистента</span>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { value: "orb", label: "3D-сфера" },
+                  { value: "avatar", label: "Аватар" },
+                ] as const
+              ).map((mode) => {
+                const active = config.visual_mode === mode.value;
+                return (
+                  <button
+                    key={mode.value}
+                    type="button"
+                    onClick={() => {
+                      if (mode.value === "avatar" && !config.avatar_url) {
+                        onChange({
+                          visual_mode: "avatar",
+                          avatar_url: AI_AVATARS[0]?.previewImageUrl ?? null,
+                        });
+                      } else {
+                        onChange({ visual_mode: mode.value });
+                      }
+                    }}
+                    className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                      active
+                        ? "border-white bg-white text-black"
+                        : "border-zinc-800 bg-black text-zinc-300 hover:border-zinc-700 hover:text-white"
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {config.visual_mode === "avatar" ? (
+            <div className="grid gap-3 rounded-xl border border-zinc-800 bg-black/60 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className={labelClass}>Готовые консультанты или своё фото</span>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0] ?? null;
+                      event.target.value = "";
+                      void handleAvatarFileChange(file);
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={uploadingAvatar}
+                    onClick={() => {
+                      if (!agentId) {
+                        toast.error("Сначала сохраните голосового агента, чтобы загрузить своё фото.");
+                        return;
+                      }
+                      avatarInputRef.current?.click();
+                    }}
+                  >
+                    {uploadingAvatar ? <Loader2 className="size-3.5 animate-spin" /> : <UploadCloud className="size-3.5" />}
+                    {uploadingAvatar ? "Загружаем…" : "Загрузить своё фото"}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                {AI_AVATARS.map((avatar) => {
+                  const selected = config.avatar_url === avatar.previewImageUrl;
+                  return (
+                    <button
+                      key={avatar.id}
+                      type="button"
+                      onClick={() => onChange({ visual_mode: "avatar", avatar_url: avatar.previewImageUrl })}
+                      title={`${avatar.name} · ${avatar.styleTag}`}
+                      className={`group flex flex-col items-center gap-1.5 rounded-xl border p-2 text-center transition-all ${
+                        selected
+                          ? "border-strike bg-strike/10 text-white ring-1 ring-strike/40"
+                          : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600"
+                      }`}
+                    >
+                      <span className="relative block size-11 overflow-hidden rounded-full border border-zinc-700">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={avatar.previewImageUrl}
+                          alt={avatar.name}
+                          className="size-full object-cover object-center transition-transform duration-200 group-hover:scale-105"
+                        />
+                      </span>
+                      <span className="w-full truncate text-[11px] font-medium leading-tight">
+                        {avatar.name.split(" ")[0]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {hasCustomAvatar && config.avatar_url ? (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={config.avatar_url}
+                      alt="Загруженный аватар"
+                      className="size-9 shrink-0 rounded-full border border-zinc-700 object-cover"
+                    />
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-white">Загруженное фото</p>
+                      <p className="truncate text-[11px] text-zinc-400">Используется как портрет ассистента</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onChange({ avatar_url: AI_AVATARS[0]?.previewImageUrl ?? null })}
+                    className="shrink-0 text-xs font-medium text-zinc-400 transition-colors hover:text-white"
+                  >
+                    Сбросить
+                  </button>
+                </div>
+              ) : null}
+
+              <label className="flex items-center justify-between gap-3 pt-1">
+                <span className="text-xs font-medium text-zinc-300">Показывать аватар на кнопке лаунчера</span>
+                <Switch
+                  checked={config.show_avatar_on_launcher}
+                  onCheckedChange={(show_avatar_on_launcher) => onChange({ show_avatar_on_launcher })}
+                  aria-label="Показывать аватар на кнопке лаунчера"
+                />
+              </label>
+            </div>
+          ) : null}
+
           <div className="grid gap-3 sm:grid-cols-2">
             <ColorPickerField
-              label="Цвет 3D-сферы"
+              label={config.visual_mode === "avatar" ? "Цвет свечения / ореола" : "Цвет 3D-сферы"}
               value={config.widget_sphere_color}
               onChange={(widget_sphere_color) => onChange({ widget_sphere_color })}
             />
@@ -296,6 +484,48 @@ export function VoiceWidgetBuilder({
 
         <section className={cardClass}>
           <h3 className="text-sm font-semibold text-white">Поведение</h3>
+
+          <div className="grid gap-2">
+            <span className={labelClass}>Режим окна</span>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { value: "stage", label: "Только голос (сцена)" },
+                  { value: "hybrid", label: "Голос + Чат" },
+                ] as const
+              ).map((mode) => {
+                const active = config.dialog_mode === mode.value;
+                return (
+                  <button
+                    key={mode.value}
+                    type="button"
+                    onClick={() => onChange({ dialog_mode: mode.value })}
+                    className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                      active
+                        ? "border-white bg-white text-black"
+                        : "border-zinc-800 bg-black text-zinc-300 hover:border-zinc-700 hover:text-white"
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-xs leading-5 text-zinc-400">
+              Агент продолжает говорить голосом, а реплики, условия и кликабельные ссылки дублируются в чате.
+            </p>
+          </div>
+
+          {config.dialog_mode === "hybrid" ? (
+            <label className="flex items-center justify-between gap-3">
+              <span className="text-sm text-zinc-300">Разрешить клиенту переключать Сцена ↔ Чат</span>
+              <Switch
+                checked={config.allow_view_switch}
+                onCheckedChange={(allow_view_switch) => onChange({ allow_view_switch })}
+                aria-label="Разрешить переключение Сцена и Чат"
+              />
+            </label>
+          ) : null}
 
           <label className="flex items-center justify-between gap-3">
             <span className="text-sm text-zinc-300">Разрешить текстовое поле ввода</span>
@@ -449,7 +679,7 @@ export function VoiceWidgetBuilder({
                 </p>
               ) : null}
 
-              <div className="h-[460px] w-full">
+              <div className="h-[500px] w-full">
                 <VoiceSpherePlayer
                   key={`${liveTest ? "live" : "mock"}-${agentId ?? "draft"}`}
                   previewMode={!liveTest}
@@ -461,6 +691,10 @@ export function VoiceWidgetBuilder({
                     theme: config.widget_theme,
                     accentColor: config.widget_accent_color,
                     sphereColor: config.widget_sphere_color,
+                    visualMode: config.visual_mode,
+                    avatarUrl: config.avatar_url,
+                    dialogMode: config.dialog_mode,
+                    allowViewSwitch: config.allow_view_switch,
                     greetingText: config.greeting_text,
                     chips: config.widget_chips,
                     allowTextInput: config.widget_allow_text_input,
@@ -480,28 +714,23 @@ export function VoiceWidgetBuilder({
               </div>
             </div>
           ) : (
-            <div className="flex h-56 flex-col justify-end rounded-2xl border border-zinc-800 bg-[radial-gradient(circle_at_top,#18181b,#09090b)] p-4">
+            <div
+              className={`flex h-56 flex-col justify-end rounded-2xl border p-4 ${
+                config.widget_theme === "light"
+                  ? "studio-ink border-zinc-200 bg-gradient-to-b from-zinc-100 to-zinc-200"
+                  : "theme-dark border-zinc-800 bg-[radial-gradient(circle_at_top,#18181b,#09090b)]"
+              }`}
+            >
               <div className={`flex w-full ${PREVIEW_ALIGN[config.widget_position]}`}>
-                <button
-                  type="button"
+                <VoiceLauncherButton
+                  label={config.widget_launcher_label}
+                  accentColor={config.widget_accent_color}
+                  glowColor={config.widget_sphere_color}
+                  visualMode={config.visual_mode}
+                  avatarUrl={config.avatar_url}
+                  showAvatarOnLauncher={config.show_avatar_on_launcher}
                   onClick={() => setPreviewView("panel")}
-                  className={`flex items-center gap-2.5 rounded-full text-white shadow-xl transition-transform hover:scale-105 ${
-                    config.widget_launcher_label.trim() ? "h-14 pr-5 pl-2.5" : "size-14 justify-center"
-                  }`}
-                  style={{
-                    background: `radial-gradient(circle at 30% 30%, ${config.widget_sphere_color}, ${config.widget_accent_color})`,
-                    boxShadow: `0 10px 28px -6px ${config.widget_accent_color}`,
-                  }}
-                >
-                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-black/25">
-                    <Mic className="size-4" strokeWidth={2.2} />
-                  </span>
-                  {config.widget_launcher_label.trim() ? (
-                    <span className="max-w-[160px] truncate text-sm font-semibold">
-                      {config.widget_launcher_label}
-                    </span>
-                  ) : null}
-                </button>
+                />
               </div>
             </div>
           )}

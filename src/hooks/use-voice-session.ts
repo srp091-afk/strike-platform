@@ -48,6 +48,7 @@ import {
   selectContextualBackchannelPhrase,
   shouldAllowThinkingFillerForUtterance,
 } from "@/lib/voice/fillers";
+import { sanitizeTextForTts } from "@/lib/voice/widget-message";
 import type {
   VoiceBackchannelingConfig,
   VoiceSilenceReengageConfig,
@@ -56,6 +57,14 @@ import type {
 } from "@/lib/voice/types";
 
 export type VoiceChatMessage = { role: "user" | "assistant"; content: string };
+
+export type VoiceWidgetMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  source: "voice" | "text";
+  streaming?: boolean;
+};
 
 export type VoiceSessionTarget =
   | { kind: "widget"; agentId: string; embedOrigin?: string | null; previewMode?: boolean }
@@ -282,6 +291,8 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const [limitReached, setLimitReached] = useState(false);
   const [checkInAttempts, setCheckInAttempts] = useState(0);
   const [isBooting, setIsBooting] = useState(false);
+  const [messages, setMessages] = useState<VoiceWidgetMessage[]>([]);
+  const [isMuted, setIsMuted] = useState(false);
 
   const supported = useSyncExternalStore(subscribeNoop, getClientMediaSupport, () => true);
 
@@ -291,6 +302,10 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   }, [config]);
 
   const historyRef = useRef<VoiceChatMessage[]>([]);
+  const msgSeqRef = useRef(0);
+  const pendingUserMsgIdRef = useRef<string | null>(null);
+  const isMutedRef = useRef(false);
+  const masterOutGainRef = useRef<GainNode | null>(null);
   const sessionTokenRef = useRef<string | null>(null);
   const sessionStartRef = useRef<number | null>(null);
   const sessionPromiseRef = useRef<Promise<string | null> | null>(null);
@@ -496,20 +511,28 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           limiter.ratio.value = 4;
           limiter.attack.value = 0.005;
           limiter.release.value = 0.08;
+          const masterOut = context.createGain();
+          masterOut.gain.value = isMutedRef.current ? 0 : 1;
           const source = context.createMediaElementSource(audio);
           source.connect(analyser);
           source.connect(gain);
           gain.connect(limiter);
-          limiter.connect(context.destination);
+          limiter.connect(masterOut);
+          masterOut.connect(context.destination);
           audioCtxRef.current = context;
           analyserRef.current = analyser;
           mainGainRef.current = gain;
           limiterRef.current = limiter;
+          masterOutGainRef.current = masterOut;
         }
       } catch {
         analyserRef.current = null;
         mainGainRef.current = null;
         limiterRef.current = null;
+        masterOutGainRef.current = null;
+      }
+      if (!audioCtxRef.current) {
+        audio.muted = isMutedRef.current;
       }
     }
     void audioCtxRef.current?.resume();
@@ -537,14 +560,32 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           bcGainRef.current = null;
           bcAudioConnectedRef.current = false;
           bcAudio.volume = VOICE_PLAYBACK_GAIN.backchannelRelative;
+          bcAudio.muted = isMutedRef.current;
         }
       } else {
         bcAudioConnectedRef.current = false;
         bcAudio.volume = VOICE_PLAYBACK_GAIN.backchannelRelative;
+        bcAudio.muted = isMutedRef.current;
       }
     }
 
     return audioRef.current;
+  }, []);
+
+  const toggleMute = useCallback(() => {
+    const next = !isMutedRef.current;
+    isMutedRef.current = next;
+    setIsMuted(next);
+    const context = audioCtxRef.current;
+    if (context && masterOutGainRef.current) {
+      masterOutGainRef.current.gain.setValueAtTime(next ? 0 : 1, context.currentTime);
+    }
+    if (audioRef.current && !audioCtxRef.current) {
+      audioRef.current.muted = next;
+    }
+    if (backchannelAudioRef.current && !bcAudioConnectedRef.current) {
+      backchannelAudioRef.current.muted = next;
+    }
   }, []);
 
   if (!pcmPlayerRef.current) {
@@ -1443,6 +1484,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
 
   const enqueueSpeech = useCallback(
     (sentence: string, token: string, isFirstChunk = false) => {
+      if (!sanitizeTextForTts(sentence).trim()) return;
       const signal = coordinatorRef.current?.getTtsSignal() ?? new AbortController().signal;
       playbackQueueRef.current?.enqueue(fetchSpeech(sentence, token, signal, isFirstChunk));
     },
@@ -1611,14 +1653,20 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         }
         if (pendingUserMessageRef.current) {
           const pendingMsg = pendingUserMessageRef.current;
+          const pendingId = pendingUserMsgIdRef.current;
           pendingUserMessageRef.current = null;
+          pendingUserMsgIdRef.current = null;
           historyRef.current = historyRef.current.filter((item) => item !== pendingMsg);
+          if (pendingId) {
+            setMessages((current) => current.filter((item) => item.id !== pendingId));
+          }
           continuationBufferRef.current.stashPendingText(pendingMsg.content);
         }
       } else {
         continuationBufferRef.current.clear();
         activeSttPromiseRef.current = null;
         pendingUserMessageRef.current = null;
+        pendingUserMsgIdRef.current = null;
       }
 
       coordinatorRef.current?.interrupt({
@@ -1777,6 +1825,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
 
   const speakGreetingViaWs = useCallback(
     async (greeting: string, token: string, langCode: string): Promise<boolean> => {
+      if (!sanitizeTextForTts(greeting).trim()) return true;
       if (!wsTtsEnabledRef.current || !ttsWsClientRef.current || !pcmPlayerRef.current) {
         return false;
       }
@@ -2082,12 +2131,16 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
     ) => {
       const cfg = configRef.current;
       if (cfg.target.kind === "widget" && cfg.target.previewMode) {
+        const userId = `user-${++msgSeqRef.current}`;
         historyRef.current = [...historyRef.current, { role: "user", content: trimmed }];
+        setMessages((current) => [...current, { id: userId, role: "user", content: trimmed, source }]);
         await new Promise((resolve) => setTimeout(resolve, 450));
         if (controllers.chatSignal.aborted) return;
         const demoAnswer =
           cfg.greetingText.trim() || "Спасибо за вопрос! В рабочем виджете я отвечу голосом по вашей базе знаний.";
+        const replyId = `assistant-${++msgSeqRef.current}`;
         historyRef.current = [...historyRef.current, { role: "assistant", content: demoAnswer }];
+        setMessages((current) => [...current, { id: replyId, role: "assistant", content: demoAnswer, source: "voice" }]);
         setLastReply(demoAnswer);
         setSpeakingState(true);
         window.setTimeout(() => setSpeakingState(false), 1800);
@@ -2235,8 +2288,12 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       }
 
       const userEntry: VoiceChatMessage = { role: "user", content: trimmed };
+      const userMsgId = `user-${++msgSeqRef.current}`;
+      const replyMsgId = `assistant-${++msgSeqRef.current}`;
       pendingUserMessageRef.current = userEntry;
+      pendingUserMsgIdRef.current = userMsgId;
       historyRef.current = [...historyRef.current, userEntry];
+      setMessages((current) => [...current, { id: userMsgId, role: "user", content: trimmed, source }]);
       const ttftLinked = linkAbortSignal(controllers.chatSignal, VOICE_TIMEOUTS_MS.chatTtft);
 
       let activeHttpMode = !useWsTts;
@@ -2251,6 +2308,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         for (const sentence of sentences) {
           const isFirst = ttsEnqueued === 0;
           const sentenceToSpeak = isFirst ? stripRedundantLeadingAck(sentence, turnBridgePhrase) : sentence;
+          if (!sanitizeTextForTts(sentenceToSpeak).trim()) continue;
           if (isFirst) {
             firstChunkDispatched = true;
             firstChunkStartsWithAck = startsWithVoiceAck(sentenceToSpeak);
@@ -2377,9 +2435,14 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         const decoder = new TextDecoder();
 
         historyRef.current = [...historyRef.current, reply];
+        setMessages((current) => [
+          ...current,
+          { id: replyMsgId, role: "assistant", content: "", source: "voice", streaming: true },
+        ]);
 
         const sendWsPiece = (piece: string, isFirstPiece: boolean) => {
           if (!piece || activeHttpMode || !wsTurnState || controllers.chatSignal.aborted) return;
+          if (!sanitizeTextForTts(piece).trim()) return;
           if (isFirstPiece) {
             firstChunkDispatched = true;
             firstChunkStartsWithAck = startsWithVoiceAck(piece);
@@ -2450,6 +2513,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
               }
               reply.content += ev.text;
               setLastReply(reply.content);
+              setMessages((current) =>
+                current.map((item) => (item.id === replyMsgId ? { ...item, content: reply.content } : item)),
+              );
               pushDeltaToOutput(ev.text);
             } else if (ev.type === "error") {
               throw new Error(ev.error);
@@ -2461,6 +2527,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           if (ev.type === "delta") {
             reply.content += ev.text;
             setLastReply(reply.content);
+            setMessages((current) =>
+              current.map((item) => (item.id === replyMsgId ? { ...item, content: reply.content } : item)),
+            );
             pushDeltaToOutput(ev.text);
           }
         }
@@ -2533,11 +2602,18 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         if (cancelFillerRef.current === cancelPendingFiller) cancelFillerRef.current = null;
         if (pendingUserMessageRef.current === userEntry) {
           pendingUserMessageRef.current = null;
+          pendingUserMsgIdRef.current = null;
         }
         if (!reply.content.trim()) {
           historyRef.current = historyRef.current.filter((item) => item !== reply);
-        } else if (cfg.language === "auto") {
-          activeLanguageRef.current = detectUtteranceLanguage(reply.content, activeLanguageRef.current);
+          setMessages((current) => current.filter((item) => item.id !== replyMsgId));
+        } else {
+          setMessages((current) =>
+            current.map((item) => (item.id === replyMsgId ? { ...item, content: reply.content, streaming: false } : item)),
+          );
+          if (cfg.language === "auto") {
+            activeLanguageRef.current = detectUtteranceLanguage(reply.content, activeLanguageRef.current);
+          }
         }
       }
     },
@@ -3545,7 +3621,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             if (!clip || controllers.chatSignal.aborted || !micOnRef.current) return;
 
             lastCheckInPhraseRef.current = pickedTemplate;
+            const checkInId = `assistant-${++msgSeqRef.current}`;
             historyRef.current = [...historyRef.current, { role: "assistant", content: phrase }];
+            setMessages((current) => [...current, { id: checkInId, role: "assistant", content: phrase, source: "voice" }]);
             setLastReply(phrase);
             const effectiveTrim =
               clip.activeRms !== null
@@ -3590,7 +3668,12 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             const decoder = new TextDecoder();
             let gotFirst = false;
 
+            const checkInMsgId = `assistant-${++msgSeqRef.current}`;
             historyRef.current = [...historyRef.current, reply];
+            setMessages((current) => [
+              ...current,
+              { id: checkInMsgId, role: "assistant", content: "", source: "voice", streaming: true },
+            ]);
             for (;;) {
               const { done, value } = await readChunkWithTimeout(
                 reader,
@@ -3608,13 +3691,22 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
                   }
                   reply.content += ev.text;
                   setLastReply(reply.content);
+                  setMessages((current) =>
+                    current.map((item) => (item.id === checkInMsgId ? { ...item, content: reply.content } : item)),
+                  );
                 }
               }
             }
             const finalCheckIn = reply.content.trim();
             if (!finalCheckIn) {
               historyRef.current = historyRef.current.filter((item) => item !== reply);
+              setMessages((current) => current.filter((item) => item.id !== checkInMsgId));
             } else {
+              setMessages((current) =>
+                current.map((item) =>
+                  item.id === checkInMsgId ? { ...item, content: finalCheckIn, streaming: false } : item,
+                ),
+              );
               lastCheckInPhraseRef.current = finalCheckIn;
               if (!controllers.chatSignal.aborted && micOnRef.current) {
                 const spokeViaWs = await speakGreetingViaWs(finalCheckIn, token, activeLanguageRef.current);
@@ -3747,7 +3839,14 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       isRecordingRef.current = true;
       setIsRecording(true);
       const greeting = cfg.greetingText.trim();
-      if (greeting) setLastReply(greeting);
+      if (greeting) {
+        setLastReply(greeting);
+        if (historyRef.current.length === 0) {
+          const greetId = `assistant-${++msgSeqRef.current}`;
+          historyRef.current = [{ role: "assistant", content: greeting }];
+          setMessages([{ id: greetId, role: "assistant", content: greeting, source: "voice" }]);
+        }
+      }
       return;
     }
 
@@ -3927,7 +4026,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
 
         if (historyRef.current.length === 0 && cfg.greetingText.trim()) {
           const greeting = cfg.greetingText.trim();
+          const greetId = `assistant-${++msgSeqRef.current}`;
           historyRef.current = [{ role: "assistant", content: greeting }];
+          setMessages([{ id: greetId, role: "assistant", content: greeting, source: "voice" }]);
           setLastReply(greeting);
           const spokeViaWs = await speakGreetingViaWs(greeting, token, activeLanguageRef.current);
           if (!spokeViaWs && micOnRef.current) {
@@ -3988,12 +4089,15 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
     userSpeaking,
     interim,
     lastReply,
+    messages,
+    isMuted,
     idleNotice,
     error,
     supported,
     limitReached,
     analyserRef,
     toggleMic,
+    toggleMute,
     handleSphereClick,
     sendTextTurn,
     interruptAgent,

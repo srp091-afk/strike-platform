@@ -7,6 +7,8 @@ export type VoiceChatChunkEvent =
   | { type: "done"; text?: string; tokens?: number; ttftMs?: number; ragMs?: number }
   | { type: "error"; error: string };
 
+import { hasUnclosedMarkdownLink } from "@/lib/voice/widget-message";
+
 export const VOICE_TIMEOUTS_MS = {
   session: 10_000,
   stt: 28_000,
@@ -146,7 +148,12 @@ export class SentenceStreamSplitter {
         }
       }
 
-      pending += this.buffer.slice(start, end);
+      const candidateText = pending + this.buffer.slice(start, end);
+      if (candidateText.length < 320 && hasUnclosedMarkdownLink(candidateText)) {
+        continue;
+      }
+
+      pending = candidateText;
       start = end;
 
       const trimmed = pending.trim();

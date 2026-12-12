@@ -14,6 +14,7 @@ import {
   type ElevenLabsPronunciationLocator,
   type PlsLexemeRule,
 } from "./tts-normalizer";
+import { hasUnclosedMarkdownLink } from "./widget-message";
 
 export {
   DEFAULT_RU_PLS_LEXEMES,
@@ -331,6 +332,7 @@ export class StreamingTtsTextChunker {
           // Не рвём нумерацию или одиночную букву инициала
           if (/^\d+$/.test(lower) && this.buffer.slice(0, idx).trim() === beforeWord) continue;
         }
+        if (this.buffer.length < 320 && hasUnclosedMarkdownLink(this.buffer.slice(0, cut))) continue;
         sentenceCut = cut;
         break;
       }
@@ -350,6 +352,7 @@ export class StreamingTtsTextChunker {
         const idx = match.index ?? 0;
         const cut = idx + match[0].length;
         if (cut < minClauseChars) continue;
+        if (this.buffer.length < 320 && hasUnclosedMarkdownLink(this.buffer.slice(0, cut))) continue;
         clauseCut = cut;
         break;
       }
@@ -363,7 +366,7 @@ export class StreamingTtsTextChunker {
       }
 
       // 3. Аварийный предел только для сверхдлинного потока без пунктуации
-      if (this.buffer.length >= maxRunOnChars) {
+      if (this.buffer.length >= maxRunOnChars && !hasUnclosedMarkdownLink(this.buffer)) {
         const lastSpace = this.buffer.lastIndexOf(" ", maxRunOnChars);
         if (lastSpace >= minClauseChars) {
           const cut = lastSpace + 1;
@@ -1150,6 +1153,7 @@ export class ElevenLabsMultiStreamTtsClient {
     if (!text || !this.ws || this.ws.readyState !== WS_READY_OPEN || !this.tokenInfo) return false;
     if (!this.contextMeta.has(contextId)) return false;
     const normalized = normalizeTextForVoiceTts(text);
+    if (!normalized.trim()) return true;
     try {
       if (this.getActiveProtocol() === "ttd") {
         this.ws.send(
