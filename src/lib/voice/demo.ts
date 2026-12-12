@@ -37,6 +37,12 @@ export type PublicDemoPayload = {
   backchanneling: VoiceBackchannelingConfig;
   silenceReengage: VoiceSilenceReengageConfig;
   speechPreset: VoiceSpeechPresetId | null;
+  ambiencePreset: LoadedVoiceAgent["config"]["ambience_preset"];
+  ambienceVolume: number;
+  foleyTypingThinking: boolean;
+  foleyTypingNotes: boolean;
+  foleyActionClick: boolean;
+  foleyCallConnect: boolean;
 };
 
 export type DemoAvailabilityResult =
@@ -249,6 +255,12 @@ export async function evaluateDemoAvailability(agent: LoadedVoiceAgent | null): 
       backchanneling: config.backchanneling,
       silenceReengage: config.silence_reengage,
       speechPreset: matchVoiceSpeechPreset(config),
+      ambiencePreset: config.ambience_preset,
+      ambienceVolume: config.ambience_volume,
+      foleyTypingThinking: config.foley_typing_thinking,
+      foleyTypingNotes: config.foley_typing_notes,
+      foleyActionClick: config.foley_action_click,
+      foleyCallConnect: config.foley_call_connect,
     },
   };
 }

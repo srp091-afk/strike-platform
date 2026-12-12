@@ -146,6 +146,12 @@ export function VoiceTestDialog({
                 thinkingFillers: agent.config.thinking_fillers,
                 backchanneling: agent.config.backchanneling,
                 silenceReengage: agent.config.silence_reengage,
+                ambiencePreset: agent.config.ambience_preset,
+                ambienceVolume: agent.config.ambience_volume,
+                foleyTypingThinking: agent.config.foley_typing_thinking,
+                foleyTypingNotes: agent.config.foley_typing_notes,
+                foleyActionClick: agent.config.foley_action_click,
+                foleyCallConnect: agent.config.foley_call_connect,
               }}
             />
           </div>

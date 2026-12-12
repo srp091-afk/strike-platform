@@ -59,6 +59,7 @@ import {
   parseEmailRecipients,
   resolveVoiceEmailRecipients,
 } from "@/lib/voice/lead-integrations";
+import { VoiceAmbienceEngine } from "@/lib/voice/ambience-engine";
 import {
   DEFAULT_VOICE_CONFIG,
   DEFAULT_VOICE_SYSTEM_PROMPT,
@@ -67,6 +68,7 @@ import {
   getVoiceTtsModelOptions,
   isLegacyVoiceTtsModel,
   matchVoiceSpeechPreset,
+  VOICE_AMBIENCE_OPTIONS,
   VOICE_BACKCHANNEL_FREQUENCIES,
   VOICE_BACKCHANNEL_STYLES,
   VOICE_ENGINES,
@@ -198,6 +200,9 @@ export function VoiceAgentDialog({
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [promptFullscreenOpen, setPromptFullscreenOpen] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
+  const [ambiencePreviewPlaying, setAmbiencePreviewPlaying] = useState(false);
+  const previewAmbienceCtxRef = useRef<AudioContext | null>(null);
+  const previewAmbienceEngineRef = useRef<VoiceAmbienceEngine | null>(null);
 
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(baseline), [draft, baseline]);
 
@@ -215,9 +220,74 @@ export function VoiceAgentDialog({
     setPlayingId(null);
   }, []);
 
+  const ensurePreviewAmbienceEngine = useCallback(() => {
+    if (typeof window === "undefined") return null;
+    if (!previewAmbienceCtxRef.current || previewAmbienceCtxRef.current.state === "closed") {
+      const Ctx =
+        window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return null;
+      previewAmbienceCtxRef.current = new Ctx();
+    }
+    if (previewAmbienceCtxRef.current.state === "suspended") {
+      void previewAmbienceCtxRef.current.resume().catch(() => undefined);
+    }
+    if (!previewAmbienceEngineRef.current) {
+      previewAmbienceEngineRef.current = new VoiceAmbienceEngine({
+        getContext: () => previewAmbienceCtxRef.current,
+      });
+    }
+    return previewAmbienceEngineRef.current;
+  }, []);
+
+  const stopAmbiencePreview = useCallback(() => {
+    previewAmbienceEngineRef.current?.stopAmbience(240);
+    setAmbiencePreviewPlaying(false);
+  }, []);
+
+  const toggleAmbiencePreview = useCallback(() => {
+    if (ambiencePreviewPlaying || draft.config.ambience_preset === "none") {
+      stopAmbiencePreview();
+      return;
+    }
+    const engine = ensurePreviewAmbienceEngine();
+    if (!engine) return;
+    void engine.startAmbience(draft.config.ambience_preset, draft.config.ambience_volume);
+    setAmbiencePreviewPlaying(true);
+  }, [ambiencePreviewPlaying, draft.config.ambience_preset, draft.config.ambience_volume, ensurePreviewAmbienceEngine, stopAmbiencePreview]);
+
+  const triggerFoleyPreview = useCallback(
+    (kind: "typing" | "click" | "connect") => {
+      const engine = ensurePreviewAmbienceEngine();
+      if (!engine) return;
+      if (kind === "typing") void engine.playThinkingTypingBurst();
+      else if (kind === "click") void engine.playActionClick();
+      else void engine.playCallConnect();
+    },
+    [ensurePreviewAmbienceEngine],
+  );
+
   useEffect(() => lockBodyScroll(), []);
 
-  useEffect(() => () => stopPreviewAudio(), [stopPreviewAudio]);
+  useEffect(() => {
+    return () => {
+      stopPreviewAudio();
+      previewAmbienceEngineRef.current?.dispose();
+      previewAmbienceEngineRef.current = null;
+      void previewAmbienceCtxRef.current?.close().catch(() => undefined);
+      previewAmbienceCtxRef.current = null;
+    };
+  }, [stopPreviewAudio]);
+
+  const effectiveAmbiencePreviewPlaying =
+    ambiencePreviewPlaying && activeTab === "voice" && draft.config.ambience_preset !== "none";
+
+  useEffect(() => {
+    if (!effectiveAmbiencePreviewPlaying) {
+      previewAmbienceEngineRef.current?.stopAmbience(180);
+      return;
+    }
+    previewAmbienceEngineRef.current?.updateAmbience(draft.config.ambience_preset, draft.config.ambience_volume);
+  }, [draft.config.ambience_preset, draft.config.ambience_volume, effectiveAmbiencePreviewPlaying]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -758,7 +828,14 @@ export function VoiceAgentDialog({
                   <div className="h-44 animate-pulse rounded-xl bg-zinc-800" />
                 </div>
               ) : (
-                <Tabs value={activeTab} onValueChange={setActiveTab} className="min-w-0 gap-0">
+                <Tabs
+              value={activeTab}
+              onValueChange={(nextTab) => {
+                if (nextTab !== "voice") stopAmbiencePreview();
+                setActiveTab(nextTab);
+              }}
+              className="min-w-0 gap-0"
+            >
                   <TabsList className="mb-6 flex h-auto min-w-0 w-full flex-wrap items-center justify-start gap-1.5 rounded-2xl border border-zinc-800 bg-zinc-900 p-1.5 shadow-sm">
                     {VOICE_TABS.map((tab) => (
                       <TabsTrigger
@@ -1357,11 +1434,11 @@ export function VoiceAgentDialog({
                               <p className="text-sm font-medium text-white">Поддакивать во время речи</p>
                               <ParamTooltip
                                 label="Поддакивать во время речи"
-                                text="Во время длинного монолога клиента (от 6.5–9.5+ сек) агент очень тихо и редко подаёт естественный отклик по смыслу завершённой мысли и мгновенно затухает, если собеседник продолжает говорить."
+                                text="Во время длинного монолога клиента (от 3.8–9.5+ сек) агент тихо и естественно подаёт отклик по смыслу завершённой мысли и мгновенно затухает, если собеседник продолжает говорить."
                               />
                             </div>
                             <p className="text-xs text-zinc-400">
-                              Тихие редкие отклики на длинных монологах (6.5–9.5+ сек) с мгновенным гашением при продолжении речи.
+                              Тихие естественные отклики на длинных монологах (3.8–9.5+ сек) с мгновенным гашением при продолжении речи.
                             </p>
                           </div>
                           <Switch
@@ -1375,7 +1452,7 @@ export function VoiceAgentDialog({
                           <div className="grid gap-4 rounded-xl border border-zinc-800 bg-black p-4">
                             <div className="grid gap-2">
                               <span className={labelClass}>Частота</span>
-                              <div className="grid gap-2 sm:grid-cols-2">
+                              <div className="grid gap-2 sm:grid-cols-3">
                                 {VOICE_BACKCHANNEL_FREQUENCIES.map((item) => {
                                   const active = draft.config.backchanneling.frequency === item.value;
                                   return (
@@ -1383,7 +1460,7 @@ export function VoiceAgentDialog({
                                       key={item.value}
                                       type="button"
                                       onClick={() => patchBackchanneling({ frequency: item.value })}
-                                      className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                                      className={`flex flex-col items-start justify-between gap-1 rounded-xl border px-3 py-2.5 text-left transition-colors ${
                                         active
                                           ? "border-rose-500 bg-rose-50/90 text-neutral-950 shadow-xs"
                                           : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700"
@@ -1627,6 +1704,167 @@ export function VoiceAgentDialog({
                             ) : null}
                           </div>
                         ) : null}
+                      </div>
+
+                      {/* Слой присутствия: атмосфера помещения и событийные Foley-звуки */}
+                      <div className="grid gap-4 border-t border-zinc-800 pt-5">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <p className="text-sm font-medium text-white">Атмосфера и звуки присутствия</p>
+                              <ParamTooltip
+                                label="Атмосфера и звуки присутствия"
+                                text="Деликатная акустика помещения и приглушённые звуки действий (печать при поиске ответа, заметки, клик при отправке ссылки и сигнал подключения) создают ощущение живого разговора без перегруза."
+                              />
+                            </div>
+                            <p className="text-xs text-zinc-400">
+                              Лёгкий фон линии и естественные микро-звуки действий без ущерба разборчивости речи.
+                            </p>
+                          </div>
+                          {draft.config.ambience_preset !== "none" ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={toggleAmbiencePreview}
+                            >
+                              {effectiveAmbiencePreviewPlaying ? (
+                                <Square className="size-3.5" />
+                              ) : (
+                                <Play className="size-3.5" />
+                              )}
+                              {effectiveAmbiencePreviewPlaying ? "Остановить" : "Прослушать фон"}
+                            </Button>
+                          ) : null}
+                        </div>
+
+                        <div className="grid gap-2">
+                          <span className={labelClass}>Фон помещения</span>
+                          <div className="grid gap-2 sm:grid-cols-3">
+                            {VOICE_AMBIENCE_OPTIONS.map((option) => {
+                              const active = draft.config.ambience_preset === option.value;
+                              return (
+                                <button
+                                  key={option.value}
+                                  type="button"
+                                  onClick={() => {
+                                    patchConfig({ ambience_preset: option.value });
+                                    if (option.value === "none") {
+                                      stopAmbiencePreview();
+                                    }
+                                  }}
+                                  className={`flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                                    active
+                                      ? "border-rose-500 bg-rose-50/90 text-neutral-950 shadow-xs"
+                                      : "border-zinc-800 bg-black text-zinc-300 hover:border-zinc-700 hover:text-white"
+                                  }`}
+                                >
+                                  <span
+                                    className={
+                                      active
+                                        ? "text-xs font-semibold text-neutral-950"
+                                        : "text-xs font-medium text-white"
+                                    }
+                                  >
+                                    {option.label}
+                                  </span>
+                                  <span
+                                    className={
+                                      active ? "text-[11px] text-neutral-700" : "text-[11px] text-zinc-400"
+                                    }
+                                  >
+                                    {option.description}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="grid gap-2 rounded-xl border border-zinc-800 bg-black px-4 py-3">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-medium text-zinc-300">Громкость фона</span>
+                            <span className="font-mono text-zinc-400">{draft.config.ambience_volume}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            disabled={draft.config.ambience_preset === "none"}
+                            value={draft.config.ambience_volume}
+                            onChange={(event) =>
+                              patchConfig({ ambience_volume: Math.min(100, Math.max(0, Number(event.target.value) || 0)) })
+                            }
+                            aria-label="Громкость фона"
+                            className="w-full accent-[#cf0234] disabled:cursor-not-allowed disabled:opacity-40"
+                          />
+                          <span className="text-[11px] text-zinc-500">
+                            Автоматически приглушается на ~28% во время речи агента и не провоцирует ложных перебиваний.
+                          </span>
+                        </div>
+
+                        <div className="grid gap-2">
+                          <span className={labelClass}>Событийные звуки присутствия (Foley)</span>
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            {(
+                              [
+                                {
+                                  key: "foley_typing_thinking",
+                                  title: "Клавиатура при поиске ответа",
+                                  desc: "Тихий набор на ноутбуке, когда агент ищет информацию в базе знаний",
+                                  previewKind: "typing" as const,
+                                },
+                                {
+                                  key: "foley_typing_notes",
+                                  title: "Короткие заметки во время речи",
+                                  desc: "Редкие приглушённые нажатия клавиш на длинных репликах клиента",
+                                  previewKind: "typing" as const,
+                                },
+                                {
+                                  key: "foley_action_click",
+                                  title: "Мягкий клик при отправке ссылки и лида",
+                                  desc: "Деликатный тактильный клик при действиях агента",
+                                  previewKind: "click" as const,
+                                },
+                                {
+                                  key: "foley_call_connect",
+                                  title: "Звук подключения в начале разговора",
+                                  desc: "Короткий естественный сигнал снятой трубки перед приветствием",
+                                  previewKind: "connect" as const,
+                                },
+                              ] as const
+                            ).map((item) => {
+                              const checked = draft.config[item.key];
+                              return (
+                                <div
+                                  key={item.key}
+                                  className="flex items-start justify-between gap-3 rounded-xl border border-zinc-800 bg-black px-3.5 py-3"
+                                >
+                                  <div className="grid min-w-0 gap-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="text-xs font-medium text-white">{item.title}</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => triggerFoleyPreview(item.previewKind)}
+                                        className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300 transition-colors hover:border-zinc-600 hover:text-white"
+                                      >
+                                        <Volume2 className="size-2.5" />
+                                        Тест звука
+                                      </button>
+                                    </div>
+                                    <p className="text-[11px] leading-4 text-zinc-400">{item.desc}</p>
+                                  </div>
+                                  <Switch
+                                    checked={checked}
+                                    onCheckedChange={(val) => patchConfig({ [item.key]: val })}
+                                    aria-label={item.title}
+                                  />
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
                       </div>
                     </section>
                   </TabsContent>

@@ -361,8 +361,31 @@ export const VOICE_THINKING_FILLER_STYLES: ReadonlyArray<{
   { value: "calm", label: "Спокойный" },
 ];
 
-export type VoiceBackchannelFrequency = "rare" | "moderate";
+export type VoiceBackchannelFrequency = "rare" | "moderate" | "active";
 export type VoiceBackchannelStyle = "auto" | "friendly" | "business" | "calm";
+
+export const VOICE_AMBIENCE_PRESETS = [
+  "none",
+  "room_tone",
+  "quiet_office",
+  "sales_floor",
+  "reception",
+  "cozy_studio",
+] as const;
+export type VoiceAmbiencePreset = (typeof VOICE_AMBIENCE_PRESETS)[number];
+
+export const VOICE_AMBIENCE_OPTIONS: ReadonlyArray<{
+  value: VoiceAmbiencePreset;
+  label: string;
+  description: string;
+}> = [
+  { value: "none", label: "Без фона", description: "Чистый голос без атмосферы" },
+  { value: "room_tone", label: "Воздух линии", description: "Едва заметный тёплый шум комнаты" },
+  { value: "quiet_office", label: "Тихий офис", description: "Мягкая офисная атмосфера" },
+  { value: "sales_floor", label: "Отдел продаж", description: "Приглушённый неразборчивый гул офиса" },
+  { value: "reception", label: "Ресепшн / клиника", description: "Спокойная акустика зала" },
+  { value: "cozy_studio", label: "Студия / коворкинг", description: "Тёплое камерное пространство" },
+];
 
 export type VoiceBackchannelingConfig = {
   enabled: boolean;
@@ -387,6 +410,7 @@ export const VOICE_BACKCHANNEL_FREQUENCIES: ReadonlyArray<{
 }> = [
   { value: "rare", label: "Редко", hint: "от ~9.5 сек · раз в ~20 сек", triggerMs: 9500, cooldownMs: 20000 },
   { value: "moderate", label: "Умеренно", hint: "от ~6.5 сек · раз в ~14 сек", triggerMs: 6500, cooldownMs: 14000 },
+  { value: "active", label: "Живо / Активно", hint: "от ~3.8 сек · раз в ~9 сек", triggerMs: 3800, cooldownMs: 9000 },
 ];
 
 export const VOICE_BACKCHANNEL_STYLES: ReadonlyArray<{
@@ -512,6 +536,12 @@ export type VoiceAgentConfig = {
   sheets_mode: VoiceSheetsMode;
   sheets_sheet_name: string;
   sheets_webhook_url: string;
+  ambience_preset: VoiceAmbiencePreset;
+  ambience_volume: number;
+  foley_typing_thinking: boolean;
+  foley_typing_notes: boolean;
+  foley_action_click: boolean;
+  foley_call_connect: boolean;
   demo: VoiceDemoConfig;
 };
 
@@ -593,6 +623,12 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   sheets_mode: "new_sheet",
   sheets_sheet_name: DEFAULT_VOICE_NEW_SHEET_NAME,
   sheets_webhook_url: "",
+  ambience_preset: "none",
+  ambience_volume: 25,
+  foley_typing_thinking: false,
+  foley_typing_notes: false,
+  foley_action_click: false,
+  foley_call_connect: false,
   demo: DEFAULT_VOICE_DEMO_CONFIG,
 };
 
@@ -736,7 +772,7 @@ export const voiceConfigInputSchema = z.object({
   backchanneling: z
     .object({
       enabled: z.boolean().optional(),
-      frequency: z.enum(["rare", "moderate"]).optional(),
+      frequency: z.enum(["rare", "moderate", "active"]).optional(),
       style: z.enum(["auto", "friendly", "business", "calm"]).optional(),
       custom_phrases: z.array(z.string().trim().min(1).max(80)).max(10).optional(),
     })
@@ -803,6 +839,12 @@ export const voiceConfigInputSchema = z.object({
   sheets_mode: z.enum(VOICE_SHEETS_MODES).optional(),
   sheets_sheet_name: z.string().trim().max(100).nullable().optional(),
   sheets_webhook_url: z.string().trim().max(600).nullable().optional(),
+  ambience_preset: z.enum(VOICE_AMBIENCE_PRESETS).optional(),
+  ambience_volume: z.number().int().min(0).max(100).optional(),
+  foley_typing_thinking: z.boolean().optional(),
+  foley_typing_notes: z.boolean().optional(),
+  foley_action_click: z.boolean().optional(),
+  foley_call_connect: z.boolean().optional(),
   demo: z
     .object({
       enabled: z.boolean().optional(),
@@ -883,6 +925,9 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     : DEFAULT_VOICE_CONFIG.launcher_animation;
   const hookStyle: VoiceWidgetHookStyle = source.hook_style === "minimal" ? "minimal" : "classic";
   const sheetsMode = normalizeVoiceSheetsMode(source.sheets_mode);
+  const ambiencePreset = VOICE_AMBIENCE_PRESETS.includes(source.ambience_preset as VoiceAmbiencePreset)
+    ? (source.ambience_preset as VoiceAmbiencePreset)
+    : DEFAULT_VOICE_CONFIG.ambience_preset;
 
   return {
     language: readString(source.language, DEFAULT_VOICE_CONFIG.language, 16),
@@ -946,6 +991,12 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     sheets_mode: sheetsMode,
     sheets_sheet_name: normalizeVoiceSheetName(source.sheets_sheet_name, sheetsMode),
     sheets_webhook_url: readStringAllowEmpty(source.sheets_webhook_url, DEFAULT_VOICE_CONFIG.sheets_webhook_url, 600),
+    ambience_preset: ambiencePreset,
+    ambience_volume: clampInt(source.ambience_volume, DEFAULT_VOICE_CONFIG.ambience_volume, 0, 100),
+    foley_typing_thinking: source.foley_typing_thinking === true,
+    foley_typing_notes: source.foley_typing_notes === true,
+    foley_action_click: source.foley_action_click === true,
+    foley_call_connect: source.foley_call_connect === true,
     demo: readVoiceDemoConfig(source),
   };
 }
@@ -1088,7 +1139,8 @@ function readThinkingFillers(value: unknown): VoiceThinkingFillersConfig {
 function readBackchanneling(value: unknown): VoiceBackchannelingConfig {
   const raw = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   const enabled = raw.enabled === true;
-  const frequency: VoiceBackchannelFrequency = raw.frequency === "moderate" ? "moderate" : "rare";
+  const frequency: VoiceBackchannelFrequency =
+    raw.frequency === "active" ? "active" : raw.frequency === "moderate" ? "moderate" : "rare";
   const style: VoiceBackchannelStyle =
     raw.style === "friendly" || raw.style === "business" || raw.style === "calm" ? raw.style : "auto";
   const phrases: string[] = [];

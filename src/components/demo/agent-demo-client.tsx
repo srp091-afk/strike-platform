@@ -62,6 +62,12 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
     thinkingFillers: demo.thinkingFillers,
     backchanneling: demo.backchanneling,
     silenceReengage: demo.silenceReengage,
+    ambiencePreset: demo.ambiencePreset,
+    ambienceVolume: demo.ambienceVolume,
+    foleyTypingThinking: demo.foleyTypingThinking,
+    foleyTypingNotes: demo.foleyTypingNotes,
+    foleyActionClick: demo.foleyActionClick,
+    foleyCallConnect: demo.foleyCallConnect,
   });
 
   function handleChip(chip: string) {

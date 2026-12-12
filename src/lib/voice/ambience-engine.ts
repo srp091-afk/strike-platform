@@ -1,0 +1,494 @@
+import type { VoiceAmbiencePreset } from "@/lib/voice/types";
+
+export const VOICE_AMBIENCE_URLS: Readonly<Record<Exclude<VoiceAmbiencePreset, "none">, string>> = {
+  room_tone: "/assets/voice-ambience/room-tone.mp3",
+  quiet_office: "/assets/voice-ambience/quiet-office.mp3",
+  sales_floor: "/assets/voice-ambience/sales-floor.mp3",
+  reception: "/assets/voice-ambience/reception.mp3",
+  cozy_studio: "/assets/voice-ambience/cozy-studio.mp3",
+};
+
+export const VOICE_FOLEY_URLS = {
+  keys: [
+    "/assets/voice-ambience/key-1.mp3",
+    "/assets/voice-ambience/key-2.mp3",
+    "/assets/voice-ambience/key-3.mp3",
+    "/assets/voice-ambience/key-4.mp3",
+    "/assets/voice-ambience/key-5.mp3",
+    "/assets/voice-ambience/key-6.mp3",
+  ] as const,
+  click: "/assets/voice-ambience/click.mp3",
+  connect: "/assets/voice-ambience/connect.mp3",
+} as const;
+
+export const MAX_AMBIENCE_GAIN = 0.22;
+export const AMBIENCE_DUCK_FACTOR = 0.72;
+
+export const FOLEY_TIMINGS = {
+  thinkingTypingDelayMs: 900,
+  thinkingTypingMinDurMs: 1100,
+  thinkingTypingMaxDurMs: 2100,
+  notesMinSpeechMs: 3800,
+  notesCooldownMs: 16000,
+  notesBackchannelGuardMs: 2500,
+  actionClickCooldownMs: 2000,
+} as const;
+
+/**
+ * Безопасная перцептуальная кривая громкости атмосферы:
+ * потолок 0.22 на 100%, мягкий деликатный уровень ~0.034 на 25% по умолчанию,
+ * плюс автоматический дакинг (на ~28% тише), когда агент говорит.
+ */
+export function computeAmbienceGain(volumePercent: number, ducked = false): number {
+  const safe = Number.isFinite(volumePercent) ? Math.min(100, Math.max(0, volumePercent)) : 25;
+  if (safe <= 0) return 0;
+  const curved = MAX_AMBIENCE_GAIN * Math.pow(safe / 100, 1.35);
+  return Number((ducked ? curved * AMBIENCE_DUCK_FACTOR : curved).toFixed(5));
+}
+
+export type TypingKeyStep = {
+  delayMs: number;
+  keyIndex: number;
+  playbackRate: number;
+  gain: number;
+};
+
+/** Генерирует живой, немеханический ритм нажатий ноутбучной клавиатуры. */
+export function buildTypingBurstPlan(keyCount: number, rng: () => number = Math.random): TypingKeyStep[] {
+  const safeCount = Math.max(1, Math.min(20, Math.round(keyCount)));
+  const plan: TypingKeyStep[] = [];
+  let cursorMs = 0;
+  let lastKey = -1;
+
+  for (let i = 0; i < safeCount; i += 1) {
+    if (i > 0) {
+      // Неравномерные интервалы 65–160 мс и лёгкие паузы между «словами»
+      const isWordGap = i % 4 === 0 && rng() < 0.55;
+      const step = isWordGap ? 145 + rng() * 95 : 65 + rng() * 95;
+      cursorMs += Math.round(step);
+    }
+
+    let keyIndex = Math.floor(rng() * VOICE_FOLEY_URLS.keys.length);
+    if (keyIndex === lastKey) {
+      keyIndex = (keyIndex + 1 + Math.floor(rng() * 4)) % VOICE_FOLEY_URLS.keys.length;
+    }
+    lastKey = keyIndex;
+
+    const playbackRate = Number((0.94 + rng() * 0.13).toFixed(3));
+    const gain = Number((0.72 + rng() * 0.28).toFixed(3));
+    plan.push({ delayMs: cursorMs, keyIndex, playbackRate, gain });
+  }
+
+  return plan;
+}
+
+/**
+ * Чистый анти-спам планировщик событийных звуков присутствия (Foley).
+ * Гарантирует кулдауны, отсутствие наложений на поддакивания и отмену печати при старте ответа TTS.
+ */
+export class FoleyScheduler {
+  private thinkingFiredForTurn = false;
+  private speechStartedForTurn = false;
+  private lastNotesAtMs = 0;
+  private lastActionClickAtMs = 0;
+  private callConnectFired = false;
+
+  resetSession() {
+    this.thinkingFiredForTurn = false;
+    this.speechStartedForTurn = false;
+    this.lastNotesAtMs = 0;
+    this.lastActionClickAtMs = 0;
+    this.callConnectFired = false;
+  }
+
+  beginTurn() {
+    this.thinkingFiredForTurn = false;
+    this.speechStartedForTurn = false;
+  }
+
+  markSpeechStarted() {
+    this.speechStartedForTurn = true;
+  }
+
+  canFireThinkingTyping(input: { enabled: boolean; elapsedWaitMs: number }): boolean {
+    if (!input.enabled) return false;
+    if (this.thinkingFiredForTurn || this.speechStartedForTurn) return false;
+    if (input.elapsedWaitMs < FOLEY_TIMINGS.thinkingTypingDelayMs - 50) return false;
+    this.thinkingFiredForTurn = true;
+    return true;
+  }
+
+  canFireUserSpeechNotes(input: {
+    enabled: boolean;
+    speechMs: number;
+    nowMs: number;
+    lastBackchannelAtMs: number;
+    backchannelPlaying: boolean;
+  }): boolean {
+    if (!input.enabled) return false;
+    if (input.speechMs < FOLEY_TIMINGS.notesMinSpeechMs) return false;
+    if (input.backchannelPlaying) return false;
+    if (input.lastBackchannelAtMs > 0 && input.nowMs - input.lastBackchannelAtMs < FOLEY_TIMINGS.notesBackchannelGuardMs) {
+      return false;
+    }
+    if (this.lastNotesAtMs > 0 && input.nowMs - this.lastNotesAtMs < FOLEY_TIMINGS.notesCooldownMs) {
+      return false;
+    }
+    this.lastNotesAtMs = input.nowMs;
+    return true;
+  }
+
+  canFireActionClick(input: { enabled: boolean; nowMs: number }): boolean {
+    if (!input.enabled) return false;
+    if (this.lastActionClickAtMs > 0 && input.nowMs - this.lastActionClickAtMs < FOLEY_TIMINGS.actionClickCooldownMs) {
+      return false;
+    }
+    this.lastActionClickAtMs = input.nowMs;
+    return true;
+  }
+
+  canFireCallConnect(input: { enabled: boolean }): boolean {
+    if (!input.enabled || this.callConnectFired) return false;
+    this.callConnectFired = true;
+    return true;
+  }
+}
+
+const decodedBufferCache = new Map<string, AudioBuffer>();
+const pendingDecodeMap = new Map<string, Promise<AudioBuffer | null>>();
+
+async function loadAudioBuffer(ctx: AudioContext, url: string): Promise<AudioBuffer | null> {
+  const cached = decodedBufferCache.get(url);
+  if (cached) return cached;
+
+  const inflight = pendingDecodeMap.get(url);
+  if (inflight) return inflight;
+
+  const promise = (async () => {
+    try {
+      const response = await fetch(url, { credentials: "same-origin" });
+      if (!response.ok) return null;
+      const arr = await response.arrayBuffer();
+      const buffer = await ctx.decodeAudioData(arr.slice(0));
+      decodedBufferCache.set(url, buffer);
+      return buffer;
+    } catch {
+      return null;
+    } finally {
+      pendingDecodeMap.delete(url);
+    }
+  })();
+
+  pendingDecodeMap.set(url, promise);
+  return promise;
+}
+
+/**
+ * Клиентский Web Audio микшер атмосферы помещения (Ambience) и событийных звуков (Foley).
+ * Подключается к существующему `masterOutGain` или `ctx.destination`, чтобы кнопка звука
+ * виджета мгновенно управляла всеми слоями присутствия.
+ */
+export class VoiceAmbienceEngine {
+  private readonly getContext: () => AudioContext | null;
+  private readonly getDestination: (ctx: AudioContext) => AudioNode;
+
+  private currentPreset: VoiceAmbiencePreset = "none";
+  private volumePercent = 25;
+  private ducked = false;
+  private loopSource: AudioBufferSourceNode | null = null;
+  private loopGain: GainNode | null = null;
+  private ambienceEpoch = 0;
+
+  private thinkingGain: GainNode | null = null;
+  private thinkingTimers: Array<ReturnType<typeof setTimeout>> = [];
+  private notesGain: GainNode | null = null;
+  private notesTimers: Array<ReturnType<typeof setTimeout>> = [];
+
+  constructor(options: {
+    getContext: () => AudioContext | null;
+    getDestination?: (ctx: AudioContext) => AudioNode;
+  }) {
+    this.getContext = options.getContext;
+    this.getDestination = options.getDestination ?? ((ctx) => ctx.destination);
+  }
+
+  async startAmbience(preset: VoiceAmbiencePreset, volumePercent: number): Promise<void> {
+    this.currentPreset = preset;
+    this.volumePercent = volumePercent;
+    if (preset === "none") {
+      this.stopAmbience(250);
+      return;
+    }
+
+    const ctx = this.getContext();
+    if (!ctx) return;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => undefined);
+    }
+
+    const epoch = ++this.ambienceEpoch;
+    const url = VOICE_AMBIENCE_URLS[preset];
+    const buffer = await loadAudioBuffer(ctx, url);
+    if (!buffer || epoch !== this.ambienceEpoch || this.currentPreset !== preset) return;
+
+    this.teardownLoopNodes(260);
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+
+    const gain = ctx.createGain();
+    const targetGain = computeAmbienceGain(this.volumePercent, this.ducked);
+    const now = ctx.currentTime;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, targetGain), now + 0.6);
+
+    source.connect(gain);
+    gain.connect(this.getDestination(ctx));
+    source.start(now);
+
+    this.loopSource = source;
+    this.loopGain = gain;
+  }
+
+  updateAmbience(preset: VoiceAmbiencePreset, volumePercent: number): void {
+    const presetChanged = preset !== this.currentPreset;
+    this.volumePercent = volumePercent;
+    if (presetChanged) {
+      void this.startAmbience(preset, volumePercent);
+      return;
+    }
+    const ctx = this.getContext();
+    if (!ctx || !this.loopGain) return;
+    const targetGain = computeAmbienceGain(volumePercent, this.ducked);
+    const now = ctx.currentTime;
+    try {
+      this.loopGain.gain.cancelScheduledValues(now);
+      this.loopGain.gain.setValueAtTime(Math.max(0.0001, this.loopGain.gain.value), now);
+      this.loopGain.gain.linearRampToValueAtTime(targetGain, now + 0.14);
+    } catch {
+      this.loopGain.gain.value = targetGain;
+    }
+  }
+
+  setDucked(ducked: boolean): void {
+    if (this.ducked === ducked) return;
+    this.ducked = ducked;
+    const ctx = this.getContext();
+    if (!ctx || !this.loopGain) return;
+    const targetGain = computeAmbienceGain(this.volumePercent, ducked);
+    const now = ctx.currentTime;
+    try {
+      this.loopGain.gain.cancelScheduledValues(now);
+      this.loopGain.gain.setValueAtTime(Math.max(0.0001, this.loopGain.gain.value), now);
+      this.loopGain.gain.linearRampToValueAtTime(targetGain, now + (ducked ? 0.22 : 0.36));
+    } catch {
+      this.loopGain.gain.value = targetGain;
+    }
+  }
+
+  stopAmbience(fadeMs = 450): void {
+    this.ambienceEpoch += 1;
+    this.currentPreset = "none";
+    this.teardownLoopNodes(fadeMs);
+  }
+
+  private teardownLoopNodes(fadeMs: number) {
+    const prevSource = this.loopSource;
+    const prevGain = this.loopGain;
+    this.loopSource = null;
+    this.loopGain = null;
+    if (!prevSource || !prevGain) return;
+
+    const ctx = this.getContext();
+    if (!ctx) {
+      try {
+        prevSource.stop();
+        prevSource.disconnect();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    const fadeSec = Math.max(0.05, fadeMs / 1000);
+    const now = ctx.currentTime;
+    try {
+      prevGain.gain.cancelScheduledValues(now);
+      prevGain.gain.setValueAtTime(Math.max(0.0001, prevGain.gain.value), now);
+      prevGain.gain.linearRampToValueAtTime(0.0001, now + fadeSec);
+      prevSource.stop(now + fadeSec + 0.04);
+    } catch {
+      try {
+        prevSource.stop();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  /** Тихая ноутбучная печать (1.0–2.1 сек) + завершающий клик во время поиска ответа в БЗ. */
+  async playThinkingTypingBurst(): Promise<void> {
+    this.cancelThinkingTyping(60);
+    const ctx = this.getContext();
+    if (!ctx) return;
+
+    const buffers = await Promise.all(VOICE_FOLEY_URLS.keys.map((url) => loadAudioBuffer(ctx, url)));
+    const clickBuf = await loadAudioBuffer(ctx, VOICE_FOLEY_URLS.click);
+    const availableKeys = buffers.filter((b): b is AudioBuffer => Boolean(b));
+    if (availableKeys.length === 0) return;
+
+    const bus = ctx.createGain();
+    bus.gain.value = 0.22;
+    bus.connect(this.getDestination(ctx));
+    this.thinkingGain = bus;
+
+    const keyCount = 8 + Math.floor(Math.random() * 5);
+    const plan = buildTypingBurstPlan(keyCount);
+    const lastDelay = plan[plan.length - 1]?.delayMs ?? 0;
+
+    for (const step of plan) {
+      const timer = setTimeout(() => {
+        if (this.thinkingGain !== bus) return;
+        const buf = buffers[step.keyIndex] ?? availableKeys[0];
+        if (!buf) return;
+        this.playOneShot(ctx, bus, buf, step.gain, step.playbackRate);
+      }, step.delayMs);
+      this.thinkingTimers.push(timer);
+    }
+
+    if (clickBuf) {
+      const clickTimer = setTimeout(() => {
+        if (this.thinkingGain !== bus) return;
+        this.playOneShot(ctx, bus, clickBuf, 0.45, 1.0);
+      }, lastDelay + 170);
+      this.thinkingTimers.push(clickTimer);
+    }
+
+    const cleanupTimer = setTimeout(() => {
+      if (this.thinkingGain === bus) {
+        this.cancelThinkingTyping(140);
+      }
+    }, Math.min(FOLEY_TIMINGS.thinkingTypingMaxDurMs, lastDelay + 360));
+    this.thinkingTimers.push(cleanupTimer);
+  }
+
+  cancelThinkingTyping(fadeMs = 120): void {
+    for (const timer of this.thinkingTimers) clearTimeout(timer);
+    this.thinkingTimers = [];
+    const bus = this.thinkingGain;
+    this.thinkingGain = null;
+    if (!bus) return;
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    try {
+      bus.gain.cancelScheduledValues(now);
+      bus.gain.setValueAtTime(Math.max(0.0001, bus.gain.value), now);
+      bus.gain.linearRampToValueAtTime(0.0001, now + Math.max(0.02, fadeMs / 1000));
+    } catch {
+      bus.gain.value = 0;
+    }
+  }
+
+  /** Короткая серия из 3–6 тихих нажатий клавиш, когда клиент делает заметки/диктует длинную речь. */
+  async playNotesBurst(): Promise<void> {
+    this.cancelNotesBurst(50);
+    const ctx = this.getContext();
+    if (!ctx) return;
+
+    const buffers = await Promise.all(VOICE_FOLEY_URLS.keys.map((url) => loadAudioBuffer(ctx, url)));
+    const availableKeys = buffers.filter((b): b is AudioBuffer => Boolean(b));
+    if (availableKeys.length === 0) return;
+
+    const bus = ctx.createGain();
+    bus.gain.value = 0.16;
+    bus.connect(this.getDestination(ctx));
+    this.notesGain = bus;
+
+    const keyCount = 3 + Math.floor(Math.random() * 4);
+    const plan = buildTypingBurstPlan(keyCount);
+    const lastDelay = plan[plan.length - 1]?.delayMs ?? 0;
+
+    for (const step of plan) {
+      const timer = setTimeout(() => {
+        if (this.notesGain !== bus) return;
+        const buf = buffers[step.keyIndex] ?? availableKeys[0];
+        if (!buf) return;
+        this.playOneShot(ctx, bus, buf, step.gain, step.playbackRate);
+      }, step.delayMs);
+      this.notesTimers.push(timer);
+    }
+
+    const cleanupTimer = setTimeout(() => {
+      if (this.notesGain === bus) {
+        this.cancelNotesBurst(160);
+      }
+    }, lastDelay + 220);
+    this.notesTimers.push(cleanupTimer);
+  }
+
+  cancelNotesBurst(fadeMs = 80): void {
+    for (const timer of this.notesTimers) clearTimeout(timer);
+    this.notesTimers = [];
+    const bus = this.notesGain;
+    this.notesGain = null;
+    if (!bus) return;
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    try {
+      bus.gain.cancelScheduledValues(now);
+      bus.gain.setValueAtTime(Math.max(0.0001, bus.gain.value), now);
+      bus.gain.linearRampToValueAtTime(0.0001, now + Math.max(0.02, fadeMs / 1000));
+    } catch {
+      bus.gain.value = 0;
+    }
+  }
+
+  async playActionClick(): Promise<void> {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const buf = await loadAudioBuffer(ctx, VOICE_FOLEY_URLS.click);
+    if (!buf) return;
+    this.playOneShot(ctx, this.getDestination(ctx), buf, 0.16, 1.0);
+  }
+
+  async playCallConnect(): Promise<void> {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => undefined);
+    }
+    const buf = await loadAudioBuffer(ctx, VOICE_FOLEY_URLS.connect);
+    if (!buf) return;
+    this.playOneShot(ctx, this.getDestination(ctx), buf, 0.24, 1.0);
+  }
+
+  private playOneShot(
+    ctx: AudioContext,
+    destination: AudioNode,
+    buffer: AudioBuffer,
+    gainValue: number,
+    playbackRate: number,
+  ) {
+    try {
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.playbackRate.value = playbackRate;
+      const gain = ctx.createGain();
+      gain.gain.value = gainValue;
+      source.connect(gain);
+      gain.connect(destination);
+      source.start();
+    } catch {
+      // ignore closed AudioContext
+    }
+  }
+
+  dispose(): void {
+    this.stopAmbience(120);
+    this.cancelThinkingTyping(60);
+    this.cancelNotesBurst(60);
+  }
+}

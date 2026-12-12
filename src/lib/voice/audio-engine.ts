@@ -4,6 +4,7 @@ export type VoiceEngineStatus = "idle" | "listening" | "thinking" | "speaking";
 
 export type VoiceChatChunkEvent =
   | { type: "delta"; text: string }
+  | { type: "lead_captured" }
   | { type: "done"; text?: string; tokens?: number; ttftMs?: number; ragMs?: number }
   | { type: "error"; error: string };
 
@@ -280,6 +281,9 @@ export class NdjsonChatStreamParser {
       };
       if (data.type === "delta" && typeof data.text === "string" && data.text.length > 0) {
         return { type: "delta", text: data.text };
+      }
+      if (data.type === "lead_captured") {
+        return { type: "lead_captured" };
       }
       if (data.type === "done") {
         return {
@@ -886,6 +890,7 @@ export class BackchannelTracker {
     triggerMs: number;
     cooldownMs: number;
     ready?: boolean;
+    preferMicroPause?: boolean;
   }): BackchannelDecision | null {
     const safeDt = Math.max(0, input.dtMs);
     if (input.isVoiceActive) {
@@ -910,11 +915,12 @@ export class BackchannelTracker {
       return null;
     }
 
+    const effectiveMinPauseMs = input.preferMicroPause ? 130 : this.pauseTriggerMinMs;
     const effectiveMaxPauseMs = Math.min(
       this.pauseTriggerMaxMs,
-      Math.max(this.pauseTriggerMinMs + 40, input.silenceTimeoutMs - 140),
+      Math.max(effectiveMinPauseMs + 40, input.silenceTimeoutMs - 140),
     );
-    if (this.pauseMs < this.pauseTriggerMinMs || this.pauseMs > effectiveMaxPauseMs) {
+    if (this.pauseMs < effectiveMinPauseMs || this.pauseMs > effectiveMaxPauseMs) {
       return null;
     }
 

@@ -154,6 +154,12 @@ export function VoiceWidgetClient({
             thinkingFillers: config.thinking_fillers,
             backchanneling: config.backchanneling,
             silenceReengage: config.silence_reengage,
+            ambiencePreset: config.ambience_preset,
+            ambienceVolume: config.ambience_volume,
+            foleyTypingThinking: config.foley_typing_thinking,
+            foleyTypingNotes: config.foley_typing_notes,
+            foleyActionClick: config.foley_action_click,
+            foleyCallConnect: config.foley_call_connect,
           }}
         />
       </section>

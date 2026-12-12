@@ -13,6 +13,7 @@ import {
   DEFAULT_VOICE_BACKCHANNELING,
   DEFAULT_VOICE_SILENCE_REENGAGE,
   DEFAULT_VOICE_THINKING_FILLERS,
+  type VoiceAmbiencePreset,
   type VoiceBackchannelingConfig,
   type VoiceSilenceReengageConfig,
   type VoiceSpeechPresetId,
@@ -63,6 +64,12 @@ export type VoicePlayerSettings = {
   thinkingFillers?: VoiceThinkingFillersConfig;
   backchanneling?: VoiceBackchannelingConfig;
   silenceReengage?: VoiceSilenceReengageConfig;
+  ambiencePreset?: VoiceAmbiencePreset;
+  ambienceVolume?: number;
+  foleyTypingThinking?: boolean;
+  foleyTypingNotes?: boolean;
+  foleyActionClick?: boolean;
+  foleyCallConnect?: boolean;
 };
 
 export function VoiceSpherePlayer({
@@ -128,6 +135,12 @@ export function VoiceSpherePlayer({
     thinkingFillers: settings.thinkingFillers ?? DEFAULT_VOICE_THINKING_FILLERS,
     backchanneling: settings.backchanneling ?? DEFAULT_VOICE_BACKCHANNELING,
     silenceReengage: settings.silenceReengage ?? DEFAULT_VOICE_SILENCE_REENGAGE,
+    ambiencePreset: settings.ambiencePreset ?? "none",
+    ambienceVolume: settings.ambienceVolume ?? 25,
+    foleyTypingThinking: settings.foleyTypingThinking === true,
+    foleyTypingNotes: settings.foleyTypingNotes === true,
+    foleyActionClick: settings.foleyActionClick === true,
+    foleyCallConnect: settings.foleyCallConnect === true,
   });
 
   function handleChip(chip: string) {

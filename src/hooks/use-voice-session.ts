@@ -48,8 +48,14 @@ import {
   selectContextualBackchannelPhrase,
   shouldAllowThinkingFillerForUtterance,
 } from "@/lib/voice/fillers";
-import { sanitizeTextForTts } from "@/lib/voice/widget-message";
+import {
+  FOLEY_TIMINGS,
+  FoleyScheduler,
+  VoiceAmbienceEngine,
+} from "@/lib/voice/ambience-engine";
+import { messageHasLinks, sanitizeTextForTts } from "@/lib/voice/widget-message";
 import type {
+  VoiceAmbiencePreset,
   VoiceBackchannelingConfig,
   VoiceSilenceReengageConfig,
   VoiceSpeechPresetId,
@@ -93,6 +99,12 @@ export type UseVoiceSessionConfig = {
   thinkingFillers: VoiceThinkingFillersConfig;
   backchanneling: VoiceBackchannelingConfig;
   silenceReengage: VoiceSilenceReengageConfig;
+  ambiencePreset?: VoiceAmbiencePreset;
+  ambienceVolume?: number;
+  foleyTypingThinking?: boolean;
+  foleyTypingNotes?: boolean;
+  foleyActionClick?: boolean;
+  foleyCallConnect?: boolean;
 };
 
 type CachedAudioClip = {
@@ -428,6 +440,24 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const thinkingFillerGateRef = useRef<ThinkingFillerGate>(
     new ThinkingFillerGate({ probability: 0.55, cooldownTurns: 1, cooldownMs: 8_000 }),
   );
+  const foleySchedulerRef = useRef<FoleyScheduler>(new FoleyScheduler());
+  const ambienceEngineRef = useRef<VoiceAmbienceEngine | null>(null);
+  const userSpeechStartedAtRef = useRef(0);
+
+  const getAmbienceEngine = useCallback(() => {
+    if (!ambienceEngineRef.current) {
+      ambienceEngineRef.current = new VoiceAmbienceEngine({
+        getContext: () => audioCtxRef.current,
+        getDestination: (ctx) => masterOutGainRef.current ?? ctx.destination,
+      });
+    }
+    return ambienceEngineRef.current;
+  }, []);
+
+  useEffect(() => {
+    if (!isRecordingRef.current) return;
+    ambienceEngineRef.current?.updateAmbience(config.ambiencePreset ?? "none", config.ambienceVolume ?? 25);
+  }, [config.ambiencePreset, config.ambienceVolume]);
 
   useEffect(() => {
     vadRef.current.setSilenceTimeoutMs(config.silenceTimeoutMs);
@@ -449,6 +479,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const setSpeakingState = useCallback((next: boolean) => {
     isSpeakingRef.current = next;
     setIsSpeaking(next);
+    ambienceEngineRef.current?.setDucked(next);
   }, []);
 
   const syncSttEchoShield = useCallback((speaking: boolean) => {
@@ -1293,6 +1324,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     playbackQueueRef.current?.stop();
     completeSpokenMessage();
     setSpeakingState(false);
+    ambienceEngineRef.current?.cancelThinkingTyping(100);
   }, [cancelBackchannel, completeSpokenMessage, setSpeakingState, stopThinkingBridge]);
 
   const stopVadMonitorLoop = useCallback(() => {
@@ -1360,6 +1392,11 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     mainVoiceActiveRmsRef.current = null;
     activeSttPromiseRef.current = null;
     pendingUserMessageRef.current = null;
+    userSpeechStartedAtRef.current = 0;
+    foleySchedulerRef.current.resetSession();
+    ambienceEngineRef.current?.stopAmbience(450);
+    ambienceEngineRef.current?.cancelThinkingTyping(80);
+    ambienceEngineRef.current?.cancelNotesBurst(60);
     setIsRecording(false);
     setUserSpeakingState(false);
   }, [cancelBackchannel, setUserSpeakingState, stopLiveBackchannelTranscript, stopThinkingBridge, stopVadMonitorLoop]);
@@ -1425,6 +1462,8 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         URL.revokeObjectURL(entry.url);
       }
       fillerCache.clear();
+      ambienceEngineRef.current?.dispose();
+      ambienceEngineRef.current = null;
       endRemoteSession("completed", true);
     };
   }, [endRemoteSession, releaseMic]);
@@ -2366,6 +2405,32 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
 
       const fillerCfg = cfg.thinkingFillers;
       const recentBackchannelPlayed = performance.now() - lastBackchannelAtRef.current < 2500;
+      foleySchedulerRef.current.beginTurn();
+
+      let thinkingTypingTimer: ReturnType<typeof setTimeout> | null = null;
+      const stopTurnThinkingFoley = () => {
+        if (thinkingTypingTimer) {
+          clearTimeout(thinkingTypingTimer);
+          thinkingTypingTimer = null;
+        }
+        foleySchedulerRef.current.markSpeechStarted();
+        ambienceEngineRef.current?.cancelThinkingTyping(120);
+      };
+
+      if (cfg.foleyTypingThinking && !(cfg.target.kind === "widget" && cfg.target.previewMode)) {
+        thinkingTypingTimer = setTimeout(() => {
+          if (controllers.chatSignal.aborted || firstMainClipReady) return;
+          if (
+            foleySchedulerRef.current.canFireThinkingTyping({
+              enabled: Boolean(configRef.current.foleyTypingThinking),
+              elapsedWaitMs: FOLEY_TIMINGS.thinkingTypingDelayMs,
+            })
+          ) {
+            void getAmbienceEngine().playThinkingTypingBurst();
+          }
+        }, FOLEY_TIMINGS.thinkingTypingDelayMs);
+      }
+
       if (
         fillerCfg.enabled &&
         !recentBackchannelPlayed &&
@@ -2491,6 +2556,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             if (isFirst && clip) {
               firstMainClipReady = true;
               cancelPendingFiller();
+              stopTurnThinkingFoley();
             }
             return clip;
           });
@@ -2614,6 +2680,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             firstChunkStartsWithAck = startsWithVoiceAck(piece);
             firstMainClipReady = true;
             cancelPendingFiller();
+            stopTurnThinkingFoley();
             if (perfRef.current) {
               perfRef.current.firstSentenceMs = Math.round(performance.now() - chatStartAt);
             }
@@ -2683,6 +2750,15 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
                 current.map((item) => (item.id === replyMsgId ? { ...item, content: reply.content } : item)),
               );
               pushDeltaToOutput(ev.text);
+            } else if (ev.type === "lead_captured") {
+              if (
+                foleySchedulerRef.current.canFireActionClick({
+                  enabled: Boolean(configRef.current.foleyActionClick),
+                  nowMs: performance.now(),
+                })
+              ) {
+                void getAmbienceEngine().playActionClick();
+              }
             } else if (ev.type === "error") {
               throw new Error(ev.error);
             }
@@ -2765,7 +2841,18 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         throw failure;
       } finally {
         ttftLinked.cleanup();
+        stopTurnThinkingFoley();
         cancelPendingFiller();
+        if (reply.content.trim() && messageHasLinks(reply.content)) {
+          if (
+            foleySchedulerRef.current.canFireActionClick({
+              enabled: Boolean(configRef.current.foleyActionClick),
+              nowMs: performance.now(),
+            })
+          ) {
+            void getAmbienceEngine().playActionClick();
+          }
+        }
         if (cancelFillerRef.current === cancelPendingFiller) cancelFillerRef.current = null;
         if (pendingUserMessageRef.current === userEntry) {
           pendingUserMessageRef.current = null;
@@ -2796,6 +2883,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       ensureSession,
       fetchFillerBlob,
       fetchSpeech,
+      getAmbienceEngine,
       getFillerCacheKey,
       markSessionLimit,
       playPostSpeechBridgeClip,
@@ -3639,13 +3727,35 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           setUserSpeakingState(true, "Слушаю…");
         } else if (action === "discard" || action === "idle_restart") {
           lastCommittedSpeechMsRef.current = 0;
+          userSpeechStartedAtRef.current = 0;
           backchannelTrackerRef.current.resetTurn();
           recorderCtrlRef.current?.stop(false);
         }
 
+        const isActiveUserSpeech = vadRef.current.isUserSpeaking();
+        if (isActiveUserSpeech) {
+          if (userSpeechStartedAtRef.current === 0) userSpeechStartedAtRef.current = now;
+          const continuousSpeechMs = now - userSpeechStartedAtRef.current;
+          if (
+            cfg.foleyTypingNotes &&
+            !(cfg.target.kind === "widget" && cfg.target.previewMode) &&
+            foleySchedulerRef.current.canFireUserSpeechNotes({
+              enabled: true,
+              speechMs: continuousSpeechMs,
+              nowMs: now,
+              lastBackchannelAtMs: lastBackchannelAtRef.current,
+              backchannelPlaying: backchannelPlayingRef.current,
+            })
+          ) {
+            void getAmbienceEngine().playNotesBurst();
+          }
+        } else {
+          userSpeechStartedAtRef.current = 0;
+        }
+
         if (
           cfg.backchanneling.enabled &&
-          vadRef.current.isUserSpeaking() &&
+          isActiveUserSpeech &&
           !backchannelPlayingRef.current &&
           !(cfg.target.kind === "widget" && cfg.target.previewMode)
         ) {
@@ -3674,6 +3784,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             triggerMs: timing.triggerMs,
             cooldownMs: timing.cooldownMs,
             ready: hasCached,
+            preferMicroPause: cfg.backchanneling.frequency === "active",
           });
           if (decision) {
             fireBackchannelClip(decision.context);
@@ -3689,9 +3800,29 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           echoTailTimerRef.current = null;
           sttWsClientRef.current?.unmute({ flushPreRollMs: 250 });
         }
+        const wsUserSpeaking = userSpeakingRef.current || vadRef.current.isUserSpeaking();
+        if (wsUserSpeaking) {
+          if (userSpeechStartedAtRef.current === 0) userSpeechStartedAtRef.current = now;
+          const continuousSpeechMs = now - userSpeechStartedAtRef.current;
+          if (
+            cfg.foleyTypingNotes &&
+            !(cfg.target.kind === "widget" && cfg.target.previewMode) &&
+            foleySchedulerRef.current.canFireUserSpeechNotes({
+              enabled: true,
+              speechMs: continuousSpeechMs,
+              nowMs: now,
+              lastBackchannelAtMs: lastBackchannelAtRef.current,
+              backchannelPlaying: backchannelPlayingRef.current,
+            })
+          ) {
+            void getAmbienceEngine().playNotesBurst();
+          }
+        } else {
+          userSpeechStartedAtRef.current = 0;
+        }
         if (
           cfg.backchanneling.enabled &&
-          (userSpeakingRef.current || vadRef.current.isUserSpeaking()) &&
+          wsUserSpeaking &&
           !backchannelPlayingRef.current &&
           !(cfg.target.kind === "widget" && cfg.target.previewMode)
         ) {
@@ -3717,6 +3848,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             triggerMs: timing.triggerMs,
             cooldownMs: timing.cooldownMs,
             ready: hasCached,
+            preferMicroPause: cfg.backchanneling.frequency === "active",
           });
           if (decision) {
             fireBackchannelClip(decision.context);
@@ -3731,6 +3863,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
   }, [
     fadeOutAndCancelBackchannel,
     fireBackchannelClip,
+    getAmbienceEngine,
     getFillerCacheKey,
     interruptAgent,
     preloadFillersAndBackchannels,
@@ -4073,6 +4206,16 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         micAnalyserRef.current = analyser;
         vadRef.current.resetSession();
 
+        // Слой присутствия и атмосферы стартует перед приветствием, после успешного доступа к микрофону.
+        const activeCfg = configRef.current;
+        const ambienceEngine = getAmbienceEngine();
+        if (foleySchedulerRef.current.canFireCallConnect({ enabled: Boolean(activeCfg.foleyCallConnect) })) {
+          void ambienceEngine.playCallConnect();
+        }
+        if ((activeCfg.ambiencePreset ?? "none") !== "none") {
+          void ambienceEngine.startAmbience(activeCfg.ambiencePreset ?? "none", activeCfg.ambienceVolume ?? 25);
+        }
+
         // Мониторинг стартует сразу до приветствия, чтобы перебивание (barge-in) работало даже на стартовой реплике.
         startVadMonitorLoop();
 
@@ -4252,6 +4395,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
     ensureSession,
     ensureTtsWsClient,
     fetchWsTokens,
+    getAmbienceEngine,
     interruptAgent,
     preloadFillersAndBackchannels,
     releaseMic,

@@ -73,6 +73,12 @@ export type PublicVoiceWidgetConfig = {
   hook_delay_sec: number;
   hook_show_wave: boolean;
   hook_typing_intro: boolean;
+  ambience_preset: VoiceAgentConfig["ambience_preset"];
+  ambience_volume: number;
+  foley_typing_thinking: boolean;
+  foley_typing_notes: boolean;
+  foley_action_click: boolean;
+  foley_call_connect: boolean;
   max_session_seconds: number;
 };
 
@@ -136,6 +142,12 @@ export function toPublicWidgetConfig(agent: LoadedVoiceAgent, maxSessionSecondsO
     hook_delay_sec: config.hook_delay_sec,
     hook_show_wave: config.hook_show_wave,
     hook_typing_intro: config.hook_typing_intro,
+    ambience_preset: config.ambience_preset,
+    ambience_volume: config.ambience_volume,
+    foley_typing_thinking: config.foley_typing_thinking,
+    foley_typing_notes: config.foley_typing_notes,
+    foley_action_click: config.foley_action_click,
+    foley_call_connect: config.foley_call_connect,
     max_session_seconds: maxSessionSecondsOverride ?? config.max_session_seconds,
   };
 }
@@ -571,6 +583,7 @@ export async function streamVoiceAgentReply(input: {
     );
   const encodeError = (errorMessage: string) =>
     encoder.encode(`${JSON.stringify({ type: "error", error: errorMessage })}\n`);
+  const encodeLeadCaptured = () => encoder.encode(`${JSON.stringify({ type: "lead_captured" })}\n`);
   const transcriptForLead: VoiceTranscriptEntry[] = [
     ...input.session.transcript,
     ...(input.lastUserText ? [{ role: "user" as const, text: input.lastUserText, source: "voice" as const, ts: new Date().toISOString() }] : []),
@@ -641,6 +654,9 @@ export async function streamVoiceAgentReply(input: {
                 argsRaw: call.args,
                 transcript: transcriptForLead,
               });
+              if (result.ok && useNdjson && !input.signal.aborted) {
+                controller.enqueue(encodeLeadCaptured());
+              }
               outputs.push({
                 type: "function_call_output",
                 call_id: call.callId,
@@ -765,6 +781,9 @@ export async function streamVoiceAgentReply(input: {
               argsRaw: call.arguments,
               transcript: transcriptForLead,
             });
+            if (result.ok && useNdjson && !input.signal.aborted) {
+              controller.enqueue(encodeLeadCaptured());
+            }
             toolMessages.push({
               role: "tool",
               tool_call_id: call.id,

@@ -79,6 +79,7 @@ export function shouldSkipVoiceRagLookup(text: string): boolean {
 export const BACKCHANNEL_TIMING_MS: Record<VoiceBackchannelFrequency, { triggerMs: number; cooldownMs: number }> = {
   rare: { triggerMs: 9500, cooldownMs: 20000 },
   moderate: { triggerMs: 6500, cooldownMs: 14000 },
+  active: { triggerMs: 3800, cooldownMs: 9000 },
 };
 
 type ConcreteFillerStyle = Exclude<VoiceThinkingFillerStyle, "auto">;

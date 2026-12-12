@@ -41,10 +41,17 @@ function isMissingLeadIntegrationsMigration(message: string) {
   );
 }
 
+function isMissingAmbienceMigration(message: string) {
+  return /ambience_preset|ambience_volume|foley_typing_thinking|foley_typing_notes|foley_action_click|foley_call_connect/i.test(
+    message,
+  );
+}
+
 function isMissingOptionalConfigColumn(message: string) {
   return (
     isMissingDemoMigration(message) ||
     isMissingLeadIntegrationsMigration(message) ||
+    isMissingAmbienceMigration(message) ||
     /thinking_fillers|backchanneling|silence_reengage|visual_mode|avatar_url|show_avatar_on_launcher|dialog_mode|allow_view_switch|bubble_style|sync_text_with_speech|launcher_style|launcher_animation|hook_enabled|hook_style|hook_text|hook_subtext|hook_delay_sec|hook_show_wave|hook_typing_intro/i.test(
       message,
     )
@@ -145,7 +152,29 @@ function buildFallbackConfigPayload(
     );
   }
 
+  if (
+    isMissingAmbienceMigration(errorMessage) &&
+    (config.ambience_preset !== "none" ||
+      config.foley_typing_thinking ||
+      config.foley_typing_notes ||
+      config.foley_action_click ||
+      config.foley_call_connect)
+  ) {
+    throw new VoiceAgentError(
+      "Примените миграцию 20261212_voice_ambience_and_active_backchannel.sql, чтобы сохранять атмосферу помещения и звуки присутствия.",
+      503,
+    );
+  }
+
   const next = { ...payload };
+  if (isMissingAmbienceMigration(errorMessage)) {
+    delete next.ambience_preset;
+    delete next.ambience_volume;
+    delete next.foley_typing_thinking;
+    delete next.foley_typing_notes;
+    delete next.foley_action_click;
+    delete next.foley_call_connect;
+  }
   if (/thinking_fillers/i.test(errorMessage)) delete next.thinking_fillers;
   if (/backchanneling/i.test(errorMessage)) delete next.backchanneling;
   if (/silence_reengage/i.test(errorMessage)) delete next.silence_reengage;
@@ -373,7 +402,7 @@ export async function createVoiceAgent(rawInput: unknown): Promise<VoiceAgentRec
     .select("*")
     .single();
 
-  for (let pass = 0; pass < 11 && insertConfig.error && isMissingOptionalConfigColumn(insertConfig.error.message); pass += 1) {
+  for (let pass = 0; pass < 12 && insertConfig.error && isMissingOptionalConfigColumn(insertConfig.error.message); pass += 1) {
     try {
       insertPayload = buildFallbackConfigPayload(insertPayload, mergedConfig, insertConfig.error.message);
     } catch (error) {
@@ -484,7 +513,7 @@ export async function updateVoiceAgent(agentId: string, rawInput: unknown): Prom
     .select("*")
     .single();
 
-  for (let pass = 0; pass < 11 && upsertedConfig.error && isMissingOptionalConfigColumn(upsertedConfig.error.message); pass += 1) {
+  for (let pass = 0; pass < 12 && upsertedConfig.error && isMissingOptionalConfigColumn(upsertedConfig.error.message); pass += 1) {
     upsertPayload = buildFallbackConfigPayload(upsertPayload, nextConfig, upsertedConfig.error.message);
     upsertedConfig = await admin
       .from("voice_agent_configs")
