@@ -1,9 +1,9 @@
 ﻿import type { Metadata } from "next";
 import { io } from "next/cache";
-import Link from "next/link";
 import { Suspense } from "react";
 
 import { LeadDetailSkeleton } from "@/components/outreach/outreach-skeletons";
+import { BackToCampaignsLink } from "@/components/outreach/outreach-ui";
 import { OutreachWorkspace } from "@/components/outreach/outreach-workspace";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { listAgentOptions, loadCampaignState } from "@/lib/outreach";
@@ -36,10 +36,8 @@ async function CampaignContent({ params }: { params: Promise<{ id: string }> }) 
 
   if (error || !state) {
     return (
-      <div className="mx-auto w-full max-w-7xl px-6 py-10">
-        <Link href="/leads" className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-500 transition-colors hover:text-neutral-900">
-          ← Все кампании
-        </Link>
+      <div className="mx-auto w-full max-w-7xl min-w-0 px-4 py-8 sm:px-6 sm:py-10">
+        <BackToCampaignsLink />
         <p className="mt-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
           {error ?? "Кампания не найдена."}
         </p>

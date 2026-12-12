@@ -71,7 +71,7 @@ function NewCampaignButton() {
     <Button
       type="button"
       disabled={pending}
-      className="h-10 shrink-0 rounded-xl bg-strike px-4 font-sans text-[13px] font-semibold tracking-normal text-[#ffffff] hover:brightness-110 hover:shadow-none"
+      className="h-10 shrink-0 rounded-xl border border-strike bg-strike px-4 font-sans text-[13px] font-semibold tracking-normal text-[#ffffff] shadow-[0_1px_2px_rgba(207,2,52,0.22)] transition-all duration-150 hover:border-[#b5022d] hover:bg-[#b5022d] hover:shadow-[0_2px_8px_rgba(207,2,52,0.28)] active:scale-[0.98]"
       onClick={() => startTransition(() => createCampaignDraft(browserTimeZone()))}
     >
       {pending ? "Создаём..." : "+ Новая кампания"}
@@ -296,16 +296,16 @@ export function OutreachPageClient() {
                   aria-selected={active}
                   onClick={() => setStatusFilter(item.value)}
                   className={cn(
-                    "inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors",
+                    "inline-flex h-8 items-center gap-2 rounded-full border px-3 text-xs font-medium transition-all duration-150 outline-none focus-visible:ring-2 focus-visible:ring-strike/30",
                     active
-                      ? "border-strike bg-strike text-[#ffffff] shadow-xs"
-                      : "border-neutral-200/90 bg-[#ffffff] text-neutral-600 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900",
+                      ? "border-strike bg-strike text-[#ffffff] shadow-[0_1px_2px_rgba(207,2,52,0.22)]"
+                      : "border-neutral-200/80 bg-[#ffffff] text-neutral-600 hover:border-neutral-300 hover:bg-neutral-50/80 hover:text-neutral-900",
                   )}
                 >
                   <span>{item.label}</span>
                   <span
                     className={cn(
-                      "rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums",
+                      "inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold leading-none tabular-nums transition-colors",
                       active ? "bg-[#ffffff]/20 text-[#ffffff]" : "bg-neutral-100 text-neutral-600",
                     )}
                   >
@@ -440,11 +440,11 @@ function SortableCampaignCard({
       : "border-neutral-200/80 bg-[#ffffff] hover:border-neutral-300 hover:shadow-sm";
 
   const progressBarClass = isCompleted
-    ? "bg-neutral-400"
+    ? "bg-neutral-300"
     : isActiveLive
       ? "bg-emerald-500"
       : dailyLimitReached
-        ? "bg-orange-400"
+        ? "bg-amber-500"
         : "bg-strike";
 
   return (
@@ -457,20 +457,20 @@ function SortableCampaignCard({
         isDragging && "z-10 border-neutral-300 shadow-lg ring-1 ring-neutral-200/80",
       )}
     >
-      <div className="flex w-full min-w-0 items-start gap-2 lg:items-center">
+      <div className="flex w-full min-w-0 items-start gap-2 xl:items-center">
         <button
           type="button"
           ref={setActivatorNodeRef}
           aria-label={`Перетащить кампанию ${campaign.name}`}
           title="Перетащите, чтобы изменить порядок"
-          className="-ml-1 mt-0.5 flex h-8 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-600 active:cursor-grabbing lg:mt-0"
+          className="-ml-1 mt-0.5 flex h-8 w-5 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-600 active:cursor-grabbing xl:mt-0"
           {...attributes}
           {...listeners}
         >
           <GripVertical className="size-4" strokeWidth={1.75} />
         </button>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-3.5 lg:flex-row lg:items-center lg:gap-4 xl:gap-5">
+        <div className="flex min-w-0 flex-1 flex-col gap-3.5 xl:flex-row xl:items-center xl:gap-5">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5">
               <CampaignStatusBadge
@@ -520,8 +520,8 @@ function SortableCampaignCard({
             </Link>
           </div>
 
-          <div className="flex min-w-0 shrink-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between lg:justify-end lg:gap-4 xl:gap-5">
-            <div className="w-full shrink-0 sm:w-[220px] lg:w-[210px] xl:w-[240px]">
+          <div className="flex min-w-0 shrink-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between xl:justify-end xl:gap-5">
+            <div className="w-full shrink-0 sm:w-[228px] xl:w-[228px]">
               <div className="flex items-baseline justify-between gap-2">
                 <p className="text-[12.5px] font-semibold tabular-nums text-neutral-900">
                   {campaign.sent} / {campaign.total} <span className="font-normal text-neutral-500">всего</span>
@@ -558,12 +558,12 @@ function SortableCampaignCard({
                   remainingToday === 0 ? (
                     <span
                       title="Лимит на сегодня исчерпан"
-                      className="inline-flex shrink-0 items-center rounded-full border border-amber-200/90 bg-amber-50 px-2 py-0.5 text-[10.5px] font-medium text-amber-800"
+                      className="inline-flex shrink-0 items-center rounded-full border border-amber-200/80 bg-amber-50/80 px-2 py-0.5 text-[10.5px] font-medium text-amber-800"
                     >
                       Лимит исчерпан
                     </span>
                   ) : (
-                    <span className="inline-flex shrink-0 items-center rounded-full border border-neutral-200/80 bg-neutral-50 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-neutral-600">
+                    <span className="inline-flex shrink-0 items-center rounded-full border border-neutral-200/80 bg-neutral-50/90 px-2 py-0.5 text-[10.5px] font-medium tabular-nums text-neutral-600">
                       Осталось: {remainingToday}
                     </span>
                   )
@@ -580,7 +580,7 @@ function SortableCampaignCard({
               <Button
                 asChild
                 variant="outline"
-                className="h-8 rounded-lg border-neutral-200 bg-[#ffffff] px-3 font-sans text-xs font-medium tracking-normal text-neutral-800 shadow-none hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-950"
+                className="h-8 rounded-lg border-neutral-200/80 bg-[#ffffff] px-3 font-sans text-xs font-medium tracking-normal text-neutral-700 shadow-none transition-all duration-150 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
               >
                 <Link href={`/leads/${campaign.id}`}>Открыть</Link>
               </Button>
@@ -589,7 +589,7 @@ function SortableCampaignCard({
                 variant="outline"
                 size="icon"
                 disabled={duplicating}
-                className="size-8 rounded-lg border-neutral-200 bg-[#ffffff] text-neutral-500 shadow-none hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+                className="size-8 rounded-lg border-neutral-200/80 bg-[#ffffff] text-neutral-500 shadow-none transition-all duration-150 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
                 aria-label={`Дублировать ${campaign.name}`}
                 title="Дублировать кампанию"
                 onClick={onDuplicate}
@@ -600,7 +600,7 @@ function SortableCampaignCard({
                 type="button"
                 variant="outline"
                 size="icon"
-                className="size-8 rounded-lg border-neutral-200 bg-[#ffffff] text-neutral-500 shadow-none hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                className="size-8 rounded-lg border-neutral-200/80 bg-[#ffffff] text-neutral-500 shadow-none transition-all duration-150 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
                 aria-label={`Удалить ${campaign.name}`}
                 title="Удалить кампанию"
                 onClick={onRemove}
@@ -647,17 +647,17 @@ function CampaignControls({
             variant={play ? "default" : "outline"}
             className={
               play
-                ? "size-8 rounded-lg border-0 bg-neutral-900 text-[#ffffff] shadow-none hover:bg-neutral-800 hover:shadow-none"
+                ? "size-8 rounded-lg border border-strike bg-strike text-[#ffffff] shadow-[0_1px_2px_rgba(207,2,52,0.22)] transition-all duration-150 hover:border-[#b5022d] hover:bg-[#b5022d] hover:shadow-[0_2px_6px_rgba(207,2,52,0.26)] active:scale-[0.97]"
                 : pause
-                  ? "size-8 rounded-lg border-amber-200/90 bg-amber-50/80 text-amber-800 shadow-none hover:border-amber-300 hover:bg-amber-100/80"
-                  : "size-8 rounded-lg border-neutral-200 bg-[#ffffff] text-neutral-500 shadow-none hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+                  ? "size-8 rounded-lg border-neutral-200/90 bg-[#ffffff] text-neutral-700 shadow-none transition-all duration-150 hover:border-[#fcd34d] hover:bg-amber-50/70 hover:text-amber-700 active:scale-[0.97]"
+                  : "size-8 rounded-lg border-neutral-200/80 bg-[#ffffff] text-neutral-500 shadow-none transition-all duration-150 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900 active:scale-[0.97]"
             }
             disabled={pending !== null}
             aria-label={label}
             title={label}
             onClick={() => onControl(action)}
           >
-            <Icon className={busy ? "size-3.5 animate-spin" : "size-3.5"} />
+            <Icon className={busy ? "size-3.5 animate-spin" : play ? "size-3.5 translate-x-[0.5px] fill-current" : "size-3.5"} />
           </Button>
         );
       })}

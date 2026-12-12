@@ -38,17 +38,23 @@ export function OutreachMonitor({
   onChanged: () => void;
 }) {
   const [pending, startTransition] = useTransition();
+  const [pendingAction, setPendingAction] = useState<"start" | "pause" | "stop" | null>(null);
   const [sandboxLoading, setSandboxLoading] = useState(false);
   const [sandbox, setSandbox] = useState<SandboxResponse | null>(null);
   const [syncLoading, setSyncLoading] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   function control(action: "start" | "pause" | "stop") {
+    setPendingAction(action);
     startTransition(async () => {
-      const result = await controlCampaign(campaign.id, action);
-      if (result.ok) toast.success(result.message ?? "Готово");
-      else toast.error(result.error);
-      onChanged();
+      try {
+        const result = await controlCampaign(campaign.id, action);
+        if (result.ok) toast.success(result.message ?? "Готово");
+        else toast.error(result.error);
+        onChanged();
+      } finally {
+        setPendingAction(null);
+      }
     });
   }
 
@@ -190,11 +196,13 @@ export function OutreachMonitor({
           </p>
           <div className="mt-3">
             {baseCompleted ? (
-              <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+              <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-emerald-200/80 bg-emerald-50/90 px-2.5 text-[11.5px] font-medium leading-none text-emerald-700">
+                <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
                 База отправлена
               </span>
             ) : remainingToday === 0 ? (
-              <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+              <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-amber-200/80 bg-amber-50/80 px-2.5 text-[11.5px] font-medium leading-none text-amber-800">
+                <span className="size-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
                 Лимит на сегодня достигнут
               </span>
             ) : remainingToday !== null ? (
@@ -239,35 +247,45 @@ export function OutreachMonitor({
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
+              variant={active ? "outline" : "default"}
               disabled={pending}
-              className="h-9 rounded-xl bg-strike px-3.5 font-sans text-[13px] font-medium tracking-normal text-[#ffffff] hover:brightness-110 hover:shadow-none"
+              className={
+                active
+                  ? "h-9 rounded-lg border-strike/30 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-strike shadow-none transition-all duration-150 hover:border-strike/50 hover:bg-rose-50/70 hover:text-[#b5022d] active:scale-[0.98]"
+                  : "h-9 rounded-lg border border-strike bg-strike px-3.5 font-sans text-[13px] font-medium tracking-normal text-[#ffffff] shadow-[0_1px_2px_rgba(207,2,52,0.22)] transition-all duration-150 hover:border-[#b5022d] hover:bg-[#b5022d] hover:shadow-[0_2px_6px_rgba(207,2,52,0.26)] active:scale-[0.98]"
+              }
               onClick={() => control("start")}
             >
-              <Play className="size-3.5" /> {active ? "Перезапустить" : campaign.status === "paused" ? "Продолжить" : "Запустить"}
+              {pendingAction === "start" ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Play className={active ? "size-3.5" : "size-3.5 fill-current"} />
+              )}
+              {active ? "Перезапустить" : campaign.status === "paused" ? "Продолжить" : "Запустить"}
             </Button>
             <Button
               type="button"
               variant="outline"
               disabled={pending || !active}
-              className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+              className="h-9 rounded-lg border-neutral-200/90 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 shadow-none transition-all duration-150 hover:border-[#fcd34d] hover:bg-amber-50/70 hover:text-amber-700 active:scale-[0.98]"
               onClick={() => control("pause")}
             >
-              <Pause className="size-3.5" /> Пауза
+              {pendingAction === "pause" ? <Loader2 className="size-3.5 animate-spin" /> : <Pause className="size-3.5" />} Пауза
             </Button>
             <Button
               type="button"
               variant="outline"
               disabled={pending || !(active || campaign.status === "paused")}
-              className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+              className="h-9 rounded-lg border-neutral-200/80 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-600 shadow-none transition-all duration-150 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900 active:scale-[0.98]"
               onClick={() => control("stop")}
             >
-              <Square className="size-3.5" /> Остановить
+              {pendingAction === "stop" ? <Loader2 className="size-3.5 animate-spin" /> : <Square className="size-3.5" />} Остановить
             </Button>
             <Button
               type="button"
               variant="outline"
               disabled={sandboxLoading || counts.total === 0}
-              className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+              className="h-9 rounded-lg border-neutral-200/80 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-600 shadow-none transition-all duration-150 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900 active:scale-[0.98]"
               onClick={() => void runSandbox()}
             >
               <FlaskConical className="size-3.5" /> {sandboxLoading ? "Генерируем..." : "Сгенерировать тест"}
@@ -275,7 +293,7 @@ export function OutreachMonitor({
             <Button
               asChild
               variant="outline"
-              className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+              className="h-9 rounded-lg border-neutral-200/80 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-600 shadow-none transition-all duration-150 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900 active:scale-[0.98]"
             >
               <a href={`/api/leads/${campaign.id}/export`} download>
                 <Download className="size-3.5" /> Экспорт отчёта
@@ -287,7 +305,7 @@ export function OutreachMonitor({
                 variant="outline"
                 disabled={syncLoading}
                 onClick={() => void syncWithSheets()}
-                className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+                className="h-9 rounded-lg border-neutral-200/80 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-600 shadow-none transition-all duration-150 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900 active:scale-[0.98]"
               >
                 {syncLoading ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
                 {syncLoading ? "Синхронизируем..." : "Синхронизировать с таблицей"}

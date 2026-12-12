@@ -1,10 +1,9 @@
 ﻿"use client";
 
-import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
 import useSWR from "swr";
 
-import { CampaignStatusBadge } from "@/components/outreach/outreach-ui";
+import { BackToCampaignsLink, CampaignStatusBadge } from "@/components/outreach/outreach-ui";
 import { OutreachMonitor } from "@/components/outreach/outreach-monitor";
 import { OutreachSettings } from "@/components/outreach/outreach-settings";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -51,34 +50,37 @@ export function OutreachWorkspace({ initial, agents }: { initial: CampaignState;
   const logsLoading = tab === "monitoring" && state.logsComplete === false && isValidating;
 
   return (
-    <div className="mx-auto w-full max-w-7xl px-6 py-10">
-      <Link href="/leads" className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-500 transition-colors hover:text-neutral-900">
-        ← Все кампании
-      </Link>
-      <header className="mt-3 flex flex-wrap items-center gap-3">
-        <h1 className="font-sans text-[24px] font-semibold tracking-[-0.015em] leading-snug text-neutral-900">{state.campaign.name}</h1>
-        <CampaignStatusBadge
-          status={state.campaign.status}
-          sentToday={state.counts.sent_today}
-          dailyLimit={state.campaign.daily_limit}
-          workTimeStart={state.campaign.work_time_start}
-          workTimeEnd={state.campaign.work_time_end}
-          timezone={state.campaign.timezone}
-          timezoneIsDefault={state.campaign.timezone_is_default}
-        />
+    <div className="mx-auto w-full max-w-7xl min-w-0 px-4 py-8 sm:px-6 sm:py-10">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
+        <BackToCampaignsLink />
+        <span className="hidden h-5 w-px shrink-0 bg-neutral-200/90 sm:inline-block" aria-hidden="true" />
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <h1 className="truncate font-sans text-[22px] font-semibold leading-snug tracking-[-0.015em] text-neutral-900 sm:text-[24px]">
+            {state.campaign.name}
+          </h1>
+          <CampaignStatusBadge
+            status={state.campaign.status}
+            sentToday={state.counts.sent_today}
+            dailyLimit={state.campaign.daily_limit}
+            workTimeStart={state.campaign.work_time_start}
+            workTimeEnd={state.campaign.work_time_end}
+            timezone={state.campaign.timezone}
+            timezoneIsDefault={state.campaign.timezone_is_default}
+          />
+        </div>
       </header>
 
       <Tabs value={tab} onValueChange={(next) => setTab(next === "monitoring" ? "monitoring" : "settings")} className="mt-7">
         <TabsList className="inline-flex h-10 w-full max-w-xs rounded-xl border border-neutral-200/80 bg-[#ffffff] p-1 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
           <TabsTrigger
             value="settings"
-            className="rounded-lg text-[13px] font-medium text-neutral-500 hover:text-neutral-900 data-[state=active]:bg-strike data-[state=active]:text-[#ffffff]"
+            className="rounded-lg text-[13px] font-medium text-neutral-500 transition-all duration-150 hover:text-neutral-900 data-[state=active]:bg-strike data-[state=active]:text-[#ffffff] data-[state=active]:shadow-[0_1px_2px_rgba(207,2,52,0.2)]"
           >
             Настройки
           </TabsTrigger>
           <TabsTrigger
             value="monitoring"
-            className="rounded-lg text-[13px] font-medium text-neutral-500 hover:text-neutral-900 data-[state=active]:bg-strike data-[state=active]:text-[#ffffff]"
+            className="rounded-lg text-[13px] font-medium text-neutral-500 transition-all duration-150 hover:text-neutral-900 data-[state=active]:bg-strike data-[state=active]:text-[#ffffff] data-[state=active]:shadow-[0_1px_2px_rgba(207,2,52,0.2)]"
           >
             Мониторинг
           </TabsTrigger>

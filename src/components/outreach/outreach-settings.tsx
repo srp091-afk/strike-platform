@@ -324,8 +324,8 @@ export function OutreachSettings({
                           aria-checked={selected}
                           disabled={locked}
                           onClick={() => setChannel(item.value)}
-                          className={`rounded-xl border px-4 py-2.5 text-sm font-medium transition-colors disabled:opacity-50 ${
-                            selected ? "border-rose-500 bg-rose-50 text-rose-900" : "border-gray-200 bg-[#ffffff] text-gray-900 hover:bg-gray-50"
+                          className={`rounded-xl border px-4 py-2.5 text-sm font-medium transition-all duration-150 disabled:opacity-50 ${
+                            selected ? "border-strike/45 bg-rose-50/70 text-[#a30128]" : "border-neutral-200/80 bg-[#ffffff] text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
                           }`}
                         >
                           {item.label}
@@ -377,7 +377,7 @@ export function OutreachSettings({
               disabled={locked}
               onClick={() => setMessageType(value)}
               className={`rounded-lg px-4 py-1.5 text-[13px] font-medium transition-colors disabled:opacity-50 ${
-                messageType === value ? "bg-[#ffffff] text-rose-700 shadow-xs ring-1 ring-neutral-200/80" : "text-neutral-500 hover:text-neutral-900"
+                messageType === value ? "bg-[#ffffff] text-strike shadow-xs ring-1 ring-neutral-200/80" : "text-neutral-500 hover:text-neutral-900"
               }`}
             >
               {label}
@@ -396,7 +396,7 @@ export function OutreachSettings({
                 onClick={generateInstruction}
                 disabled={locked || generating || !agentId}
                 title={agentId ? undefined : "Сначала выберите агента"}
-                className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-[13px] font-semibold text-rose-700 transition-colors hover:border-rose-300 hover:bg-rose-100 disabled:opacity-60"
+                className="inline-flex items-center gap-2 rounded-xl border border-strike/25 bg-rose-50/70 px-3.5 py-2 text-[13px] font-semibold text-strike transition-all duration-150 hover:border-strike/40 hover:bg-rose-50 disabled:opacity-60"
               >
                 {generating ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
                 {generating ? "Генерируем…" : "Сгенерировать инструкцию"}
@@ -477,7 +477,7 @@ export function OutreachSettings({
                   disabled={locked}
                   onClick={() => setDelayMode(value)}
                   className={`rounded-lg px-4 py-1.5 text-[13px] font-medium transition-colors disabled:opacity-50 ${
-                    delayMode === value ? "bg-[#ffffff] text-rose-700 shadow-xs ring-1 ring-neutral-200/80" : "text-neutral-500 hover:text-neutral-900"
+                    delayMode === value ? "bg-[#ffffff] text-strike shadow-xs ring-1 ring-neutral-200/80" : "text-neutral-500 hover:text-neutral-900"
                   }`}
                 >
                   {label}
@@ -556,7 +556,7 @@ export function OutreachSettings({
         <Button
           type="button"
           disabled={saving || locked}
-          className="h-10 rounded-xl bg-strike px-5 font-sans text-[13px] font-semibold tracking-normal text-[#ffffff] hover:brightness-110 hover:shadow-none"
+          className="h-10 rounded-xl border border-strike bg-strike px-5 font-sans text-[13px] font-semibold tracking-normal text-[#ffffff] shadow-[0_1px_2px_rgba(207,2,52,0.22)] transition-all duration-150 hover:border-[#b5022d] hover:bg-[#b5022d] hover:shadow-[0_2px_6px_rgba(207,2,52,0.26)] active:scale-[0.98]"
           onClick={save}
         >
           {saving ? "Сохраняем..." : "Сохранить настройки"}
@@ -742,7 +742,7 @@ function DataSource({
             <Button
               type="button"
               disabled={!newContact || progress !== null}
-              className="h-9 rounded-xl bg-strike px-4 font-sans text-[13px] font-medium tracking-normal text-[#ffffff] hover:brightness-110 hover:shadow-none"
+              className="h-9 rounded-xl border border-strike bg-strike px-4 font-sans text-[13px] font-medium tracking-normal text-[#ffffff] shadow-[0_1px_2px_rgba(207,2,52,0.22)] transition-all duration-150 hover:border-[#b5022d] hover:bg-[#b5022d] hover:shadow-[0_2px_6px_rgba(207,2,52,0.26)] active:scale-[0.98]"
               onClick={() => void upload()}
             >
               {progress !== null ? `Загружаем ${progress}%` : `Загрузить ${parsed.rows.length} контактов`}

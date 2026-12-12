@@ -34,10 +34,11 @@ export function LeadsListSkeleton() {
 
 export function LeadDetailSkeleton() {
   return (
-    <div className="mx-auto w-full max-w-7xl px-6 py-10">
-      <div className="h-4 w-28 animate-pulse rounded-lg bg-neutral-200/70" />
-      <div className="mt-3 flex flex-wrap items-center gap-3">
-        <div className="h-8 w-72 animate-pulse rounded-xl bg-neutral-200/80" />
+    <div className="mx-auto w-full max-w-7xl min-w-0 px-4 py-8 sm:px-6 sm:py-10">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
+        <div className="h-8 w-32 animate-pulse rounded-lg bg-neutral-200/70" />
+        <span className="hidden h-5 w-px shrink-0 bg-neutral-200/80 sm:inline-block" aria-hidden="true" />
+        <div className="h-8 w-64 animate-pulse rounded-xl bg-neutral-200/80" />
         <div className="h-6 w-24 animate-pulse rounded-full bg-neutral-200/70" />
       </div>
       <div className="mt-7 h-10 w-72 animate-pulse rounded-xl border border-neutral-200/80 bg-[#ffffff]" />
