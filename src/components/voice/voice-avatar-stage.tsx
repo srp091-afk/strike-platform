@@ -5,6 +5,11 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 
 import type { VoiceSphereState } from "@/components/voice/voice-sphere";
 import { cn } from "@/lib/utils";
+import {
+  advanceHookDisplayPhase,
+  HOOK_TYPING_INTRO_MS,
+  resolveInitialHookDisplayPhase,
+} from "@/lib/voice/hook-generator";
 import type {
   VoiceWidgetLauncherAnimation,
   VoiceWidgetLauncherStyle,
@@ -423,30 +428,54 @@ const HOOK_TAIL_ALIGN: Record<VoiceWidgetPosition, string> = {
   "bottom-center": "left-1/2 -translate-x-1/2",
 };
 
-/** Всплывающее облачко-хук над кнопкой-лаунчером. */
-export function VoiceHookBubble({
-  text,
-  subtext,
-  typing = false,
-  showWave = true,
-  isLight,
-  accentColor,
-  position = "bottom-right",
-  onOpen,
-  onDismiss,
-  className,
-}: {
+type VoiceHookBubbleContentProps = {
   text: string;
   subtext?: string;
-  typing?: boolean;
-  showWave?: boolean;
+  typingIntro: boolean;
+  typingDurationMs: number;
+  showWave: boolean;
   isLight: boolean;
-  accentColor: string;
-  position?: VoiceWidgetPosition;
+  position: VoiceWidgetPosition;
   onOpen?: () => void;
   onDismiss?: () => void;
   className?: string;
-}) {
+};
+
+function VoiceHookBubbleContent({
+  text,
+  subtext,
+  typingIntro,
+  typingDurationMs,
+  showWave,
+  isLight,
+  position,
+  onOpen,
+  onDismiss,
+  className,
+}: VoiceHookBubbleContentProps) {
+  const [phase, setPhase] = useState(() => resolveInitialHookDisplayPhase(text, typingIntro));
+  const latestRef = useRef({ text, typingIntro, typingDurationMs });
+
+  useEffect(() => {
+    latestRef.current = { text, typingIntro, typingDurationMs };
+  }, [text, typingIntro, typingDurationMs]);
+
+  useEffect(() => {
+    const initial = latestRef.current;
+    if (!initial.typingIntro || !initial.text.trim()) return;
+
+    const clampedMs = Math.max(200, Math.min(2000, initial.typingDurationMs));
+    const timer = window.setTimeout(() => {
+      setPhase((current) => advanceHookDisplayPhase(current, latestRef.current.text));
+    }, clampedMs);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  const isTyping = typingIntro && phase === "typing";
+
   return (
     <div
       role="dialog"
@@ -479,7 +508,7 @@ export function VoiceHookBubble({
         </button>
       ) : null}
 
-      {typing ? (
+      {isTyping ? (
         <div className="flex h-6 items-center gap-1.5 px-1" aria-label="Ассистент печатает">
           <span className="size-1.5 animate-bounce rounded-full bg-current opacity-70 [animation-delay:-0.2s]" />
           <span className="size-1.5 animate-bounce rounded-full bg-current opacity-70 [animation-delay:-0.1s]" />
@@ -499,8 +528,7 @@ export function VoiceHookBubble({
             <p className="flex items-center gap-1.5 text-[11px] leading-tight opacity-70">
               <span
                 aria-hidden="true"
-                className="size-1.5 shrink-0 rounded-full"
-                style={{ backgroundColor: accentColor }}
+                className="size-1.5 shrink-0 rounded-full bg-current opacity-60"
               />
               <span className="truncate">{subtext}</span>
             </p>
@@ -520,5 +548,53 @@ export function VoiceHookBubble({
         )}
       />
     </div>
+  );
+}
+
+/** Всплывающее облачко-хук над кнопкой-лаунчером. */
+export function VoiceHookBubble({
+  text,
+  subtext,
+  visible = true,
+  typingIntro = false,
+  replayKey = 0,
+  typingDurationMs = HOOK_TYPING_INTRO_MS,
+  showWave = true,
+  isLight,
+  position = "bottom-right",
+  onOpen,
+  onDismiss,
+  className,
+}: {
+  text: string;
+  subtext?: string;
+  visible?: boolean;
+  typingIntro?: boolean;
+  replayKey?: number;
+  typingDurationMs?: number;
+  showWave?: boolean;
+  isLight: boolean;
+  position?: VoiceWidgetPosition;
+  onOpen?: () => void;
+  onDismiss?: () => void;
+  className?: string;
+}) {
+  const cleanText = text.trim();
+  if (!visible || !cleanText) return null;
+
+  return (
+    <VoiceHookBubbleContent
+      key={replayKey}
+      text={cleanText}
+      subtext={subtext}
+      typingIntro={typingIntro}
+      typingDurationMs={typingDurationMs}
+      showWave={showWave}
+      isLight={isLight}
+      position={position}
+      onOpen={onOpen}
+      onDismiss={onDismiss}
+      className={className}
+    />
   );
 }

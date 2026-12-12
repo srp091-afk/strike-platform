@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { VOICE_HOOK_TONES, type VoiceHookTone, type VoiceHookVariant } from "@/lib/voice/types";
+import { VOICE_HOOK_TONES, type VoiceAgentConfig, type VoiceHookTone, type VoiceHookVariant } from "@/lib/voice/types";
 
 export const HOOK_GENERATOR_SYSTEM_PROMPT = `Ты — старший CRO-копирайтер и продуктовый маркетолог, который проектирует высококонверсионные микро-хуки для премиальных голосовых ИИ-виджетов на сайтах бизнеса.
 
@@ -119,4 +119,41 @@ export function parseGeneratedHooksPayload(raw: string): VoiceHookVariant[] {
     hook_text: item.hook_text.replace(LEADING_EMOJI_RE, "").trim().slice(0, 120),
     hook_subtext: item.hook_subtext.replace(LEADING_EMOJI_RE, "").trim().slice(0, 70),
   }));
+}
+
+export const HOOK_TYPING_INTRO_MS = 850;
+
+export type HookDisplayPhase = "none" | "typing" | "revealed";
+
+/** Определяет начальную фазу отображения облачка-хука при его появлении. */
+export function resolveInitialHookDisplayPhase(hookText: string, typingIntro: boolean): HookDisplayPhase {
+  if (!hookText.trim()) return "none";
+  return typingIntro ? "typing" : "revealed";
+}
+
+/** Переводит фазу отображения хука из «печатает…» в раскрытый текст (или скрывает при пустом тексте). */
+export function advanceHookDisplayPhase(phase: HookDisplayPhase, hookText: string): HookDisplayPhase {
+  if (!hookText.trim()) return "none";
+  return phase === "typing" ? "revealed" : phase;
+}
+
+/** Формирует патч настроек при применении варианта хука, не перезаписывая подпись кнопки без явного флага. */
+export function buildApplyHookVariantPatch(
+  variant: VoiceHookVariant,
+  options?: { applyLauncherLabel?: boolean },
+): Partial<Pick<VoiceAgentConfig, "hook_text" | "hook_subtext" | "hook_enabled" | "widget_launcher_label">> {
+  const patch: Partial<Pick<VoiceAgentConfig, "hook_text" | "hook_subtext" | "hook_enabled" | "widget_launcher_label">> = {
+    hook_text: variant.hook_text,
+    hook_subtext: variant.hook_subtext,
+    hook_enabled: true,
+  };
+
+  if (options?.applyLauncherLabel === true) {
+    const trimmedLabel = variant.launcher_label.trim();
+    if (trimmedLabel) {
+      patch.widget_launcher_label = trimmedLabel;
+    }
+  }
+
+  return patch;
 }

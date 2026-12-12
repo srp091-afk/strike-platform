@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, Check, Copy, ExternalLink, Globe, Loader2, Plus, RefreshCw, ShieldCheck, Sparkles, Trash2, UploadCloud, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -11,6 +11,7 @@ import { VoiceDemoCard } from "@/components/voice/voice-demo-card";
 import { VoiceSpherePlayer } from "@/components/voice/voice-sphere-player";
 import { activeAccountHeader } from "@/lib/active-account";
 import { AI_AVATARS } from "@/lib/sites/ai-avatars";
+import { buildApplyHookVariantPatch } from "@/lib/voice/hook-generator";
 import {
   matchVoiceSpeechPreset,
   normalizeAllowedDomain,
@@ -69,34 +70,14 @@ export function VoiceWidgetBuilder({
   const [hookTone, setHookTone] = useState<VoiceHookTone>("expert");
   const [generatingHooks, setGeneratingHooks] = useState(false);
   const [hookVariants, setHookVariants] = useState<VoiceHookVariant[]>([]);
+  const [applyVariantLauncherLabel, setApplyVariantLauncherLabel] = useState(false);
   const [hookPreviewKey, setHookPreviewKey] = useState(0);
-  const [hookPreviewTyping, setHookPreviewTyping] = useState(false);
-  const hookPreviewTimerRef = useRef<number | null>(null);
+  const [hookPreviewTypingOverride, setHookPreviewTypingOverride] = useState<boolean | null>(null);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    return () => {
-      if (hookPreviewTimerRef.current !== null) {
-        window.clearTimeout(hookPreviewTimerRef.current);
-      }
-    };
-  }, []);
-
-  function replayHookPreview(useTypingIntro = config.hook_typing_intro) {
-    if (hookPreviewTimerRef.current !== null) {
-      window.clearTimeout(hookPreviewTimerRef.current);
-      hookPreviewTimerRef.current = null;
-    }
+  function replayHookPreview(useTypingIntro?: boolean) {
+    setHookPreviewTypingOverride(typeof useTypingIntro === "boolean" ? useTypingIntro : null);
     setHookPreviewKey((current) => current + 1);
-    if (useTypingIntro) {
-      setHookPreviewTyping(true);
-      hookPreviewTimerRef.current = window.setTimeout(() => {
-        hookPreviewTimerRef.current = null;
-        setHookPreviewTyping(false);
-      }, 850);
-    } else {
-      setHookPreviewTyping(false);
-    }
   }
 
   async function handleGenerateHooks() {
@@ -140,12 +121,7 @@ export function VoiceWidgetBuilder({
   }
 
   function applyHookVariant(variant: VoiceHookVariant) {
-    onChange({
-      widget_launcher_label: variant.launcher_label,
-      hook_text: variant.hook_text,
-      hook_subtext: variant.hook_subtext,
-      hook_enabled: true,
-    });
+    onChange(buildApplyHookVariantPatch(variant, { applyLauncherLabel: applyVariantLauncherLabel }));
     setPreviewView("launcher");
     replayHookPreview();
     toast.success(`Применён вариант «${variant.angle}»`);
@@ -673,39 +649,52 @@ export function VoiceWidgetBuilder({
             </div>
 
             {hookVariants.length > 0 ? (
-              <div className="grid gap-2 sm:grid-cols-2">
-                {hookVariants.map((variant, index) => (
-                  <div
-                    key={`${variant.angle}-${index}`}
-                    className="flex flex-col justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-3"
-                  >
-                    <div className="grid gap-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="rounded-full bg-strike/15 px-2 py-0.5 text-[10px] font-semibold text-strike">
-                          {variant.angle}
-                        </span>
-                        <span className="truncate text-[10.5px] font-medium text-zinc-400">
-                          Кнопка: «{variant.launcher_label}»
-                        </span>
-                      </div>
-                      <p className="text-xs font-medium leading-snug text-white">{variant.hook_text}</p>
-                      <p className="text-[11px] leading-snug text-zinc-400">{variant.hook_subtext}</p>
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-7 w-full text-[11px]"
-                      onClick={() => applyHookVariant(variant)}
+              <div className="grid gap-2.5">
+                <label className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/70 px-3 py-2">
+                  <span className="text-[11px] font-medium text-zinc-300">Также подставлять подпись кнопки</span>
+                  <Switch
+                    checked={applyVariantLauncherLabel}
+                    onCheckedChange={setApplyVariantLauncherLabel}
+                    aria-label="Также подставлять подпись кнопки"
+                  />
+                </label>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {hookVariants.map((variant, index) => (
+                    <div
+                      key={`${variant.angle}-${index}`}
+                      className="flex flex-col justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-3"
                     >
-                      Применить
-                    </Button>
-                  </div>
-                ))}
+                      <div className="grid gap-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="rounded-full bg-strike/15 px-2 py-0.5 text-[10px] font-semibold text-strike">
+                            {variant.angle}
+                          </span>
+                          {applyVariantLauncherLabel ? (
+                            <span className="truncate text-[10.5px] font-medium text-zinc-400">
+                              Кнопка: «{variant.launcher_label}»
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="text-xs font-medium leading-snug text-white">{variant.hook_text}</p>
+                        <p className="text-[11px] leading-snug text-zinc-400">{variant.hook_subtext}</p>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 w-full text-[11px]"
+                        onClick={() => applyHookVariant(variant)}
+                      >
+                        Применить
+                      </Button>
+                    </div>
+                  ))}
+                </div>
               </div>
             ) : (
               <p className="text-[11px] leading-4 text-zinc-500">
-                ИИ изучит инструкцию агента и базу знаний, чтобы предложить 4 конверсионных варианта подписи кнопки и хука без шаблонных фраз.
+                ИИ изучит инструкцию агента и базу знаний, чтобы предложить 4 конверсионных варианта хука без шаблонных фраз (ваша подпись кнопки не перезаписывается).
               </p>
             )}
           </div>
@@ -768,7 +757,9 @@ export function VoiceWidgetBuilder({
                 checked={config.hook_typing_intro}
                 onCheckedChange={(hook_typing_intro) => {
                   onChange({ hook_typing_intro });
-                  if (hook_typing_intro && config.hook_enabled) {
+                  if (!hook_typing_intro) {
+                    setHookPreviewTypingOverride(null);
+                  } else if (config.hook_enabled) {
                     setPreviewView("launcher");
                     replayHookPreview(true);
                   }
@@ -1109,19 +1100,17 @@ export function VoiceWidgetBuilder({
                 </button>
               ) : null}
               <div className={`flex w-full flex-col gap-3 ${PREVIEW_ALIGN[config.widget_position]}`}>
-                {config.hook_enabled && config.hook_text.trim() ? (
-                  <VoiceHookBubble
-                    key={hookPreviewKey}
-                    text={config.hook_text}
-                    subtext={config.hook_subtext}
-                    typing={hookPreviewTyping}
-                    showWave={config.hook_show_wave}
-                    isLight={config.widget_theme === "light"}
-                    accentColor={config.widget_accent_color}
-                    position={config.widget_position}
-                    onOpen={() => setPreviewView("panel")}
-                  />
-                ) : null}
+                <VoiceHookBubble
+                  visible={config.hook_enabled && Boolean(config.hook_text.trim())}
+                  text={config.hook_text}
+                  subtext={config.hook_subtext}
+                  typingIntro={hookPreviewTypingOverride ?? config.hook_typing_intro}
+                  replayKey={hookPreviewKey}
+                  showWave={config.hook_show_wave}
+                  isLight={config.widget_theme === "light"}
+                  position={config.widget_position}
+                  onOpen={() => setPreviewView("panel")}
+                />
                 <VoiceLauncherButton
                   label={config.widget_launcher_label}
                   accentColor={config.widget_accent_color}

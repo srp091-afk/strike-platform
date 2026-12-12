@@ -19,7 +19,7 @@ const LAUNCHER_POSITION: Record<VoiceWidgetPosition, string> = {
   "bottom-center": "left-1/2 -translate-x-1/2 items-center",
 };
 
-type HookPhase = "hidden" | "typing" | "visible" | "dismissed";
+type HookVisibilityState = "pending" | "shown" | "dismissed";
 
 function notifyHost(
   type: "ready" | "open" | "close" | "hook",
@@ -39,15 +39,21 @@ export function VoiceWidgetClient({
   initialEmbedOrigin?: string | null;
 }) {
   const [isOpen, setIsOpen] = useState(false);
-  const [hookPhase, setHookPhase] = useState<HookPhase>("hidden");
+  const [hookState, setHookState] = useState<HookVisibilityState>("pending");
   const touchedRef = useRef(false);
   const hasLabel = Boolean(config.widget_launcher_label.trim());
   const hookEnabled = config.hook_enabled && Boolean(config.hook_text.trim());
-  const hookVisible = !isOpen && hookEnabled && (hookPhase === "typing" || hookPhase === "visible");
+  const hookVisible = !isOpen && hookEnabled && hookState === "shown";
+  const hookVisibleRef = useRef(hookVisible);
   const dismissStorageKey = `strike_voice_hook_dismissed_${config.agentId}`;
+
+  useEffect(() => {
+    hookVisibleRef.current = hookVisible;
+  }, [hookVisible]);
 
   const open = useCallback(() => {
     setIsOpen(true);
+    setHookState((current) => (current === "shown" ? "dismissed" : current));
     notifyHost("open", config.widget_position, hasLabel, false);
   }, [config.widget_position, hasLabel]);
 
@@ -62,16 +68,17 @@ export function VoiceWidgetClient({
     } catch {
       // ignore storage errors in restricted iframes
     }
-    setHookPhase("dismissed");
+    setHookState("dismissed");
   }, [dismissStorageKey]);
 
   useEffect(() => {
-    notifyHost("ready", config.widget_position, hasLabel, hookVisible);
-  }, [config.widget_position, hasLabel, hookVisible]);
+    notifyHost("ready", config.widget_position, hasLabel, hookVisibleRef.current);
+  }, [config.widget_position, hasLabel]);
 
   useEffect(() => {
+    if (isOpen) return;
     notifyHost("hook", config.widget_position, hasLabel, hookVisible);
-  }, [config.widget_position, hasLabel, hookVisible]);
+  }, [config.widget_position, hasLabel, hookVisible, isOpen]);
 
   useEffect(() => {
     if (!config.widget_auto_open) return;
@@ -82,34 +89,25 @@ export function VoiceWidgetClient({
   }, [config.widget_auto_open, config.widget_open_delay, open]);
 
   useEffect(() => {
-    if (!hookEnabled || isOpen || hookPhase !== "hidden") return;
+    if (!hookEnabled || isOpen || hookState !== "pending") return;
 
-    let typingTimer: number | null = null;
     const delayMs = Math.max(0, Math.min(30, config.hook_delay_sec)) * 1000;
     const delayTimer = window.setTimeout(() => {
       try {
         if (window.sessionStorage.getItem(dismissStorageKey) === "1") {
-          setHookPhase("dismissed");
+          setHookState("dismissed");
           return;
         }
       } catch {
         // ignore storage errors
       }
-      if (config.hook_typing_intro) {
-        setHookPhase("typing");
-        typingTimer = window.setTimeout(() => {
-          setHookPhase((current) => (current === "typing" ? "visible" : current));
-        }, 850);
-      } else {
-        setHookPhase("visible");
-      }
+      setHookState("shown");
     }, delayMs);
 
     return () => {
       window.clearTimeout(delayTimer);
-      if (typingTimer !== null) window.clearTimeout(typingTimer);
     };
-  }, [config.hook_delay_sec, config.hook_typing_intro, dismissStorageKey, hookEnabled, hookPhase, isOpen]);
+  }, [config.hook_delay_sec, dismissStorageKey, hookEnabled, hookState, isOpen]);
 
   return (
     <div className="pointer-events-none relative h-dvh w-full overflow-hidden">
@@ -166,23 +164,21 @@ export function VoiceWidgetClient({
           isOpen ? "pointer-events-none" : ""
         }`}
       >
-        {hookVisible ? (
-          <VoiceHookBubble
-            text={config.hook_text}
-            subtext={config.hook_subtext}
-            typing={hookPhase === "typing"}
-            showWave={config.hook_show_wave}
-            isLight={config.widget_theme === "light"}
-            accentColor={config.widget_accent_color}
-            position={config.widget_position}
-            className="pointer-events-auto"
-            onOpen={() => {
-              touchedRef.current = true;
-              open();
-            }}
-            onDismiss={dismissHook}
-          />
-        ) : null}
+        <VoiceHookBubble
+          visible={hookVisible}
+          text={config.hook_text}
+          subtext={config.hook_subtext}
+          typingIntro={config.hook_typing_intro}
+          showWave={config.hook_show_wave}
+          isLight={config.widget_theme === "light"}
+          position={config.widget_position}
+          className="pointer-events-auto"
+          onOpen={() => {
+            touchedRef.current = true;
+            open();
+          }}
+          onDismiss={dismissHook}
+        />
 
         <VoiceLauncherButton
           label={config.widget_launcher_label}

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 
 import { normalizeTextForVoiceTts } from "@/lib/voice/tts-normalizer";
-import { parseGeneratedHooksPayload } from "@/lib/voice/hook-generator";
+import {
+  advanceHookDisplayPhase,
+  buildApplyHookVariantPatch,
+  parseGeneratedHooksPayload,
+  resolveInitialHookDisplayPhase,
+} from "@/lib/voice/hook-generator";
 import { readSafeWidgetAvatarUrl, readVoiceConfig, voiceConfigInputSchema } from "@/lib/voice/types";
 import {
   computeSpeechRevealState,
@@ -283,6 +288,36 @@ function runTests() {
     assert.throws(() => parseGeneratedHooksPayload('{"variants":[]}'));
     assert.throws(() => parseGeneratedHooksPayload("not json"));
     pass("parseGeneratedHooksPayload validates 4 variants and strips fences & leading emoji");
+  }
+
+  // 7. Applying hook variant preserves launcher label by default & typing phase transitions cleanly
+  {
+    const sampleVariant = {
+      angle: "Подбор",
+      launcher_label: "Подобрать шины",
+      hook_text: "Подберу шины под вашу модель и сезон за 30 секунд",
+      hook_subtext: "Голосом или текстом • ответ сразу",
+    };
+
+    const defaultPatch = buildApplyHookVariantPatch(sampleVariant);
+    assert.deepEqual(defaultPatch, {
+      hook_text: sampleVariant.hook_text,
+      hook_subtext: sampleVariant.hook_subtext,
+      hook_enabled: true,
+    });
+    assert.equal("widget_launcher_label" in defaultPatch, false);
+
+    const patchWithLabel = buildApplyHookVariantPatch(sampleVariant, { applyLauncherLabel: true });
+    assert.equal(patchWithLabel.widget_launcher_label, "Подобрать шины");
+
+    assert.equal(resolveInitialHookDisplayPhase("", true), "none");
+    assert.equal(resolveInitialHookDisplayPhase("   ", false), "none");
+    assert.equal(resolveInitialHookDisplayPhase("Подберу шины", false), "revealed");
+    const startTyping = resolveInitialHookDisplayPhase("Подберу шины", true);
+    assert.equal(startTyping, "typing");
+    assert.equal(advanceHookDisplayPhase(startTyping, "Подберу шины"), "revealed");
+    assert.equal(advanceHookDisplayPhase(startTyping, "  "), "none");
+    pass("buildApplyHookVariantPatch preserves launcher label by default and hook typing phase advances cleanly");
   }
 
   console.log(`\nALL ${passed} WIDGET CHAT & AVATAR TESTS PASSED`);

@@ -51,8 +51,8 @@ const VOICE_EMBED_SCRIPT = `(function () {
       style.width = narrow ? "calc(100vw - 16px)" : "min(416px, calc(100vw - 16px))";
       style.height = "min(604px, calc(100dvh - 16px))";
     } else if (hookVisible) {
-      style.width = narrow ? "calc(100vw - 16px)" : "344px";
-      style.height = "224px";
+      style.width = narrow ? "calc(100vw - 16px)" : "352px";
+      style.height = "240px";
     } else {
       style.width = hasLabel ? "280px" : "84px";
       style.height = "84px";
