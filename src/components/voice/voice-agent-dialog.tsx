@@ -1718,6 +1718,8 @@ export function VoiceAgentDialog({
                   <TabsContent value="widget">
                     <VoiceWidgetBuilder
                       agentId={persistedId}
+                      draftName={draft.name}
+                      draftInstructions={draft.system_prompt}
                       demoUsedSeconds={demoUsedSeconds}
                       hasUnsavedChanges={dirty}
                       saving={saving}

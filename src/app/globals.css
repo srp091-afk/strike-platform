@@ -589,6 +589,107 @@ button[role="switch"] > span[aria-hidden="true"] {
   animation: voice-card-reveal 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes voice-eq-bar {
+  0%,
+  100% {
+    transform: scaleY(0.36);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@utility animate-voice-eq {
+  transform-origin: bottom center;
+  animation: voice-eq-bar 1.35s ease-in-out infinite;
+}
+
+@keyframes voice-launcher-shimmer {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+    opacity: 0;
+  }
+  6% {
+    opacity: 1;
+  }
+  18% {
+    transform: translateX(260%) skewX(-18deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(260%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+@utility animate-voice-shimmer {
+  animation: voice-launcher-shimmer 6.6s ease-in-out infinite;
+}
+
+@keyframes voice-launcher-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  24% {
+    transform: scale(1.36);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.36);
+    opacity: 0;
+  }
+}
+
+@utility animate-voice-pulse {
+  animation: voice-launcher-pulse 5.6s ease-out infinite;
+}
+
+@keyframes voice-hand-wave {
+  0% {
+    transform: rotate(0deg);
+  }
+  16% {
+    transform: rotate(16deg);
+  }
+  32% {
+    transform: rotate(-10deg);
+  }
+  48% {
+    transform: rotate(14deg);
+  }
+  64% {
+    transform: rotate(-6deg);
+  }
+  80%,
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@utility animate-voice-wave {
+  display: inline-block;
+  transform-origin: 70% 70%;
+  animation: voice-hand-wave 1.15s ease-in-out 1 both;
+}
+
+@keyframes voice-hook-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@utility animate-voice-hook {
+  animation: voice-hook-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .strike-badge::after,
   .cta-shell-sheen .cta-face::before,
@@ -598,7 +699,12 @@ button[role="switch"] > span[aria-hidden="true"] {
   .quiz-reveal,
   .quiz-calc-dot,
   .animate-voice-word,
-  .animate-voice-card {
+  .animate-voice-card,
+  .animate-voice-eq,
+  .animate-voice-shimmer,
+  .animate-voice-pulse,
+  .animate-voice-wave,
+  .animate-voice-hook {
     animation: none;
   }
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { normalizeTextForVoiceTts } from "@/lib/voice/tts-normalizer";
+import { parseGeneratedHooksPayload } from "@/lib/voice/hook-generator";
 import { readSafeWidgetAvatarUrl, readVoiceConfig, voiceConfigInputSchema } from "@/lib/voice/types";
 import {
   computeSpeechRevealState,
@@ -101,6 +102,14 @@ function runTests() {
     assert.equal(legacy.allow_view_switch, true);
     assert.equal(legacy.bubble_style, "soft");
     assert.equal(legacy.sync_text_with_speech, true);
+    assert.equal(legacy.launcher_style, "accent");
+    assert.equal(legacy.launcher_animation, "none");
+    assert.equal(legacy.hook_enabled, false);
+    assert.equal(legacy.hook_text, "");
+    assert.equal(legacy.hook_subtext, "");
+    assert.equal(legacy.hook_delay_sec, 4);
+    assert.equal(legacy.hook_show_wave, true);
+    assert.equal(legacy.hook_typing_intro, true);
 
     const updated = readVoiceConfig({
       visual_mode: "avatar",
@@ -110,6 +119,14 @@ function runTests() {
       allow_view_switch: false,
       bubble_style: "assistant_accent",
       sync_text_with_speech: false,
+      launcher_style: "dark_glass",
+      launcher_animation: "equalizer",
+      hook_enabled: true,
+      hook_text: "Подберу шины под вашу модель за 30 секунд",
+      hook_subtext: "Голосом или текстом • ответ сразу",
+      hook_delay_sec: 7,
+      hook_show_wave: false,
+      hook_typing_intro: false,
     });
     assert.equal(updated.visual_mode, "avatar");
     assert.equal(updated.avatar_url, "/assets/avatars/elena.jpg");
@@ -118,6 +135,21 @@ function runTests() {
     assert.equal(updated.allow_view_switch, false);
     assert.equal(updated.bubble_style, "assistant_accent");
     assert.equal(updated.sync_text_with_speech, false);
+    assert.equal(updated.launcher_style, "dark_glass");
+    assert.equal(updated.launcher_animation, "equalizer");
+    assert.equal(updated.hook_enabled, true);
+    assert.equal(updated.hook_text, "Подберу шины под вашу модель за 30 секунд");
+    assert.equal(updated.hook_subtext, "Голосом или текстом • ответ сразу");
+    assert.equal(updated.hook_delay_sec, 7);
+    assert.equal(updated.hook_show_wave, false);
+    assert.equal(updated.hook_typing_intro, false);
+
+    assert.equal(readVoiceConfig({ launcher_style: "invalid", launcher_animation: "flash" }).launcher_style, "accent");
+    assert.equal(readVoiceConfig({ launcher_style: "invalid", launcher_animation: "flash" }).launcher_animation, "none");
+    assert.equal(readVoiceConfig({ hook_delay_sec: 99 }).hook_delay_sec, 30);
+    assert.equal(voiceConfigInputSchema.safeParse({ launcher_style: "light", launcher_animation: "shimmer" }).success, true);
+    assert.equal(voiceConfigInputSchema.safeParse({ launcher_style: "neon" }).success, false);
+    assert.equal(voiceConfigInputSchema.safeParse({ hook_delay_sec: 31 }).success, false);
 
     assert.equal(readVoiceConfig({ bubble_style: "user_accent" }).bubble_style, "user_accent");
     assert.equal(readVoiceConfig({ bubble_style: "unexpected_value" }).bubble_style, "soft");
@@ -206,6 +238,51 @@ function runTests() {
     const fastDur = estimateSpeechDurationSec("Это тестовая фраза для проверки скорости речи.", 1.3);
     assert.ok(normalDur > fastDur);
     pass("computeSpeechRevealState reveals words and atomic link cards cleanly across 0%, mid, and 100%");
+  }
+
+  // 6. AI Hook Generator response parser & schema validation
+  {
+    const fencedJson = [
+      "```json",
+      JSON.stringify({
+        variants: [
+          {
+            angle: "Подбор",
+            launcher_label: "Подобрать шины",
+            hook_text: "👋 Подберу шины под вашу модель и сезон за 30 секунд",
+            hook_subtext: "Голосом или текстом • ответ сразу",
+          },
+          {
+            angle: "Цена и наличие",
+            launcher_label: "Узнать цену",
+            hook_text: "Подскажу наличие и точную цену по вашему размеру",
+            hook_subtext: "Без номера телефона и ожидания",
+          },
+          {
+            angle: "Экспертный совет",
+            launcher_label: "Совет мастера",
+            hook_text: "Сравню 2–3 подходящие модели шин без переплаты",
+            hook_subtext: "Честный подбор за минуту",
+          },
+          {
+            angle: "Быстрый старт",
+            launcher_label: "Проверить склад",
+            hook_text: "Сразу проверю остатки на складе и время доставки",
+            hook_subtext: "Ответ за несколько секунд",
+          },
+        ],
+      }),
+      "```",
+    ].join("\n");
+
+    const variants = parseGeneratedHooksPayload(fencedJson);
+    assert.equal(variants.length, 4);
+    assert.equal(variants[0]!.hook_text, "Подберу шины под вашу модель и сезон за 30 секунд");
+    assert.equal(variants[1]!.launcher_label, "Узнать цену");
+
+    assert.throws(() => parseGeneratedHooksPayload('{"variants":[]}'));
+    assert.throws(() => parseGeneratedHooksPayload("not json"));
+    pass("parseGeneratedHooksPayload validates 4 variants and strips fences & leading emoji");
   }
 
   console.log(`\nALL ${passed} WIDGET CHAT & AVATAR TESTS PASSED`);

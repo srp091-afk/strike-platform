@@ -1,11 +1,16 @@
 "use client";
 
-import { Mic } from "lucide-react";
+import { Mic, X } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 import type { VoiceSphereState } from "@/components/voice/voice-sphere";
 import { cn } from "@/lib/utils";
-import type { VoiceWidgetVisualMode } from "@/lib/voice/types";
+import type {
+  VoiceWidgetLauncherAnimation,
+  VoiceWidgetLauncherStyle,
+  VoiceWidgetPosition,
+  VoiceWidgetVisualMode,
+} from "@/lib/voice/types";
 
 function getInitial(title: string): string {
   const clean = title.trim();
@@ -259,6 +264,17 @@ export function VoiceHeaderAvatar({
   );
 }
 
+function EqualizerBars({ color }: { color: string }) {
+  return (
+    <span aria-hidden="true" className="inline-flex h-3.5 items-end gap-[2.5px] shrink-0">
+      <span className="h-2.5 w-[2.5px] rounded-full animate-voice-eq" style={{ backgroundColor: color, animationDelay: "0ms" }} />
+      <span className="h-3.5 w-[2.5px] rounded-full animate-voice-eq" style={{ backgroundColor: color, animationDelay: "180ms" }} />
+      <span className="h-2 w-[2.5px] rounded-full animate-voice-eq" style={{ backgroundColor: color, animationDelay: "360ms" }} />
+      <span className="h-3 w-[2.5px] rounded-full animate-voice-eq" style={{ backgroundColor: color, animationDelay: "120ms" }} />
+    </span>
+  );
+}
+
 /** Общая плавающая кнопка-лаунчер для embed-виджета и Live-превью в админке. */
 export function VoiceLauncherButton({
   label,
@@ -267,6 +283,8 @@ export function VoiceLauncherButton({
   visualMode,
   avatarUrl,
   showAvatarOnLauncher,
+  launcherStyle = "accent",
+  launcherAnimation = "none",
   onClick,
   className,
   ariaLabel = "Открыть голосовой виджет",
@@ -279,6 +297,8 @@ export function VoiceLauncherButton({
   visualMode: VoiceWidgetVisualMode;
   avatarUrl: string | null | undefined;
   showAvatarOnLauncher: boolean;
+  launcherStyle?: VoiceWidgetLauncherStyle;
+  launcherAnimation?: VoiceWidgetLauncherAnimation;
   onClick?: () => void;
   className?: string;
   ariaLabel?: string;
@@ -287,6 +307,10 @@ export function VoiceLauncherButton({
 }) {
   const hasLabel = Boolean(label.trim());
   const useAvatar = visualMode === "avatar" && Boolean(avatarUrl) && showAvatarOnLauncher;
+  const isDarkGlass = launcherStyle === "dark_glass";
+  const isLightCapsule = launcherStyle === "light";
+  const eqColor = launcherStyle === "accent" ? "#ffffff" : accentColor;
+  const effectivePulseColor = launcherStyle === "accent" ? "#ffffff" : glowColor || accentColor;
 
   return (
     <button
@@ -296,35 +320,205 @@ export function VoiceLauncherButton({
       aria-hidden={ariaHidden}
       tabIndex={tabIndex}
       className={cn(
-        "flex items-center gap-2.5 rounded-full text-[#ffffff] shadow-xl transition-all duration-300 ease-out hover:scale-105 active:scale-95",
+        "relative flex items-center gap-2.5 rounded-full transition-all duration-200 ease-out hover:-translate-y-0.5 active:scale-[0.98]",
         hasLabel ? "h-14 pr-5 pl-2.5" : "size-14 justify-center",
+        isDarkGlass
+          ? "border border-white/15 bg-zinc-950/90 text-[#ffffff] shadow-[0_14px_34px_-10px_rgba(0,0,0,0.65)] ring-1 ring-inset ring-white/[0.06] backdrop-blur-md"
+          : isLightCapsule
+            ? "border border-neutral-200/90 bg-[#ffffff] text-neutral-900 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.18)] ring-1 ring-inset ring-black/[0.03]"
+            : "text-[#ffffff] ring-1 ring-inset ring-white/20",
         className,
       )}
-      style={{
-        background: `radial-gradient(circle at 30% 30%, ${glowColor}, ${accentColor})`,
-        boxShadow: `0 10px 28px -6px ${accentColor}`,
-      }}
+      style={
+        launcherStyle === "accent"
+          ? {
+              backgroundColor: accentColor,
+              boxShadow: `0 12px 28px -10px rgba(15,23,42,0.42), 0 6px 16px -6px ${accentColor}66`,
+            }
+          : undefined
+      }
     >
+      {launcherAnimation === "shimmer" ? (
+        <span aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-full">
+          <span
+            className={cn(
+              "animate-voice-shimmer absolute -inset-y-2 left-0 w-1/3",
+              isLightCapsule
+                ? "bg-gradient-to-r from-transparent via-black/[0.06] to-transparent"
+                : "bg-gradient-to-r from-transparent via-white/25 to-transparent",
+            )}
+          />
+        </span>
+      ) : null}
+
       {useAvatar ? (
-        <span className="relative block size-9 shrink-0 rounded-full ring-2 ring-[#ffffff]/80">
-          <span className="block size-full overflow-hidden rounded-full bg-zinc-900">
+        <span className="relative block size-9 shrink-0 rounded-full">
+          {launcherAnimation === "pulse" ? (
+            <span
+              aria-hidden="true"
+              className="animate-voice-pulse pointer-events-none absolute -inset-0.5 rounded-full border-2"
+              style={{ borderColor: effectivePulseColor }}
+            />
+          ) : null}
+          <span
+            className={cn(
+              "relative block size-full overflow-hidden rounded-full bg-zinc-900 ring-2",
+              launcherStyle === "accent" ? "ring-[#ffffff]/80" : "",
+            )}
+            style={launcherStyle !== "accent" ? { boxShadow: `0 0 0 2px ${accentColor}` } : undefined}
+          >
             <AvatarImage src={avatarUrl} alt={label || "Ассистент"} fallbackLabel={label || "A"} className="text-xs" />
           </span>
           <span
             aria-hidden="true"
-            className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-[#09090b] bg-emerald-400"
+            className={cn(
+              "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 bg-emerald-400",
+              isLightCapsule ? "border-[#ffffff]" : "border-[#09090b]",
+            )}
           />
         </span>
       ) : (
-        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-black/25 backdrop-blur-xs">
-          <Mic className="size-4 text-[#ffffff]" strokeWidth={2.2} />
+        <span
+          className={cn(
+            "relative grid size-9 shrink-0 place-items-center rounded-full",
+            launcherStyle === "accent" ? "bg-black/20 backdrop-blur-xs" : "",
+          )}
+          style={
+            launcherStyle !== "accent"
+              ? {
+                  backgroundColor: isLightCapsule ? `${accentColor}14` : `${accentColor}24`,
+                  color: accentColor,
+                }
+              : undefined
+          }
+        >
+          {launcherAnimation === "pulse" ? (
+            <span
+              aria-hidden="true"
+              className="animate-voice-pulse pointer-events-none absolute -inset-0.5 rounded-full border-2"
+              style={{ borderColor: effectivePulseColor }}
+            />
+          ) : null}
+          {!hasLabel && launcherAnimation === "equalizer" ? (
+            <EqualizerBars color={eqColor} />
+          ) : (
+            <Mic className="size-4" strokeWidth={2.2} />
+          )}
         </span>
       )}
+
       {hasLabel ? (
-        <span className="max-w-[160px] truncate text-sm font-semibold tracking-tight text-[#ffffff]">
-          {label}
+        <span className="relative flex min-w-0 items-center gap-2">
+          <span className="max-w-[160px] truncate text-sm font-semibold tracking-tight">{label}</span>
+          {launcherAnimation === "equalizer" ? <EqualizerBars color={eqColor} /> : null}
         </span>
       ) : null}
     </button>
+  );
+}
+
+const HOOK_TAIL_ALIGN: Record<VoiceWidgetPosition, string> = {
+  "bottom-right": "right-6",
+  "bottom-left": "left-6",
+  "bottom-center": "left-1/2 -translate-x-1/2",
+};
+
+/** Всплывающее облачко-хук над кнопкой-лаунчером. */
+export function VoiceHookBubble({
+  text,
+  subtext,
+  typing = false,
+  showWave = true,
+  isLight,
+  accentColor,
+  position = "bottom-right",
+  onOpen,
+  onDismiss,
+  className,
+}: {
+  text: string;
+  subtext?: string;
+  typing?: boolean;
+  showWave?: boolean;
+  isLight: boolean;
+  accentColor: string;
+  position?: VoiceWidgetPosition;
+  onOpen?: () => void;
+  onDismiss?: () => void;
+  className?: string;
+}) {
+  return (
+    <div
+      role="dialog"
+      aria-label="Приглашение к диалогу"
+      onClick={onOpen}
+      className={cn(
+        "animate-voice-hook group relative w-max max-w-[295px] cursor-pointer rounded-2xl border px-4 py-3 pr-8 text-left shadow-2xl backdrop-blur-md transition-transform duration-150 hover:-translate-y-0.5 sm:max-w-[310px]",
+        isLight
+          ? "studio-ink border-neutral-200/90 bg-[#ffffff]/95 text-neutral-900"
+          : "theme-dark border-white/15 bg-zinc-950/92 text-[#ffffff]",
+        className,
+      )}
+    >
+      {onDismiss ? (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onDismiss();
+          }}
+          aria-label="Скрыть подсказку"
+          className={cn(
+            "absolute top-2 right-2 grid size-6 place-items-center rounded-full transition-colors",
+            isLight
+              ? "text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
+              : "text-zinc-400 hover:bg-white/10 hover:text-white",
+          )}
+        >
+          <X className="size-3.5" strokeWidth={2} />
+        </button>
+      ) : null}
+
+      {typing ? (
+        <div className="flex h-6 items-center gap-1.5 px-1" aria-label="Ассистент печатает">
+          <span className="size-1.5 animate-bounce rounded-full bg-current opacity-70 [animation-delay:-0.2s]" />
+          <span className="size-1.5 animate-bounce rounded-full bg-current opacity-70 [animation-delay:-0.1s]" />
+          <span className="size-1.5 animate-bounce rounded-full bg-current opacity-70" />
+        </div>
+      ) : (
+        <div className="grid gap-1">
+          <p className="text-[13px] font-medium leading-snug">
+            {showWave ? (
+              <span aria-hidden="true" className="animate-voice-wave mr-1.5">
+                👋
+              </span>
+            ) : null}
+            <span>{text}</span>
+          </p>
+          {subtext?.trim() ? (
+            <p className="flex items-center gap-1.5 text-[11px] leading-tight opacity-70">
+              <span
+                aria-hidden="true"
+                className="size-1.5 shrink-0 rounded-full"
+                style={{ backgroundColor: accentColor }}
+              />
+              <span className="truncate">{subtext}</span>
+            </p>
+          ) : null}
+        </div>
+      )}
+
+      {/* Аккуратный хвостик-привязка к кнопке */}
+      <span
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute -bottom-1.5 size-3 rotate-45 border-r border-b",
+          HOOK_TAIL_ALIGN[position],
+          isLight
+            ? "border-neutral-200/90 bg-[#ffffff]/95"
+            : "border-white/15 bg-zinc-950/92",
+        )}
+      />
+    </div>
   );
 }

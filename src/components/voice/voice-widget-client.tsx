@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { VoiceLauncherButton } from "@/components/voice/voice-avatar-stage";
+import { VoiceHookBubble, VoiceLauncherButton } from "@/components/voice/voice-avatar-stage";
 import { VoiceSpherePlayer } from "@/components/voice/voice-sphere-player";
 import type { PublicVoiceWidgetConfig } from "@/lib/voice/pipeline";
 import type { VoiceWidgetPosition } from "@/lib/voice/types";
@@ -14,14 +14,21 @@ const PANEL_POSITION: Record<VoiceWidgetPosition, string> = {
 };
 
 const LAUNCHER_POSITION: Record<VoiceWidgetPosition, string> = {
-  "bottom-right": "right-3",
-  "bottom-left": "left-3",
-  "bottom-center": "left-1/2 -translate-x-1/2",
+  "bottom-right": "right-3 items-end",
+  "bottom-left": "left-3 items-start",
+  "bottom-center": "left-1/2 -translate-x-1/2 items-center",
 };
 
-function notifyHost(type: "ready" | "open" | "close", position: VoiceWidgetPosition, hasLabel: boolean) {
+type HookPhase = "hidden" | "typing" | "visible" | "dismissed";
+
+function notifyHost(
+  type: "ready" | "open" | "close" | "hook",
+  position: VoiceWidgetPosition,
+  hasLabel: boolean,
+  hookVisible: boolean,
+) {
   if (typeof window === "undefined" || window.parent === window) return;
-  window.parent.postMessage({ source: "strike-voice-widget", type, position, hasLabel }, "*");
+  window.parent.postMessage({ source: "strike-voice-widget", type, position, hasLabel, hookVisible }, "*");
 }
 
 export function VoiceWidgetClient({
@@ -32,22 +39,39 @@ export function VoiceWidgetClient({
   initialEmbedOrigin?: string | null;
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [hookPhase, setHookPhase] = useState<HookPhase>("hidden");
   const touchedRef = useRef(false);
   const hasLabel = Boolean(config.widget_launcher_label.trim());
+  const hookEnabled = config.hook_enabled && Boolean(config.hook_text.trim());
+  const hookVisible = !isOpen && hookEnabled && (hookPhase === "typing" || hookPhase === "visible");
+  const dismissStorageKey = `strike_voice_hook_dismissed_${config.agentId}`;
 
   const open = useCallback(() => {
     setIsOpen(true);
-    notifyHost("open", config.widget_position, hasLabel);
+    notifyHost("open", config.widget_position, hasLabel, false);
   }, [config.widget_position, hasLabel]);
 
   const close = useCallback(() => {
     setIsOpen(false);
-    notifyHost("close", config.widget_position, hasLabel);
+    notifyHost("close", config.widget_position, hasLabel, false);
   }, [config.widget_position, hasLabel]);
 
+  const dismissHook = useCallback(() => {
+    try {
+      window.sessionStorage.setItem(dismissStorageKey, "1");
+    } catch {
+      // ignore storage errors in restricted iframes
+    }
+    setHookPhase("dismissed");
+  }, [dismissStorageKey]);
+
   useEffect(() => {
-    notifyHost("ready", config.widget_position, hasLabel);
-  }, [config.widget_position, hasLabel]);
+    notifyHost("ready", config.widget_position, hasLabel, hookVisible);
+  }, [config.widget_position, hasLabel, hookVisible]);
+
+  useEffect(() => {
+    notifyHost("hook", config.widget_position, hasLabel, hookVisible);
+  }, [config.widget_position, hasLabel, hookVisible]);
 
   useEffect(() => {
     if (!config.widget_auto_open) return;
@@ -56,6 +80,36 @@ export function VoiceWidgetClient({
     }, Math.max(1, config.widget_open_delay) * 1000);
     return () => window.clearTimeout(timer);
   }, [config.widget_auto_open, config.widget_open_delay, open]);
+
+  useEffect(() => {
+    if (!hookEnabled || isOpen || hookPhase !== "hidden") return;
+
+    let typingTimer: number | null = null;
+    const delayMs = Math.max(0, Math.min(30, config.hook_delay_sec)) * 1000;
+    const delayTimer = window.setTimeout(() => {
+      try {
+        if (window.sessionStorage.getItem(dismissStorageKey) === "1") {
+          setHookPhase("dismissed");
+          return;
+        }
+      } catch {
+        // ignore storage errors
+      }
+      if (config.hook_typing_intro) {
+        setHookPhase("typing");
+        typingTimer = window.setTimeout(() => {
+          setHookPhase((current) => (current === "typing" ? "visible" : current));
+        }, 850);
+      } else {
+        setHookPhase("visible");
+      }
+    }, delayMs);
+
+    return () => {
+      window.clearTimeout(delayTimer);
+      if (typingTimer !== null) window.clearTimeout(typingTimer);
+    };
+  }, [config.hook_delay_sec, config.hook_typing_intro, dismissStorageKey, hookEnabled, hookPhase, isOpen]);
 
   return (
     <div className="pointer-events-none relative h-dvh w-full overflow-hidden">
@@ -106,24 +160,50 @@ export function VoiceWidgetClient({
         />
       </section>
 
-      {/* Свёрнутый лаунчер в углу */}
-      <VoiceLauncherButton
-        label={config.widget_launcher_label}
-        accentColor={config.widget_accent_color}
-        glowColor={config.widget_sphere_color}
-        visualMode={config.visual_mode}
-        avatarUrl={config.avatar_url}
-        showAvatarOnLauncher={config.show_avatar_on_launcher}
-        ariaHidden={isOpen}
-        tabIndex={isOpen ? -1 : 0}
-        onClick={() => {
-          touchedRef.current = true;
-          open();
-        }}
-        className={`absolute bottom-3 ${LAUNCHER_POSITION[config.widget_position]} ${
-          isOpen ? "pointer-events-none scale-75 opacity-0" : "pointer-events-auto scale-100 opacity-100"
+      {/* Свёрнутый лаунчер и всплывающий хук над кнопкой */}
+      <div
+        className={`absolute bottom-3 flex flex-col gap-3 ${LAUNCHER_POSITION[config.widget_position]} ${
+          isOpen ? "pointer-events-none" : ""
         }`}
-      />
+      >
+        {hookVisible ? (
+          <VoiceHookBubble
+            text={config.hook_text}
+            subtext={config.hook_subtext}
+            typing={hookPhase === "typing"}
+            showWave={config.hook_show_wave}
+            isLight={config.widget_theme === "light"}
+            accentColor={config.widget_accent_color}
+            position={config.widget_position}
+            className="pointer-events-auto"
+            onOpen={() => {
+              touchedRef.current = true;
+              open();
+            }}
+            onDismiss={dismissHook}
+          />
+        ) : null}
+
+        <VoiceLauncherButton
+          label={config.widget_launcher_label}
+          accentColor={config.widget_accent_color}
+          glowColor={config.widget_sphere_color}
+          visualMode={config.visual_mode}
+          avatarUrl={config.avatar_url}
+          showAvatarOnLauncher={config.show_avatar_on_launcher}
+          launcherStyle={config.launcher_style}
+          launcherAnimation={config.launcher_animation}
+          ariaHidden={isOpen}
+          tabIndex={isOpen ? -1 : 0}
+          onClick={() => {
+            touchedRef.current = true;
+            open();
+          }}
+          className={
+            isOpen ? "pointer-events-none scale-75 opacity-0" : "pointer-events-auto scale-100 opacity-100"
+          }
+        />
+      </div>
     </div>
   );
 }

@@ -64,6 +64,14 @@ export type PublicVoiceWidgetConfig = {
   allow_view_switch: boolean;
   bubble_style: VoiceAgentConfig["bubble_style"];
   sync_text_with_speech: boolean;
+  launcher_style: VoiceAgentConfig["launcher_style"];
+  launcher_animation: VoiceAgentConfig["launcher_animation"];
+  hook_enabled: boolean;
+  hook_text: string;
+  hook_subtext: string;
+  hook_delay_sec: number;
+  hook_show_wave: boolean;
+  hook_typing_intro: boolean;
   max_session_seconds: number;
 };
 
@@ -118,6 +126,14 @@ export function toPublicWidgetConfig(agent: LoadedVoiceAgent, maxSessionSecondsO
     allow_view_switch: config.allow_view_switch,
     bubble_style: config.bubble_style,
     sync_text_with_speech: config.sync_text_with_speech,
+    launcher_style: config.launcher_style,
+    launcher_animation: config.launcher_animation,
+    hook_enabled: config.hook_enabled,
+    hook_text: config.hook_text,
+    hook_subtext: config.hook_subtext,
+    hook_delay_sec: config.hook_delay_sec,
+    hook_show_wave: config.hook_show_wave,
+    hook_typing_intro: config.hook_typing_intro,
     max_session_seconds: maxSessionSecondsOverride ?? config.max_session_seconds,
   };
 }

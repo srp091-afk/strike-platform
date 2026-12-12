@@ -140,6 +140,22 @@ export type VoiceWidgetDialogMode = (typeof VOICE_WIDGET_DIALOG_MODES)[number];
 export const VOICE_WIDGET_BUBBLE_STYLES = ["soft", "user_accent", "assistant_accent"] as const;
 export type VoiceWidgetBubbleStyle = (typeof VOICE_WIDGET_BUBBLE_STYLES)[number];
 
+export const VOICE_WIDGET_LAUNCHER_STYLES = ["accent", "dark_glass", "light"] as const;
+export type VoiceWidgetLauncherStyle = (typeof VOICE_WIDGET_LAUNCHER_STYLES)[number];
+
+export const VOICE_WIDGET_LAUNCHER_ANIMATIONS = ["none", "equalizer", "shimmer", "pulse"] as const;
+export type VoiceWidgetLauncherAnimation = (typeof VOICE_WIDGET_LAUNCHER_ANIMATIONS)[number];
+
+export const VOICE_HOOK_TONES = ["expert", "friendly", "sales"] as const;
+export type VoiceHookTone = (typeof VOICE_HOOK_TONES)[number];
+
+export type VoiceHookVariant = {
+  angle: string;
+  launcher_label: string;
+  hook_text: string;
+  hook_subtext: string;
+};
+
 export type VoiceStyleTag = "business" | "friendly" | "energetic" | "calm" | "deep" | "conversational";
 
 export const VOICE_STYLE_LABELS: Record<VoiceStyleTag, string> = {
@@ -462,6 +478,14 @@ export type VoiceAgentConfig = {
   allow_view_switch: boolean;
   bubble_style: VoiceWidgetBubbleStyle;
   sync_text_with_speech: boolean;
+  launcher_style: VoiceWidgetLauncherStyle;
+  launcher_animation: VoiceWidgetLauncherAnimation;
+  hook_enabled: boolean;
+  hook_text: string;
+  hook_subtext: string;
+  hook_delay_sec: number;
+  hook_show_wave: boolean;
+  hook_typing_intro: boolean;
   allowed_domains: string[];
   max_session_seconds: number;
   daily_minutes_limit: number;
@@ -525,6 +549,14 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   allow_view_switch: true,
   bubble_style: "soft",
   sync_text_with_speech: true,
+  launcher_style: "accent",
+  launcher_animation: "none",
+  hook_enabled: false,
+  hook_text: "",
+  hook_subtext: "",
+  hook_delay_sec: 4,
+  hook_show_wave: true,
+  hook_typing_intro: true,
   allowed_domains: [],
   max_session_seconds: 300,
   daily_minutes_limit: 60,
@@ -717,6 +749,14 @@ export const voiceConfigInputSchema = z.object({
   allow_view_switch: z.boolean().optional(),
   bubble_style: z.enum(VOICE_WIDGET_BUBBLE_STYLES).optional(),
   sync_text_with_speech: z.boolean().optional(),
+  launcher_style: z.enum(VOICE_WIDGET_LAUNCHER_STYLES).optional(),
+  launcher_animation: z.enum(VOICE_WIDGET_LAUNCHER_ANIMATIONS).optional(),
+  hook_enabled: z.boolean().optional(),
+  hook_text: z.string().trim().max(120).nullable().optional(),
+  hook_subtext: z.string().trim().max(70).nullable().optional(),
+  hook_delay_sec: z.number().int().min(0).max(30).optional(),
+  hook_show_wave: z.boolean().optional(),
+  hook_typing_intro: z.boolean().optional(),
   allowed_domains: z.array(z.string().trim().min(1).max(255)).max(50).optional(),
   max_session_seconds: z.number().int().min(30).max(1800).optional(),
   daily_minutes_limit: z.number().int().min(0).max(100000).optional(),
@@ -793,6 +833,14 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
   const bubbleStyle = VOICE_WIDGET_BUBBLE_STYLES.includes(source.bubble_style as VoiceWidgetBubbleStyle)
     ? (source.bubble_style as VoiceWidgetBubbleStyle)
     : DEFAULT_VOICE_CONFIG.bubble_style;
+  const launcherStyle = VOICE_WIDGET_LAUNCHER_STYLES.includes(source.launcher_style as VoiceWidgetLauncherStyle)
+    ? (source.launcher_style as VoiceWidgetLauncherStyle)
+    : DEFAULT_VOICE_CONFIG.launcher_style;
+  const launcherAnimation = VOICE_WIDGET_LAUNCHER_ANIMATIONS.includes(
+    source.launcher_animation as VoiceWidgetLauncherAnimation,
+  )
+    ? (source.launcher_animation as VoiceWidgetLauncherAnimation)
+    : DEFAULT_VOICE_CONFIG.launcher_animation;
 
   return {
     language: readString(source.language, DEFAULT_VOICE_CONFIG.language, 16),
@@ -832,6 +880,14 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     allow_view_switch: source.allow_view_switch !== false,
     bubble_style: bubbleStyle,
     sync_text_with_speech: source.sync_text_with_speech !== false,
+    launcher_style: launcherStyle,
+    launcher_animation: launcherAnimation,
+    hook_enabled: source.hook_enabled === true,
+    hook_text: readStringAllowEmpty(source.hook_text, DEFAULT_VOICE_CONFIG.hook_text, 120),
+    hook_subtext: readStringAllowEmpty(source.hook_subtext, DEFAULT_VOICE_CONFIG.hook_subtext, 70),
+    hook_delay_sec: clampInt(source.hook_delay_sec, DEFAULT_VOICE_CONFIG.hook_delay_sec, 0, 30),
+    hook_show_wave: source.hook_show_wave !== false,
+    hook_typing_intro: source.hook_typing_intro !== false,
     allowed_domains: [...new Set(domains)],
     max_session_seconds: clampInt(source.max_session_seconds, DEFAULT_VOICE_CONFIG.max_session_seconds, 30, 1800),
     daily_minutes_limit: clampInt(source.daily_minutes_limit, DEFAULT_VOICE_CONFIG.daily_minutes_limit, 0, 100000),

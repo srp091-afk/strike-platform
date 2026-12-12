@@ -1,12 +1,12 @@
 "use client";
 
-import { AlertTriangle, Check, Copy, ExternalLink, Globe, Loader2, Plus, ShieldCheck, Trash2, UploadCloud, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { AlertTriangle, Check, Copy, ExternalLink, Globe, Loader2, Plus, RefreshCw, ShieldCheck, Sparkles, Trash2, UploadCloud, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toaster";
-import { VoiceLauncherButton } from "@/components/voice/voice-avatar-stage";
+import { VoiceHookBubble, VoiceLauncherButton } from "@/components/voice/voice-avatar-stage";
 import { VoiceDemoCard } from "@/components/voice/voice-demo-card";
 import { VoiceSpherePlayer } from "@/components/voice/voice-sphere-player";
 import { activeAccountHeader } from "@/lib/active-account";
@@ -16,6 +16,8 @@ import {
   normalizeAllowedDomain,
   VOICE_WIDGET_POSITIONS,
   type VoiceAgentConfig,
+  type VoiceHookTone,
+  type VoiceHookVariant,
   type VoiceWidgetPosition,
 } from "@/lib/voice/types";
 
@@ -31,13 +33,15 @@ const POSITION_LABELS: Record<VoiceWidgetPosition, string> = {
 };
 
 const PREVIEW_ALIGN: Record<VoiceWidgetPosition, string> = {
-  "bottom-left": "justify-start",
-  "bottom-center": "justify-center",
-  "bottom-right": "justify-end",
+  "bottom-left": "items-start",
+  "bottom-center": "items-center",
+  "bottom-right": "items-end",
 };
 
 export function VoiceWidgetBuilder({
   agentId,
+  draftName,
+  draftInstructions,
   demoUsedSeconds = 0,
   hasUnsavedChanges,
   saving,
@@ -46,6 +50,8 @@ export function VoiceWidgetBuilder({
   onSaveAgent,
 }: {
   agentId: string | null;
+  draftName?: string;
+  draftInstructions?: string;
   demoUsedSeconds?: number;
   hasUnsavedChanges: boolean;
   saving: boolean;
@@ -60,7 +66,90 @@ export function VoiceWidgetBuilder({
   const [copied, setCopied] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [syncDemoToken, setSyncDemoToken] = useState(0);
+  const [hookTone, setHookTone] = useState<VoiceHookTone>("expert");
+  const [generatingHooks, setGeneratingHooks] = useState(false);
+  const [hookVariants, setHookVariants] = useState<VoiceHookVariant[]>([]);
+  const [hookPreviewKey, setHookPreviewKey] = useState(0);
+  const [hookPreviewTyping, setHookPreviewTyping] = useState(false);
+  const hookPreviewTimerRef = useRef<number | null>(null);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hookPreviewTimerRef.current !== null) {
+        window.clearTimeout(hookPreviewTimerRef.current);
+      }
+    };
+  }, []);
+
+  function replayHookPreview(useTypingIntro = config.hook_typing_intro) {
+    if (hookPreviewTimerRef.current !== null) {
+      window.clearTimeout(hookPreviewTimerRef.current);
+      hookPreviewTimerRef.current = null;
+    }
+    setHookPreviewKey((current) => current + 1);
+    if (useTypingIntro) {
+      setHookPreviewTyping(true);
+      hookPreviewTimerRef.current = window.setTimeout(() => {
+        hookPreviewTimerRef.current = null;
+        setHookPreviewTyping(false);
+      }, 850);
+    } else {
+      setHookPreviewTyping(false);
+    }
+  }
+
+  async function handleGenerateHooks() {
+    if (!agentId) {
+      toast.error("Сначала сохраните голосового агента, чтобы сгенерировать хуки.");
+      return;
+    }
+    setGeneratingHooks(true);
+    try {
+      const headers = new Headers({ "Content-Type": "application/json" });
+      const accountId = activeAccountHeader();
+      if (accountId) headers.set("x-account-id", accountId);
+
+      const response = await fetch(`/api/voice/agents/${encodeURIComponent(agentId)}/generate-hooks`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+        body: JSON.stringify({
+          tone: hookTone,
+          draftInstructions,
+          draftName,
+          draftGreeting: config.greeting_text,
+          draftTitle: config.widget_title,
+        }),
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        variants?: VoiceHookVariant[];
+        error?: string;
+      } | null;
+      if (!response.ok || !Array.isArray(payload?.variants) || payload.variants.length === 0) {
+        toast.error(payload?.error ?? "Не удалось сгенерировать варианты хуков.");
+        return;
+      }
+      setHookVariants(payload.variants);
+      toast.success("Сгенерировано 4 варианта хука");
+    } catch {
+      toast.error("Не удалось сгенерировать варианты хуков.");
+    } finally {
+      setGeneratingHooks(false);
+    }
+  }
+
+  function applyHookVariant(variant: VoiceHookVariant) {
+    onChange({
+      widget_launcher_label: variant.launcher_label,
+      hook_text: variant.hook_text,
+      hook_subtext: variant.hook_subtext,
+      hook_enabled: true,
+    });
+    setPreviewView("launcher");
+    replayHookPreview();
+    toast.success(`Применён вариант «${variant.angle}»`);
+  }
 
   const origin = typeof window !== "undefined" ? window.location.origin : "https://www.strikeplatform.io";
   const embedCode = agentId
@@ -432,6 +521,65 @@ export function VoiceWidgetBuilder({
           </div>
 
           <div className="grid gap-2">
+            <span className={labelClass}>Стиль кнопки</span>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { value: "accent", label: "Акцентная" },
+                  { value: "dark_glass", label: "Тёмное стекло" },
+                  { value: "light", label: "Светлая" },
+                ] as const
+              ).map((item) => {
+                const active = config.launcher_style === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    onClick={() => onChange({ launcher_style: item.value })}
+                    className={`rounded-xl border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                      active
+                        ? "border-white bg-white text-black"
+                        : "border-zinc-800 bg-black text-zinc-300 hover:border-zinc-700 hover:text-white"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid gap-2">
+            <span className={labelClass}>Анимация кнопки</span>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {(
+                [
+                  { value: "none", label: "Нет" },
+                  { value: "equalizer", label: "Эквалайзер" },
+                  { value: "shimmer", label: "Блик" },
+                  { value: "pulse", label: "Пульс" },
+                ] as const
+              ).map((item) => {
+                const active = config.launcher_animation === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    onClick={() => onChange({ launcher_animation: item.value })}
+                    className={`rounded-xl border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                      active
+                        ? "border-white bg-white text-black"
+                        : "border-zinc-800 bg-black text-zinc-300 hover:border-zinc-700 hover:text-white"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid gap-2">
             <span className={labelClass}>Стиль сообщений</span>
             <div className="grid grid-cols-3 gap-2">
               {(
@@ -463,6 +611,171 @@ export function VoiceWidgetBuilder({
                 ? "Управляет оформлением пузырей в ленте чата: по умолчанию спокойный нейтральный стиль, а акцент остаётся на кнопках и ссылках."
                 : "Применяется в режиме «Голос + Чат» (включается ниже в блоке «Поведение»)."}
             </p>
+          </div>
+        </section>
+
+        <section className={cardClass}>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-white">Всплывающий хук и ИИ-генератор</h3>
+              <p className="text-xs text-zinc-400">
+                Облачко над кнопкой с конкретной выгодой повышает открытия виджета на сайте.
+              </p>
+            </div>
+            <Switch
+              checked={config.hook_enabled}
+              onCheckedChange={(hook_enabled) => {
+                onChange({ hook_enabled });
+                if (hook_enabled) {
+                  setPreviewView("launcher");
+                  replayHookPreview();
+                }
+              }}
+              aria-label="Показывать хук над кнопкой"
+            />
+          </div>
+
+          <div className="grid gap-3 rounded-xl border border-zinc-800 bg-black/60 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-black p-1">
+                {(
+                  [
+                    { value: "expert", label: "Экспертный" },
+                    { value: "friendly", label: "Дружелюбный" },
+                    { value: "sales", label: "Продающий" },
+                  ] as const
+                ).map((toneOption) => {
+                  const active = hookTone === toneOption.value;
+                  return (
+                    <button
+                      key={toneOption.value}
+                      type="button"
+                      onClick={() => setHookTone(toneOption.value)}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                        active ? "bg-white text-black" : "text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      {toneOption.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={generatingHooks}
+                onClick={() => void handleGenerateHooks()}
+              >
+                {generatingHooks ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5 text-strike" />}
+                {generatingHooks ? "Генерируем…" : "Сгенерировать 4 варианта с ИИ"}
+              </Button>
+            </div>
+
+            {hookVariants.length > 0 ? (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {hookVariants.map((variant, index) => (
+                  <div
+                    key={`${variant.angle}-${index}`}
+                    className="flex flex-col justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-900 p-3"
+                  >
+                    <div className="grid gap-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="rounded-full bg-strike/15 px-2 py-0.5 text-[10px] font-semibold text-strike">
+                          {variant.angle}
+                        </span>
+                        <span className="truncate text-[10.5px] font-medium text-zinc-400">
+                          Кнопка: «{variant.launcher_label}»
+                        </span>
+                      </div>
+                      <p className="text-xs font-medium leading-snug text-white">{variant.hook_text}</p>
+                      <p className="text-[11px] leading-snug text-zinc-400">{variant.hook_subtext}</p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 w-full text-[11px]"
+                      onClick={() => applyHookVariant(variant)}
+                    >
+                      Применить
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] leading-4 text-zinc-500">
+                ИИ изучит инструкцию агента и базу знаний, чтобы предложить 4 конверсионных варианта подписи кнопки и хука без шаблонных фраз.
+              </p>
+            )}
+          </div>
+
+          <label className="grid gap-1.5">
+            <span className={labelClass}>Текст хука</span>
+            <input
+              className={fieldClass}
+              value={config.hook_text}
+              maxLength={120}
+              placeholder="Например: Подберу решение под ваш бюджет и сроки за 30 секунд"
+              onChange={(event) => onChange({ hook_text: event.target.value })}
+            />
+          </label>
+
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_130px]">
+            <label className="grid gap-1.5">
+              <span className={labelClass}>Микро-подсказка снизу</span>
+              <input
+                className={fieldClass}
+                value={config.hook_subtext}
+                maxLength={70}
+                placeholder="Голосом или текстом • ответ сразу"
+                onChange={(event) => onChange({ hook_subtext: event.target.value })}
+              />
+            </label>
+            <label className="grid gap-1.5">
+              <span className={labelClass}>Задержка (сек)</span>
+              <input
+                type="number"
+                min={0}
+                max={30}
+                className={fieldClass}
+                value={config.hook_delay_sec}
+                onChange={(event) =>
+                  onChange({ hook_delay_sec: Math.min(30, Math.max(0, Math.round(Number(event.target.value) || 0))) })
+                }
+              />
+            </label>
+          </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <label className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-black/50 px-3 py-2">
+              <span className="text-xs text-zinc-300">Взмах ладони 👋 при появлении</span>
+              <Switch
+                checked={config.hook_show_wave}
+                onCheckedChange={(hook_show_wave) => {
+                  onChange({ hook_show_wave });
+                  if (hook_show_wave && config.hook_enabled) {
+                    setPreviewView("launcher");
+                    replayHookPreview(false);
+                  }
+                }}
+                aria-label="Взмах ладони при появлении хука"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-black/50 px-3 py-2">
+              <span className="text-xs text-zinc-300">Эффект «печатает…»</span>
+              <Switch
+                checked={config.hook_typing_intro}
+                onCheckedChange={(hook_typing_intro) => {
+                  onChange({ hook_typing_intro });
+                  if (hook_typing_intro && config.hook_enabled) {
+                    setPreviewView("launcher");
+                    replayHookPreview(true);
+                  }
+                }}
+                aria-label="Эффект печатает перед текстом хука"
+              />
+            </label>
           </div>
         </section>
 
@@ -778,13 +1091,37 @@ export function VoiceWidgetBuilder({
             </div>
           ) : (
             <div
-              className={`flex h-56 flex-col justify-end rounded-2xl border p-4 ${
+              className={`relative flex h-72 flex-col justify-end rounded-2xl border p-4 ${
                 config.widget_theme === "light"
                   ? "studio-ink border-zinc-200 bg-gradient-to-b from-zinc-100 to-zinc-200"
                   : "theme-dark border-zinc-800 bg-[radial-gradient(circle_at_top,#18181b,#09090b)]"
               }`}
             >
-              <div className={`flex w-full ${PREVIEW_ALIGN[config.widget_position]}`}>
+              {config.hook_enabled && config.hook_text.trim() ? (
+                <button
+                  type="button"
+                  onClick={() => replayHookPreview()}
+                  className="absolute top-3 left-3 inline-flex items-center gap-1 rounded-lg border border-zinc-500/25 bg-black/15 px-2 py-1 text-[10px] font-medium backdrop-blur-xs transition-opacity hover:opacity-80"
+                  title="Повторить анимацию появления хука"
+                >
+                  <RefreshCw className="size-2.5" />
+                  Повторить хук
+                </button>
+              ) : null}
+              <div className={`flex w-full flex-col gap-3 ${PREVIEW_ALIGN[config.widget_position]}`}>
+                {config.hook_enabled && config.hook_text.trim() ? (
+                  <VoiceHookBubble
+                    key={hookPreviewKey}
+                    text={config.hook_text}
+                    subtext={config.hook_subtext}
+                    typing={hookPreviewTyping}
+                    showWave={config.hook_show_wave}
+                    isLight={config.widget_theme === "light"}
+                    accentColor={config.widget_accent_color}
+                    position={config.widget_position}
+                    onOpen={() => setPreviewView("panel")}
+                  />
+                ) : null}
                 <VoiceLauncherButton
                   label={config.widget_launcher_label}
                   accentColor={config.widget_accent_color}
@@ -792,6 +1129,8 @@ export function VoiceWidgetBuilder({
                   visualMode={config.visual_mode}
                   avatarUrl={config.avatar_url}
                   showAvatarOnLauncher={config.show_avatar_on_launcher}
+                  launcherStyle={config.launcher_style}
+                  launcherAnimation={config.launcher_animation}
                   onClick={() => setPreviewView("panel")}
                 />
               </div>

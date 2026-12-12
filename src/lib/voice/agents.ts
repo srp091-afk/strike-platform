@@ -37,7 +37,7 @@ function isMissingVoiceMigration(message: string) {
 function isMissingOptionalConfigColumn(message: string) {
   return (
     isMissingDemoMigration(message) ||
-    /thinking_fillers|backchanneling|silence_reengage|visual_mode|avatar_url|show_avatar_on_launcher|dialog_mode|allow_view_switch|bubble_style|sync_text_with_speech/i.test(
+    /thinking_fillers|backchanneling|silence_reengage|visual_mode|avatar_url|show_avatar_on_launcher|dialog_mode|allow_view_switch|bubble_style|sync_text_with_speech|launcher_style|launcher_animation|hook_enabled|hook_text|hook_subtext|hook_delay_sec|hook_show_wave|hook_typing_intro/i.test(
       message,
     )
   );
@@ -45,6 +45,12 @@ function isMissingOptionalConfigColumn(message: string) {
 
 function isMissingAvatarChatMigration(message: string) {
   return /visual_mode|avatar_url|show_avatar_on_launcher|dialog_mode|allow_view_switch/i.test(message);
+}
+
+function isMissingLauncherHooksMigration(message: string) {
+  return /launcher_style|launcher_animation|hook_enabled|hook_text|hook_subtext|hook_delay_sec|hook_show_wave|hook_typing_intro/i.test(
+    message,
+  );
 }
 
 function buildFallbackConfigPayload(
@@ -97,6 +103,19 @@ function buildFallbackConfigPayload(
       503,
     );
   }
+  if (
+    isMissingLauncherHooksMigration(errorMessage) &&
+    (config.launcher_style !== "accent" ||
+      config.launcher_animation !== "none" ||
+      config.hook_enabled ||
+      Boolean(config.hook_text.trim()) ||
+      Boolean(config.hook_subtext.trim()))
+  ) {
+    throw new VoiceAgentError(
+      "Примените миграцию 20261212_voice_widget_launcher_hooks.sql, чтобы сохранять стили кнопки и визуальный хук.",
+      503,
+    );
+  }
 
   const next = { ...payload };
   if (/thinking_fillers/i.test(errorMessage)) delete next.thinking_fillers;
@@ -104,6 +123,16 @@ function buildFallbackConfigPayload(
   if (/silence_reengage/i.test(errorMessage)) delete next.silence_reengage;
   if (/bubble_style/i.test(errorMessage)) delete next.bubble_style;
   if (/sync_text_with_speech/i.test(errorMessage)) delete next.sync_text_with_speech;
+  if (isMissingLauncherHooksMigration(errorMessage)) {
+    delete next.launcher_style;
+    delete next.launcher_animation;
+    delete next.hook_enabled;
+    delete next.hook_text;
+    delete next.hook_subtext;
+    delete next.hook_delay_sec;
+    delete next.hook_show_wave;
+    delete next.hook_typing_intro;
+  }
   if (isMissingAvatarChatMigration(errorMessage)) {
     delete next.visual_mode;
     delete next.avatar_url;
@@ -304,7 +333,7 @@ export async function createVoiceAgent(rawInput: unknown): Promise<VoiceAgentRec
     .select("*")
     .single();
 
-  for (let pass = 0; pass < 8 && insertConfig.error && isMissingOptionalConfigColumn(insertConfig.error.message); pass += 1) {
+  for (let pass = 0; pass < 9 && insertConfig.error && isMissingOptionalConfigColumn(insertConfig.error.message); pass += 1) {
     try {
       insertPayload = buildFallbackConfigPayload(insertPayload, mergedConfig, insertConfig.error.message);
     } catch (error) {
@@ -415,7 +444,7 @@ export async function updateVoiceAgent(agentId: string, rawInput: unknown): Prom
     .select("*")
     .single();
 
-  for (let pass = 0; pass < 8 && upsertedConfig.error && isMissingOptionalConfigColumn(upsertedConfig.error.message); pass += 1) {
+  for (let pass = 0; pass < 9 && upsertedConfig.error && isMissingOptionalConfigColumn(upsertedConfig.error.message); pass += 1) {
     upsertPayload = buildFallbackConfigPayload(upsertPayload, nextConfig, upsertedConfig.error.message);
     upsertedConfig = await admin
       .from("voice_agent_configs")

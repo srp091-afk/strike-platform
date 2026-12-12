@@ -19,6 +19,7 @@ const VOICE_EMBED_SCRIPT = `(function () {
   var position = "bottom-right";
   var open = false;
   var hasLabel = true;
+  var hookVisible = false;
   var frame = document.createElement("iframe");
   var style = frame.style;
 
@@ -49,9 +50,12 @@ const VOICE_EMBED_SCRIPT = `(function () {
     if (open) {
       style.width = narrow ? "calc(100vw - 16px)" : "min(416px, calc(100vw - 16px))";
       style.height = "min(604px, calc(100dvh - 16px))";
+    } else if (hookVisible) {
+      style.width = narrow ? "calc(100vw - 16px)" : "344px";
+      style.height = "224px";
     } else {
-      style.width = hasLabel ? "264px" : "80px";
-      style.height = "80px";
+      style.width = hasLabel ? "280px" : "84px";
+      style.height = "84px";
     }
     style.top = "auto";
     style.bottom = gap;
@@ -76,7 +80,11 @@ const VOICE_EMBED_SCRIPT = `(function () {
     if (!data || data.source !== "strike-voice-widget") return;
     if (positions.indexOf(data.position) !== -1) position = data.position;
     if (typeof data.hasLabel === "boolean") hasLabel = data.hasLabel;
-    if (data.type === "open") open = true;
+    if (typeof data.hookVisible === "boolean") hookVisible = data.hookVisible;
+    if (data.type === "open") {
+      open = true;
+      hookVisible = false;
+    }
     if (data.type === "close") open = false;
     if (data.type === "ready") {
       style.opacity = "1";
