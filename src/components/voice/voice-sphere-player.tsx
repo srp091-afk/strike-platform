@@ -41,6 +41,8 @@ export type VoicePlayerSettings = {
   dialogMode?: VoiceWidgetDialogMode;
   allowViewSwitch?: boolean;
   bubbleStyle?: VoiceWidgetBubbleStyle;
+  syncTextWithSpeech?: boolean;
+  speechRate?: number;
   greetingText: string;
   chips: string[];
   allowTextInput: boolean;
@@ -61,11 +63,13 @@ export function VoiceSpherePlayer({
   settings,
   embedOrigin = null,
   previewMode = false,
+  syncDemoToken = 0,
   onClose,
 }: {
   settings: VoicePlayerSettings;
   embedOrigin?: string | null;
   previewMode?: boolean;
+  syncDemoToken?: number;
   onClose?: () => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -84,6 +88,7 @@ export function VoiceSpherePlayer({
     lastReply,
     messages,
     isMuted,
+    activeSpokenMessageId,
     idleNotice,
     error,
     supported,
@@ -91,6 +96,7 @@ export function VoiceSpherePlayer({
     analyserRef,
     toggleMic,
     toggleMute,
+    getSpeechPlaybackSnapshot,
     handleSphereClick,
     sendTextTurn,
   } = useVoiceSession({
@@ -348,6 +354,12 @@ export function VoiceSpherePlayer({
           interim={interim}
           isReplying={isReplying}
           isSpeaking={isSpeaking}
+          isMuted={isMuted}
+          syncTextWithSpeech={settings.syncTextWithSpeech !== false}
+          speechRate={settings.speechRate ?? 1}
+          activeSpokenMessageId={activeSpokenMessageId}
+          getSpeechPlaybackSnapshot={getSpeechPlaybackSnapshot}
+          syncDemoToken={syncDemoToken}
           error={error}
           supported={supported}
           limitReached={limitReached}

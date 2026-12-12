@@ -37,6 +37,7 @@ export type PublicVoiceWidgetConfig = {
   voice_engine: VoiceAgentConfig["voice_engine"];
   voice_id: string;
   tts_model: string;
+  speech_rate: number;
   speech_preset: VoiceSpeechPresetId | null;
   thinking_fillers: VoiceThinkingFillersConfig;
   backchanneling: VoiceBackchannelingConfig;
@@ -62,6 +63,7 @@ export type PublicVoiceWidgetConfig = {
   dialog_mode: VoiceAgentConfig["dialog_mode"];
   allow_view_switch: boolean;
   bubble_style: VoiceAgentConfig["bubble_style"];
+  sync_text_with_speech: boolean;
   max_session_seconds: number;
 };
 
@@ -89,6 +91,7 @@ export function toPublicWidgetConfig(agent: LoadedVoiceAgent, maxSessionSecondsO
     voice_engine: config.voice_engine,
     voice_id: config.voice_id,
     tts_model: config.tts_model,
+    speech_rate: config.speech_rate,
     speech_preset: matchVoiceSpeechPreset(config),
     thinking_fillers: config.thinking_fillers,
     backchanneling: config.backchanneling,
@@ -114,6 +117,7 @@ export function toPublicWidgetConfig(agent: LoadedVoiceAgent, maxSessionSecondsO
     dialog_mode: config.dialog_mode,
     allow_view_switch: config.allow_view_switch,
     bubble_style: config.bubble_style,
+    sync_text_with_speech: config.sync_text_with_speech,
     max_session_seconds: maxSessionSecondsOverride ?? config.max_session_seconds,
   };
 }

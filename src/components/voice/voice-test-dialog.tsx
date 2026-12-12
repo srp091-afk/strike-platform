@@ -130,6 +130,8 @@ export function VoiceTestDialog({
                 dialogMode: agent.config.dialog_mode,
                 allowViewSwitch: agent.config.allow_view_switch,
                 bubbleStyle: agent.config.bubble_style,
+                syncTextWithSpeech: agent.config.sync_text_with_speech,
+                speechRate: agent.config.speech_rate,
                 greetingText: agent.config.greeting_text,
                 chips: agent.config.widget_chips,
                 allowTextInput: agent.config.widget_allow_text_input,

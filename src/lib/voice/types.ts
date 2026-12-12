@@ -461,6 +461,7 @@ export type VoiceAgentConfig = {
   dialog_mode: VoiceWidgetDialogMode;
   allow_view_switch: boolean;
   bubble_style: VoiceWidgetBubbleStyle;
+  sync_text_with_speech: boolean;
   allowed_domains: string[];
   max_session_seconds: number;
   daily_minutes_limit: number;
@@ -523,6 +524,7 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   dialog_mode: "stage",
   allow_view_switch: true,
   bubble_style: "soft",
+  sync_text_with_speech: true,
   allowed_domains: [],
   max_session_seconds: 300,
   daily_minutes_limit: 60,
@@ -714,6 +716,7 @@ export const voiceConfigInputSchema = z.object({
   dialog_mode: z.enum(VOICE_WIDGET_DIALOG_MODES).optional(),
   allow_view_switch: z.boolean().optional(),
   bubble_style: z.enum(VOICE_WIDGET_BUBBLE_STYLES).optional(),
+  sync_text_with_speech: z.boolean().optional(),
   allowed_domains: z.array(z.string().trim().min(1).max(255)).max(50).optional(),
   max_session_seconds: z.number().int().min(30).max(1800).optional(),
   daily_minutes_limit: z.number().int().min(0).max(100000).optional(),
@@ -828,6 +831,7 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     dialog_mode: dialogMode,
     allow_view_switch: source.allow_view_switch !== false,
     bubble_style: bubbleStyle,
+    sync_text_with_speech: source.sync_text_with_speech !== false,
     allowed_domains: [...new Set(domains)],
     max_session_seconds: clampInt(source.max_session_seconds, DEFAULT_VOICE_CONFIG.max_session_seconds, 30, 1800),
     daily_minutes_limit: clampInt(source.daily_minutes_limit, DEFAULT_VOICE_CONFIG.daily_minutes_limit, 0, 100000),

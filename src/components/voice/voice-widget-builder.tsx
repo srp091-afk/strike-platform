@@ -59,6 +59,7 @@ export function VoiceWidgetBuilder({
   const [liveTest, setLiveTest] = useState(false);
   const [copied, setCopied] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [syncDemoToken, setSyncDemoToken] = useState(0);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const origin = typeof window !== "undefined" ? window.location.origin : "https://www.strikeplatform.io";
@@ -561,6 +562,30 @@ export function VoiceWidgetBuilder({
             </label>
           ) : null}
 
+          <label className="flex items-start justify-between gap-3">
+            <div className="grid gap-0.5">
+              <span className={`text-sm ${config.dialog_mode === "hybrid" ? "text-zinc-300" : "text-zinc-500"}`}>
+                Синхронное появление текста с речью
+              </span>
+              <span className="text-xs leading-4 text-zinc-400">
+                {config.dialog_mode === "hybrid"
+                  ? "Слова ассистента в чате плавно проявляются в такт озвучке."
+                  : "Слова ассистента в чате плавно проявляются в такт озвучке (доступно в режиме «Голос + Чат»)."}
+              </span>
+            </div>
+            <Switch
+              checked={config.sync_text_with_speech}
+              disabled={config.dialog_mode !== "hybrid"}
+              onCheckedChange={(sync_text_with_speech) => {
+                onChange({ sync_text_with_speech });
+                if (sync_text_with_speech && config.dialog_mode === "hybrid") {
+                  setSyncDemoToken((current) => current + 1);
+                }
+              }}
+              aria-label="Синхронное появление текста с речью"
+            />
+          </label>
+
           <label className="flex items-center justify-between gap-3">
             <span className="text-sm text-zinc-300">Разрешить текстовое поле ввода</span>
             <Switch
@@ -717,6 +742,7 @@ export function VoiceWidgetBuilder({
                 <VoiceSpherePlayer
                   key={`${liveTest ? "live" : "mock"}-${agentId ?? "draft"}`}
                   previewMode={!liveTest}
+                  syncDemoToken={syncDemoToken}
                   onClose={() => setPreviewView("launcher")}
                   settings={{
                     agentId: agentId ?? "preview",
@@ -730,6 +756,8 @@ export function VoiceWidgetBuilder({
                     dialogMode: config.dialog_mode,
                     allowViewSwitch: config.allow_view_switch,
                     bubbleStyle: config.bubble_style,
+                    syncTextWithSpeech: config.sync_text_with_speech,
+                    speechRate: config.speech_rate,
                     greetingText: config.greeting_text,
                     chips: config.widget_chips,
                     allowTextInput: config.widget_allow_text_input,

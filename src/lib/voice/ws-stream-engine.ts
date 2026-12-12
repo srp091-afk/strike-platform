@@ -1291,6 +1291,13 @@ export class ElevenLabsMultiStreamTtsClient {
  * - Планирует чанки бесшовно через `nextStartTime = Math.max(nextStartTime, ctx.currentTime)`.
  * - Мгновенно гасит и отключает всю очередь активных `AudioBufferSourceNode` при перебивании (barge-in).
  */
+export type PcmPlaybackMetrics = {
+  speaking: boolean;
+  elapsedSec: number;
+  scheduledDurationSec: number;
+  streamEnded: boolean;
+};
+
 export class PcmStreamAudioPlayer {
   private readonly getAudioContext: () => AudioContext | null;
   private readonly getOutputNode: () => AudioNode | null;
@@ -1301,6 +1308,8 @@ export class PcmStreamAudioPlayer {
 
   private activeSources = new Set<AudioBufferSourceNode>();
   private nextPlayTime = 0;
+  private turnStartTime: number | null = null;
+  private totalScheduledSec = 0;
   private speaking = false;
   private streamEnded = false;
   private startedInTurn = false;
@@ -1331,11 +1340,25 @@ export class PcmStreamAudioPlayer {
     return this.activeSources.size > 0;
   }
 
+  getPlaybackMetrics(): PcmPlaybackMetrics {
+    const ctx = this.getAudioContext();
+    const elapsedSec =
+      this.turnStartTime !== null && ctx ? Math.max(0, ctx.currentTime - this.turnStartTime) : 0;
+    return {
+      speaking: this.speaking,
+      elapsedSec,
+      scheduledDurationSec: this.totalScheduledSec,
+      streamEnded: this.streamEnded,
+    };
+  }
+
   beginTurn() {
     this.playbackEpoch += 1;
     this.streamEnded = false;
     this.startedInTurn = false;
     this.nextPlayTime = 0;
+    this.turnStartTime = null;
+    this.totalScheduledSec = 0;
     if (this.endWatchdogTimer) {
       clearTimeout(this.endWatchdogTimer);
       this.endWatchdogTimer = null;
@@ -1365,7 +1388,11 @@ export class PcmStreamAudioPlayer {
 
     const leadSec = !this.startedInTurn ? 0.025 : 0;
     const scheduledStart = Math.max(this.nextPlayTime, ctx.currentTime + leadSec);
+    if (this.turnStartTime === null) {
+      this.turnStartTime = scheduledStart;
+    }
     this.nextPlayTime = scheduledStart + buffer.duration;
+    this.totalScheduledSec += buffer.duration;
     this.startedInTurn = true;
 
     source.connect(output);
@@ -1403,6 +1430,7 @@ export class PcmStreamAudioPlayer {
       return true;
     } catch {
       this.activeSources.delete(source);
+      this.totalScheduledSec = Math.max(0, this.totalScheduledSec - buffer.duration);
       try {
         source.disconnect();
       } catch {
@@ -1436,6 +1464,8 @@ export class PcmStreamAudioPlayer {
     this.streamEnded = false;
     this.startedInTurn = false;
     this.nextPlayTime = 0;
+    this.turnStartTime = null;
+    this.totalScheduledSec = 0;
     if (this.endWatchdogTimer) {
       clearTimeout(this.endWatchdogTimer);
       this.endWatchdogTimer = null;
@@ -1467,6 +1497,8 @@ export class PcmStreamAudioPlayer {
       this.endWatchdogTimer = null;
     }
     this.nextPlayTime = 0;
+    this.turnStartTime = null;
+    this.totalScheduledSec = 0;
     if (this.speaking) {
       this.speaking = false;
       this.onSpeakingChange(false);

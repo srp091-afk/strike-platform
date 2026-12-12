@@ -559,6 +559,36 @@ button[role="switch"] > span[aria-hidden="true"] {
   50% { transform: scale(0.7); opacity: 0.4; }
 }
 
+@keyframes voice-word-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@utility animate-voice-word {
+  animation: voice-word-reveal 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes voice-card-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@utility animate-voice-card {
+  animation: voice-card-reveal 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .strike-badge::after,
   .cta-shell-sheen .cta-face::before,
@@ -566,7 +596,9 @@ button[role="switch"] > span[aria-hidden="true"] {
   .cta-shell-pulse::after,
   .cta-shell-beam::before,
   .quiz-reveal,
-  .quiz-calc-dot {
+  .quiz-calc-dot,
+  .animate-voice-word,
+  .animate-voice-card {
     animation: none;
   }
 }

@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import { normalizeTextForVoiceTts } from "@/lib/voice/tts-normalizer";
 import { readSafeWidgetAvatarUrl, readVoiceConfig, voiceConfigInputSchema } from "@/lib/voice/types";
 import {
+  computeSpeechRevealState,
+  estimateSpeechDurationSec,
   hasUnclosedMarkdownLink,
   messageHasLinks,
   parseWidgetMessageSegments,
   sanitizeTextForTts,
+  stripTrailingUnclosedMarkdownLink,
 } from "@/lib/voice/widget-message";
 import { StreamingTtsTextChunker } from "@/lib/voice/ws-stream-engine";
 
@@ -97,6 +100,7 @@ function runTests() {
     assert.equal(legacy.dialog_mode, "stage");
     assert.equal(legacy.allow_view_switch, true);
     assert.equal(legacy.bubble_style, "soft");
+    assert.equal(legacy.sync_text_with_speech, true);
 
     const updated = readVoiceConfig({
       visual_mode: "avatar",
@@ -105,6 +109,7 @@ function runTests() {
       dialog_mode: "hybrid",
       allow_view_switch: false,
       bubble_style: "assistant_accent",
+      sync_text_with_speech: false,
     });
     assert.equal(updated.visual_mode, "avatar");
     assert.equal(updated.avatar_url, "/assets/avatars/elena.jpg");
@@ -112,6 +117,7 @@ function runTests() {
     assert.equal(updated.dialog_mode, "hybrid");
     assert.equal(updated.allow_view_switch, false);
     assert.equal(updated.bubble_style, "assistant_accent");
+    assert.equal(updated.sync_text_with_speech, false);
 
     assert.equal(readVoiceConfig({ bubble_style: "user_accent" }).bubble_style, "user_accent");
     assert.equal(readVoiceConfig({ bubble_style: "unexpected_value" }).bubble_style, "soft");
@@ -125,12 +131,15 @@ function runTests() {
     assert.equal(voiceConfigInputSchema.safeParse({ bubble_style: "user_accent" }).success, true);
     assert.equal(voiceConfigInputSchema.safeParse({ bubble_style: "assistant_accent" }).success, true);
     assert.equal(voiceConfigInputSchema.safeParse({ bubble_style: "neon" }).success, false);
+    assert.equal(voiceConfigInputSchema.safeParse({ sync_text_with_speech: false }).success, true);
+    assert.equal(voiceConfigInputSchema.safeParse({ sync_text_with_speech: "yes" }).success, false);
     assert.equal(
       voiceConfigInputSchema.safeParse({
         visual_mode: "avatar",
         avatar_url: "/assets/avatars/anna.jpg",
         dialog_mode: "hybrid",
         bubble_style: "soft",
+        sync_text_with_speech: true,
       }).success,
       true,
     );
@@ -150,6 +159,53 @@ function runTests() {
     const combined = [...first, ...second, ...chunker.flush()].join("");
     assert.ok(combined.includes("[Каталог услуг](https://example.com/a. b/catalog)"));
     pass("StreamingTtsTextChunker keeps Markdown links intact before TTS normalization");
+  }
+
+  // 5. Speech-synchronized word & link reveal calculation
+  {
+    const sample = "Привет! Вот подробности в [нашем каталоге](https://strikeplatform.io/catalog) и дальше по тексту.";
+
+    const atZero = computeSpeechRevealState(sample, 0);
+    assert.equal(atZero.revealedWords, 0);
+    assert.equal(atZero.visibleLinks.length, 0);
+    assert.equal(atZero.isComplete, false);
+
+    // At 30% of 9 tokens (ceil(2.7)=3): "Привет!", "Вот", "подробности" -> link is at index 4, not yet revealed
+    const atEarly = computeSpeechRevealState(sample, 0.3);
+    assert.equal(atEarly.totalWords, 9);
+    assert.equal(atEarly.revealedWords, 3);
+    assert.equal(atEarly.visibleLinks.length, 0);
+    assert.equal(atEarly.isComplete, false);
+
+    // At 60% (ceil(5.4)=6): covers link_inline at index 4 -> full intact link card appears
+    const atMid = computeSpeechRevealState(sample, 0.6);
+    assert.equal(atMid.revealedWords, 6);
+    assert.equal(atMid.visibleLinks.length, 1);
+    assert.deepEqual(atMid.visibleLinks[0], {
+      label: "нашем каталоге",
+      url: "https://strikeplatform.io/catalog",
+      domain: "strikeplatform.io",
+    });
+
+    const atFull = computeSpeechRevealState(sample, 1);
+    assert.equal(atFull.revealedWords, atFull.totalWords);
+    assert.equal(atFull.visibleLinks.length, 1);
+    assert.equal(atFull.isComplete, true);
+
+    assert.equal(
+      stripTrailingUnclosedMarkdownLink("Открывайте [наш каталог](https://strikeplatform.io/cat"),
+      "Открывайте",
+    );
+    const streamingReveal = computeSpeechRevealState("Открывайте [наш каталог](https://strikeplatform.io/cat", 1, {
+      streaming: true,
+    });
+    assert.equal(streamingReveal.totalWords, 1);
+    assert.equal(streamingReveal.tokens[0]?.type, "word");
+
+    const normalDur = estimateSpeechDurationSec("Это тестовая фраза для проверки скорости речи.", 1.0);
+    const fastDur = estimateSpeechDurationSec("Это тестовая фраза для проверки скорости речи.", 1.3);
+    assert.ok(normalDur > fastDur);
+    pass("computeSpeechRevealState reveals words and atomic link cards cleanly across 0%, mid, and 100%");
   }
 
   console.log(`\nALL ${passed} WIDGET CHAT & AVATAR TESTS PASSED`);

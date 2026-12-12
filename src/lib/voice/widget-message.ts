@@ -269,3 +269,140 @@ export function sanitizeTextForTts(text: string): string {
 
   return out;
 }
+
+/**
+ * При потоковой генерации убирает незакрытый хвост Markdown-ссылки (`[Текст` или `[Текст](https://...`),
+ * чтобы сырой синтаксис не мелькал в пузыре сообщения до завершения ссылки.
+ */
+export function stripTrailingUnclosedMarkdownLink(text: string): string {
+  if (!text || !hasUnclosedMarkdownLink(text)) return text;
+  const lastOpenBracket = text.lastIndexOf("[");
+  return lastOpenBracket >= 0 ? text.slice(0, lastOpenBracket).trimEnd() : text;
+}
+
+/**
+ * Оценивает длительность озвучивания фразы (в секундах) по реально озвучиваемому тексту без URL
+ * и текущей скорости речи (`speech_rate`), для плавной синхронизации во время потокового TTS.
+ */
+export function estimateSpeechDurationSec(text: string, speechRate = 1): number {
+  const spoken = sanitizeTextForTts(text);
+  const safeRate = Number.isFinite(speechRate) ? Math.min(1.3, Math.max(0.7, speechRate)) : 1;
+  if (!spoken) return 0.6;
+  const charsPerSec = 14.5 * safeRate;
+  return Math.max(0.6, spoken.length / charsPerSec);
+}
+
+export type SpeechRevealToken =
+  | { type: "word"; text: string; leadingSpace: string; trailingSpace: string; visible: boolean; index: number }
+  | {
+      type: "link_inline";
+      label: string;
+      url: string;
+      domain: string;
+      leadingSpace: string;
+      trailingSpace: string;
+      visible: boolean;
+      index: number;
+    };
+
+export type SpeechRevealState = {
+  totalWords: number;
+  revealedWords: number;
+  tokens: SpeechRevealToken[];
+  visibleLinks: Array<{ label: string; url: string; domain: string }>;
+  isComplete: boolean;
+};
+
+/**
+ * Раскладывает сообщение ассистента на атомарные слова и ссылки (не разрывая Markdown-ссылки)
+ * и вычисляет, какие токены и карточки ссылок уже раскрыты при заданном прогрессе [0..1].
+ */
+export function computeSpeechRevealState(
+  text: string,
+  progress: number,
+  options?: { streaming?: boolean },
+): SpeechRevealState {
+  const prepared = options?.streaming ? stripTrailingUnclosedMarkdownLink(text) : text;
+  const segments = parseWidgetMessageSegments(prepared);
+  const tokens: SpeechRevealToken[] = [];
+  let tokenIndex = 0;
+  let pendingLeadingSpace = "";
+
+  for (const segment of segments) {
+    if (segment.type === "link") {
+      tokens.push({
+        type: "link_inline",
+        label: segment.label,
+        url: segment.url,
+        domain: segment.domain,
+        leadingSpace: pendingLeadingSpace,
+        trailingSpace: "",
+        visible: false,
+        index: tokenIndex,
+      });
+      tokenIndex += 1;
+      pendingLeadingSpace = "";
+      continue;
+    }
+
+    const raw = segment.text;
+    const wordMatches = [...raw.matchAll(/\S+/g)];
+    if (wordMatches.length === 0) {
+      if (tokens.length > 0) {
+        tokens[tokens.length - 1]!.trailingSpace += raw;
+      } else {
+        pendingLeadingSpace += raw;
+      }
+      continue;
+    }
+
+    for (let i = 0; i < wordMatches.length; i += 1) {
+      const match = wordMatches[i]!;
+      const start = match.index ?? 0;
+      const word = match[0];
+      const end = start + word.length;
+      const lead = i === 0 ? pendingLeadingSpace + raw.slice(0, start) : "";
+      const nextStart = i + 1 < wordMatches.length ? (wordMatches[i + 1]!.index ?? raw.length) : raw.length;
+      const trail = raw.slice(end, nextStart);
+
+      tokens.push({
+        type: "word",
+        text: word,
+        leadingSpace: lead,
+        trailingSpace: trail,
+        visible: false,
+        index: tokenIndex,
+      });
+      tokenIndex += 1;
+      if (i === 0) pendingLeadingSpace = "";
+    }
+  }
+
+  const totalWords = tokens.length;
+  const clamped = Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 1;
+  const revealedWords =
+    totalWords === 0
+      ? 0
+      : clamped >= 1
+        ? totalWords
+        : clamped <= 0
+          ? 0
+          : Math.min(totalWords, Math.max(1, Math.ceil(clamped * totalWords)));
+
+  const visibleLinks: Array<{ label: string; url: string; domain: string }> = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    token.visible = i < revealedWords;
+    if (token.visible && token.type === "link_inline") {
+      visibleLinks.push({ label: token.label, url: token.url, domain: token.domain });
+    }
+  }
+
+  return {
+    totalWords,
+    revealedWords,
+    tokens,
+    visibleLinks,
+    isComplete: totalWords === 0 || revealedWords >= totalWords,
+  };
+}

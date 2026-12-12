@@ -66,6 +66,15 @@ export type VoiceWidgetMessage = {
   streaming?: boolean;
 };
 
+export type SpeechPlaybackSnapshot = {
+  activeMessageId: string | null;
+  speaking: boolean;
+  elapsedSec: number;
+  scheduledDurationSec: number;
+  streamEnded: boolean;
+  completed: boolean;
+};
+
 export type VoiceSessionTarget =
   | { kind: "widget"; agentId: string; embedOrigin?: string | null; previewMode?: boolean }
   | { kind: "demo"; slug: string };
@@ -293,6 +302,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const [isBooting, setIsBooting] = useState(false);
   const [messages, setMessages] = useState<VoiceWidgetMessage[]>([]);
   const [isMuted, setIsMuted] = useState(false);
+  const [activeSpokenMessageId, setActiveSpokenMessageId] = useState<string | null>(null);
 
   const supported = useSyncExternalStore(subscribeNoop, getClientMediaSupport, () => true);
 
@@ -306,6 +316,17 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const pendingUserMsgIdRef = useRef<string | null>(null);
   const isMutedRef = useRef(false);
   const masterOutGainRef = useRef<GainNode | null>(null);
+  const activeSpokenMessageIdRef = useRef<string | null>(null);
+  const speechPlaybackModeRef = useRef<"ws" | "http" | "preview" | "none">("none");
+  const speechCompletedRef = useRef(true);
+  const httpElapsedCompletedSecRef = useRef(0);
+  const httpClipStartedAtCtxRef = useRef<number | null>(null);
+  const httpClipStartedAtPerfRef = useRef<number | null>(null);
+  const httpClipDurationSecRef = useRef(0);
+  const httpQueuedTotalSecRef = useRef(0);
+  const httpStreamEndedRef = useRef(false);
+  const previewSpeechStartedAtRef = useRef<number | null>(null);
+  const previewSpeechDurationSecRef = useRef(0);
   const sessionTokenRef = useRef<string | null>(null);
   const sessionStartRef = useRef<number | null>(null);
   const sessionPromiseRef = useRef<Promise<string | null> | null>(null);
@@ -458,13 +479,112 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     }, 140);
   }, []);
 
+  const beginSpokenMessage = useCallback(
+    (messageId: string, mode: "ws" | "http" | "preview", previewDurationSec = 0) => {
+      activeSpokenMessageIdRef.current = messageId;
+      setActiveSpokenMessageId(messageId);
+      speechPlaybackModeRef.current = mode;
+      speechCompletedRef.current = false;
+      httpElapsedCompletedSecRef.current = 0;
+      httpClipStartedAtCtxRef.current = null;
+      httpClipStartedAtPerfRef.current = null;
+      httpClipDurationSecRef.current = 0;
+      httpQueuedTotalSecRef.current = 0;
+      httpStreamEndedRef.current = false;
+      previewSpeechStartedAtRef.current = mode === "preview" ? performance.now() : null;
+      previewSpeechDurationSecRef.current = mode === "preview" ? previewDurationSec : 0;
+    },
+    [],
+  );
+
+  const completeSpokenMessage = useCallback(() => {
+    speechCompletedRef.current = true;
+    httpClipStartedAtCtxRef.current = null;
+    httpClipStartedAtPerfRef.current = null;
+    httpClipDurationSecRef.current = 0;
+    previewSpeechStartedAtRef.current = null;
+  }, []);
+
+  const getSpeechPlaybackSnapshot = useCallback((): SpeechPlaybackSnapshot => {
+    const activeId = activeSpokenMessageIdRef.current;
+    const mode = speechPlaybackModeRef.current;
+    if (!activeId || mode === "none" || speechCompletedRef.current) {
+      return {
+        activeMessageId: activeId,
+        speaking: false,
+        elapsedSec: 0,
+        scheduledDurationSec: 0,
+        streamEnded: true,
+        completed: speechCompletedRef.current,
+      };
+    }
+
+    if (mode === "ws") {
+      const metrics = pcmPlayerRef.current?.getPlaybackMetrics();
+      if (!metrics) {
+        return {
+          activeMessageId: activeId,
+          speaking: isSpeakingRef.current,
+          elapsedSec: 0,
+          scheduledDurationSec: 0,
+          streamEnded: false,
+          completed: false,
+        };
+      }
+      return {
+        activeMessageId: activeId,
+        speaking: metrics.speaking || isSpeakingRef.current,
+        elapsedSec: metrics.elapsedSec,
+        scheduledDurationSec: metrics.scheduledDurationSec,
+        streamEnded: metrics.streamEnded,
+        completed: false,
+      };
+    }
+
+    if (mode === "preview") {
+      const started = previewSpeechStartedAtRef.current;
+      const elapsedSec = started !== null ? Math.max(0, (performance.now() - started) / 1000) : 0;
+      return {
+        activeMessageId: activeId,
+        speaking: isSpeakingRef.current,
+        elapsedSec,
+        scheduledDurationSec: previewSpeechDurationSecRef.current,
+        streamEnded: true,
+        completed: false,
+      };
+    }
+
+    const ctx = audioCtxRef.current;
+    let currentClipElapsed = 0;
+    if (httpClipStartedAtCtxRef.current !== null && ctx) {
+      currentClipElapsed = Math.max(0, ctx.currentTime - httpClipStartedAtCtxRef.current);
+    } else if (httpClipStartedAtPerfRef.current !== null) {
+      currentClipElapsed = Math.max(0, (performance.now() - httpClipStartedAtPerfRef.current) / 1000);
+    }
+    if (httpClipDurationSecRef.current > 0) {
+      currentClipElapsed = Math.min(httpClipDurationSecRef.current, currentClipElapsed);
+    }
+    return {
+      activeMessageId: activeId,
+      speaking: isSpeakingRef.current,
+      elapsedSec: httpElapsedCompletedSecRef.current + currentClipElapsed,
+      scheduledDurationSec: httpQueuedTotalSecRef.current,
+      streamEnded: httpStreamEndedRef.current,
+      completed: false,
+    };
+  }, []);
+
   const syncCombinedSpeakingState = useCallback(() => {
+    const wasSpeaking = isSpeakingRef.current;
     const queueSpeaking = playbackQueueRef.current?.isSpeaking() ?? false;
     const pcmSpeaking = pcmPlayerRef.current?.isSpeaking() ?? false;
     const anySpeaking = queueSpeaking || pcmSpeaking;
     setSpeakingState(anySpeaking);
     syncSttEchoShield(anySpeaking);
-  }, [setSpeakingState, syncSttEchoShield]);
+    if (wasSpeaking && !anySpeaking && !isReplyingRef.current) {
+      completeSpokenMessage();
+    }
+  }, [completeSpokenMessage, setSpeakingState, syncSttEchoShield]);
 
   const setUserSpeakingState = useCallback((next: boolean, label = "") => {
     userSpeakingRef.current = next;
@@ -754,6 +874,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
                   if (!playStarted && !settled && !signal.aborted) {
                     playStarted = true;
                     lastPlaybackStartAtRef.current = performance.now();
+                    httpClipStartedAtPerfRef.current = performance.now();
                     void audio.play().catch(done);
                   }
                 }
@@ -766,8 +887,22 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             };
 
             signal.addEventListener("abort", onAbort, { once: true });
-            audio.onplaying = () => applyFadeInGain(mainGainRef.current, targetGain);
-            audio.onended = done;
+            audio.onplaying = () => {
+              if (httpClipStartedAtPerfRef.current === null) {
+                httpClipStartedAtPerfRef.current = performance.now();
+              }
+              applyFadeInGain(mainGainRef.current, targetGain);
+            };
+            audio.onended = () => {
+              if (httpClipStartedAtPerfRef.current !== null) {
+                httpElapsedCompletedSecRef.current += Math.max(
+                  0,
+                  (performance.now() - httpClipStartedAtPerfRef.current) / 1000,
+                );
+                httpClipStartedAtPerfRef.current = null;
+              }
+              done();
+            };
             audio.onerror = done;
             ms.addEventListener(
               "sourceopen",
@@ -808,6 +943,12 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             const done = () => {
               if (settled) return;
               settled = true;
+              if (!signal.aborted && httpClipDurationSecRef.current > 0) {
+                httpElapsedCompletedSecRef.current += httpClipDurationSecRef.current;
+              }
+              httpClipStartedAtCtxRef.current = null;
+              httpClipStartedAtPerfRef.current = null;
+              httpClipDurationSecRef.current = 0;
               cleanup();
               resolve();
             };
@@ -854,6 +995,10 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             );
             source.onended = done;
             lastPlaybackStartAtRef.current = performance.now();
+            httpClipStartedAtCtxRef.current = nowTime;
+            httpClipStartedAtPerfRef.current = performance.now();
+            httpClipDurationSecRef.current = playDurationSec;
+            httpQueuedTotalSecRef.current += playDurationSec;
             try {
               source.start(0, trimStartSec, trimDurationSec ?? undefined);
             } catch {
@@ -892,8 +1037,20 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             return;
           }
           signal.addEventListener("abort", onAbort, { once: true });
-          audio.onplaying = () => applyFadeInGain(mainGainRef.current, targetGain);
-          audio.onended = done;
+          audio.onplaying = () => {
+            httpClipStartedAtPerfRef.current = performance.now();
+            applyFadeInGain(mainGainRef.current, targetGain);
+          };
+          audio.onended = () => {
+            if (httpClipStartedAtPerfRef.current !== null) {
+              httpElapsedCompletedSecRef.current += Math.max(
+                0,
+                (performance.now() - httpClipStartedAtPerfRef.current) / 1000,
+              );
+              httpClipStartedAtPerfRef.current = null;
+            }
+            done();
+          };
           audio.onerror = done;
           lastPlaybackStartAtRef.current = performance.now();
           audio.src = url;
@@ -1132,8 +1289,9 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     ttsWsClientRef.current?.cancelActiveContext();
     pcmPlayerRef.current?.stopAll();
     playbackQueueRef.current?.stop();
+    completeSpokenMessage();
     setSpeakingState(false);
-  }, [cancelBackchannel, setSpeakingState, stopThinkingBridge]);
+  }, [cancelBackchannel, completeSpokenMessage, setSpeakingState, stopThinkingBridge]);
 
   const stopVadMonitorLoop = useCallback(() => {
     if (micRafRef.current !== null) {
@@ -2142,8 +2300,12 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         historyRef.current = [...historyRef.current, { role: "assistant", content: demoAnswer }];
         setMessages((current) => [...current, { id: replyId, role: "assistant", content: demoAnswer, source: "voice" }]);
         setLastReply(demoAnswer);
+        beginSpokenMessage(replyId, "preview", 1.8);
         setSpeakingState(true);
-        window.setTimeout(() => setSpeakingState(false), 1800);
+        window.setTimeout(() => {
+          completeSpokenMessage();
+          setSpeakingState(false);
+        }, 1800);
         return;
       }
 
@@ -2337,6 +2499,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       const switchTurnToHttpFallback = () => {
         if (activeHttpMode) return;
         activeHttpMode = true;
+        speechPlaybackModeRef.current = "http";
         wsTtsConsecutiveFailsRef.current += 1;
         if (wsTtsConsecutiveFailsRef.current >= 3) {
           wsTtsEnabledRef.current = false;
@@ -2435,6 +2598,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         const decoder = new TextDecoder();
 
         historyRef.current = [...historyRef.current, reply];
+        beginSpokenMessage(replyMsgId, activeHttpMode ? "http" : "ws");
         setMessages((current) => [
           ...current,
           { id: replyMsgId, role: "assistant", content: "", source: "voice", streaming: true },
@@ -2537,6 +2701,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         if (!controllers.chatSignal.aborted) {
           if (activeHttpMode) {
             enqueueHttpSentences(splitter.flush());
+            httpStreamEndedRef.current = true;
           } else if (wsTurnState) {
             if (!wsLeadFlushed && wsLeadBuffer.trim()) {
               wsLeadFlushed = true;
@@ -2607,10 +2772,16 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         if (!reply.content.trim()) {
           historyRef.current = historyRef.current.filter((item) => item !== reply);
           setMessages((current) => current.filter((item) => item.id !== replyMsgId));
+          completeSpokenMessage();
         } else {
           setMessages((current) =>
             current.map((item) => (item.id === replyMsgId ? { ...item, content: reply.content, streaming: false } : item)),
           );
+          if (controllers.chatSignal.aborted) {
+            completeSpokenMessage();
+          } else if (!isSpeakingRef.current && !playbackQueueRef.current?.isSpeaking() && !pcmPlayerRef.current?.isSpeaking()) {
+            httpStreamEndedRef.current = true;
+          }
           if (cfg.language === "auto") {
             activeLanguageRef.current = detectUtteranceLanguage(reply.content, activeLanguageRef.current);
           }
@@ -2618,6 +2789,8 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       }
     },
     [
+      beginSpokenMessage,
+      completeSpokenMessage,
       ensureSession,
       fetchFillerBlob,
       fetchSpeech,
@@ -3625,6 +3798,8 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             historyRef.current = [...historyRef.current, { role: "assistant", content: phrase }];
             setMessages((current) => [...current, { id: checkInId, role: "assistant", content: phrase, source: "voice" }]);
             setLastReply(phrase);
+            beginSpokenMessage(checkInId, "http");
+            httpStreamEndedRef.current = true;
             const effectiveTrim =
               clip.activeRms !== null
                 ? computeGainTrimForRms(clip.activeRms, {
@@ -3634,6 +3809,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             queue.enqueue(
               Promise.resolve({
                 url: URL.createObjectURL(clip.blob),
+                audioBuffer: clip.audioBuffer,
+                trimStartSec: clip.trimStartSec,
+                trimDurationSec: clip.trimDurationSec,
                 gainMultiplier: VOICE_PLAYBACK_GAIN.thinkingFillerRelative * effectiveTrim,
               }),
             );
@@ -3670,6 +3848,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
 
             const checkInMsgId = `assistant-${++msgSeqRef.current}`;
             historyRef.current = [...historyRef.current, reply];
+            beginSpokenMessage(checkInMsgId, wsTtsEnabledRef.current ? "ws" : "http");
             setMessages((current) => [
               ...current,
               { id: checkInMsgId, role: "assistant", content: "", source: "voice", streaming: true },
@@ -3701,6 +3880,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             if (!finalCheckIn) {
               historyRef.current = historyRef.current.filter((item) => item !== reply);
               setMessages((current) => current.filter((item) => item.id !== checkInMsgId));
+              completeSpokenMessage();
             } else {
               setMessages((current) =>
                 current.map((item) =>
@@ -3711,9 +3891,13 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
               if (!controllers.chatSignal.aborted && micOnRef.current) {
                 const spokeViaWs = await speakGreetingViaWs(finalCheckIn, token, activeLanguageRef.current);
                 if (!spokeViaWs && !controllers.chatSignal.aborted && micOnRef.current) {
+                  speechPlaybackModeRef.current = "http";
                   for (const s of splitter.push(finalCheckIn)) enqueueSpeech(s, token);
                   for (const s of splitter.flush()) enqueueSpeech(s, token);
+                  httpStreamEndedRef.current = true;
                 }
+              } else {
+                completeSpokenMessage();
               }
             }
           } finally {
@@ -3722,7 +3906,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         },
       });
     },
-    [enqueueSpeech, ensureSession, fetchFillerBlob, speakGreetingViaWs],
+    [beginSpokenMessage, completeSpokenMessage, enqueueSpeech, ensureSession, fetchFillerBlob, speakGreetingViaWs],
   );
 
   // Контур тишины: напоминания о себе + общий idle_timeout_sec
@@ -4030,9 +4214,12 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           historyRef.current = [{ role: "assistant", content: greeting }];
           setMessages([{ id: greetId, role: "assistant", content: greeting, source: "voice" }]);
           setLastReply(greeting);
+          beginSpokenMessage(greetId, wsTtsEnabledRef.current ? "ws" : "http");
           const spokeViaWs = await speakGreetingViaWs(greeting, token, activeLanguageRef.current);
           if (!spokeViaWs && micOnRef.current) {
+            speechPlaybackModeRef.current = "http";
             enqueueSpeech(greeting, token);
+            httpStreamEndedRef.current = true;
           }
         } else if (!wsSttActiveRef.current) {
           startRecorder();
@@ -4051,6 +4238,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       }
     })();
   }, [
+    beginSpokenMessage,
     enqueueSpeech,
     ensureAudio,
     ensureSession,
@@ -4091,6 +4279,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
     lastReply,
     messages,
     isMuted,
+    activeSpokenMessageId,
     idleNotice,
     error,
     supported,
@@ -4098,6 +4287,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
     analyserRef,
     toggleMic,
     toggleMute,
+    getSpeechPlaybackSnapshot,
     handleSphereClick,
     sendTextTurn,
     interruptAgent,

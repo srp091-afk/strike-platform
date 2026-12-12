@@ -1,12 +1,16 @@
 "use client";
 
 import { ArrowUpRight, Globe } from "lucide-react";
-import { useEffect, useMemo, useRef, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
-import type { VoiceWidgetMessage } from "@/hooks/use-voice-session";
+import type { SpeechPlaybackSnapshot, VoiceWidgetMessage } from "@/hooks/use-voice-session";
 import { cn } from "@/lib/utils";
 import type { VoiceWidgetBubbleStyle } from "@/lib/voice/types";
-import { parseWidgetMessageSegments } from "@/lib/voice/widget-message";
+import {
+  computeSpeechRevealState,
+  estimateSpeechDurationSec,
+  parseWidgetMessageSegments,
+} from "@/lib/voice/widget-message";
 
 const PREVIEW_SAMPLE_MESSAGES: readonly VoiceWidgetMessage[] = [
   {
@@ -87,7 +91,78 @@ function resolveBubbleAppearance({
   };
 }
 
-function MessageBody({
+function LinkCard({
+  link,
+  isAccentUserBubble,
+  isLight,
+  accentColor,
+  animate = false,
+}: {
+  link: { label: string; url: string; domain: string };
+  isAccentUserBubble: boolean;
+  isLight: boolean;
+  accentColor: string;
+  animate?: boolean;
+}) {
+  return (
+    <a
+      href={link.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={cn(
+        "group flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-all duration-150",
+        animate && "animate-voice-card",
+        isAccentUserBubble
+          ? "border-white/25 bg-black/20 text-[#ffffff] hover:bg-black/30"
+          : isLight
+            ? "border-neutral-200/90 bg-[#ffffff] text-neutral-900 shadow-2xs hover:border-neutral-300 hover:bg-neutral-50"
+            : "border-white/12 bg-black/35 text-zinc-100 hover:border-white/25 hover:bg-black/50",
+      )}
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        <span
+          className={cn(
+            "grid size-7 shrink-0 place-items-center rounded-lg",
+            isAccentUserBubble
+              ? "bg-white/15 text-[#ffffff]"
+              : isLight
+                ? "bg-neutral-100 text-neutral-700"
+                : "bg-white/[0.08] text-zinc-200",
+          )}
+          style={!isAccentUserBubble ? { color: accentColor } : undefined}
+        >
+          <Globe className="size-3.5" />
+        </span>
+        <span className="min-w-0">
+          <span className="block truncate text-xs font-semibold leading-tight">{link.label}</span>
+          <span
+            className={cn(
+              "block truncate text-[10.5px] leading-tight",
+              isAccentUserBubble ? "text-white/75" : isLight ? "text-neutral-500" : "text-zinc-400",
+            )}
+          >
+            {link.domain}
+          </span>
+        </span>
+      </span>
+      <span
+        className={cn(
+          "inline-flex shrink-0 items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] font-semibold transition-transform group-hover:translate-x-0.5",
+          isAccentUserBubble
+            ? "bg-white/15 text-[#ffffff]"
+            : isLight
+              ? "bg-neutral-900 text-[#ffffff]"
+              : "bg-white/12 text-[#ffffff]",
+        )}
+      >
+        Открыть
+        <ArrowUpRight className="size-3" />
+      </span>
+    </a>
+  );
+}
+
+function StaticMessageBody({
   text,
   isAccentUserBubble,
   isLight,
@@ -129,60 +204,86 @@ function MessageBody({
       {linkParts.length > 0 ? (
         <div className="grid gap-1.5">
           {linkParts.map((link, index) => (
-            <a
+            <LinkCard
               key={`${link.url}-${index}`}
-              href={link.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={cn(
-                "group flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-all duration-150",
-                isAccentUserBubble
-                  ? "border-white/25 bg-black/20 text-[#ffffff] hover:bg-black/30"
-                  : isLight
-                    ? "border-neutral-200/90 bg-[#ffffff] text-neutral-900 shadow-2xs hover:border-neutral-300 hover:bg-neutral-50"
-                    : "border-white/12 bg-black/35 text-zinc-100 hover:border-white/25 hover:bg-black/50",
-              )}
-            >
-              <span className="flex min-w-0 items-center gap-2">
+              link={link}
+              isAccentUserBubble={isAccentUserBubble}
+              isLight={isLight}
+              accentColor={accentColor}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function SynchronizedMessageBody({
+  text,
+  progress,
+  streaming,
+  isAccentUserBubble,
+  isLight,
+  accentColor,
+}: {
+  text: string;
+  progress: number;
+  streaming?: boolean;
+  isAccentUserBubble: boolean;
+  isLight: boolean;
+  accentColor: string;
+}) {
+  const reveal = useMemo(
+    () => computeSpeechRevealState(text, progress, { streaming }),
+    [progress, streaming, text],
+  );
+
+  const visibleTokens = reveal.tokens.filter((token) => token.visible);
+  const hasVisibleText = visibleTokens.some((token) => token.type === "word");
+
+  return (
+    <div className="grid gap-2">
+      {hasVisibleText ? (
+        <p className="whitespace-pre-wrap break-words text-[13px] leading-[1.45]">
+          {visibleTokens.map((token) => {
+            if (token.type === "word") {
+              return (
+                <span key={token.index}>
+                  {token.leadingSpace}
+                  <span className="inline-block animate-voice-word">{token.text}</span>
+                  {token.trailingSpace}
+                </span>
+              );
+            }
+            return (
+              <span key={token.index}>
+                {token.leadingSpace}
                 <span
                   className={cn(
-                    "grid size-7 shrink-0 place-items-center rounded-lg",
-                    isAccentUserBubble
-                      ? "bg-white/15 text-[#ffffff]"
-                      : isLight
-                        ? "bg-neutral-100 text-neutral-700"
-                        : "bg-white/[0.08] text-zinc-200",
+                    "inline-block animate-voice-word font-medium underline decoration-dotted underline-offset-2",
+                    isAccentUserBubble ? "text-[#ffffff]" : isLight ? "text-neutral-900" : "text-[#ffffff]",
                   )}
-                  style={!isAccentUserBubble ? { color: accentColor } : undefined}
                 >
-                  <Globe className="size-3.5" />
+                  {token.label}
                 </span>
-                <span className="min-w-0">
-                  <span className="block truncate text-xs font-semibold leading-tight">{link.label}</span>
-                  <span
-                    className={cn(
-                      "block truncate text-[10.5px] leading-tight",
-                      isAccentUserBubble ? "text-white/75" : isLight ? "text-neutral-500" : "text-zinc-400",
-                    )}
-                  >
-                    {link.domain}
-                  </span>
-                </span>
+                {token.trailingSpace}
               </span>
-              <span
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] font-semibold transition-transform group-hover:translate-x-0.5",
-                  isAccentUserBubble
-                    ? "bg-white/15 text-[#ffffff]"
-                    : isLight
-                      ? "bg-neutral-900 text-[#ffffff]"
-                      : "bg-white/12 text-[#ffffff]",
-                )}
-              >
-                Открыть
-                <ArrowUpRight className="size-3" />
-              </span>
-            </a>
+            );
+          })}
+        </p>
+      ) : null}
+
+      {reveal.visibleLinks.length > 0 ? (
+        <div className="grid gap-1.5">
+          {reveal.visibleLinks.map((link, index) => (
+            <LinkCard
+              key={`${link.url}-${index}`}
+              link={link}
+              isAccentUserBubble={isAccentUserBubble}
+              isLight={isLight}
+              accentColor={accentColor}
+              animate
+            />
           ))}
         </div>
       ) : null}
@@ -198,6 +299,12 @@ export function VoiceChatFeed({
   interim,
   isReplying,
   isSpeaking,
+  isMuted = false,
+  syncTextWithSpeech = true,
+  speechRate = 1,
+  activeSpokenMessageId = null,
+  getSpeechPlaybackSnapshot,
+  syncDemoToken = 0,
   error,
   supported,
   limitReached,
@@ -214,6 +321,12 @@ export function VoiceChatFeed({
   interim: string;
   isReplying: boolean;
   isSpeaking: boolean;
+  isMuted?: boolean;
+  syncTextWithSpeech?: boolean;
+  speechRate?: number;
+  activeSpokenMessageId?: string | null;
+  getSpeechPlaybackSnapshot?: () => SpeechPlaybackSnapshot;
+  syncDemoToken?: number;
   error: string | null;
   supported: boolean;
   limitReached: boolean;
@@ -224,6 +337,16 @@ export function VoiceChatFeed({
   onSelectChip: (chip: string) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
+  const lastScrollHeightRef = useRef(0);
+  const lastDisplayCountRef = useRef(0);
+  const messagesRef = useRef(messages);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  const [liveReveal, setLiveReveal] = useState<{ msgId: string; progress: number } | null>(null);
+  const [demoReveal, setDemoReveal] = useState<{ token: number; progress: number } | null>(null);
 
   const displayMessages = useMemo(() => {
     if (messages.length > 0) return messages;
@@ -236,11 +359,125 @@ export function VoiceChatFeed({
     return base;
   }, [greetingText, messages, previewMode]);
 
+  const liveSyncMsgId =
+    syncTextWithSpeech && !isMuted && activeSpokenMessageId && (isSpeaking || isReplying)
+      ? activeSpokenMessageId
+      : null;
+
+  // Синхронизация с реальным прогрессом аудиопотока (Web Audio / PCM / HTTP).
+  useEffect(() => {
+    if (!liveSyncMsgId || !getSpeechPlaybackSnapshot) return;
+    let rafId = 0;
+    let maxProgress = 0;
+
+    const tick = () => {
+      const snapshot = getSpeechPlaybackSnapshot();
+      if (snapshot.activeMessageId !== liveSyncMsgId || snapshot.completed) {
+        setLiveReveal({ msgId: liveSyncMsgId, progress: 1 });
+        return;
+      }
+
+      if (snapshot.speaking) {
+        const msg = messagesRef.current.find((item) => item.id === liveSyncMsgId);
+        const estDuration = estimateSpeechDurationSec(msg?.content ?? "", speechRate);
+        const totalDuration =
+          snapshot.streamEnded && snapshot.scheduledDurationSec > 0
+            ? snapshot.scheduledDurationSec
+            : Math.max(snapshot.scheduledDurationSec, estDuration);
+        const ratio = totalDuration > 0 ? Math.min(0.995, snapshot.elapsedSec / totalDuration) : 0;
+        if (ratio > maxProgress) {
+          maxProgress = ratio;
+        }
+      }
+
+      setLiveReveal((prev) =>
+        prev && prev.msgId === liveSyncMsgId && Math.abs(prev.progress - maxProgress) < 0.008
+          ? prev
+          : { msgId: liveSyncMsgId, progress: maxProgress },
+      );
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [getSpeechPlaybackSnapshot, liveSyncMsgId, speechRate]);
+
+  // Однократная демонстрация плавного проявления последнего ответа в Live-превью при включении тумблера.
+  const demoActive = previewMode && syncTextWithSpeech && syncDemoToken > 0 && messages.length === 0;
+  useEffect(() => {
+    if (!demoActive) return;
+    let rafId = 0;
+    const durationMs = 2400;
+    const startedAt = performance.now();
+
+    const tick = (now: number) => {
+      const progress = Math.min(1, Math.max(0.04, (now - startedAt) / durationMs));
+      setDemoReveal({ token: syncDemoToken, progress });
+      if (progress < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [demoActive, syncDemoToken]);
+
+  const getMessageProgress = (msg: VoiceWidgetMessage): number => {
+    if (msg.role !== "assistant") return 1;
+
+    if (liveSyncMsgId === msg.id) {
+      if (liveReveal && liveReveal.msgId === msg.id) {
+        return liveReveal.progress;
+      }
+      return 0;
+    }
+
+    if (demoActive && msg.id === "preview-assistant-1") {
+      if (demoReveal && demoReveal.token === syncDemoToken) {
+        return demoReveal.progress;
+      }
+      return 0.04;
+    }
+
+    return 1;
+  };
+
+  const activeMessageHiddenWaitingForAudio = Boolean(
+    liveSyncMsgId &&
+      (() => {
+        const msg = displayMessages.find((item) => item.id === liveSyncMsgId);
+        if (!msg) return false;
+        const progress = getMessageProgress(msg);
+        return progress <= 0 || computeSpeechRevealState(msg.content, progress, { streaming: msg.streaming }).revealedWords === 0;
+      })(),
+  );
+
+  // Умный автоскролл: следует за лентой только когда пользователь у нижнего края или сам отправил сообщение.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [displayMessages, interim, isReplying, isSpeaking, userSpeaking]);
+
+    const prevCount = lastDisplayCountRef.current;
+    const prevHeight = lastScrollHeightRef.current;
+    const nextCount = displayMessages.length;
+    const nextHeight = el.scrollHeight;
+    const lastMsg = displayMessages[nextCount - 1];
+    const userJustSent = nextCount > prevCount && lastMsg?.role === "user";
+
+    lastDisplayCountRef.current = nextCount;
+    lastScrollHeightRef.current = nextHeight;
+
+    if (userJustSent) {
+      isNearBottomRef.current = true;
+      el.scrollTo({ top: nextHeight, behavior: "smooth" });
+      return;
+    }
+
+    if (isNearBottomRef.current && nextHeight !== prevHeight) {
+      el.scrollTop = nextHeight;
+    }
+  }, [demoReveal, displayMessages, interim, isReplying, isSpeaking, liveReveal, userSpeaking]);
 
   const showChipsInFeed = messages.length === 0 && chips.length > 0;
   const liveUserBubble = resolveBubbleAppearance({
@@ -250,9 +487,19 @@ export function VoiceChatFeed({
     accentColor,
   });
 
+  const lastMessage = displayMessages[displayMessages.length - 1];
+  const showThinkingPill =
+    (isReplying || isSpeaking) && (!lastMessage?.streaming || activeMessageHiddenWaitingForAudio);
+
   return (
     <div
       ref={scrollRef}
+      onScroll={() => {
+        const el = scrollRef.current;
+        if (!el) return;
+        const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+        isNearBottomRef.current = distanceFromBottom <= 56;
+      }}
       className={cn(
         "flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-4 py-3.5",
         isLight ? "bg-neutral-50/80" : "bg-zinc-950/90",
@@ -260,24 +507,46 @@ export function VoiceChatFeed({
     >
       {displayMessages.map((msg) => {
         const isUser = msg.role === "user";
+        const progress = getMessageProgress(msg);
+        const isAnimated = !isUser && progress < 1;
+
+        if (isAnimated) {
+          const previewReveal = computeSpeechRevealState(msg.content, progress, { streaming: msg.streaming });
+          if (previewReveal.revealedWords === 0) {
+            return null;
+          }
+        }
+
         const appearance = resolveBubbleAppearance({
           isUser,
           isLight,
           bubbleStyle,
           accentColor,
         });
+
         return (
           <div key={msg.id} className={cn("flex w-full", isUser ? "justify-end" : "justify-start")}>
             <div
               className={cn("max-w-[86%] rounded-2xl px-3.5 py-2.5", appearance.className)}
               style={appearance.style}
             >
-              <MessageBody
-                text={msg.content}
-                isAccentUserBubble={appearance.isAccentUserBubble}
-                isLight={isLight}
-                accentColor={accentColor}
-              />
+              {isAnimated ? (
+                <SynchronizedMessageBody
+                  text={msg.content}
+                  progress={progress}
+                  streaming={msg.streaming}
+                  isAccentUserBubble={appearance.isAccentUserBubble}
+                  isLight={isLight}
+                  accentColor={accentColor}
+                />
+              ) : (
+                <StaticMessageBody
+                  text={msg.content}
+                  isAccentUserBubble={appearance.isAccentUserBubble}
+                  isLight={isLight}
+                  accentColor={accentColor}
+                />
+              )}
             </div>
           </div>
         );
@@ -304,7 +573,7 @@ export function VoiceChatFeed({
       ) : null}
 
       {/* Индикатор «думает / говорит» */}
-      {(isReplying || isSpeaking) && !displayMessages[displayMessages.length - 1]?.streaming ? (
+      {showThinkingPill ? (
         <div className="flex justify-start">
           <div
             className={cn(
