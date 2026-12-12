@@ -78,6 +78,18 @@ export function computeAmbiencePreviewProgress(input: {
   };
 }
 
+/** Рассчитывает `strokeDasharray` и `strokeDashoffset` для компактного кругового SVG-индикатора (0..1). */
+export function computeCircularProgressRing(
+  ratio: number,
+  radius = 9,
+): { circumference: number; dashOffset: number } {
+  const safeRatio = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
+  const safeRadius = Number.isFinite(radius) && radius > 0 ? radius : 9;
+  const circumference = Number((2 * Math.PI * safeRadius).toFixed(4));
+  const dashOffset = Number((circumference * (1 - safeRatio)).toFixed(4));
+  return { circumference, dashOffset };
+}
+
 /** Возвращает состояние, подпись и подсказку кнопки «Прослушать фон» для всех кейсов UX. */
 export function resolveAmbiencePreviewButtonState(input: {
   preset: VoiceAmbiencePreset;

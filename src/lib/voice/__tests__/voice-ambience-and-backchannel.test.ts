@@ -6,6 +6,7 @@ import {
   buildTypingBurstPlan,
   computeAmbienceGain,
   computeAmbiencePreviewProgress,
+  computeCircularProgressRing,
   computeNextRegularClickDelayMs,
   FOLEY_TIMINGS,
   FoleyScheduler,
@@ -449,7 +450,18 @@ function runTests() {
 
     const zeroVolBtn = resolveAmbiencePreviewButtonState({ preset: "quiet_office", status: "playing", volumePercent: 0 });
     assert.ok(zeroVolBtn.hint !== null);
-    pass("Ambience preview progress calculation & button states handle all edge cases cleanly");
+
+    const ring0 = computeCircularProgressRing(0, 9);
+    const ring50 = computeCircularProgressRing(0.5, 9);
+    const ring100 = computeCircularProgressRing(1, 9);
+    assert.ok(ring0.circumference > 56 && ring0.circumference < 57);
+    assert.equal(ring0.dashOffset, ring0.circumference);
+    assert.equal(ring50.dashOffset, Number((ring50.circumference / 2).toFixed(4)));
+    assert.equal(ring100.dashOffset, 0);
+    assert.equal(computeCircularProgressRing(-0.4, 9).dashOffset, ring0.circumference);
+    assert.equal(computeCircularProgressRing(1.8, 9).dashOffset, 0);
+    assert.equal(computeCircularProgressRing(Number.NaN, 9).dashOffset, ring0.circumference);
+    pass("Ambience preview progress, compact circular SVG ring & button states handle all edge cases cleanly");
   }
 
   console.log(`\nALL ${passed} VOICE AMBIENCE & BACKCHANNEL TESTS PASSED`);

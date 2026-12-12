@@ -63,6 +63,7 @@ import {
   AMBIENCE_PREVIEW_FALLBACK_DURATION_SEC,
   AMBIENCE_PREVIEW_GAIN_MULTIPLIER,
   computeAmbiencePreviewProgress,
+  computeCircularProgressRing,
   resolveAmbiencePreviewButtonState,
   VoiceAmbienceEngine,
   type AmbiencePreviewProgress,
@@ -101,13 +102,6 @@ const fieldClass =
   "w-full rounded-xl border border-zinc-800 bg-black px-4 py-3 text-sm text-white outline-none transition-colors duration-200 placeholder:text-zinc-600 hover:border-zinc-700 focus:border-white";
 const labelClass = "text-[10px] font-semibold uppercase tracking-widest text-zinc-400";
 const tabCardClass = "grid gap-5 rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-sm";
-
-function formatPreviewTime(seconds: number): string {
-  const whole = Math.max(0, Math.floor(seconds));
-  const mins = Math.floor(whole / 60);
-  const secs = whole % 60;
-  return `${mins}:${String(secs).padStart(2, "0")}`;
-}
 
 const INITIAL_AMBIENCE_PREVIEW_PROGRESS: AmbiencePreviewProgress = {
   ratio: 0,
@@ -1857,9 +1851,7 @@ export function VoiceAgentDialog({
                             status: effectiveStatus,
                             volumePercent: draft.config.ambience_volume,
                           });
-                          const selectedOption = VOICE_AMBIENCE_OPTIONS.find(
-                            (opt) => opt.value === draft.config.ambience_preset,
-                          );
+                          const ring = computeCircularProgressRing(ambiencePreviewProgress.ratio, 9);
                           return (
                             <>
                               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1875,72 +1867,70 @@ export function VoiceAgentDialog({
                                     Лёгкий фон линии и естественные микро-звуки действий без ущерба разборчивости речи.
                                   </p>
                                 </div>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={buttonState.disabled}
-                                  onClick={toggleAmbiencePreview}
-                                  className={
-                                    effectiveStatus === "playing"
-                                      ? "border-rose-500/70 bg-rose-500/15 text-rose-100 hover:bg-rose-500/25 hover:text-white"
-                                      : undefined
-                                  }
-                                >
-                                  {effectiveStatus === "loading" ? (
-                                    <Loader2 className="size-3.5 animate-spin" />
-                                  ) : effectiveStatus === "playing" ? (
-                                    <Square className="size-3.5" />
-                                  ) : (
-                                    <Play className="size-3.5" />
-                                  )}
-                                  {buttonState.label}
-                                </Button>
+                                <div className="flex items-center gap-2.5">
+                                  {effectiveStatus === "playing" ? (
+                                    <div
+                                      role="progressbar"
+                                      aria-label="Прогресс прослушивания фона"
+                                      aria-valuemin={0}
+                                      aria-valuemax={100}
+                                      aria-valuenow={ambiencePreviewProgress.percent}
+                                      className="flex size-6 shrink-0 items-center justify-center rounded-full border border-zinc-800 bg-black/90 shadow-xs"
+                                    >
+                                      <svg viewBox="0 0 24 24" className="size-[18px]" aria-hidden="true">
+                                        <circle
+                                          cx="12"
+                                          cy="12"
+                                          r="9"
+                                          fill="none"
+                                          strokeWidth="2.5"
+                                          className="stroke-zinc-800"
+                                        />
+                                        <circle
+                                          cx="12"
+                                          cy="12"
+                                          r="9"
+                                          fill="none"
+                                          strokeWidth="2.5"
+                                          strokeLinecap="round"
+                                          strokeDasharray={ring.circumference}
+                                          strokeDashoffset={ring.dashOffset}
+                                          className="-rotate-90 origin-center stroke-emerald-400"
+                                        />
+                                        <circle cx="12" cy="12" r="2.8" className="fill-emerald-400/90" />
+                                      </svg>
+                                    </div>
+                                  ) : null}
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={buttonState.disabled}
+                                    title={buttonState.hint ?? undefined}
+                                    onClick={toggleAmbiencePreview}
+                                    className={
+                                      effectiveStatus === "playing"
+                                        ? "border-zinc-700 bg-zinc-900 text-white hover:border-zinc-600 hover:bg-zinc-800"
+                                        : undefined
+                                    }
+                                  >
+                                    {effectiveStatus === "loading" ? (
+                                      <Loader2 className="size-3.5 animate-spin" />
+                                    ) : effectiveStatus === "playing" ? (
+                                      <Square className="size-3.5" />
+                                    ) : (
+                                      <Play className="size-3.5" />
+                                    )}
+                                    {buttonState.label}
+                                  </Button>
+                                </div>
                               </div>
 
-                              {effectiveStatus === "playing" || effectiveStatus === "loading" ? (
-                                <div className="grid gap-2 rounded-xl border border-rose-500/30 bg-black/80 px-4 py-3">
-                                  <div className="flex items-center justify-between gap-3 text-xs">
-                                    <div className="flex min-w-0 items-center gap-2">
-                                      <span className="size-2 shrink-0 animate-pulse rounded-full bg-[#cf0234] motion-reduce:animate-none" />
-                                      <span className="truncate font-medium text-zinc-100">
-                                        {effectiveStatus === "loading"
-                                          ? `Загрузка сцены «${selectedOption?.label ?? "Фон"}»…`
-                                          : `Воспроизводится: ${selectedOption?.label ?? "Фон"}`}
-                                      </span>
-                                    </div>
-                                    <span className="shrink-0 font-mono text-[11px] text-zinc-400 tabular-nums">
-                                      {formatPreviewTime(ambiencePreviewProgress.elapsedSec)} /{" "}
-                                      {formatPreviewTime(ambiencePreviewProgress.durationSec)}
-                                    </span>
-                                  </div>
-                                  <div
-                                    role="progressbar"
-                                    aria-label="Прогресс прослушивания фона"
-                                    aria-valuemin={0}
-                                    aria-valuemax={100}
-                                    aria-valuenow={ambiencePreviewProgress.percent}
-                                    className="relative h-2 w-full rounded-full bg-zinc-800/90"
-                                  >
-                                    <div
-                                      className="h-full rounded-full bg-gradient-to-r from-[#cf0234] to-rose-400 transition-none"
-                                      style={{ width: `${(ambiencePreviewProgress.ratio * 100).toFixed(2)}%` }}
-                                    />
-                                    {effectiveStatus === "playing" ? (
-                                      <div
-                                        className="pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-sm ring-2 ring-[#cf0234]"
-                                        style={{ left: `${(ambiencePreviewProgress.ratio * 100).toFixed(2)}%` }}
-                                      />
-                                    ) : null}
-                                  </div>
-                                </div>
-                              ) : effectiveStatus === "error" && ambiencePreviewError ? (
+                              {effectiveStatus === "error" && ambiencePreviewError ? (
                                 <div className="flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
                                   <AlertTriangle className="size-3.5 shrink-0 text-amber-400" />
                                   <span>{ambiencePreviewError}</span>
                                 </div>
-                              ) : buttonState.hint ? (
-                                <p className="text-[11px] text-zinc-500">{buttonState.hint}</p>
                               ) : null}
                             </>
                           );
