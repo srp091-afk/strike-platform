@@ -110,6 +110,7 @@ function runTests() {
     assert.equal(legacy.launcher_style, "accent");
     assert.equal(legacy.launcher_animation, "none");
     assert.equal(legacy.hook_enabled, false);
+    assert.equal(legacy.hook_style, "classic");
     assert.equal(legacy.hook_text, "");
     assert.equal(legacy.hook_subtext, "");
     assert.equal(legacy.hook_delay_sec, 4);
@@ -127,6 +128,7 @@ function runTests() {
       launcher_style: "dark_glass",
       launcher_animation: "equalizer",
       hook_enabled: true,
+      hook_style: "minimal",
       hook_text: "Подберу шины под вашу модель за 30 секунд",
       hook_subtext: "Голосом или текстом • ответ сразу",
       hook_delay_sec: 7,
@@ -143,6 +145,7 @@ function runTests() {
     assert.equal(updated.launcher_style, "dark_glass");
     assert.equal(updated.launcher_animation, "equalizer");
     assert.equal(updated.hook_enabled, true);
+    assert.equal(updated.hook_style, "minimal");
     assert.equal(updated.hook_text, "Подберу шины под вашу модель за 30 секунд");
     assert.equal(updated.hook_subtext, "Голосом или текстом • ответ сразу");
     assert.equal(updated.hook_delay_sec, 7);
@@ -151,7 +154,11 @@ function runTests() {
 
     assert.equal(readVoiceConfig({ launcher_style: "invalid", launcher_animation: "flash" }).launcher_style, "accent");
     assert.equal(readVoiceConfig({ launcher_style: "invalid", launcher_animation: "flash" }).launcher_animation, "none");
+    assert.equal(readVoiceConfig({ hook_style: "floating" }).hook_style, "classic");
     assert.equal(readVoiceConfig({ hook_delay_sec: 99 }).hook_delay_sec, 30);
+    assert.equal(voiceConfigInputSchema.safeParse({ hook_style: "classic" }).success, true);
+    assert.equal(voiceConfigInputSchema.safeParse({ hook_style: "minimal" }).success, true);
+    assert.equal(voiceConfigInputSchema.safeParse({ hook_style: "bubble" }).success, false);
     assert.equal(voiceConfigInputSchema.safeParse({ launcher_style: "light", launcher_animation: "shimmer" }).success, true);
     assert.equal(voiceConfigInputSchema.safeParse({ launcher_style: "neon" }).success, false);
     assert.equal(voiceConfigInputSchema.safeParse({ hook_delay_sec: 31 }).success, false);

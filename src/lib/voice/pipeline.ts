@@ -67,6 +67,7 @@ export type PublicVoiceWidgetConfig = {
   launcher_style: VoiceAgentConfig["launcher_style"];
   launcher_animation: VoiceAgentConfig["launcher_animation"];
   hook_enabled: boolean;
+  hook_style: VoiceAgentConfig["hook_style"];
   hook_text: string;
   hook_subtext: string;
   hook_delay_sec: number;
@@ -129,6 +130,7 @@ export function toPublicWidgetConfig(agent: LoadedVoiceAgent, maxSessionSecondsO
     launcher_style: config.launcher_style,
     launcher_animation: config.launcher_animation,
     hook_enabled: config.hook_enabled,
+    hook_style: config.hook_style,
     hook_text: config.hook_text,
     hook_subtext: config.hook_subtext,
     hook_delay_sec: config.hook_delay_sec,

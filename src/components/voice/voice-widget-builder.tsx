@@ -699,6 +699,40 @@ export function VoiceWidgetBuilder({
             )}
           </div>
 
+          <div className="grid gap-2">
+            <span className={labelClass}>Стиль облачка</span>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { value: "classic", label: "Классический" },
+                  { value: "minimal", label: "Минимал без хвостика" },
+                ] as const
+              ).map((item) => {
+                const active = config.hook_style === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    onClick={() => {
+                      onChange({ hook_style: item.value });
+                      if (config.hook_enabled && config.hook_text.trim()) {
+                        setPreviewView("launcher");
+                        replayHookPreview(false);
+                      }
+                    }}
+                    className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                      active
+                        ? "border-white bg-white text-black"
+                        : "border-zinc-800 bg-black text-zinc-300 hover:border-zinc-700 hover:text-white"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <label className="grid gap-1.5">
             <span className={labelClass}>Текст хука</span>
             <input
@@ -737,10 +771,15 @@ export function VoiceWidgetBuilder({
           </div>
 
           <div className="grid gap-2.5 sm:grid-cols-2">
-            <label className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-black/50 px-3 py-2">
+            <label
+              className={`flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-black/50 px-3 py-2 ${
+                config.hook_style === "minimal" ? "opacity-55" : ""
+              }`}
+            >
               <span className="text-xs text-zinc-300">Взмах ладони 👋 при появлении</span>
               <Switch
                 checked={config.hook_show_wave}
+                disabled={config.hook_style === "minimal"}
                 onCheckedChange={(hook_show_wave) => {
                   onChange({ hook_show_wave });
                   if (hook_show_wave && config.hook_enabled) {
@@ -1104,6 +1143,8 @@ export function VoiceWidgetBuilder({
                   visible={config.hook_enabled && Boolean(config.hook_text.trim())}
                   text={config.hook_text}
                   subtext={config.hook_subtext}
+                  hookStyle={config.hook_style}
+                  accentColor={config.widget_accent_color}
                   typingIntro={hookPreviewTypingOverride ?? config.hook_typing_intro}
                   replayKey={hookPreviewKey}
                   showWave={config.hook_show_wave}

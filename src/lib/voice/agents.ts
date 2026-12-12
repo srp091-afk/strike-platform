@@ -37,7 +37,7 @@ function isMissingVoiceMigration(message: string) {
 function isMissingOptionalConfigColumn(message: string) {
   return (
     isMissingDemoMigration(message) ||
-    /thinking_fillers|backchanneling|silence_reengage|visual_mode|avatar_url|show_avatar_on_launcher|dialog_mode|allow_view_switch|bubble_style|sync_text_with_speech|launcher_style|launcher_animation|hook_enabled|hook_text|hook_subtext|hook_delay_sec|hook_show_wave|hook_typing_intro/i.test(
+    /thinking_fillers|backchanneling|silence_reengage|visual_mode|avatar_url|show_avatar_on_launcher|dialog_mode|allow_view_switch|bubble_style|sync_text_with_speech|launcher_style|launcher_animation|hook_enabled|hook_style|hook_text|hook_subtext|hook_delay_sec|hook_show_wave|hook_typing_intro/i.test(
       message,
     )
   );
@@ -116,6 +116,12 @@ function buildFallbackConfigPayload(
       503,
     );
   }
+  if (/hook_style/i.test(errorMessage) && config.hook_style !== "classic") {
+    throw new VoiceAgentError(
+      "Примените миграцию 20261212_voice_widget_hook_style.sql, чтобы сохранять стиль облачка хука.",
+      503,
+    );
+  }
 
   const next = { ...payload };
   if (/thinking_fillers/i.test(errorMessage)) delete next.thinking_fillers;
@@ -123,6 +129,7 @@ function buildFallbackConfigPayload(
   if (/silence_reengage/i.test(errorMessage)) delete next.silence_reengage;
   if (/bubble_style/i.test(errorMessage)) delete next.bubble_style;
   if (/sync_text_with_speech/i.test(errorMessage)) delete next.sync_text_with_speech;
+  if (/hook_style/i.test(errorMessage)) delete next.hook_style;
   if (isMissingLauncherHooksMigration(errorMessage)) {
     delete next.launcher_style;
     delete next.launcher_animation;
@@ -333,7 +340,7 @@ export async function createVoiceAgent(rawInput: unknown): Promise<VoiceAgentRec
     .select("*")
     .single();
 
-  for (let pass = 0; pass < 9 && insertConfig.error && isMissingOptionalConfigColumn(insertConfig.error.message); pass += 1) {
+  for (let pass = 0; pass < 10 && insertConfig.error && isMissingOptionalConfigColumn(insertConfig.error.message); pass += 1) {
     try {
       insertPayload = buildFallbackConfigPayload(insertPayload, mergedConfig, insertConfig.error.message);
     } catch (error) {
@@ -444,7 +451,7 @@ export async function updateVoiceAgent(agentId: string, rawInput: unknown): Prom
     .select("*")
     .single();
 
-  for (let pass = 0; pass < 9 && upsertedConfig.error && isMissingOptionalConfigColumn(upsertedConfig.error.message); pass += 1) {
+  for (let pass = 0; pass < 10 && upsertedConfig.error && isMissingOptionalConfigColumn(upsertedConfig.error.message); pass += 1) {
     upsertPayload = buildFallbackConfigPayload(upsertPayload, nextConfig, upsertedConfig.error.message);
     upsertedConfig = await admin
       .from("voice_agent_configs")

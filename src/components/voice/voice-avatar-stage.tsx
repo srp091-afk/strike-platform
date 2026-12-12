@@ -11,6 +11,7 @@ import {
   resolveInitialHookDisplayPhase,
 } from "@/lib/voice/hook-generator";
 import type {
+  VoiceWidgetHookStyle,
   VoiceWidgetLauncherAnimation,
   VoiceWidgetLauncherStyle,
   VoiceWidgetPosition,
@@ -431,6 +432,8 @@ const HOOK_TAIL_ALIGN: Record<VoiceWidgetPosition, string> = {
 type VoiceHookBubbleContentProps = {
   text: string;
   subtext?: string;
+  hookStyle: VoiceWidgetHookStyle;
+  accentColor: string;
   typingIntro: boolean;
   typingDurationMs: number;
   showWave: boolean;
@@ -444,6 +447,8 @@ type VoiceHookBubbleContentProps = {
 function VoiceHookBubbleContent({
   text,
   subtext,
+  hookStyle,
+  accentColor,
   typingIntro,
   typingDurationMs,
   showWave,
@@ -475,6 +480,8 @@ function VoiceHookBubbleContent({
   }, []);
 
   const isTyping = typingIntro && phase === "typing";
+  const isMinimal = hookStyle === "minimal";
+  const effectiveAccent = accentColor || "#cf0234";
 
   return (
     <div
@@ -482,10 +489,15 @@ function VoiceHookBubbleContent({
       aria-label="Приглашение к диалогу"
       onClick={onOpen}
       className={cn(
-        "animate-voice-hook group relative w-max max-w-[295px] cursor-pointer rounded-2xl border px-4 py-3 pr-8 text-left shadow-2xl backdrop-blur-md transition-transform duration-150 hover:-translate-y-0.5 sm:max-w-[310px]",
-        isLight
-          ? "studio-ink border-neutral-200/90 bg-[#ffffff]/95 text-neutral-900"
-          : "theme-dark border-white/15 bg-zinc-950/92 text-[#ffffff]",
+        "animate-voice-hook group relative w-max max-w-[295px] cursor-pointer rounded-2xl border px-4 py-3 text-left backdrop-blur-md transition-transform duration-150 hover:-translate-y-0.5 sm:max-w-[310px]",
+        onDismiss ? "pr-9" : "pr-4",
+        isMinimal
+          ? isLight
+            ? "studio-ink border-neutral-200/85 bg-[#ffffff]/96 text-neutral-900 shadow-[0_14px_34px_-12px_rgba(15,23,42,0.22)] ring-1 ring-black/[0.03]"
+            : "theme-dark border-white/12 bg-zinc-950/92 text-[#ffffff] shadow-[0_18px_38px_-14px_rgba(0,0,0,0.72)] ring-1 ring-white/[0.05]"
+          : isLight
+            ? "studio-ink border-neutral-200/90 bg-[#ffffff]/95 text-neutral-900 shadow-2xl"
+            : "theme-dark border-white/15 bg-zinc-950/92 text-[#ffffff] shadow-2xl",
         className,
       )}
     >
@@ -508,45 +520,95 @@ function VoiceHookBubbleContent({
         </button>
       ) : null}
 
-      {isTyping ? (
-        <div className="flex h-6 items-center gap-1.5 px-1" aria-label="Ассистент печатает">
-          <span className="size-1.5 animate-bounce rounded-full bg-current opacity-70 [animation-delay:-0.2s]" />
-          <span className="size-1.5 animate-bounce rounded-full bg-current opacity-70 [animation-delay:-0.1s]" />
-          <span className="size-1.5 animate-bounce rounded-full bg-current opacity-70" />
+      {isMinimal ? (
+        <div className="flex items-start gap-3">
+          {/* Живой пульсирующий индикатор в цвет акцента без дублирования аватара */}
+          <span
+            aria-hidden="true"
+            className="relative mt-1.5 flex size-2.5 shrink-0 items-center justify-center"
+          >
+            <span
+              className="animate-voice-hook-dot absolute inset-0 rounded-full"
+              style={{ backgroundColor: effectiveAccent }}
+            />
+            <span
+              className="relative size-2 rounded-full"
+              style={{ backgroundColor: effectiveAccent }}
+            />
+          </span>
+
+          {isTyping ? (
+            <div className="flex h-6 items-center gap-1.5" aria-label="Ассистент печатает">
+              <span className="size-1.5 animate-bounce rounded-full bg-current opacity-70 [animation-delay:-0.2s]" />
+              <span className="size-1.5 animate-bounce rounded-full bg-current opacity-70 [animation-delay:-0.1s]" />
+              <span className="size-1.5 animate-bounce rounded-full bg-current opacity-70" />
+            </div>
+          ) : (
+            <div className="grid min-w-0 gap-1">
+              <p className="text-[13.5px] font-semibold leading-[1.35] tracking-[-0.01em]">
+                {text}
+              </p>
+              {subtext?.trim() ? (
+                <p
+                  className={cn(
+                    "truncate text-[11px] font-normal leading-snug",
+                    isLight ? "text-neutral-500" : "text-zinc-400",
+                  )}
+                >
+                  {subtext}
+                </p>
+              ) : null}
+            </div>
+          )}
         </div>
       ) : (
-        <div className="grid gap-1">
-          <p className="text-[13px] font-medium leading-snug">
-            {showWave ? (
-              <span aria-hidden="true" className="animate-voice-wave mr-1.5">
-                👋
-              </span>
-            ) : null}
-            <span>{text}</span>
-          </p>
-          {subtext?.trim() ? (
-            <p className="flex items-center gap-1.5 text-[11px] leading-tight opacity-70">
-              <span
-                aria-hidden="true"
-                className="size-1.5 shrink-0 rounded-full bg-current opacity-60"
-              />
-              <span className="truncate">{subtext}</span>
-            </p>
-          ) : null}
-        </div>
-      )}
+        <>
+          {isTyping ? (
+            <div className="flex h-6 items-center gap-1.5 px-1" aria-label="Ассистент печатает">
+              <span className="size-1.5 animate-bounce rounded-full bg-current opacity-70 [animation-delay:-0.2s]" />
+              <span className="size-1.5 animate-bounce rounded-full bg-current opacity-70 [animation-delay:-0.1s]" />
+              <span className="size-1.5 animate-bounce rounded-full bg-current opacity-70" />
+            </div>
+          ) : (
+            <div className="grid gap-1">
+              <p className="text-[13.5px] font-semibold leading-[1.35] tracking-[-0.01em]">
+                {showWave ? (
+                  <span aria-hidden="true" className="animate-voice-wave mr-1.5">
+                    👋
+                  </span>
+                ) : null}
+                <span>{text}</span>
+              </p>
+              {subtext?.trim() ? (
+                <p
+                  className={cn(
+                    "flex items-center gap-1.5 text-[11px] font-normal leading-snug",
+                    isLight ? "text-neutral-500" : "text-zinc-400",
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 shrink-0 rounded-full bg-current opacity-55"
+                  />
+                  <span className="truncate">{subtext}</span>
+                </p>
+              ) : null}
+            </div>
+          )}
 
-      {/* Аккуратный хвостик-привязка к кнопке */}
-      <span
-        aria-hidden="true"
-        className={cn(
-          "pointer-events-none absolute -bottom-1.5 size-3 rotate-45 border-r border-b",
-          HOOK_TAIL_ALIGN[position],
-          isLight
-            ? "border-neutral-200/90 bg-[#ffffff]/95"
-            : "border-white/15 bg-zinc-950/92",
-        )}
-      />
+          {/* Аккуратный хвостик-привязка к кнопке */}
+          <span
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute -bottom-1.5 size-3 rotate-45 border-r border-b",
+              HOOK_TAIL_ALIGN[position],
+              isLight
+                ? "border-neutral-200/90 bg-[#ffffff]/95"
+                : "border-white/15 bg-zinc-950/92",
+            )}
+          />
+        </>
+      )}
     </div>
   );
 }
@@ -555,6 +617,8 @@ function VoiceHookBubbleContent({
 export function VoiceHookBubble({
   text,
   subtext,
+  hookStyle = "classic",
+  accentColor = "#cf0234",
   visible = true,
   typingIntro = false,
   replayKey = 0,
@@ -568,6 +632,8 @@ export function VoiceHookBubble({
 }: {
   text: string;
   subtext?: string;
+  hookStyle?: VoiceWidgetHookStyle;
+  accentColor?: string;
   visible?: boolean;
   typingIntro?: boolean;
   replayKey?: number;
@@ -584,9 +650,11 @@ export function VoiceHookBubble({
 
   return (
     <VoiceHookBubbleContent
-      key={replayKey}
+      key={`${hookStyle}-${replayKey}`}
       text={cleanText}
       subtext={subtext}
+      hookStyle={hookStyle}
+      accentColor={accentColor}
       typingIntro={typingIntro}
       typingDurationMs={typingDurationMs}
       showWave={showWave}

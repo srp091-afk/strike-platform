@@ -168,6 +168,8 @@ export function VoiceWidgetClient({
           visible={hookVisible}
           text={config.hook_text}
           subtext={config.hook_subtext}
+          hookStyle={config.hook_style}
+          accentColor={config.widget_accent_color}
           typingIntro={config.hook_typing_intro}
           showWave={config.hook_show_wave}
           isLight={config.widget_theme === "light"}
