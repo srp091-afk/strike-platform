@@ -1,7 +1,8 @@
 import { connection } from "next/server";
 
 import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
-import { generateHeroImage } from "@/lib/sites/generate-hero-image";
+import { recordUserMediaAsset } from "@/lib/media/media-library-server";
+import { generateHeroImageWithMeta } from "@/lib/sites/generate-hero-image";
 import type { StartLayout, ThemePreset } from "@/lib/sites/quiz-schema";
 import { getOwnedSite } from "@/lib/sites/store";
 
@@ -30,16 +31,34 @@ export async function POST(request: Request) {
     }
     const theme: ThemePreset = body.theme === "light_minimal" || body.theme === "editorial_warm" ? body.theme : "dark_premium";
     const layout: StartLayout = LAYOUTS.has(body.layout as StartLayout) ? (body.layout as StartLayout) : "cinematic_hero";
-    const url = await generateHeroImage({
+    const wish = body.wish?.trim().slice(0, 140) ?? "";
+    const stored = await generateHeroImageWithMeta({
       userId,
       siteId,
       nichePrompt,
       theme,
       layout,
-      wish: body.wish?.trim().slice(0, 140) ?? "",
+      wish,
       timeoutMs: 170_000,
     });
-    return Response.json({ url });
+    const ext = stored.mimeType.includes("png") ? "png" : stored.mimeType.includes("jpeg") ? "jpg" : "webp";
+    const recorded = await recordUserMediaAsset({
+      userId,
+      source: "ai",
+      mediaType: "image",
+      storagePath: stored.storagePath,
+      publicUrl: stored.url,
+      originalName: `ai-background.${ext}`,
+      mimeType: stored.mimeType,
+      sizeBytes: stored.sizeBytes,
+      prompt: (wish || nichePrompt).slice(0, 500),
+      funnelId: siteId,
+    });
+    return Response.json({
+      url: stored.url,
+      asset: recorded.asset,
+      migrationPending: recorded.migrationPending,
+    });
   } catch (error) {
     const message = error instanceof Error && error.message.includes("Нужно войти") ? "Нужно войти." : error instanceof Error ? error.message : "Не удалось сгенерировать фон.";
     return Response.json({ error: message }, { status: deniedStatus(error, message === "Нужно войти." ? 401 : 500) });

@@ -1,9 +1,18 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
-import { FileUp, ImagePlus, Loader2, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, FileUp, Film, ImagePlus, Link2, Loader2, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
 
+import { BackgroundMediaLibrary } from "@/components/sites/background-media-library";
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
+import { toast as appToast } from "@/components/ui/toaster";
+import {
+  FOCAL_POINTS,
+  MEDIA_FILE_ACCEPT,
+  normalizeFocalPoint,
+  validateMediaFile,
+  type UserMediaAsset,
+} from "@/lib/media/media-library";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 
 import { resolveCtaAnimation, type CtaAnimation, type DeliveryChannel, type GiftType, type HeroContrastMode, type QuizGift, type QuizSchema, type StartLayout, type ThemePreset, type TrustBadgePosition, type TrustBadgeVariant } from "@/lib/sites/quiz-schema";
@@ -70,10 +79,42 @@ export function StartInspector({
 }) {
   const start = draft.startScreen;
   const headlineRef = useRef<HTMLTextAreaElement>(null);
+  const heroFileRef = useRef<HTMLInputElement>(null);
   const trustFileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [bgError, setBgError] = useState("");
   const [wish, setWish] = useState("");
+  const [urlInputOpen, setUrlInputOpen] = useState(false);
+  const [mediaAssets, setMediaAssets] = useState<UserMediaAsset[]>([]);
+  const [mediaLoading, setMediaLoading] = useState(true);
+  const [mediaMigrationPending, setMediaMigrationPending] = useState(false);
+  const [deletingAssetId, setDeletingAssetId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadLibrary() {
+      try {
+        const response = await fetch("/api/media-library");
+        const payload = (await response.json().catch(() => null)) as {
+          assets?: UserMediaAsset[];
+          migrationPending?: boolean;
+        } | null;
+        if (!cancelled && response.ok && payload) {
+          setMediaAssets(Array.isArray(payload.assets) ? payload.assets : []);
+          setMediaMigrationPending(Boolean(payload.migrationPending));
+        }
+      } catch {
+        // Ignore transient background fetch error on initial mount.
+      } finally {
+        if (!cancelled) setMediaLoading(false);
+      }
+    }
+    void loadLibrary();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   function patch(next: Partial<QuizSchema["startScreen"]>) {
     onChange({ ...draft, startScreen: { ...start, ...next } });
@@ -124,34 +165,133 @@ export function StartInspector({
       });
   }
 
-  async function generateBackground() {
-    setBusy("hero_ai");
-    setError("");
-    const response = await fetch("/api/sites/generate-hero-image", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        siteId,
-        nichePrompt: `${title}. ${stripMarkers(start.headline)} ${stripMarkers(start.subheadline.text)}`.trim(),
-        theme: preset,
-        layout: start.layout,
-        wish,
-      }),
-    });
-    const body = (await response.json()) as { url?: string; error?: string };
-    setBusy("");
-    if (!response.ok || !body.url) {
-      setError(body.error || "Не удалось сгенерировать фон.");
+  function prependMediaAsset(asset: UserMediaAsset | null | undefined) {
+    if (!asset) return;
+    setMediaAssets((current) => [asset, ...current.filter((item) => item.id !== asset.id)]);
+  }
+
+  async function handleHeroFileUpload(file: File) {
+    const check = validateMediaFile({ name: file.name, type: file.type, size: file.size });
+    if (!check.ok) {
+      setBgError(check.error);
+      appToast.error(check.error);
       return;
     }
-    patch({
-      media: {
-        ...start.media,
-        type: "image",
-        url: body.url,
-        focalPoint: start.layout === "cinematic_hero" ? "right" : start.media.focalPoint,
-      },
-    });
+
+    setBusy("hero_media");
+    setBgError("");
+    setError("");
+    try {
+      const body = new FormData();
+      body.set("file", file);
+      body.set("funnelId", siteId);
+      const response = await fetch("/api/media-library/upload", { method: "POST", body });
+      const payload = (await response.json().catch(() => null)) as {
+        url?: string;
+        mediaType?: "image" | "video";
+        asset?: UserMediaAsset | null;
+        migrationPending?: boolean;
+        error?: string;
+      } | null;
+
+      if (!response.ok || !payload?.url) {
+        const message = payload?.error || `Не удалось загрузить файл (${response.status}).`;
+        setBgError(message);
+        appToast.error(message);
+        return;
+      }
+
+      patch({
+        media: {
+          ...start.media,
+          type: payload.mediaType === "video" ? "video" : "image",
+          url: payload.url,
+        },
+      });
+      if (payload.migrationPending) setMediaMigrationPending(true);
+      prependMediaAsset(payload.asset);
+      appToast.success("Фон загружен");
+    } catch {
+      const message = "Ошибка сети при загрузке файла.";
+      setBgError(message);
+      appToast.error(message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function generateBackground() {
+    setBusy("hero_ai");
+    setBgError("");
+    setError("");
+    try {
+      const response = await fetch("/api/sites/generate-hero-image", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          siteId,
+          nichePrompt: `${title}. ${stripMarkers(start.headline)} ${stripMarkers(start.subheadline.text)}`.trim(),
+          theme: preset,
+          layout: start.layout,
+          wish,
+        }),
+      });
+      const body = (await response.json().catch(() => null)) as {
+        url?: string;
+        asset?: UserMediaAsset | null;
+        migrationPending?: boolean;
+        error?: string;
+      } | null;
+      if (!response.ok || !body?.url) {
+        const message = body?.error || "Не удалось сгенерировать фон.";
+        setBgError(message);
+        appToast.error(message);
+        return;
+      }
+      patch({
+        media: {
+          ...start.media,
+          type: "image",
+          url: body.url,
+          focalPoint: start.layout === "cinematic_hero" ? "right" : start.media.focalPoint,
+        },
+      });
+      if (body.migrationPending) setMediaMigrationPending(true);
+      prependMediaAsset(body.asset);
+      appToast.success("Фон сгенерирован и сохранён в библиотеку");
+    } catch {
+      const message = "Не удалось сгенерировать фон.";
+      setBgError(message);
+      appToast.error(message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function handleDeleteMediaAsset(asset: UserMediaAsset) {
+    setDeletingAssetId(asset.id);
+    setBgError("");
+    try {
+      const response = await fetch(`/api/media-library/${asset.id}`, { method: "DELETE" });
+      const payload = (await response.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!response.ok || !payload?.ok) {
+        const message = payload?.error || "Не удалось удалить файл.";
+        setBgError(message);
+        appToast.error(message);
+        return;
+      }
+      setMediaAssets((current) => current.filter((item) => item.id !== asset.id));
+      if (start.media.url === asset.public_url) {
+        patch({ media: { ...start.media, type: "none", url: null } });
+      }
+      appToast.success("Файл удалён из библиотеки");
+    } catch {
+      const message = "Ошибка сети при удалении файла.";
+      setBgError(message);
+      appToast.error(message);
+    } finally {
+      setDeletingAssetId(null);
+    }
   }
 
   return (
@@ -182,39 +322,140 @@ export function StartInspector({
           <p className="text-xs text-[#52525b]"><span>Кадр</span></p>
           <div className="inline-flex flex-wrap rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
             {HERO_CONTRAST.map((item) => (
-              <button key={item.id} type="button" className={`rounded-md px-2 py-1 ${start.heroContrastMode === item.id ? "bg-[#fff] font-medium text-[#09090b]" : "text-[#71717a]"}`} onClick={() => patch({ heroContrastMode: item.id })}>
+              <button key={item.id} type="button" className={`cursor-pointer rounded-md px-2 py-1 ${start.heroContrastMode === item.id ? "bg-[#fff] font-medium text-[#09090b]" : "text-[#71717a]"}`} onClick={() => patch({ heroContrastMode: item.id })}>
                 <span>{item.label}</span>
               </button>
             ))}
           </div>
         </div>
+        <input
+          ref={heroFileRef}
+          type="file"
+          accept={MEDIA_FILE_ACCEPT}
+          className="hidden"
+          disabled={busy === "hero_media" || busy === "hero_ai"}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void handleHeroFileUpload(file);
+          }}
+        />
         <div className="flex flex-wrap items-center gap-2">
-          <UploadButton icon="upload" label={busy === "hero_media" ? "Загрузка" : "Загрузить фото или видео"} busy={busy === "hero_media"} onFile={(file) => void upload(siteId, "hero_media", file, setBusy, setError, (asset) => patch({ media: { ...start.media, type: asset.mimeType.startsWith("video/") ? "video" : "image", url: asset.url } }))} />
-          <button type="button" className="inline-flex items-center gap-1.5 rounded-lg bg-[#09090b] px-2.5 py-1.5 text-xs font-medium text-[#fff] disabled:opacity-60" disabled={busy === "hero_ai" || busy === "hero_media"} onClick={() => void generateBackground()}>
+          <button
+            type="button"
+            disabled={busy === "hero_media" || busy === "hero_ai"}
+            onClick={() => heroFileRef.current?.click()}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#e4e4e7] bg-[#fafafa] px-2.5 py-1.5 text-xs font-medium text-[#09090b] transition hover:bg-[#f4f4f5] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {busy === "hero_media" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+            <span>{busy === "hero_media" ? "Загрузка…" : "Загрузить фото или видео"}</span>
+          </button>
+          <button type="button" className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#09090b] px-2.5 py-1.5 text-xs font-medium text-[#fff] transition hover:bg-[#27272a] disabled:cursor-not-allowed disabled:opacity-60" disabled={busy === "hero_ai" || busy === "hero_media"} onClick={() => void generateBackground()}>
             {busy === "hero_ai" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             <span>{busy === "hero_ai" ? "Генерируем фон" : "✨ Сгенерировать фон с ИИ"}</span>
           </button>
         </div>
+        {bgError ? <p className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-[#b91c1c]"><span>{bgError}</span></p> : null}
         <input className={field} placeholder="Пожелание: тёмная минималистичная ванная комната" value={wish} onChange={(event) => setWish(event.target.value)} />
-        {start.media.url ? <button type="button" className="text-left text-xs text-[#71717a]" onClick={() => patch({ media: { ...start.media, type: "none", url: null } })}><span>Убрать фон</span></button> : null}
-        <input className={field} placeholder="Или URL фото / видео" value={start.media.url ?? ""} onChange={(event) => {
-          const url = event.target.value.trim();
-          patch({ media: { ...start.media, url: url || null, type: !url ? "none" : /\.(mp4|webm)(\?|$)/i.test(url) ? "video" : "image" } });
-        }} />
+
+        {start.media.url ? (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#e4e4e7] bg-[#fafafa] px-2.5 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="h-7 w-11 shrink-0 overflow-hidden rounded-md border border-[#e4e4e7] bg-[#18181b]">
+                {start.media.type === "video" ? (
+                  <div className="grid h-full w-full place-items-center text-white">
+                    <Film className="h-3.5 w-3.5" />
+                  </div>
+                ) : (
+                  <img src={start.media.url} alt="" className="h-full w-full object-cover" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="truncate text-[11.5px] font-medium text-[#09090b]">
+                  <span>{start.media.type === "video" ? "Активный фон · Видео" : "Активный фон · Фото"}</span>
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => patch({ media: { ...start.media, type: "none", url: null } })}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[#71717a] transition hover:bg-[#e4e4e7]/60 hover:text-[#cf0234]"
+            >
+              <Trash2 className="h-3 w-3" />
+              <span>Убрать фон</span>
+            </button>
+          </div>
+        ) : null}
+
+        <div>
+          <button
+            type="button"
+            onClick={() => setUrlInputOpen((value) => !value)}
+            className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[#71717a] transition hover:text-[#09090b]"
+          >
+            <Link2 className="h-3 w-3" />
+            <span>Вставить ссылку URL</span>
+            <ChevronDown className={`h-3 w-3 transition-transform ${urlInputOpen ? "rotate-180" : ""}`} />
+          </button>
+          {urlInputOpen ? (
+            <input
+              className={`${field} mt-1.5`}
+              placeholder="https://… (URL фото или видео)"
+              value={start.media.url ?? ""}
+              onChange={(event) => {
+                const url = event.target.value.trim();
+                patch({ media: { ...start.media, url: url || null, type: !url ? "none" : /\.(mp4|webm)(\?|$)/i.test(url) ? "video" : "image" } });
+              }}
+            />
+          ) : null}
+        </div>
+
         {start.media.url ? (
           <>
             <label className="grid gap-1 text-xs text-[#52525b]">
               <span>{`Интенсивность фона ${start.media.overlayOpacity}%`}</span>
               <input type="range" min={30} max={85} value={start.media.overlayOpacity} onChange={(event) => patch({ media: { ...start.media, overlayOpacity: Number(event.target.value) } })} />
             </label>
-            <StudioSelect ariaLabel="Точка фокуса" value={start.media.focalPoint} onChange={(focalPoint) => patch({ media: { ...start.media, focalPoint: focalPoint as QuizSchema["startScreen"]["media"]["focalPoint"] } })} options={[
-              { value: "center", label: "Центр" },
-              { value: "left", label: "Лево" },
-              { value: "right", label: "Право" },
-              { value: "top", label: "Верх" },
-            ]} />
+            <div className="grid gap-1">
+              <p className="text-xs text-[#52525b]"><span>Позиция фона</span></p>
+              <div className="grid grid-cols-4 gap-0.5 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
+                {FOCAL_POINTS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`cursor-pointer rounded-md px-1.5 py-1 transition ${
+                      normalizeFocalPoint(start.media.focalPoint) === item.id
+                        ? "bg-[#fff] font-medium text-[#09090b] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                        : "text-[#71717a] hover:text-[#09090b]"
+                    }`}
+                    onClick={() => patch({ media: { ...start.media, focalPoint: item.id } })}
+                  >
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
           </>
         ) : null}
+
+        <BackgroundMediaLibrary
+          assets={mediaAssets}
+          loading={mediaLoading}
+          migrationPending={mediaMigrationPending}
+          activeUrl={start.media.url}
+          deletingId={deletingAssetId}
+          onSelect={(asset) => {
+            setBgError("");
+            patch({
+              media: {
+                ...start.media,
+                type: asset.media_type,
+                url: asset.public_url,
+              },
+            });
+          }}
+          onDelete={handleDeleteMediaAsset}
+        />
       </Section>
 
       <Section title="Текст" open={focus !== "gifts"}>
@@ -534,16 +775,21 @@ async function upload(
 ) {
   setBusy(key);
   setError("");
-  const body = new FormData();
-  body.set("file", file);
-  body.set("siteId", siteId);
-  body.set("kind", kind);
-  const response = await fetch("/api/sites/upload-asset", { method: "POST", body });
-  const payload = (await response.json()) as { url?: string; fileName?: string; mimeType?: string; error?: string };
-  setBusy("");
-  if (!response.ok || !payload.url || !payload.fileName || !payload.mimeType) {
-    setError(payload.error || "Не удалось загрузить файл.");
-    return;
+  try {
+    const body = new FormData();
+    body.set("file", file);
+    body.set("siteId", siteId);
+    body.set("kind", kind);
+    const response = await fetch("/api/sites/upload-asset", { method: "POST", body });
+    const payload = (await response.json().catch(() => null)) as { url?: string; fileName?: string; mimeType?: string; error?: string } | null;
+    if (!response.ok || !payload?.url || !payload.fileName || !payload.mimeType) {
+      setError(payload?.error || "Не удалось загрузить файл.");
+      return;
+    }
+    apply({ url: payload.url, fileName: payload.fileName, mimeType: payload.mimeType });
+  } catch {
+    setError("Ошибка сети при загрузке файла.");
+  } finally {
+    setBusy("");
   }
-  apply({ url: payload.url, fileName: payload.fileName, mimeType: payload.mimeType });
 }

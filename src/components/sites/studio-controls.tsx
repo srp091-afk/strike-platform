@@ -91,16 +91,16 @@ export function StudioSelect({
         aria-label={ariaLabel}
         aria-expanded={open}
         disabled={disabled}
-        className="flex h-10 w-full cursor-pointer items-center justify-between rounded-xl border border-neutral-200 bg-white px-3 text-left text-[13.5px] text-neutral-900 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5 disabled:cursor-not-allowed disabled:opacity-60"
+        className="flex h-10 w-full cursor-pointer items-center justify-between rounded-xl border border-[#e4e4e7] bg-[#ffffff] px-3 text-left text-[13.5px] text-[#09090b] outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5 disabled:cursor-not-allowed disabled:opacity-60"
         onClick={() => { if (!disabled) setOpen((item) => !item); }}
       >
         <span className="truncate">{current?.label ?? ""}</span>
         <ChevronDown className="h-4 w-4 shrink-0 text-[#71717a]" />
       </button>
       {open && !disabled ? (
-        <div className="absolute z-30 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-[#e4e4e7] bg-[#fff] p-1 shadow-[0_12px_32px_-16px_rgba(0,0,0,0.25)]">
+        <div className="absolute z-30 mt-1 max-h-64 w-full overflow-auto rounded-xl border border-[#e4e4e7] bg-[#ffffff] p-1 text-[#09090b] shadow-[0_12px_32px_-16px_rgba(0,0,0,0.25)]">
           {options.map((item) => (
-            <button key={item.value || item.label} type="button" className={`block w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm ${item.value === value ? "bg-[#f4f4f5] font-medium" : "hover:bg-[#fafafa]"}`} onClick={() => { onChange(item.value); setOpen(false); }}>
+            <button key={item.value || item.label} type="button" className={`block w-full cursor-pointer rounded-lg px-3 py-2 text-left text-sm text-[#09090b] ${item.value === value ? "bg-[#f4f4f5] font-medium" : "hover:bg-[#fafafa]"}`} onClick={() => { onChange(item.value); setOpen(false); }}>
               <span>{item.label}</span>
             </button>
           ))}

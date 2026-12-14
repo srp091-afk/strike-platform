@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowLeft, ArrowUp, BarChart3, Bot, Check, Copy, ExternalLink, Globe, GripVertical, ImagePlus, Languages, Loader2, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Smartphone, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, BarChart3, Bot, Check, CheckCircle2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
 import {
   DndContext,
   DragOverlay,
@@ -551,70 +551,91 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
           <aside className={`studio-ink flex h-full min-w-0 shrink-0 flex-col overflow-hidden border-r bg-white transition-[width,border-color] duration-200 ease-out ${showLeft ? "w-[280px] border-zinc-200" : "w-0 border-transparent"}`}>
             <div className="flex h-full w-[280px] flex-col overflow-hidden">
               {panel === "flow" ? (
-                <>
-                  <div className="shrink-0 border-b border-zinc-200/80 px-3 py-2.5">
-                    <FlowButton active={screen === "start"} label="Старт" onClick={() => setScreen("start")} />
-                  </div>
-                  <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2.5 py-2.5">
-                    <DndContext
-                      id="quiz-steps-dnd"
-                      sensors={sensors}
-                      collisionDetection={closestCenter}
-                      onDragStart={handleDragStart}
-                      onDragOver={handleDragOver}
-                      onDragEnd={handleDragEnd}
-                      onDragCancel={handleDragCancel}
-                    >
-                      <SortableContext items={draft.steps.map((item) => item.id)} strategy={verticalListSortingStrategy}>
-                        <div className="grid gap-1">
-                          {draft.steps.map((item, index) => {
-                            const showDropLine = Boolean(draggingStepId && overStepId === item.id && draggingStepId !== item.id);
-                            const dropPosition = dragActiveIndex > dragOverIndex ? "top" : "bottom";
-                            return (
-                              <SortableStepRow
-                                key={item.id}
-                                step={item}
-                                index={index}
-                                active={screen === item.id}
-                                dropIndicator={showDropLine ? dropPosition : null}
-                                onSelect={() => setScreen(item.id)}
-                                onDuplicate={() => handleDuplicateStep(item.id)}
-                              />
-                            );
-                          })}
+                <div className="scrollbar-studio min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2.5 py-3">
+                  <FlowButton
+                    active={screen === "start"}
+                    icon={<Home className="h-3.5 w-3.5 shrink-0" />}
+                    label="Старт"
+                    onClick={() => setScreen("start")}
+                  />
+
+                  <div className="my-2.5 border-t border-zinc-200/80" />
+                  <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                    Вопросы
+                  </p>
+
+                  <DndContext
+                    id="quiz-steps-dnd"
+                    sensors={sensors}
+                    collisionDetection={closestCenter}
+                    onDragStart={handleDragStart}
+                    onDragOver={handleDragOver}
+                    onDragEnd={handleDragEnd}
+                    onDragCancel={handleDragCancel}
+                  >
+                    <SortableContext items={draft.steps.map((item) => item.id)} strategy={verticalListSortingStrategy}>
+                      <div className="grid gap-1">
+                        {draft.steps.map((item, index) => {
+                          const showDropLine = Boolean(draggingStepId && overStepId === item.id && draggingStepId !== item.id);
+                          const dropPosition = dragActiveIndex > dragOverIndex ? "top" : "bottom";
+                          return (
+                            <SortableStepRow
+                              key={item.id}
+                              step={item}
+                              index={index}
+                              active={screen === item.id}
+                              dropIndicator={showDropLine ? dropPosition : null}
+                              onSelect={() => setScreen(item.id)}
+                              onDuplicate={() => handleDuplicateStep(item.id)}
+                            />
+                          );
+                        })}
+                      </div>
+                    </SortableContext>
+                    <DragOverlay>
+                      {draggingStep ? (
+                        <div className="flex w-[256px] items-center gap-2 rounded-xl border border-zinc-200 bg-white px-2.5 py-2 text-sm shadow-[0_12px_28px_-10px_rgba(0,0,0,0.22)]">
+                          <GripVertical className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                          <span className="shrink-0 text-[12px] font-medium tabular-nums text-zinc-400">
+                            {String(Math.max(0, dragActiveIndex) + 1).padStart(2, "0")}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate font-medium text-zinc-900">{draggingStep.title}</span>
                         </div>
-                      </SortableContext>
-                      <DragOverlay>
-                        {draggingStep ? (
-                          <div className="flex w-[256px] items-center gap-2 rounded-xl border border-zinc-200 bg-white px-2.5 py-2 text-sm shadow-[0_12px_28px_-10px_rgba(0,0,0,0.22)]">
-                            <GripVertical className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                            <span className="shrink-0 text-[12px] font-medium tabular-nums text-zinc-400">
-                              {String(Math.max(0, dragActiveIndex) + 1).padStart(2, "0")}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate font-medium text-zinc-900">{draggingStep.title}</span>
-                          </div>
-                        ) : null}
-                      </DragOverlay>
-                    </DndContext>
+                      ) : null}
+                    </DragOverlay>
+                  </DndContext>
+
+                  <button
+                    type="button"
+                    onClick={handleAddStep}
+                    className="mt-1.5 inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 bg-transparent px-3 text-[12.5px] font-medium text-zinc-600 transition hover:border-[#cf0234]/50 hover:bg-[#fff5f7] hover:text-[#cf0234] active:scale-[0.99]"
+                  >
+                    <Plus className="h-3.5 w-3.5 shrink-0" />
+                    <span>Добавить вопрос</span>
+                  </button>
+
+                  <div className="my-3 border-t border-zinc-200/80" />
+                  <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                    Финал
+                  </p>
+                  <div className="grid gap-1">
+                    <FlowButton
+                      active={screen === "lead"}
+                      icon={<UserRound className="h-3.5 w-3.5 shrink-0" />}
+                      label="Контакт"
+                      onClick={() => setScreen("lead")}
+                    />
+                    <FlowButton
+                      active={screen === "thanks"}
+                      icon={<CheckCircle2 className="h-3.5 w-3.5 shrink-0" />}
+                      label="Спасибо"
+                      onClick={() => setScreen("thanks")}
+                    />
                   </div>
-                  <div className="grid shrink-0 gap-1 border-t border-zinc-200/80 px-3 py-2.5">
-                    <FlowButton active={screen === "lead"} label="Контакт" onClick={() => setScreen("lead")} />
-                    <FlowButton active={screen === "thanks"} label="Спасибо" onClick={() => setScreen("thanks")} />
-                  </div>
-                  <div className="shrink-0 border-t border-zinc-200/80 bg-zinc-50/70 p-2.5">
-                    <button
-                      type="button"
-                      onClick={handleAddStep}
-                      className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#e4e4e7] bg-white px-3 text-[13px] font-medium text-[#cf0234] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-[#cf0234]/35 hover:bg-[#fff5f7] active:scale-[0.99]"
-                    >
-                      <Plus className="h-4 w-4 shrink-0" />
-                      <span>Добавить вопрос</span>
-                    </button>
-                  </div>
-                </>
+                </div>
               ) : null}
               {panel === "design" ? (
-                <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-3">
+                <div className="scrollbar-studio min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-3">
                   <Design theme={theme} consultant={draft.consultant} siteId={site.id} onChange={setTheme} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} />
                 </div>
               ) : null}
@@ -634,7 +655,7 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
             </main>
           )}
           {showRight ? (
-            <aside className="w-[320px] shrink-0 overflow-y-auto border-l border-[#e4e4e7] bg-[#fff] p-4">
+            <aside className="studio-ink scrollbar-studio w-[320px] shrink-0 overflow-y-auto border-l border-[#e4e4e7] bg-[#fff] p-4">
               {screen === "start" ? <StartInspector siteId={site.id} title={title} preset={theme.preset} draft={draft} onChange={setDraft} /> : null}
               {step ? <StepInspector siteId={site.id} title={title} language={currentLanguage} preset={theme.preset} nicheHint={stripMarkers(draft.startScreen.headline)} accentColor={theme.accentColor} step={step} steps={draft.steps} consultant={draft.consultant} calculatorOpen={draft.resultPreview.enabled} onChange={updateStep} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} onDuplicate={() => handleDuplicateStep(step.id)} onDelete={() => handleDeleteStep(step.id)} /> : null}
               {screen === "lead" ? <LeadInspector siteId={site.id} title={title} draft={draft} onChange={setDraft} onPreview={() => setCalcPreview((value) => value + 1)} /> : null}
@@ -732,10 +753,17 @@ function SortableStepRow({
   );
 }
 
-function FlowButton({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
+function FlowButton({ active, icon, label, onClick }: { active: boolean; icon?: ReactNode; label: string; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className={`w-full min-w-0 truncate rounded-xl px-3 py-2 text-left text-[13.5px] transition-colors ${active ? "bg-[#f4f4f5] font-medium text-[#09090b]" : "text-[#18181b] hover:bg-[#fafafa]"}`}>
-      <span>{label}</span>
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[13.5px] transition-colors ${
+        active ? "bg-[#f4f4f5] font-medium text-[#09090b]" : "text-[#18181b] hover:bg-[#fafafa]"
+      }`}
+    >
+      {icon ? <span className={active ? "text-[#09090b]" : "text-[#71717a]"}>{icon}</span> : null}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
     </button>
   );
 }

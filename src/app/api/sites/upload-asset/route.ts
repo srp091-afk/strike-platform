@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 
 import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { recordUserMediaAsset } from "@/lib/media/media-library-server";
 import { getOwnedSite } from "@/lib/sites/store";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -12,6 +13,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const FILES = {
   jpg: { group: "image", mime: "image/jpeg" },
   jpeg: { group: "image", mime: "image/jpeg" },
+  jfif: { group: "image", mime: "image/jpeg" },
   png: { group: "image", mime: "image/png" },
   svg: { group: "image", mime: "image/svg+xml" },
   webp: { group: "image", mime: "image/webp" },
@@ -46,7 +48,7 @@ export async function POST(request: Request) {
     const spec = FILES[extension as keyof typeof FILES];
     if (!spec) return Response.json({ error: "Этот формат не подходит." }, { status: 400 });
     if (kind === "logo") {
-      if (!new Set(["png", "jpg", "jpeg", "webp", "svg"]).has(extension)) {
+      if (!new Set(["png", "jpg", "jpeg", "jfif", "webp", "svg"]).has(extension)) {
         return Response.json({ error: "Нужен PNG, SVG, WebP или JPEG." }, { status: 400 });
       }
       if (file.size > 2 * 1024 * 1024) return Response.json({ error: "Файл больше 2 МБ." }, { status: 400 });
@@ -73,7 +75,8 @@ export async function POST(request: Request) {
         allowedMimeTypes: Object.values(FILES).map((item) => item.mime),
       });
     }
-    const safe = `${file.name.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "file"}.${extension}`;
+    const savedExtension = extension === "jfif" ? "jpg" : extension;
+    const safe = `${file.name.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "file"}.${savedExtension}`;
     const path = `${userId}/${siteId}/${kind}/${Date.now()}-${safe}`;
     const upload = await admin.storage.from(BUCKET).upload(path, Buffer.from(await file.arrayBuffer()), {
       contentType: spec.mime,
@@ -81,7 +84,24 @@ export async function POST(request: Request) {
     });
     if (upload.error) return Response.json({ error: upload.error.message }, { status: 500 });
     const { data } = admin.storage.from(BUCKET).getPublicUrl(path);
-    return Response.json({ url: data.publicUrl, fileName: file.name.slice(0, 180), size: file.size, mimeType: spec.mime });
+
+    let asset = null;
+    if (kind === "hero_media" && (spec.group === "image" || spec.group === "video")) {
+      const recorded = await recordUserMediaAsset({
+        userId,
+        source: "upload",
+        mediaType: spec.group,
+        storagePath: path,
+        publicUrl: data.publicUrl,
+        originalName: file.name.slice(0, 180),
+        mimeType: spec.mime,
+        sizeBytes: file.size,
+        funnelId: siteId,
+      });
+      asset = recorded.asset;
+    }
+
+    return Response.json({ url: data.publicUrl, fileName: file.name.slice(0, 180), size: file.size, mimeType: spec.mime, asset });
   } catch (error) {
     const message = error instanceof Error && error.message.includes("Нужно войти") ? "Нужно войти." : error instanceof Error ? error.message : "Не удалось загрузить файл.";
     return Response.json({ error: message }, { status: deniedStatus(error, message === "Нужно войти." ? 401 : 500) });

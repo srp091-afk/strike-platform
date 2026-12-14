@@ -1,11 +1,12 @@
 import { connection } from "next/server";
 
 import { getEffectiveUserId } from "@/lib/account-context";
+import { recordUserMediaAsset } from "@/lib/media/media-library-server";
 import { getOpenAI } from "@/lib/openai";
 import {
   prepareCardImage,
   prepareHeroImage,
-  storeHeroImage,
+  storeHeroImageWithMeta,
   storeSiteImage,
   type HeroFile,
 } from "@/lib/sites/generate-hero-image";
@@ -122,8 +123,8 @@ export async function POST(request: Request) {
       ]);
 
       try {
-        const [heroUrl, cardUrls] = await Promise.all([
-          heroFile ? storeHeroImage(userId, site.id, heroFile) : Promise.resolve(null),
+        const [heroStored, cardUrls] = await Promise.all([
+          heroFile ? storeHeroImageWithMeta(userId, site.id, heroFile) : Promise.resolve(null),
           Promise.all(
             cardFiles.map((file, idx) =>
               file
@@ -132,12 +133,26 @@ export async function POST(request: Request) {
             ),
           ),
         ]);
+        const heroUrl = heroStored?.url ?? null;
 
         let nextDraft = polished.schema;
         let changed = false;
 
-        if (heroUrl) {
+        if (heroStored && heroUrl) {
           changed = true;
+          const ext = heroStored.mimeType.includes("png") ? "png" : heroStored.mimeType.includes("jpeg") ? "jpg" : "webp";
+          await recordUserMediaAsset({
+            userId,
+            source: "ai",
+            mediaType: "image",
+            storagePath: heroStored.storagePath,
+            publicUrl: heroUrl,
+            originalName: `ai-hero.${ext}`,
+            mimeType: heroStored.mimeType,
+            sizeBytes: heroStored.sizeBytes,
+            prompt: prompt.slice(0, 500),
+            funnelId: site.id,
+          });
           nextDraft = {
             ...nextDraft,
             startScreen: {

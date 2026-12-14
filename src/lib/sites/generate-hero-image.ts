@@ -18,6 +18,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 
 export type HeroFile = { bytes: Buffer; contentType: string };
 export type SiteImageFolder = "hero_media" | "card_images" | "landing_media";
+export type StoredSiteImage = {
+  url: string;
+  storagePath: string;
+  mimeType: string;
+  sizeBytes: number;
+};
 
 /** Составляет детальный англоязычный промпт для Flux по брифу пользователя (когда нет готового imagePrompt от LLM). */
 export async function composeHeroImagePrompt(input: {
@@ -112,13 +118,13 @@ export async function prepareCardImage(
   }
 }
 
-export async function storeSiteImage(
+export async function storeSiteImageWithMeta(
   userId: string,
   siteId: string,
   folder: SiteImageFolder,
   file: HeroFile,
   filePrefix = "asset",
-): Promise<string | null> {
+): Promise<StoredSiteImage | null> {
   if (!UUID.test(userId) || !UUID.test(siteId)) return null;
   try {
     const admin = createSupabaseAdminClient();
@@ -140,15 +146,64 @@ export async function storeSiteImage(
       return null;
     }
     const { data } = admin.storage.from(BUCKET).getPublicUrl(path);
-    return data.publicUrl || null;
+    if (!data.publicUrl) return null;
+    return {
+      url: data.publicUrl,
+      storagePath: path,
+      mimeType: file.contentType,
+      sizeBytes: file.bytes.length,
+    };
   } catch (error) {
     console.error("[generate-hero-image] store", error instanceof Error ? error.message : error);
     return null;
   }
 }
 
+export async function storeSiteImage(
+  userId: string,
+  siteId: string,
+  folder: SiteImageFolder,
+  file: HeroFile,
+  filePrefix = "asset",
+): Promise<string | null> {
+  const stored = await storeSiteImageWithMeta(userId, siteId, folder, file, filePrefix);
+  return stored?.url ?? null;
+}
+
+export async function storeHeroImageWithMeta(
+  userId: string,
+  siteId: string,
+  file: HeroFile,
+): Promise<StoredSiteImage | null> {
+  return storeSiteImageWithMeta(userId, siteId, "hero_media", file, "hero");
+}
+
 export async function storeHeroImage(userId: string, siteId: string, file: HeroFile): Promise<string | null> {
   return storeSiteImage(userId, siteId, "hero_media", file, "hero");
+}
+
+/** Ждёт картинку не дольше timeoutMs. Ошибка уходит на кнопку текстом, квиз из-за фона не падает. */
+export async function generateHeroImageWithMeta(input: {
+  userId: string;
+  siteId: string;
+  nichePrompt: string;
+  theme: ThemePreset;
+  layout: StartLayout;
+  wish?: string;
+  imagePrompt?: string;
+  timeoutMs?: number;
+  prepared?: Promise<HeroFile | null>;
+}): Promise<StoredSiteImage> {
+  const timeoutMs = input.timeoutMs ?? 170_000;
+  const prepared = input.prepared ?? prepareHeroImage(input);
+  const file = await Promise.race([
+    prepared,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+  ]);
+  if (!file) throw new Error("Фон не успел сгенерироваться. Нажмите ещё раз.");
+  const stored = await storeHeroImageWithMeta(input.userId, input.siteId, file);
+  if (!stored) throw new Error("Не удалось сохранить фон.");
+  return stored;
 }
 
 /** Ждёт картинку не дольше timeoutMs. Ошибка уходит на кнопку текстом, квиз из-за фона не падает. */
@@ -163,16 +218,8 @@ export async function generateHeroImage(input: {
   timeoutMs?: number;
   prepared?: Promise<HeroFile | null>;
 }): Promise<string | null> {
-  const timeoutMs = input.timeoutMs ?? 170_000;
-  const prepared = input.prepared ?? prepareHeroImage(input);
-  const file = await Promise.race([
-    prepared,
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
-  ]);
-  if (!file) throw new Error("Фон не успел сгенерироваться. Нажмите ещё раз.");
-  const url = await storeHeroImage(input.userId, input.siteId, file);
-  if (!url) throw new Error("Не удалось сохранить фон.");
-  return url;
+  const stored = await generateHeroImageWithMeta(input);
+  return stored.url;
 }
 
 function heroFailure(error: unknown) {
