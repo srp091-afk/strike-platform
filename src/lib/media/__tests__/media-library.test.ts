@@ -3,10 +3,17 @@ import assert from "node:assert/strict";
 import {
   buildUserMediaStoragePath,
   filterMediaAssets,
+  focalPointFromNormalizedCoords,
+  focalPointToNormalizedCoords,
+  focalPointToObjectPosition,
+  formatMediaErrorMessage,
+  getFocalPointLabel,
   isMissingMediaLibraryTableError,
   MEDIA_MAX_BYTES,
   normalizeFocalPoint,
+  stepFocalPoint,
   validateMediaFile,
+  type FocalPoint,
   type UserMediaAsset,
 } from "@/lib/media/media-library";
 
@@ -188,17 +195,27 @@ function runTests() {
     pass("buildUserMediaStoragePath scopes paths under userId and prevents traversal");
   }
 
-  // 5. normalizeFocalPoint normalizes valid focal points and defaults safely
+  // 5. normalizeFocalPoint normalizes all 9 3x3 focal points and defaults safely
   {
-    assert.equal(normalizeFocalPoint("center"), "center");
-    assert.equal(normalizeFocalPoint("left"), "left");
-    assert.equal(normalizeFocalPoint("right"), "right");
-    assert.equal(normalizeFocalPoint("top"), "top");
-    assert.equal(normalizeFocalPoint("bottom"), "center");
+    const allPoints: FocalPoint[] = [
+      "top-left",
+      "top",
+      "top-right",
+      "left",
+      "center",
+      "right",
+      "bottom-left",
+      "bottom",
+      "bottom-right",
+    ];
+    for (const point of allPoints) {
+      assert.equal(normalizeFocalPoint(point), point);
+    }
+    assert.equal(normalizeFocalPoint("diagonal"), "center");
     assert.equal(normalizeFocalPoint(undefined), "center");
     assert.equal(normalizeFocalPoint(null), "center");
 
-    pass("normalizeFocalPoint supports center/left/right/top and defaults safely");
+    pass("normalizeFocalPoint supports all 9 3x3 positions and defaults safely");
   }
 
   // 6. isMissingMediaLibraryTableError detects missing table errors accurately
@@ -212,6 +229,97 @@ function runTests() {
     assert.equal(isMissingMediaLibraryTableError({ code: "23505", message: "duplicate key" }), false);
 
     pass("isMissingMediaLibraryTableError detects missing table errors without false positives");
+  }
+
+  // 7. Joystick coordinate snapping, objectPosition mapping, labels, and keyboard stepping
+  {
+    assert.equal(focalPointToObjectPosition("top-left"), "20% 18%");
+    assert.equal(focalPointToObjectPosition("top"), "50% 18%");
+    assert.equal(focalPointToObjectPosition("center"), "50% 50%");
+    assert.equal(focalPointToObjectPosition("bottom-right"), "80% 82%");
+
+    assert.equal(getFocalPointLabel("center"), "Центр");
+    assert.equal(getFocalPointLabel("top-right"), "Сверху справа");
+    assert.equal(getFocalPointLabel("bottom"), "Снизу");
+
+    assert.equal(focalPointFromNormalizedCoords(0.1, 0.1), "top-left");
+    assert.equal(focalPointFromNormalizedCoords(0.5, 0.1), "top");
+    assert.equal(focalPointFromNormalizedCoords(0.9, 0.1), "top-right");
+    assert.equal(focalPointFromNormalizedCoords(0.1, 0.5), "left");
+    assert.equal(focalPointFromNormalizedCoords(0.5, 0.5), "center");
+    assert.equal(focalPointFromNormalizedCoords(0.9, 0.5), "right");
+    assert.equal(focalPointFromNormalizedCoords(0.1, 0.9), "bottom-left");
+    assert.equal(focalPointFromNormalizedCoords(0.5, 0.9), "bottom");
+    assert.equal(focalPointFromNormalizedCoords(0.9, 0.9), "bottom-right");
+    // Out-of-bounds clamping & non-finite fallback
+    assert.equal(focalPointFromNormalizedCoords(-2, 5), "bottom-left");
+    assert.equal(focalPointFromNormalizedCoords(Number.NaN, Number.NaN), "center");
+
+    assert.deepEqual(focalPointToNormalizedCoords("top-left"), { x: 0, y: 0 });
+    assert.deepEqual(focalPointToNormalizedCoords("bottom-right"), { x: 1, y: 1 });
+
+    // Keyboard navigation stays clamped to 3x3 bounds
+    assert.equal(stepFocalPoint("center", -1, -1), "top-left");
+    assert.equal(stepFocalPoint("top-left", -1, -1), "top-left");
+    assert.equal(stepFocalPoint("bottom-right", 1, 1), "bottom-right");
+    assert.equal(stepFocalPoint("left", 1, 1), "bottom");
+
+    pass("Joystick focal-point coordinate snapping, CSS objectPosition, labels, and keyboard stepping work cleanly");
+  }
+
+  // 8. formatMediaErrorMessage translates 413, 415, 401/403, 429, 5xx, and network failures into clear Russian guidance
+  {
+    const err413Status = formatMediaErrorMessage({ status: 413, serverMessage: null }, "upload");
+    assert.match(err413Status, /слишком большой/i);
+    assert.match(err413Status, /сожмите|меньшего размера/i);
+
+    const err413Proxy = formatMediaErrorMessage(
+      { status: 500, serverMessage: "FUNCTION_PAYLOAD_TOO_LARGE" },
+      "upload",
+    );
+    assert.match(err413Proxy, /слишком большой/i);
+
+    const err413Code = formatMediaErrorMessage(413, "upload");
+    assert.match(err413Code, /лимит сервера/i);
+
+    const err401 = formatMediaErrorMessage({ status: 401 }, "upload");
+    assert.match(err401, /сессия|войдите/i);
+
+    const err403 = formatMediaErrorMessage({ status: 403 }, "delete");
+    assert.match(err403, /прав/i);
+
+    const err415 = formatMediaErrorMessage({ status: 415 }, "upload");
+    assert.match(err415, /JFIF/i);
+
+    const err429 = formatMediaErrorMessage({ status: 429 }, "generate");
+    assert.match(err429, /подождите/i);
+
+    const err500Html = formatMediaErrorMessage(
+      { status: 500, serverMessage: "<!DOCTYPE html><html><body>500 Error</body></html>" },
+      "upload",
+    );
+    assert.equal(err500Html.includes("<html>"), false);
+    assert.match(err500Html, /код 500/i);
+
+    const err503Clean = formatMediaErrorMessage(
+      { status: 503, serverMessage: "Медиатека ещё не активирована в БД." },
+      "delete",
+    );
+    assert.equal(err503Clean, "Медиатека ещё не активирована в БД.");
+
+    const netErr = formatMediaErrorMessage(new TypeError("Failed to fetch"), "upload");
+    assert.match(netErr, /соединение/i);
+
+    const abortErr = formatMediaErrorMessage(new DOMException("The operation was aborted.", "AbortError"), "upload");
+    assert.match(abortErr, /соединение|время ожидания/i);
+
+    const clean400 = formatMediaErrorMessage(
+      { status: 400, serverMessage: "Изображение слишком большое (максимум 10 МБ)." },
+      "upload",
+    );
+    assert.equal(clean400, "Изображение слишком большое (максимум 10 МБ).");
+
+    pass("formatMediaErrorMessage produces clear, actionable Russian messages for 413, 415, 401/403, 5xx, and network errors");
   }
 
   console.log(`\nALL ${passed} MEDIA LIBRARY TESTS PASSED`);

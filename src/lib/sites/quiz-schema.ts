@@ -1,4 +1,5 @@
 import type { MessengerOption } from "@/lib/sites/contact-channels";
+import { normalizeFocalPoint, type FocalPoint } from "@/lib/media/media-library";
 import { formatQuizMicroText, getSiteDictionary, getSiteLanguageConfig, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import type { GoogleSheetsMode } from "@/lib/sites/sheets-apps-script";
 
@@ -171,7 +172,7 @@ export type StartScreen = {
     type: "none" | "image" | "video";
     url: string | null;
     overlayOpacity: number;
-    focalPoint: "center" | "right" | "left" | "top";
+    focalPoint: FocalPoint;
   };
 };
 
@@ -632,7 +633,7 @@ function readMicro(value: unknown): StartScreen["ctaMicroText"] {
 function readMedia(value: unknown, legacyImage: string): StartScreen["media"] {
   const record = asRecord(value);
   const url = text(record.url, legacyImage);
-  const focal = record.focalPoint === "left" || record.focalPoint === "right" || record.focalPoint === "top" ? record.focalPoint : "center";
+  const focal = normalizeFocalPoint(record.focalPoint);
   const type = record.type === "video" || record.type === "image" || record.type === "none" ? record.type : url ? "image" : "none";
   return {
     type: url && type !== "none" ? type : "none",

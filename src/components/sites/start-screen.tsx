@@ -4,6 +4,7 @@ import { ArrowUpRight, Check, CheckCircle2, Clock, Download, Home, Lock, Mail, M
 import type { CSSProperties, ReactNode } from "react";
 
 import { QuizCtaButton } from "@/components/sites/cta-button";
+import { focalPointToObjectPosition } from "@/lib/media/media-library";
 import { TRUST_PORTRAITS } from "@/lib/sites/ai-avatars";
 import { formatStepsLeft, getSiteDictionary, normalizeSiteLanguage, replaceMicroQuestionCount, type SiteLanguage } from "@/lib/sites/i18n";
 import type { DeliveryChannel, HeroContrastMode, QuizGift, QuizSchema, StartBullet, ThemeConfig, ThemePreset } from "@/lib/sites/quiz-schema";
@@ -214,7 +215,7 @@ function Stage({
 }
 
 function Media({ start, theme }: { start: QuizSchema["startScreen"]; theme: ThemeConfig }) {
-  const position = start.media.focalPoint === "left" ? "30% center" : start.media.focalPoint === "right" ? "72% center" : start.media.focalPoint === "top" ? "center 18%" : "center center";
+  const position = focalPointToObjectPosition(start.media.focalPoint);
   if (start.media.url && start.media.type === "video") {
     return <video className="absolute inset-0 h-full w-full object-cover" style={{ objectPosition: position }} src={start.media.url} autoPlay muted loop playsInline />;
   }

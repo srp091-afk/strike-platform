@@ -4,10 +4,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, FileUp, Film, ImagePlus, Link2, Loader2, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
 
 import { BackgroundMediaLibrary } from "@/components/sites/background-media-library";
+import { FocalPointJoystick } from "@/components/sites/focal-point-joystick";
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { toast as appToast } from "@/components/ui/toaster";
 import {
-  FOCAL_POINTS,
+  formatMediaErrorMessage,
   MEDIA_FILE_ACCEPT,
   normalizeFocalPoint,
   validateMediaFile,
@@ -195,7 +196,10 @@ export function StartInspector({
       } | null;
 
       if (!response.ok || !payload?.url) {
-        const message = payload?.error || `Не удалось загрузить файл (${response.status}).`;
+        const message = formatMediaErrorMessage(
+          { status: response.status, serverMessage: payload?.error },
+          "upload",
+        );
         setBgError(message);
         appToast.error(message);
         return;
@@ -211,8 +215,8 @@ export function StartInspector({
       if (payload.migrationPending) setMediaMigrationPending(true);
       prependMediaAsset(payload.asset);
       appToast.success("Фон загружен");
-    } catch {
-      const message = "Ошибка сети при загрузке файла.";
+    } catch (caughtError) {
+      const message = formatMediaErrorMessage(caughtError, "upload");
       setBgError(message);
       appToast.error(message);
     } finally {
@@ -243,7 +247,10 @@ export function StartInspector({
         error?: string;
       } | null;
       if (!response.ok || !body?.url) {
-        const message = body?.error || "Не удалось сгенерировать фон.";
+        const message = formatMediaErrorMessage(
+          { status: response.status, serverMessage: body?.error },
+          "generate",
+        );
         setBgError(message);
         appToast.error(message);
         return;
@@ -259,8 +266,8 @@ export function StartInspector({
       if (body.migrationPending) setMediaMigrationPending(true);
       prependMediaAsset(body.asset);
       appToast.success("Фон сгенерирован и сохранён в библиотеку");
-    } catch {
-      const message = "Не удалось сгенерировать фон.";
+    } catch (caughtError) {
+      const message = formatMediaErrorMessage(caughtError, "generate");
       setBgError(message);
       appToast.error(message);
     } finally {
@@ -275,7 +282,10 @@ export function StartInspector({
       const response = await fetch(`/api/media-library/${asset.id}`, { method: "DELETE" });
       const payload = (await response.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
       if (!response.ok || !payload?.ok) {
-        const message = payload?.error || "Не удалось удалить файл.";
+        const message = formatMediaErrorMessage(
+          { status: response.status, serverMessage: payload?.error },
+          "delete",
+        );
         setBgError(message);
         appToast.error(message);
         return;
@@ -285,8 +295,8 @@ export function StartInspector({
         patch({ media: { ...start.media, type: "none", url: null } });
       }
       appToast.success("Файл удалён из библиотеки");
-    } catch {
-      const message = "Ошибка сети при удалении файла.";
+    } catch (caughtError) {
+      const message = formatMediaErrorMessage(caughtError, "delete");
       setBgError(message);
       appToast.error(message);
     } finally {
@@ -416,25 +426,12 @@ export function StartInspector({
               <span>{`Интенсивность фона ${start.media.overlayOpacity}%`}</span>
               <input type="range" min={30} max={85} value={start.media.overlayOpacity} onChange={(event) => patch({ media: { ...start.media, overlayOpacity: Number(event.target.value) } })} />
             </label>
-            <div className="grid gap-1">
-              <p className="text-xs text-[#52525b]"><span>Позиция фона</span></p>
-              <div className="grid grid-cols-4 gap-0.5 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
-                {FOCAL_POINTS.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`cursor-pointer rounded-md px-1.5 py-1 transition ${
-                      normalizeFocalPoint(start.media.focalPoint) === item.id
-                        ? "bg-[#fff] font-medium text-[#09090b] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
-                        : "text-[#71717a] hover:text-[#09090b]"
-                    }`}
-                    onClick={() => patch({ media: { ...start.media, focalPoint: item.id } })}
-                  >
-                    <span>{item.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <FocalPointJoystick
+              value={normalizeFocalPoint(start.media.focalPoint)}
+              previewUrl={start.media.url}
+              previewType={start.media.type}
+              onChange={(focalPoint) => patch({ media: { ...start.media, focalPoint } })}
+            />
           </>
         ) : null}
 
@@ -783,12 +780,12 @@ async function upload(
     const response = await fetch("/api/sites/upload-asset", { method: "POST", body });
     const payload = (await response.json().catch(() => null)) as { url?: string; fileName?: string; mimeType?: string; error?: string } | null;
     if (!response.ok || !payload?.url || !payload.fileName || !payload.mimeType) {
-      setError(payload?.error || "Не удалось загрузить файл.");
+      setError(formatMediaErrorMessage({ status: response.status, serverMessage: payload?.error }, "upload"));
       return;
     }
     apply({ url: payload.url, fileName: payload.fileName, mimeType: payload.mimeType });
-  } catch {
-    setError("Ошибка сети при загрузке файла.");
+  } catch (caughtError) {
+    setError(formatMediaErrorMessage(caughtError, "upload"));
   } finally {
     setBusy("");
   }
