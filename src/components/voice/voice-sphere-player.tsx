@@ -9,6 +9,8 @@ import { VoiceChatFeed } from "@/components/voice/voice-chat-feed";
 import type { VoiceSphereState } from "@/components/voice/voice-sphere";
 import { useVoiceSession } from "@/hooks/use-voice-session";
 import { cn } from "@/lib/utils";
+import type { VoicePublicAnalyticsConfig } from "@/lib/voice/integrations";
+import { trackVoiceWidgetEvent } from "@/lib/widget-analytics";
 import {
   DEFAULT_VOICE_BACKCHANNELING,
   DEFAULT_VOICE_SILENCE_REENGAGE,
@@ -70,6 +72,7 @@ export type VoicePlayerSettings = {
   foleyTypingNotes?: boolean;
   foleyActionClick?: boolean;
   foleyCallConnect?: boolean;
+  analytics?: VoicePublicAnalyticsConfig | null;
 };
 
 export function VoiceSpherePlayer({
@@ -141,6 +144,51 @@ export function VoiceSpherePlayer({
     foleyTypingNotes: settings.foleyTypingNotes === true,
     foleyActionClick: settings.foleyActionClick === true,
     foleyCallConnect: settings.foleyCallConnect === true,
+    onSessionStarted: ({ sessionId }) => {
+      if (previewMode || !settings.analytics) return;
+      trackVoiceWidgetEvent(
+        {
+          agentId: settings.agentId,
+          ymCounterId: settings.analytics.ymCounterId,
+          ga4MeasurementId: settings.analytics.ga4MeasurementId,
+          ga4Enabled: settings.analytics.ga4Enabled,
+        },
+        settings.analytics.goals.call_started,
+        { agent_id: settings.agentId, session_id: sessionId, source: "widget" },
+      );
+    },
+    onLeadCaptured: ({ sessionId }) => {
+      if (previewMode || !settings.analytics) return;
+      trackVoiceWidgetEvent(
+        {
+          agentId: settings.agentId,
+          ymCounterId: settings.analytics.ymCounterId,
+          ga4MeasurementId: settings.analytics.ga4MeasurementId,
+          ga4Enabled: settings.analytics.ga4Enabled,
+        },
+        settings.analytics.goals.lead_captured,
+        { agent_id: settings.agentId, ...(sessionId ? { session_id: sessionId } : {}), source: "widget" },
+      );
+    },
+    onSessionEnded: ({ sessionId, durationSeconds, status }) => {
+      if (previewMode || !settings.analytics) return;
+      trackVoiceWidgetEvent(
+        {
+          agentId: settings.agentId,
+          ymCounterId: settings.analytics.ymCounterId,
+          ga4MeasurementId: settings.analytics.ga4MeasurementId,
+          ga4Enabled: settings.analytics.ga4Enabled,
+        },
+        settings.analytics.goals.call_ended,
+        {
+          agent_id: settings.agentId,
+          ...(sessionId ? { session_id: sessionId } : {}),
+          source: "widget",
+          duration_sec: durationSeconds,
+          status,
+        },
+      );
+    },
   });
 
   function handleChip(chip: string) {

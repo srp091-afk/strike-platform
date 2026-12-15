@@ -104,6 +104,58 @@ export function trackWidgetEvent(target: WidgetAnalyticsTarget, eventName: strin
   sendWidgetAnalytics(message);
 }
 
+/**
+ * Событие аналитики голосового виджета / демо-страницы.
+ * При работе внутри iframe пробрасывается в родительское окно (`voice-embed.js`),
+ * а на standalone-странице (/demo/[slug]) отправляется напрямую в window.ym / gtag / dataLayer.
+ */
+export function trackVoiceWidgetEvent(
+  target: {
+    agentId: string;
+    ymCounterId: string | null;
+    ga4MeasurementId: string | null;
+    ga4Enabled: boolean;
+  },
+  eventName: string,
+  params: Record<string, unknown> = {},
+  options?: { oncePerSession?: boolean; source?: "strike-voice-widget" | "strike-widget" },
+) {
+  if (typeof window === "undefined") return;
+  const trimmedEvent = eventName.trim();
+  if (!trimmedEvent) return;
+  if (!target.ymCounterId && !target.ga4Enabled && !target.ga4MeasurementId) return;
+
+  if (options?.oncePerSession) {
+    try {
+      const key = `strike-voice-analytics:${target.agentId}:${trimmedEvent}`;
+      if (window.sessionStorage.getItem(key) === "1") return;
+      window.sessionStorage.setItem(key, "1");
+    } catch {
+      // Приватный режим может запретить sessionStorage: событие всё равно уходит один раз.
+    }
+  }
+
+  const message = {
+    source: options?.source ?? "strike-voice-widget",
+    type: "analytics_event" as const,
+    event: trimmedEvent,
+    params,
+    ymCounterId: target.ymCounterId,
+    ga4MeasurementId: target.ga4MeasurementId,
+    ga4Enabled: target.ga4Enabled,
+  };
+
+  try {
+    if (window.parent !== window) {
+      window.parent.postMessage(message, "*");
+      return;
+    }
+  } catch {
+    // Родитель недоступен: отправляем со своей страницы.
+  }
+  sendWidgetAnalytics(message);
+}
+
 type AnalyticsHost = Window & {
   ym?: (counterId: number, method: "reachGoal", goal: string, params?: Record<string, unknown>) => void;
   gtag?: (command: "event", eventName: string, params?: Record<string, unknown>) => void;

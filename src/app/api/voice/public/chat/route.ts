@@ -3,6 +3,7 @@ import { after, connection, type NextRequest } from "next/server";
 import { clientIp, isRateLimited } from "@/lib/demo-rate-limit";
 import { syncVoiceSessionBilling } from "@/lib/voice/billing";
 import { parseDemoLangParam } from "@/lib/voice/demo-i18n";
+import { dispatchVoiceSessionEnded } from "@/lib/voice/integrations-dispatch";
 import {
   appendVoiceTranscriptEntries,
   closeVoiceSession,
@@ -124,6 +125,12 @@ export async function POST(request: NextRequest) {
           scPerMinute: agent.config.sc_per_minute,
         });
         invalidateVoiceAuthCache({ sessionId: session.id });
+        await dispatchVoiceSessionEnded({
+          agentId: agent.id,
+          sessionId: session.id,
+          status: "limit_reached",
+          durationSec: updated?.durationSeconds,
+        });
       }
     });
 

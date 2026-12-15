@@ -9,6 +9,7 @@ import { DemoPoweredBadge } from "@/components/demo/demo-powered-badge";
 import { PlasmaSphere, type PlasmaState } from "@/components/demo/plasma-sphere";
 import { useVoiceSession } from "@/hooks/use-voice-session";
 import { cn } from "@/lib/utils";
+import { trackVoiceWidgetEvent } from "@/lib/widget-analytics";
 import type { PublicDemoPayload } from "@/lib/voice/demo";
 import {
   DEFAULT_DEMO_LANGUAGE,
@@ -241,6 +242,48 @@ export function AgentDemoClient({
     foleyTypingNotes: demo.foleyTypingNotes,
     foleyActionClick: demo.foleyActionClick,
     foleyCallConnect: demo.foleyCallConnect,
+    onSessionStarted: ({ sessionId }) => {
+      trackVoiceWidgetEvent(
+        {
+          agentId: demo.slug,
+          ymCounterId: demo.analytics.ymCounterId,
+          ga4MeasurementId: demo.analytics.ga4MeasurementId,
+          ga4Enabled: demo.analytics.ga4Enabled,
+        },
+        demo.analytics.goals.call_started,
+        { session_id: sessionId, source: "demo", demo_slug: demo.slug },
+      );
+    },
+    onLeadCaptured: ({ sessionId }) => {
+      trackVoiceWidgetEvent(
+        {
+          agentId: demo.slug,
+          ymCounterId: demo.analytics.ymCounterId,
+          ga4MeasurementId: demo.analytics.ga4MeasurementId,
+          ga4Enabled: demo.analytics.ga4Enabled,
+        },
+        demo.analytics.goals.lead_captured,
+        { ...(sessionId ? { session_id: sessionId } : {}), source: "demo", demo_slug: demo.slug },
+      );
+    },
+    onSessionEnded: ({ sessionId, durationSeconds, status }) => {
+      trackVoiceWidgetEvent(
+        {
+          agentId: demo.slug,
+          ymCounterId: demo.analytics.ymCounterId,
+          ga4MeasurementId: demo.analytics.ga4MeasurementId,
+          ga4Enabled: demo.analytics.ga4Enabled,
+        },
+        demo.analytics.goals.call_ended,
+        {
+          ...(sessionId ? { session_id: sessionId } : {}),
+          source: "demo",
+          demo_slug: demo.slug,
+          duration_sec: durationSeconds,
+          status,
+        },
+      );
+    },
   });
 
   function handleChip(chip: string) {

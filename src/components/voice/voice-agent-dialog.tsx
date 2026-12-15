@@ -7,6 +7,7 @@ import {
   Building2,
   Car,
   Check,
+  Clock,
   GraduationCap,
   HelpCircle,
   Loader2,
@@ -26,7 +27,11 @@ import { createPortal } from "react-dom";
 import { mutate as swrMutate } from "swr";
 
 import { AgentKnowledge } from "@/components/agent-knowledge";
-import { VoiceLimitsTab } from "@/components/voice/voice-limits-tab";
+import {
+  VoiceIntegrationsTab,
+  type VoiceCrmConnectionState,
+  type VoiceIntegrationFields,
+} from "@/components/voice/voice-integrations-tab";
 import { VoicePickerModal, type VoicePreviewTarget } from "@/components/voice/voice-picker-modal";
 import { VoiceSessionsTab } from "@/components/voice/voice-sessions-tab";
 import { VoiceTestDialog } from "@/components/voice/voice-test-dialog";
@@ -41,6 +46,13 @@ import { activeAccountHeader } from "@/lib/active-account";
 import { AGENT_MODELS, DEFAULT_VOICE_AGENT_MODEL, type AgentModel } from "@/lib/agent-models";
 import { lockBodyScroll } from "@/lib/scroll-lock";
 import { isDemoLinkExpired } from "@/lib/voice/demo-utils";
+import {
+  isValidAmoDomainSyntax,
+  isValidBitrixWebhookSyntax,
+  normalizeVoiceTab,
+  validateOutboundWebhookUrlSyntax,
+} from "@/lib/voice/integrations";
+import { readGa4MeasurementId, readYmCounterId } from "@/lib/widget-analytics";
 import {
   parseCustomFillerPhrases,
   resolveBackchannelPhrases,
@@ -118,8 +130,16 @@ const VOICE_TABS = [
   { value: "prompt", label: "Инструкции" },
   { value: "knowledge", label: "База знаний" },
   { value: "widget", label: "Виджет и установка" },
-  { value: "limits", label: "Лимиты и лиды" },
+  { value: "integrations", label: "Интеграции" },
   { value: "sessions", label: "Сессии" },
+] as const;
+
+const DURATION_PRESETS = [
+  { seconds: 60, label: "1 мин" },
+  { seconds: 180, label: "3 мин" },
+  { seconds: 300, label: "5 мин" },
+  { seconds: 600, label: "10 мин" },
+  { seconds: 900, label: "15 мин" },
 ] as const;
 
 const TEMPERATURE_MODES = [
@@ -137,6 +157,7 @@ type VoiceDraft = {
   telegram_chat_id: string;
   notify_email_enabled: boolean;
   notify_email_address: string;
+  integrations: VoiceIntegrationFields;
   config: VoiceAgentConfig;
 };
 
@@ -145,6 +166,27 @@ function accountHeaders(extra?: HeadersInit) {
   const accountId = activeAccountHeader();
   if (accountId) headers.set("x-account-id", accountId);
   return headers;
+}
+
+function emptyIntegrationFields(): VoiceIntegrationFields {
+  return {
+    amo_domain: "",
+    amo_access_token: "",
+    amo_pipeline_id: "",
+    amo_handoff_status_id: "",
+    pipedrive_api_token: "",
+    pipedrive_pipeline_id: "",
+    pipedrive_handoff_stage_id: "",
+    bitrix_webhook_url: "",
+    bitrix_openline_id: "",
+    bitrix_responsible_id: "",
+    bitrix_handoff_status_id: "",
+    ym_counter_id: "",
+    ga4_measurement_id: "",
+    ga4_enabled: false,
+    webhook_url: "",
+    webhook_secret: "",
+  };
 }
 
 function emptyDraft(): VoiceDraft {
@@ -157,6 +199,7 @@ function emptyDraft(): VoiceDraft {
     telegram_chat_id: "",
     notify_email_enabled: false,
     notify_email_address: "",
+    integrations: emptyIntegrationFields(),
     config: { ...DEFAULT_VOICE_CONFIG },
   };
 }
@@ -171,6 +214,24 @@ function draftFromRecord(record: VoiceAgentRecord): VoiceDraft {
     telegram_chat_id: record.telegram_chat_id ?? "",
     notify_email_enabled: record.notify_email_enabled,
     notify_email_address: record.notify_email_address ?? "",
+    integrations: {
+      amo_domain: record.amo_domain ?? "",
+      amo_access_token: "",
+      amo_pipeline_id: record.amo_pipeline_id ?? "",
+      amo_handoff_status_id: record.amo_handoff_status_id ?? "",
+      pipedrive_api_token: "",
+      pipedrive_pipeline_id: record.pipedrive_pipeline_id ?? "",
+      pipedrive_handoff_stage_id: record.pipedrive_handoff_stage_id ?? "",
+      bitrix_webhook_url: "",
+      bitrix_openline_id: record.bitrix_openline_id ?? "",
+      bitrix_responsible_id: record.bitrix_responsible_id ?? "",
+      bitrix_handoff_status_id: record.bitrix_handoff_status_id ?? "",
+      ym_counter_id: record.ym_counter_id ?? "",
+      ga4_measurement_id: record.ga4_measurement_id ?? "",
+      ga4_enabled: record.ga4_enabled === true,
+      webhook_url: record.webhook_url ?? "",
+      webhook_secret: record.webhook_secret ?? "",
+    },
     config: { ...record.config },
   };
 }
@@ -178,11 +239,13 @@ function draftFromRecord(record: VoiceAgentRecord): VoiceDraft {
 export function VoiceAgentDialog({
   agentId,
   initialName = "",
+  initialTab,
   onSaved,
   onClose,
 }: {
   agentId: string | null;
   initialName?: string;
+  initialTab?: string;
   onSaved: () => void;
   onClose: () => void;
 }) {
@@ -190,7 +253,19 @@ export function VoiceAgentDialog({
   const [loading, setLoading] = useState(Boolean(agentId));
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<string>("main");
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    if (initialTab) return normalizeVoiceTab(initialTab);
+    if (typeof window !== "undefined") {
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (tabParam) return normalizeVoiceTab(tabParam);
+    }
+    return "main";
+  });
+  const [crmStatus, setCrmStatus] = useState<VoiceCrmConnectionState>({
+    amoConnected: false,
+    pipedriveConnected: false,
+    bitrixConnected: false,
+  });
 
   const initial = useMemo<VoiceDraft>(() => {
     const base = emptyDraft();
@@ -469,6 +544,11 @@ export function VoiceAgentDialog({
         const loaded = draftFromRecord(data.agent);
         setDraft(loaded);
         setBaseline(loaded);
+        setCrmStatus({
+          amoConnected: data.agent.amo_connected === true,
+          pipedriveConnected: data.agent.pipedrive_connected === true,
+          bitrixConnected: data.agent.bitrix_connected === true,
+        });
         setCustomFillersText(loaded.config.thinking_fillers.custom_phrases.join(", "));
         setCustomBackchannelText(loaded.config.backchanneling.custom_phrases.join(", "));
         setCustomReengageText(loaded.config.silence_reengage.custom_phrases.join(", "));
@@ -515,6 +595,29 @@ export function VoiceAgentDialog({
 
   function patchDraft(patch: Partial<VoiceDraft>) {
     setDraft((current) => ({ ...current, ...patch }));
+  }
+
+  function patchIntegrationFields(patch: Partial<VoiceIntegrationFields>) {
+    setDraft((current) => ({
+      ...current,
+      integrations: { ...current.integrations, ...patch },
+    }));
+  }
+
+  function handleCrmDisconnected(provider: "amo" | "pipedrive" | "bitrix") {
+    if (provider === "amo") {
+      setCrmStatus((s) => ({ ...s, amoConnected: false }));
+      setDraft((c) => ({ ...c, integrations: { ...c.integrations, amo_access_token: "" } }));
+      setBaseline((c) => ({ ...c, integrations: { ...c.integrations, amo_access_token: "" } }));
+    } else if (provider === "pipedrive") {
+      setCrmStatus((s) => ({ ...s, pipedriveConnected: false }));
+      setDraft((c) => ({ ...c, integrations: { ...c.integrations, pipedrive_api_token: "" } }));
+      setBaseline((c) => ({ ...c, integrations: { ...c.integrations, pipedrive_api_token: "" } }));
+    } else {
+      setCrmStatus((s) => ({ ...s, bitrixConnected: false }));
+      setDraft((c) => ({ ...c, integrations: { ...c.integrations, bitrix_webhook_url: "" } }));
+      setBaseline((c) => ({ ...c, integrations: { ...c.integrations, bitrix_webhook_url: "" } }));
+    }
   }
 
   function patchConfig(patch: Partial<VoiceAgentConfig>) {
@@ -607,12 +710,12 @@ export function VoiceAgentDialog({
     const tgEnabled = isVoiceTelegramEnabled(effectiveConfig, tgId);
     if (tgId && !/^-?\d{5,20}$/.test(tgId)) {
       toast.error("ID чата Telegram должен быть числом, например -1001234567890.");
-      setActiveTab("limits");
+      setActiveTab("integrations");
       return null;
     }
     if (tgEnabled && !tgId) {
       toast.error("Укажите Chat ID группы Telegram или выключите уведомления в Telegram.");
-      setActiveTab("limits");
+      setActiveTab("integrations");
       return null;
     }
 
@@ -621,20 +724,50 @@ export function VoiceAgentDialog({
     if (draft.notify_email_enabled) {
       if (emailParsed.invalid.length > 0) {
         toast.error(`Проверьте формат email: ${emailParsed.invalid.slice(0, 2).join(", ")}`);
-        setActiveTab("limits");
+        setActiveTab("integrations");
         return null;
       }
       if (emailParsed.valid.length === 0) {
         toast.error("Укажите хотя бы один корректный email для уведомлений о лидах.");
-        setActiveTab("limits");
+        setActiveTab("integrations");
         return null;
       }
     }
 
     if (effectiveConfig.sheets_enabled && !normalizeGoogleAppsScriptUrl(effectiveConfig.sheets_webhook_url)) {
       toast.error("Укажите корректный URL веб-приложения Google Apps Script (https://script.google.com/macros/s/.../exec).");
-      setActiveTab("limits");
+      setActiveTab("integrations");
       return null;
+    }
+
+    const { integrations: intFields } = draft;
+    if (intFields.amo_domain.trim() && !isValidAmoDomainSyntax(intFields.amo_domain)) {
+      toast.error("Домен amoCRM должен быть вида company.amocrm.ru или company.kommo.com.");
+      setActiveTab("integrations");
+      return null;
+    }
+    if (intFields.bitrix_webhook_url.trim() && !isValidBitrixWebhookSyntax(intFields.bitrix_webhook_url)) {
+      toast.error("Входящий вебхук Битрикс24 должен быть вида https://company.bitrix24.ru/rest/1/код/.");
+      setActiveTab("integrations");
+      return null;
+    }
+    if (intFields.ym_counter_id.trim() && readYmCounterId(intFields.ym_counter_id) === null) {
+      toast.error("ID счётчика Яндекс.Метрики должен содержать только цифры.");
+      setActiveTab("integrations");
+      return null;
+    }
+    if (intFields.ga4_measurement_id.trim() && readGa4MeasurementId(intFields.ga4_measurement_id) === null) {
+      toast.error("Measurement ID GA4 должен быть вида G-XXXXXXXXXX.");
+      setActiveTab("integrations");
+      return null;
+    }
+    if (intFields.webhook_url.trim()) {
+      const checkedWebhook = validateOutboundWebhookUrlSyntax(intFields.webhook_url);
+      if (!checkedWebhook.ok) {
+        toast.error(checkedWebhook.error);
+        setActiveTab("integrations");
+        return null;
+      }
     }
 
     setSaving(true);
@@ -648,6 +781,26 @@ export function VoiceAgentDialog({
         telegram_chat_id: tgId || null,
         notify_email_enabled: draft.notify_email_enabled,
         notify_email_address: emailParsed.valid[0] ?? (draft.notify_email_address.trim().toLowerCase() || null),
+        amo_domain: intFields.amo_domain.trim() || null,
+        ...(intFields.amo_access_token.trim() ? { amo_access_token: intFields.amo_access_token.trim() } : {}),
+        amo_pipeline_id: intFields.amo_pipeline_id.trim() || null,
+        amo_handoff_status_id: intFields.amo_handoff_status_id.trim() || null,
+        ...(intFields.pipedrive_api_token.trim()
+          ? { pipedrive_api_token: intFields.pipedrive_api_token.trim() }
+          : {}),
+        pipedrive_pipeline_id: intFields.pipedrive_pipeline_id.trim() || null,
+        pipedrive_handoff_stage_id: intFields.pipedrive_handoff_stage_id.trim() || null,
+        ...(intFields.bitrix_webhook_url.trim()
+          ? { bitrix_webhook_url: intFields.bitrix_webhook_url.trim() }
+          : {}),
+        bitrix_openline_id: intFields.bitrix_openline_id.trim() || null,
+        bitrix_responsible_id: intFields.bitrix_responsible_id.trim() || null,
+        bitrix_handoff_status_id: intFields.bitrix_handoff_status_id.trim() || null,
+        ym_counter_id: intFields.ym_counter_id.trim() || null,
+        ga4_measurement_id: intFields.ga4_measurement_id.trim().toUpperCase() || null,
+        ga4_enabled: intFields.ga4_enabled,
+        webhook_url: intFields.webhook_url.trim() || null,
+        webhook_secret: intFields.webhook_secret.trim() || null,
         config: {
           ...effectiveConfig,
           email_recipients: emailRecipients,
@@ -676,6 +829,11 @@ export function VoiceAgentDialog({
       setPersistedId(data.agent.id);
       setDraft(savedDraft);
       setBaseline(savedDraft);
+      setCrmStatus({
+        amoConnected: data.agent.amo_connected === true,
+        pipedriveConnected: data.agent.pipedrive_connected === true,
+        bitrixConnected: data.agent.bitrix_connected === true,
+      });
       setCustomFillersText(savedDraft.config.thinking_fillers.custom_phrases.join(", "));
       setCustomBackchannelText(savedDraft.config.backchanneling.custom_phrases.join(", "));
       setCustomReengageText(savedDraft.config.silence_reengage.custom_phrases.join(", "));
@@ -980,10 +1138,11 @@ export function VoiceAgentDialog({
                 </div>
               ) : (
                 <Tabs
-              value={activeTab}
+              value={normalizeVoiceTab(activeTab)}
               onValueChange={(nextTab) => {
-                if (nextTab !== "speech") stopAmbiencePreview();
-                setActiveTab(nextTab);
+                const resolved = normalizeVoiceTab(nextTab);
+                if (resolved !== "speech") stopAmbiencePreview();
+                setActiveTab(resolved);
               }}
               className="min-w-0 gap-0"
             >
@@ -1130,6 +1289,91 @@ export function VoiceAgentDialog({
                               </button>
                             );
                           })}
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* Лимиты длительности */}
+                    <section className={tabCardClass}>
+                      <div className="flex items-start gap-3 border-b border-zinc-800 pb-4">
+                        <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-400">
+                          <Clock className="size-4" aria-hidden />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-base font-semibold text-white">Лимиты длительности</h3>
+                          <p className="mt-0.5 text-xs text-zinc-400">
+                            Защита от чрезмерно длинных диалогов и превышения суточного бюджета минут.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-4">
+                        <div className="grid gap-2">
+                          <span className={labelClass}>Максимальная длительность одной сессии</span>
+                          <div className="flex flex-wrap gap-2">
+                            {DURATION_PRESETS.map((preset) => {
+                              const active = draft.config.max_session_seconds === preset.seconds;
+                              return (
+                                <button
+                                  key={preset.seconds}
+                                  type="button"
+                                  onClick={() => patchConfig({ max_session_seconds: preset.seconds })}
+                                  className={`cursor-pointer rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors ${
+                                    active
+                                      ? "border-rose-500 bg-rose-50 text-neutral-900"
+                                      : "border-zinc-800 bg-black text-zinc-300 hover:border-zinc-700 hover:text-white"
+                                  }`}
+                                >
+                                  <span>{preset.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <label className="grid gap-2">
+                            <span className={labelClass}>Точное значение (30–1800 сек)</span>
+                            <input
+                              type="number"
+                              min={30}
+                              max={1800}
+                              step={15}
+                              value={draft.config.max_session_seconds}
+                              onChange={(event) =>
+                                patchConfig({
+                                  max_session_seconds: Math.min(
+                                    1800,
+                                    Math.max(30, Math.round(Number(event.target.value) || 300)),
+                                  ),
+                                })
+                              }
+                              className={fieldClass}
+                            />
+                          </label>
+
+                          <label className="grid gap-2">
+                            <span className={labelClass}>Дневной лимит минут (UTC)</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100000}
+                              step={5}
+                              value={draft.config.daily_minutes_limit}
+                              onChange={(event) =>
+                                patchConfig({
+                                  daily_minutes_limit: Math.min(
+                                    100000,
+                                    Math.max(0, Math.round(Number(event.target.value) || 0)),
+                                  ),
+                                })
+                              }
+                              className={fieldClass}
+                            />
+                            <span className="text-xs text-zinc-500">
+                              Укажите 0, чтобы отключить суточный лимит.
+                            </span>
+                          </label>
                         </div>
                       </div>
                     </section>
@@ -2222,17 +2466,21 @@ export function VoiceAgentDialog({
                       onSaveDemo={(nextDemo) => saveVoiceAgent(false, { demo: nextDemo }).then(Boolean)}
                     />
                   </TabsContent>
-                  {/* 6. ЛИМИТЫ И ЛИДЫ */}
-                  <TabsContent value="limits">
-                    <VoiceLimitsTab
+                  {/* 6. ИНТЕГРАЦИИ */}
+                  <TabsContent value="integrations">
+                    <VoiceIntegrationsTab
                       agentId={persistedId}
                       agentName={draft.name}
                       config={draft.config}
                       telegramChatId={draft.telegram_chat_id}
                       notifyEmailEnabled={draft.notify_email_enabled}
                       notifyEmailAddress={draft.notify_email_address}
+                      fields={draft.integrations}
+                      crmStatus={crmStatus}
                       onConfigChange={patchConfig}
                       onNotifyChange={(patch) => patchDraft(patch)}
+                      onFieldsChange={patchIntegrationFields}
+                      onCrmDisconnected={handleCrmDisconnected}
                     />
                   </TabsContent>
 

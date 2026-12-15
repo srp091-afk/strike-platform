@@ -2,6 +2,7 @@ import "server-only";
 
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { evaluateDemoLinkStatus } from "@/lib/voice/demo-utils";
+import type { VoicePublicAnalyticsConfig } from "@/lib/voice/integrations";
 import { loadPublicVoiceAgent, type LoadedVoiceAgent } from "@/lib/voice/pipeline";
 import {
   matchVoiceSpeechPreset,
@@ -44,6 +45,7 @@ export type PublicDemoPayload = {
   foleyTypingNotes: boolean;
   foleyActionClick: boolean;
   foleyCallConnect: boolean;
+  analytics: VoicePublicAnalyticsConfig;
 };
 
 export type DemoAvailabilityResult =
@@ -261,6 +263,7 @@ export async function evaluateDemoAvailability(agent: LoadedVoiceAgent | null): 
       foleyTypingNotes: config.foley_typing_notes,
       foleyActionClick: config.foley_action_click,
       foleyCallConnect: config.foley_call_connect,
+      analytics: agent.analytics,
     },
   };
 }

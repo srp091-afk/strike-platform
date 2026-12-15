@@ -29,6 +29,8 @@ export type BitrixLeadClient = {
   chatId: string;
   clientName: string | null;
   clientPhone: string | null;
+  clientEmail?: string | null;
+  customTitle?: string | null;
 };
 
 /** Пустая строка — поля нет. null — URL не является входящим вебхуком облачного Битрикс24. */
@@ -49,7 +51,10 @@ export function readBitrixWebhook(value: string) {
   return `https://${host}/rest/${match[1]}/${match[2]}/`;
 }
 
-export async function testBitrixConnection(webhookUrl: string): Promise<
+export async function testBitrixConnection(
+  webhookUrl: string,
+  options?: { requireOpenLines?: boolean },
+): Promise<
   { ok: true; portalName: string; openLines: BitrixOption[]; users: BitrixOption[]; statuses: BitrixOption[] }
   | { ok: false; error: string }
 > {
@@ -57,10 +62,11 @@ export async function testBitrixConnection(webhookUrl: string): Promise<
   if (webhook === null) return { ok: false, error: "Вебхук должен быть вида https://company.bitrix24.ru/rest/1/код/." };
   if (!webhook) return { ok: false, error: "Укажите URL входящего вебхука Битрикс24." };
 
+  const requireOpenLines = options?.requireOpenLines !== false;
   const me = await bitrixRequest(webhook, "user.current");
   if (!me.ok) return { ok: false, error: me.error };
   const lines = await bitrixRequest(webhook, "imopenlines.config.list.get");
-  if (!lines.ok) return { ok: false, error: lines.error };
+  if (!lines.ok && requireOpenLines) return { ok: false, error: lines.error };
   const users = await bitrixRequest(webhook, "user.get", { body: { filter: { ACTIVE: true } } });
   if (!users.ok) return { ok: false, error: users.error };
   const statuses = await bitrixRequest(webhook, "crm.status.list", { body: { filter: { ENTITY_ID: "STATUS" } } });
@@ -69,7 +75,7 @@ export async function testBitrixConnection(webhookUrl: string): Promise<
   return {
     ok: true,
     portalName: new URL(webhook).hostname,
-    openLines: readOpenLines(lines.data),
+    openLines: lines.ok ? readOpenLines(lines.data) : [],
     users: readUsers(users.data),
     statuses: readStatuses(statuses.data),
   };
@@ -98,6 +104,49 @@ export async function findOrCreateBitrixLead(
     console.error("[bitrix24] lead", agent.id, error instanceof Error ? error.message : error);
     return null;
   }
+}
+
+/** Добавляет комментарий в таймлайн лида Битрикс24. */
+export async function addBitrixLeadComment(agent: BitrixAgent, leadId: string, commentText: string): Promise<boolean> {
+  const body = commentText.trim();
+  if (!body || !/^\d+$/.test(leadId)) return false;
+  const comment = await bitrixRequest(agent.webhookUrl, "crm.timeline.comment.add", {
+    body: { fields: { ENTITY_ID: Number(leadId), ENTITY_TYPE: "lead", COMMENT: body.slice(0, 8000) } },
+  });
+  if (!comment.ok) {
+    console.error("[bitrix24] comment", agent.id, comment.error);
+    return false;
+  }
+  return true;
+}
+
+/** Обновляет поля лида Битрикс24 (имя, телефон, email, стадия, ответственный). */
+export async function updateBitrixLead(
+  agent: BitrixAgent,
+  leadId: string,
+  input: {
+    clientName?: string | null;
+    clientPhone?: string | null;
+    clientEmail?: string | null;
+    statusId?: string | null;
+  },
+): Promise<boolean> {
+  if (!/^\d+$/.test(leadId)) return false;
+  const fields: Record<string, unknown> = {};
+  if (input.clientName?.trim()) fields.NAME = input.clientName.trim().slice(0, 100);
+  if (input.clientPhone?.trim()) fields.PHONE = [{ VALUE: input.clientPhone.trim().slice(0, 40), VALUE_TYPE: "WORK" }];
+  if (input.clientEmail?.trim()) fields.EMAIL = [{ VALUE: input.clientEmail.trim().slice(0, 160), VALUE_TYPE: "WORK" }];
+  if (agent.responsibleId) fields.ASSIGNED_BY_ID = Number(agent.responsibleId);
+  if (input.statusId?.trim()) fields.STATUS_ID = input.statusId.trim();
+  if (Object.keys(fields).length === 0) return false;
+  const updated = await bitrixRequest(agent.webhookUrl, "crm.lead.update", {
+    body: { id: Number(leadId), fields },
+  });
+  if (!updated.ok) {
+    console.error("[bitrix24] update", agent.id, updated.error);
+    return false;
+  }
+  return true;
 }
 
 export async function syncMessageToBitrix(
@@ -300,13 +349,14 @@ async function findLeadByPhone(agent: BitrixAgent, phone: string) {
 }
 
 async function createLead(agent: BitrixAgent, client: BitrixLeadClient) {
-  const who = client.clientName || client.clientPhone || client.chatId;
+  const who = client.clientName || client.clientPhone || client.clientEmail || client.chatId;
   const fields: Record<string, unknown> = {
-    TITLE: `Заявка из ${client.channel}: ${who}`.slice(0, 200),
-    NAME: (client.clientName || client.clientPhone || "Клиент").slice(0, 100),
+    TITLE: (client.customTitle?.trim() || `Заявка из ${client.channel}: ${who}`).slice(0, 200),
+    NAME: (client.clientName || client.clientPhone || client.clientEmail || "Клиент").slice(0, 100),
     SOURCE_DESCRIPTION: `STRIKE AI (${client.channel})`.slice(0, 200),
   };
   if (client.clientPhone) fields.PHONE = [{ VALUE: client.clientPhone, VALUE_TYPE: "WORK" }];
+  if (client.clientEmail) fields.EMAIL = [{ VALUE: client.clientEmail, VALUE_TYPE: "WORK" }];
   if (agent.responsibleId) fields.ASSIGNED_BY_ID = Number(agent.responsibleId);
   const result = await bitrixRequest(agent.webhookUrl, "crm.lead.add", { body: { fields } });
   if (!result.ok) {

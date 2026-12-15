@@ -7,6 +7,12 @@ import {
   type AgentModel,
 } from "@/lib/agent-models";
 import {
+  DEFAULT_VOICE_INTEGRATIONS_CONFIG,
+  readVoiceIntegrationsConfig,
+  VOICE_WEBHOOK_EVENTS,
+  type VoiceIntegrationsConfig,
+} from "@/lib/voice/integrations";
+import {
   DEFAULT_VOICE_NEW_SHEET_NAME,
   normalizeVoiceSheetName,
   normalizeVoiceSheetsMode,
@@ -549,6 +555,7 @@ export type VoiceAgentConfig = {
   foley_action_click: boolean;
   foley_call_connect: boolean;
   demo: VoiceDemoConfig;
+  integrations: VoiceIntegrationsConfig;
 };
 
 export type VoiceAgentRecord = {
@@ -562,6 +569,22 @@ export type VoiceAgentRecord = {
   telegram_chat_id: string | null;
   notify_email_enabled: boolean;
   notify_email_address: string | null;
+  amo_domain?: string | null;
+  amo_connected?: boolean;
+  amo_pipeline_id?: string | null;
+  amo_handoff_status_id?: string | null;
+  pipedrive_connected?: boolean;
+  pipedrive_pipeline_id?: string | null;
+  pipedrive_handoff_stage_id?: string | null;
+  bitrix_connected?: boolean;
+  bitrix_openline_id?: string | null;
+  bitrix_responsible_id?: string | null;
+  bitrix_handoff_status_id?: string | null;
+  ym_counter_id?: string | null;
+  ga4_measurement_id?: string | null;
+  ga4_enabled?: boolean;
+  webhook_url?: string | null;
+  webhook_secret?: string | null;
   created_at: string;
   config: VoiceAgentConfig;
   demo_used_seconds?: number;
@@ -636,6 +659,7 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   foley_action_click: false,
   foley_call_connect: false,
   demo: DEFAULT_VOICE_DEMO_CONFIG,
+  integrations: DEFAULT_VOICE_INTEGRATIONS_CONFIG,
 };
 
 export type VoiceSpeechPresetId = "friendly" | "business" | "calm" | "energetic";
@@ -867,6 +891,19 @@ export const voiceConfigInputSchema = z.object({
       usageResetAt: z.string().trim().max(64).nullable().optional(),
     })
     .optional(),
+  integrations: z
+    .object({
+      webhook_events: z.array(z.enum(VOICE_WEBHOOK_EVENTS)).max(10).optional(),
+      analytics_goals: z
+        .object({
+          widget_opened: z.string().trim().max(64).optional(),
+          call_started: z.string().trim().max(64).optional(),
+          lead_captured: z.string().trim().max(64).optional(),
+          call_ended: z.string().trim().max(64).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
 });
 
 export const voiceAgentCreateSchema = z.object({
@@ -878,6 +915,22 @@ export const voiceAgentCreateSchema = z.object({
   telegram_chat_id: z.string().trim().max(64).nullable().optional(),
   notify_email_enabled: z.boolean().optional(),
   notify_email_address: z.string().trim().max(320).nullable().optional(),
+  amo_domain: z.string().trim().max(255).nullable().optional(),
+  amo_access_token: z.string().trim().max(4000).nullable().optional(),
+  amo_pipeline_id: z.string().trim().max(32).nullable().optional(),
+  amo_handoff_status_id: z.string().trim().max(32).nullable().optional(),
+  pipedrive_api_token: z.string().trim().max(4000).nullable().optional(),
+  pipedrive_pipeline_id: z.string().trim().max(32).nullable().optional(),
+  pipedrive_handoff_stage_id: z.string().trim().max(32).nullable().optional(),
+  bitrix_webhook_url: z.string().trim().max(600).nullable().optional(),
+  bitrix_openline_id: z.string().trim().max(64).nullable().optional(),
+  bitrix_responsible_id: z.string().trim().max(32).nullable().optional(),
+  bitrix_handoff_status_id: z.string().trim().max(64).nullable().optional(),
+  ym_counter_id: z.string().trim().max(32).nullable().optional(),
+  ga4_measurement_id: z.string().trim().max(32).nullable().optional(),
+  ga4_enabled: z.boolean().optional(),
+  webhook_url: z.string().trim().max(2000).nullable().optional(),
+  webhook_secret: z.string().trim().max(200).nullable().optional(),
   config: voiceConfigInputSchema.optional(),
 });
 
@@ -1004,6 +1057,7 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     foley_action_click: source.foley_action_click === true,
     foley_call_connect: source.foley_call_connect === true,
     demo: readVoiceDemoConfig(source),
+    integrations: readVoiceIntegrationsConfig(source.integrations ?? source.integrations_config),
   };
 }
 

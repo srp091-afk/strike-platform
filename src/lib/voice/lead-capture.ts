@@ -3,6 +3,7 @@ import "server-only";
 import type OpenAI from "openai";
 
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+import { dispatchVoiceLeadCaptured } from "@/lib/voice/integrations-dispatch";
 import { sendVoiceEmail, sendVoiceSheet, sendVoiceTelegram } from "@/lib/voice/lead-delivery";
 import {
   isVoiceTelegramEnabled,
@@ -63,8 +64,11 @@ export type VoiceLeadAgentInfo = {
 
 export type VoiceLeadSessionInfo = {
   id: string;
+  source?: "widget" | "demo";
   originHost: string | null;
   pageUrl: string | null;
+  startedAt?: string;
+  language?: string | null;
 };
 
 function parseArgs(raw: string): { event_reason: string; extracted_data: Record<string, string> } | null {
@@ -307,6 +311,41 @@ export async function captureVoiceLead(input: {
         }),
     );
   }
+
+  const startedAtIso = session.startedAt || new Date().toISOString();
+  const startedMs = Date.parse(startedAtIso);
+  const durationSec = Number.isFinite(startedMs) ? Math.max(0, Math.round((Date.now() - startedMs) / 1000)) : 0;
+
+  tasks.push(
+    dispatchVoiceLeadCaptured({
+      agentId: agent.id,
+      agentName: agent.name,
+      sessionId: session.id,
+      source: session.source === "demo" ? "demo" : "widget",
+      originHost: session.originHost,
+      pageUrl: session.pageUrl,
+      language: session.language ?? agent.config.language,
+      durationSec,
+      startedAt: startedAtIso,
+      lead: {
+        name: contactName || null,
+        phone: contactPhone || null,
+        email: contactEmail || null,
+        messenger: messenger || null,
+        reason: parsed.event_reason || null,
+        extractedData: parsed.extracted_data,
+      },
+      summary: leadData.summary,
+      transcript: input.transcript,
+      integrationsConfig: agent.config.integrations,
+    })
+      .then((ok) => {
+        if (ok) notified = true;
+      })
+      .catch((error) => {
+        console.error("[voice-external-crm]", error instanceof Error ? error.message : error);
+      }),
+  );
 
   await Promise.allSettled(tasks);
 

@@ -123,6 +123,9 @@ export type UseVoiceSessionConfig = {
   foleyTypingNotes?: boolean;
   foleyActionClick?: boolean;
   foleyCallConnect?: boolean;
+  onSessionStarted?: (info: { sessionId: string }) => void;
+  onLeadCaptured?: (info: { sessionId: string | null }) => void;
+  onSessionEnded?: (info: { sessionId: string | null; durationSeconds: number; status: "completed" | "limit_reached" }) => void;
 };
 
 type CachedAudioClip = {
@@ -1484,6 +1487,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       sessionStartRef.current = null;
 
       void flushAndUploadRecording(sessionId, token, durationSeconds);
+      configRef.current.onSessionEnded?.({ sessionId, durationSeconds, status });
 
       const payload = JSON.stringify({ sessionToken: token, status, durationSeconds });
       if (beacon && typeof navigator !== "undefined" && navigator.sendBeacon) {
@@ -1900,6 +1904,9 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         sessionIdRef.current = typeof payload.sessionId === "string" ? payload.sessionId : null;
         sessionTokenRef.current = payload.sessionToken;
         sessionStartRef.current = Date.now();
+        if (sessionIdRef.current) {
+          cfg.onSessionStarted?.({ sessionId: sessionIdRef.current });
+        }
         const maxSec =
           payload.maxSessionSeconds ?? payload.widgetConfig?.max_session_seconds ?? cfg.maxSessionSeconds;
         if (sessionTimerRef.current) clearTimeout(sessionTimerRef.current);
@@ -2847,6 +2854,8 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
                 current.map((item) => (item.id === replyMsgId ? { ...item, content: reply.content } : item)),
               );
               pushDeltaToOutput(ev.text);
+            } else if (ev.type === "lead_captured") {
+              configRef.current.onLeadCaptured?.({ sessionId: sessionIdRef.current });
             } else if (ev.type === "error") {
               throw new Error(ev.error);
             }
@@ -2861,6 +2870,8 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
               current.map((item) => (item.id === replyMsgId ? { ...item, content: reply.content } : item)),
             );
             pushDeltaToOutput(ev.text);
+          } else if (ev.type === "lead_captured") {
+            configRef.current.onLeadCaptured?.({ sessionId: sessionIdRef.current });
           }
         }
 

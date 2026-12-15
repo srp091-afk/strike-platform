@@ -22,6 +22,8 @@ export type PipedriveDealClient = {
   chatId: string;
   clientName: string | null;
   clientPhone: string | null;
+  clientEmail?: string | null;
+  customTitle?: string | null;
 };
 
 export async function testPipedriveConnection(apiToken: string): Promise<
@@ -55,7 +57,7 @@ export async function findOrCreatePipedriveDeal(
     const existing = await readLink(agent.id, channel, chatId);
     if (existing) return existing;
 
-    const term = (client.clientPhone || chatId).trim().slice(0, 80);
+    const term = (client.clientPhone || client.clientEmail || chatId).trim().slice(0, 80);
     const personId = (term ? await findPerson(agent, term) : null) || (await createPerson(agent, client));
     if (!personId) return null;
     const dealId = await createDeal(agent, client, personId);
@@ -67,6 +69,68 @@ export async function findOrCreatePipedriveDeal(
     console.error("[pipedrive] deal", agent.id, error instanceof Error ? error.message : error);
     return null;
   }
+}
+
+/** Добавляет заметку в сделку Pipedrive (с HTML-экранированием). */
+export async function addPipedriveDealNote(
+  agent: PipedriveAgent,
+  dealId: string,
+  personId: string,
+  plainText: string,
+): Promise<boolean> {
+  const body = plainText.trim();
+  if (!body || !/^\d+$/.test(dealId)) return false;
+  const result = await pipedriveRequest(agent.token, "/notes", {
+    method: "POST",
+    body: {
+      content: escapeHtml(body.slice(0, 8000)),
+      deal_id: Number(dealId),
+      ...(/^\d+$/.test(personId) ? { person_id: Number(personId) } : {}),
+    },
+  });
+  if (!result.ok) {
+    console.error("[pipedrive] note", agent.id, result.error);
+    return false;
+  }
+  return true;
+}
+
+/** Обновляет контакт Person в Pipedrive при появлении новых данных. */
+export async function updatePipedrivePerson(
+  agent: PipedriveAgent,
+  personId: string,
+  client: Pick<PipedriveDealClient, "clientName" | "clientPhone" | "clientEmail">,
+): Promise<boolean> {
+  if (!/^\d+$/.test(personId)) return false;
+  const body: Record<string, unknown> = {};
+  if (client.clientName?.trim()) body.name = client.clientName.trim().slice(0, 200);
+  if (client.clientPhone?.trim()) {
+    body.phone = [{ value: client.clientPhone.trim().slice(0, 40), primary: true, label: "work" }];
+  }
+  if (client.clientEmail?.trim()) {
+    body.email = [{ value: client.clientEmail.trim().slice(0, 160), primary: true, label: "work" }];
+  }
+  if (Object.keys(body).length === 0) return false;
+  const result = await pipedriveRequest(agent.token, `/persons/${personId}`, { method: "PUT", body });
+  if (!result.ok) {
+    console.error("[pipedrive] person update", agent.id, result.error);
+    return false;
+  }
+  return true;
+}
+
+/** Переводит сделку Pipedrive на выбранный этап Handoff. */
+export async function movePipedriveDealToHandoffStage(agent: PipedriveAgent, dealId: string): Promise<boolean> {
+  if (!agent.handoffStageId || !/^\d+$/.test(agent.handoffStageId) || !/^\d+$/.test(dealId)) return false;
+  const moved = await pipedriveRequest(agent.token, `/deals/${dealId}`, {
+    method: "PUT",
+    body: { stage_id: Number(agent.handoffStageId) },
+  });
+  if (!moved.ok) {
+    console.error("[pipedrive] stage", agent.id, moved.error);
+    return false;
+  }
+  return true;
 }
 
 export async function syncMessageToPipedrive(
@@ -239,9 +303,10 @@ async function findPerson(agent: PipedriveAgent, term: string) {
 }
 
 async function createPerson(agent: PipedriveAgent, client: PipedriveDealClient) {
-  const name = (client.clientName || client.clientPhone || client.chatId || "Клиент").slice(0, 200);
+  const name = (client.clientName || client.clientPhone || client.clientEmail || client.chatId || "Клиент").slice(0, 200);
   const body: Record<string, unknown> = { name };
   if (client.clientPhone) body.phone = [{ value: client.clientPhone, primary: true, label: "work" }];
+  if (client.clientEmail) body.email = [{ value: client.clientEmail, primary: true, label: "work" }];
   const result = await pipedriveRequest(agent.token, "/persons", { method: "POST", body });
   if (!result.ok) {
     console.error("[pipedrive] person", agent.id, result.error);
@@ -265,7 +330,8 @@ async function createDeal(agent: PipedriveAgent, client: PipedriveDealClient, pe
 }
 
 function dealTitle(client: PipedriveDealClient) {
-  const who = client.clientName || client.clientPhone || client.chatId;
+  if (client.customTitle?.trim()) return client.customTitle.trim().slice(0, 255);
+  const who = client.clientName || client.clientPhone || client.clientEmail || client.chatId;
   return `Заявка из ${client.channel}: ${who}`.slice(0, 255);
 }
 

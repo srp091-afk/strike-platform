@@ -1,0 +1,1862 @@
+"use client";
+
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Copy,
+  Database,
+  FileSpreadsheet,
+  Loader2,
+  Mail,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Webhook,
+} from "lucide-react";
+import Link from "next/link";
+import { useRef, useState } from "react";
+
+import {
+  AmoCrmIcon,
+  BitrixIcon,
+  GoogleAnalyticsIcon,
+  PipedriveIcon,
+  YandexMetrikaIcon,
+} from "@/components/integration-accordion-card";
+import {
+  SettingsAccordionRow,
+  SettingsIcon,
+  SettingsSection,
+  SettingsStatusPill,
+  settingsInputClass,
+  settingsLabelClass,
+} from "@/components/sites/settings-accordion";
+import { IconSwitch } from "@/components/sites/studio-controls";
+import { toast } from "@/components/ui/toaster";
+import { activeAccountHeader } from "@/lib/active-account";
+import { copyText } from "@/lib/sites/public-url";
+import {
+  DEFAULT_VOICE_ANALYTICS_GOALS,
+  VOICE_WEBHOOK_EVENTS,
+  type VoiceAnalyticsGoalKey,
+  type VoiceIntegrationsConfig,
+  type VoiceWebhookEvent,
+} from "@/lib/voice/integrations";
+import {
+  buildVoiceSheetsAppsScript,
+  DEFAULT_VOICE_EMAIL_SUBJECT,
+  DEFAULT_VOICE_EMAIL_TEMPLATE,
+  DEFAULT_VOICE_EXISTING_SHEET_NAME,
+  DEFAULT_VOICE_NEW_SHEET_NAME,
+  DEFAULT_VOICE_TELEGRAM_TEMPLATE,
+  isVoiceTelegramEnabled,
+  MAX_EMAIL_RECIPIENTS,
+  normalizeVoiceSheetsMode,
+  parseEmailRecipients,
+  resolveVoiceEmailRecipients,
+  VOICE_LEAD_TEMPLATE_VARS,
+  type VoiceSheetsMode,
+} from "@/lib/voice/lead-integrations";
+import type { VoiceAgentConfig } from "@/lib/voice/types";
+
+export type VoiceIntegrationFields = {
+  amo_domain: string;
+  amo_access_token: string;
+  amo_pipeline_id: string;
+  amo_handoff_status_id: string;
+  pipedrive_api_token: string;
+  pipedrive_pipeline_id: string;
+  pipedrive_handoff_stage_id: string;
+  bitrix_webhook_url: string;
+  bitrix_openline_id: string;
+  bitrix_responsible_id: string;
+  bitrix_handoff_status_id: string;
+  ym_counter_id: string;
+  ga4_measurement_id: string;
+  ga4_enabled: boolean;
+  webhook_url: string;
+  webhook_secret: string;
+};
+
+export type VoiceCrmConnectionState = {
+  amoConnected: boolean;
+  pipedriveConnected: boolean;
+  bitrixConnected: boolean;
+};
+
+const VOICE_GOAL_ITEMS: ReadonlyArray<{
+  key: VoiceAnalyticsGoalKey;
+  label: string;
+  hint: string;
+}> = [
+  {
+    key: "widget_opened",
+    label: "Открытие виджета",
+    hint: "Срабатывает при первом открытии голосового виджета в сессии",
+  },
+  {
+    key: "call_started",
+    label: "Старт голосового разговора",
+    hint: "Срабатывает при запуске голосовой сессии (виджет и /demo)",
+  },
+  {
+    key: "lead_captured",
+    label: "Захват заявки (лида)",
+    hint: "Срабатывает при фиксации контакта клиента через notify_manager",
+  },
+  {
+    key: "call_ended",
+    label: "Завершение разговора",
+    hint: "Срабатывает при окончании звонка (передаёт duration_sec в параметрах)",
+  },
+];
+
+const VOICE_WEBHOOK_EVENT_LABELS: Record<VoiceWebhookEvent, { title: string; hint: string }> = {
+  "voice.session.started": {
+    title: "Старт сессии (voice.session.started)",
+    hint: "Отправляется при начале разговора с sessionId, source, originHost, language",
+  },
+  "voice.lead.captured": {
+    title: "Захват лида (voice.lead.captured)",
+    hint: "Отправляется сразу после сбора контакта с полями lead, summary и текущим transcript",
+  },
+  "voice.session.ended": {
+    title: "Завершение звонка (voice.session.ended)",
+    hint: "Включает durationSec, language, source, lead, AI-резюме (summary) и полный transcript",
+  },
+};
+
+const actionBtnClass =
+  "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-3.5 text-xs font-medium text-neutral-800 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60";
+
+function authHeaders(json = true) {
+  const headers = new Headers(json ? { "Content-Type": "application/json" } : undefined);
+  const accountId = activeAccountHeader();
+  if (accountId) headers.set("x-account-id", accountId);
+  return headers;
+}
+
+function withCurrentOption(items: { id: string; name: string }[], id: string, fallbackLabel: string) {
+  if (!id || items.some((item) => item.id === id)) return items;
+  return [...items, { id, name: fallbackLabel }];
+}
+
+export function VoiceIntegrationsTab({
+  agentId,
+  agentName,
+  config,
+  telegramChatId,
+  notifyEmailEnabled,
+  notifyEmailAddress,
+  fields,
+  crmStatus,
+  onConfigChange,
+  onNotifyChange,
+  onFieldsChange,
+  onCrmDisconnected,
+}: {
+  agentId: string | null;
+  agentName: string;
+  config: VoiceAgentConfig;
+  telegramChatId: string;
+  notifyEmailEnabled: boolean;
+  notifyEmailAddress: string;
+  fields: VoiceIntegrationFields;
+  crmStatus: VoiceCrmConnectionState;
+  onConfigChange: (patch: Partial<VoiceAgentConfig>) => void;
+  onNotifyChange: (patch: {
+    telegram_chat_id?: string;
+    notify_email_enabled?: boolean;
+    notify_email_address?: string;
+  }) => void;
+  onFieldsChange: (patch: Partial<VoiceIntegrationFields>) => void;
+  onCrmDisconnected: (provider: "amo" | "pipedrive" | "bitrix") => void;
+}) {
+  // Группа 1: Заявки и уведомления
+  const [openCrm, setOpenCrm] = useState(false);
+  const [openTelegram, setOpenTelegram] = useState(false);
+  const [openSheets, setOpenSheets] = useState(false);
+  const [openEmail, setOpenEmail] = useState(false);
+
+  // Группа 2: Внешние CRM
+  const [openAmo, setOpenAmo] = useState(false);
+  const [openPipedrive, setOpenPipedrive] = useState(false);
+  const [openBitrix, setOpenBitrix] = useState(false);
+
+  // Группа 3: Аналитика и реклама
+  const [openMetrika, setOpenMetrika] = useState(false);
+  const [openGa4, setOpenGa4] = useState(false);
+
+  // Группа 4: Автоматизация и API
+  const [openWebhook, setOpenWebhook] = useState(false);
+
+  const telegramEnabled = isVoiceTelegramEnabled(config, telegramChatId);
+  const emailRecipientsValue = resolveVoiceEmailRecipients(config.email_recipients, notifyEmailAddress);
+  const emailParsed = parseEmailRecipients(emailRecipientsValue);
+  const emailStatusLabel = notifyEmailEnabled
+    ? emailParsed.valid.length > 0
+      ? `Включено (${emailParsed.valid.length})`
+      : "Включено"
+    : "Выключено";
+
+  const sheetMode = normalizeVoiceSheetsMode(config.sheets_mode);
+  const defaultSheetForMode =
+    sheetMode === "existing_table" ? DEFAULT_VOICE_EXISTING_SHEET_NAME : DEFAULT_VOICE_NEW_SHEET_NAME;
+  const sheetNameValue = config.sheets_sheet_name || defaultSheetForMode;
+  const appsScript = buildVoiceSheetsAppsScript({ mode: sheetMode, sheetName: sheetNameValue });
+
+  const integrationsConfig: VoiceIntegrationsConfig = config.integrations;
+
+  function patchIntegrations(patch: Partial<VoiceIntegrationsConfig>) {
+    onConfigChange({
+      integrations: {
+        ...integrationsConfig,
+        ...patch,
+      },
+    });
+  }
+
+  function patchGoal(key: VoiceAnalyticsGoalKey, value: string) {
+    patchIntegrations({
+      analytics_goals: {
+        ...integrationsConfig.analytics_goals,
+        [key]: value.slice(0, 64),
+      },
+    });
+  }
+
+  function resetGoals() {
+    patchIntegrations({
+      analytics_goals: { ...DEFAULT_VOICE_ANALYTICS_GOALS },
+    });
+  }
+
+  function toggleWebhookEvent(event: VoiceWebhookEvent) {
+    const exists = integrationsConfig.webhook_events.includes(event);
+    const next = exists
+      ? integrationsConfig.webhook_events.filter((item) => item !== event)
+      : [...integrationsConfig.webhook_events, event];
+    patchIntegrations({ webhook_events: next });
+  }
+
+  function selectSheetMode(nextMode: VoiceSheetsMode) {
+    const currentName = (config.sheets_sheet_name ?? "").trim();
+    const isDefault =
+      !currentName ||
+      currentName === DEFAULT_VOICE_NEW_SHEET_NAME ||
+      currentName === DEFAULT_VOICE_EXISTING_SHEET_NAME;
+    const nextName = isDefault
+      ? nextMode === "existing_table"
+        ? DEFAULT_VOICE_EXISTING_SHEET_NAME
+        : DEFAULT_VOICE_NEW_SHEET_NAME
+      : config.sheets_sheet_name;
+    onConfigChange({
+      sheets_mode: nextMode,
+      sheets_sheet_name: nextName,
+    });
+  }
+
+  const metrikaConnected = /^\d{1,20}$/.test(fields.ym_counter_id.trim());
+  const ga4Connected = fields.ga4_enabled || /^G-[A-Z0-9]{6,12}$/i.test(fields.ga4_measurement_id.trim());
+  const webhookConnected = Boolean(fields.webhook_url.trim());
+
+  return (
+    <div className="studio-ink grid gap-6">
+      {/* 1. ЗАЯВКИ И УВЕДОМЛЕНИЯ */}
+      <SettingsSection title="Заявки и уведомления">
+        <SettingsAccordionRow
+          icon={
+            <SettingsIcon tone="bg-amber-50 text-amber-600">
+              <Database className="h-4 w-4" aria-hidden />
+            </SettingsIcon>
+          }
+          title="CRM"
+          description="Сохранение заявок голосового агента в CRM STRIKE с контактами и транскриптом"
+          open={openCrm}
+          onToggleOpen={() => setOpenCrm((value) => !value)}
+          badge={<SettingsStatusPill label={config.crm_leads_enabled ? "Включено" : "Выключено"} active={config.crm_leads_enabled} />}
+          switchControl={{
+            checked: config.crm_leads_enabled,
+            label: "Сохранять лиды в CRM",
+            onChange: (crm_leads_enabled) => onConfigChange({ crm_leads_enabled }),
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5">
+            <p className="text-xs text-neutral-600">
+              <span>Все лиды голосового агента автоматически сохраняются в раздел CRM</span>
+            </p>
+            <Link
+              href="/crm"
+              className="inline-flex shrink-0 items-center text-xs font-medium text-[#cf0234] hover:underline"
+            >
+              <span>Открыть CRM →</span>
+            </Link>
+          </div>
+        </SettingsAccordionRow>
+
+        <SettingsAccordionRow
+          icon={
+            <SettingsIcon tone="bg-sky-50 text-sky-600">
+              <Send className="h-4 w-4" aria-hidden />
+            </SettingsIcon>
+          }
+          title="Уведомления в Telegram"
+          description="Мгновенная отправка заявок в группу через @StrikeNotifyBot"
+          open={openTelegram}
+          onToggleOpen={() => setOpenTelegram((value) => !value)}
+          badge={<SettingsStatusPill label={telegramEnabled ? "Включено" : "Выключено"} active={telegramEnabled} />}
+          switchControl={{
+            checked: telegramEnabled,
+            label: "Уведомления в Telegram",
+            onChange: (enabled) => {
+              onConfigChange({ telegram_enabled: enabled });
+              if (enabled && !telegramChatId.trim()) setOpenTelegram(true);
+            },
+          }}
+        >
+          <div className="space-y-3.5">
+            <ol className="space-y-1.5 text-xs leading-5 text-neutral-500">
+              <li>
+                <span>
+                  1. Создайте группу в Telegram и добавьте в неё бота{" "}
+                  <b className="font-medium text-neutral-800">@StrikeNotifyBot</b>. Сделайте его администратором или разрешите отправку сообщений.
+                </span>
+              </li>
+              <li>
+                <span>
+                  2. Узнайте ID группы: перешлите любое сообщение из этой группы боту{" "}
+                  <b className="font-medium text-neutral-800">@getmyid_bot</b> и скопируйте число вместе с минусом, например -1001234567890.
+                </span>
+              </li>
+            </ol>
+            <label className="block">
+              <span className={settingsLabelClass}>Chat ID группы</span>
+              <input
+                className={settingsInputClass}
+                value={telegramChatId}
+                maxLength={64}
+                placeholder="-1001234567890"
+                onChange={(event) => onNotifyChange({ telegram_chat_id: event.target.value })}
+              />
+            </label>
+            <TemplateField
+              value={config.telegram_template || DEFAULT_VOICE_TELEGRAM_TEMPLATE}
+              onChange={(template) =>
+                onConfigChange({
+                  telegram_template: template === DEFAULT_VOICE_TELEGRAM_TEMPLATE ? "" : template,
+                })
+              }
+              onReset={() => onConfigChange({ telegram_template: "" })}
+            />
+            <TestButton
+              agentId={agentId}
+              kind="telegram"
+              payload={{
+                agentName,
+                chatId: telegramChatId,
+                template: config.telegram_template || DEFAULT_VOICE_TELEGRAM_TEMPLATE,
+              }}
+              idle="Отправить тестовое уведомление"
+              done="Отправлено в Telegram"
+            />
+          </div>
+        </SettingsAccordionRow>
+
+        <SettingsAccordionRow
+          icon={
+            <SettingsIcon tone="bg-emerald-50 text-emerald-600">
+              <FileSpreadsheet className="h-4 w-4" aria-hidden />
+            </SettingsIcon>
+          }
+          title="Google Таблицы"
+          description="Автоматическая выгрузка каждой заявки новой строкой"
+          open={openSheets}
+          onToggleOpen={() => setOpenSheets((value) => !value)}
+          badge={<SettingsStatusPill label={config.sheets_enabled ? "Включено" : "Выключено"} active={config.sheets_enabled} />}
+          switchControl={{
+            checked: config.sheets_enabled,
+            label: "Выгрузка в Google Таблицы",
+            onChange: (sheets_enabled) => {
+              onConfigChange({ sheets_enabled });
+              if (sheets_enabled && !config.sheets_webhook_url.trim()) setOpenSheets(true);
+            },
+          }}
+        >
+          <div className="space-y-3.5">
+            <div className="space-y-1.5">
+              <span className={settingsLabelClass}>Режим подключения</span>
+              <div
+                className="grid grid-cols-1 gap-1 rounded-xl border border-neutral-200/80 bg-neutral-100/80 p-1 sm:grid-cols-2"
+                role="radiogroup"
+                aria-label="Режим подключения Google Таблицы"
+              >
+                {([
+                  { id: "new_sheet", label: "Новый / отдельный лист" },
+                  { id: "existing_table", label: "Действующая таблица (по заголовкам)" },
+                ] as const).map((option) => {
+                  const active = sheetMode === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => selectSheetMode(option.id)}
+                      className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-center text-xs leading-4 transition ${
+                        active
+                          ? "bg-white font-medium text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                          : "text-neutral-600 hover:text-neutral-900"
+                      }`}
+                    >
+                      <span>{option.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className="block">
+              <span className={settingsLabelClass}>
+                {sheetMode === "existing_table" ? "Название существующего листа" : "Название листа"}
+              </span>
+              <input
+                className={settingsInputClass}
+                value={sheetNameValue}
+                placeholder={defaultSheetForMode}
+                onChange={(event) =>
+                  onConfigChange({
+                    sheets_mode: sheetMode,
+                    sheets_sheet_name: event.target.value.slice(0, 100),
+                  })
+                }
+              />
+              <p className="mt-1.5 text-xs leading-snug text-neutral-400">
+                <span>
+                  {sheetMode === "existing_table"
+                    ? "Укажите точное имя вкладки снизу таблицы — поля заявки автоматически сопоставятся с заголовками 1-й строки, а остальные колонки останутся нетронутыми."
+                    : "Скрипт найдёт этот лист или создаст новый и добавит шапку, не затрагивая остальные листы таблицы."}
+                </span>
+              </p>
+            </label>
+
+            <div className="flex items-start gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2.5 text-xs leading-4 text-emerald-900">
+              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" aria-hidden />
+              <span>
+                Строки и данные в таблице <b className="font-medium">никогда не удаляются</b> — скрипт только дописывает новые заявки в конец листа.
+              </span>
+            </div>
+
+            <CollapsibleGuide label="Как подключить за 1 минуту">
+              <ol className="space-y-1.5 text-xs leading-5 text-neutral-500">
+                <li><span>1. Откройте нужную Google Таблицу и в верхнем меню нажмите Расширения → Apps Script.</span></li>
+                <li>
+                  <span>
+                    2. Если в редакторе пустой шаблон <code className="rounded bg-neutral-200/70 px-1 py-0.5 text-[11px] text-neutral-800">function myFunction() {"{}"}</code> — замените его на скрипт ниже и нажмите Сохранить (Ctrl+S). Если там уже есть другой рабочий код — <b className="font-medium text-neutral-800">не удаляйте его</b> (используйте отдельную таблицу или попросите разработчика объединить обработчик <code className="rounded bg-neutral-200/70 px-1 py-0.5 text-[11px] text-neutral-800">doPost</code>).
+                  </span>
+                </li>
+                <li><span>3. Нажмите Начать развёртывание → Новое развёртывание, выберите тип Веб-приложение, в поле «У кого есть доступ» укажите Все, нажмите Развернуть и разрешите доступ.</span></li>
+                <li><span>4. Скопируйте полученный URL веб-приложения (https://script.google.com/macros/s/.../exec) и вставьте в поле ниже.</span></li>
+              </ol>
+            </CollapsibleGuide>
+
+            <ScriptCopy script={appsScript} mode={sheetMode} />
+
+            <label className="block">
+              <span className={settingsLabelClass}>URL веб-приложения Google Apps Script</span>
+              <input
+                className={settingsInputClass}
+                value={config.sheets_webhook_url}
+                placeholder="https://script.google.com/macros/s/.../exec"
+                onChange={(event) => onConfigChange({ sheets_webhook_url: event.target.value.slice(0, 600) })}
+              />
+            </label>
+
+            <TestButton
+              agentId={agentId}
+              kind="sheets"
+              payload={{
+                agentName,
+                webhookUrl: config.sheets_webhook_url,
+              }}
+              idle="Отправить тестовую строку"
+              done="Тестовая строка добавлена"
+            />
+          </div>
+        </SettingsAccordionRow>
+
+        <SettingsAccordionRow
+          icon={
+            <SettingsIcon tone="bg-rose-50 text-rose-600">
+              <Mail className="h-4 w-4" aria-hidden />
+            </SettingsIcon>
+          }
+          title="Уведомления на Email"
+          description="Каждая новая заявка сразу приходит на указанные почтовые ящики"
+          open={openEmail}
+          onToggleOpen={() => setOpenEmail((value) => !value)}
+          badge={<SettingsStatusPill label={emailStatusLabel} active={notifyEmailEnabled} />}
+          switchControl={{
+            checked: notifyEmailEnabled,
+            label: "Уведомления на Email",
+            onChange: (checked) => {
+              onNotifyChange({ notify_email_enabled: checked });
+              if (checked && !emailRecipientsValue.trim()) setOpenEmail(true);
+            },
+          }}
+        >
+          <div className="space-y-3.5">
+            <label className="block">
+              <span className={settingsLabelClass}>Почта получателей</span>
+              <input
+                className={settingsInputClass}
+                value={emailRecipientsValue}
+                placeholder="sales@company.com, manager@company.com"
+                onChange={(event) => {
+                  const nextRecipients = event.target.value.slice(0, 1000);
+                  const nextParsed = parseEmailRecipients(nextRecipients);
+                  onConfigChange({ email_recipients: nextRecipients });
+                  onNotifyChange({ notify_email_address: nextParsed.valid[0] ?? nextRecipients.trim().slice(0, 320) });
+                }}
+              />
+              <p className="mt-1.5 text-xs leading-snug text-neutral-400">
+                <span>Можно указать несколько адресов через запятую или с новой строки (до {MAX_EMAIL_RECIPIENTS} получателей).</span>
+              </p>
+              {emailParsed.invalid.length > 0 ? (
+                <p className="mt-1 text-xs leading-4 text-[#b91c1c]">
+                  <span>Проверьте формат адреса: {emailParsed.invalid.slice(0, 3).join(", ")}</span>
+                </p>
+              ) : null}
+              {emailParsed.truncated ? (
+                <p className="mt-1 text-xs leading-4 text-amber-700">
+                  <span>Будут использованы первые {MAX_EMAIL_RECIPIENTS} уникальных адресов.</span>
+                </p>
+              ) : null}
+            </label>
+
+            <label className="block">
+              <span className={settingsLabelClass}>Тема письма</span>
+              <input
+                className={settingsInputClass}
+                value={config.email_subject || DEFAULT_VOICE_EMAIL_SUBJECT}
+                placeholder={DEFAULT_VOICE_EMAIL_SUBJECT}
+                onChange={(event) => {
+                  const val = event.target.value.slice(0, 200);
+                  onConfigChange({ email_subject: val === DEFAULT_VOICE_EMAIL_SUBJECT ? "" : val });
+                }}
+              />
+            </label>
+
+            <TemplateField
+              summaryLabel="Шаблон письма"
+              maxLength={4000}
+              value={config.email_template || DEFAULT_VOICE_EMAIL_TEMPLATE}
+              onChange={(template) =>
+                onConfigChange({
+                  email_template: template === DEFAULT_VOICE_EMAIL_TEMPLATE ? "" : template,
+                })
+              }
+              onReset={() => onConfigChange({ email_template: "" })}
+            />
+
+            <TestButton
+              agentId={agentId}
+              kind="email"
+              payload={{
+                agentName,
+                recipients: emailRecipientsValue,
+                subject: config.email_subject || DEFAULT_VOICE_EMAIL_SUBJECT,
+                template: config.email_template || DEFAULT_VOICE_EMAIL_TEMPLATE,
+              }}
+              idle="Отправить тестовое письмо"
+              done="Тестовое письмо отправлено"
+            />
+          </div>
+        </SettingsAccordionRow>
+      </SettingsSection>
+
+      {/* 2. CRM-СИСТЕМЫ */}
+      <SettingsSection title="CRM-системы">
+        <VoiceAmoCrmRow
+          agentId={agentId}
+          open={openAmo}
+          onToggleOpen={() => setOpenAmo((v) => !v)}
+          connected={crmStatus.amoConnected}
+          domain={fields.amo_domain}
+          token={fields.amo_access_token}
+          pipelineId={fields.amo_pipeline_id}
+          statusId={fields.amo_handoff_status_id}
+          onChange={onFieldsChange}
+          onDisconnected={() => onCrmDisconnected("amo")}
+        />
+
+        <VoicePipedriveRow
+          agentId={agentId}
+          open={openPipedrive}
+          onToggleOpen={() => setOpenPipedrive((v) => !v)}
+          connected={crmStatus.pipedriveConnected}
+          token={fields.pipedrive_api_token}
+          pipelineId={fields.pipedrive_pipeline_id}
+          stageId={fields.pipedrive_handoff_stage_id}
+          onChange={onFieldsChange}
+          onDisconnected={() => onCrmDisconnected("pipedrive")}
+        />
+
+        <VoiceBitrixRow
+          agentId={agentId}
+          open={openBitrix}
+          onToggleOpen={() => setOpenBitrix((v) => !v)}
+          connected={crmStatus.bitrixConnected}
+          webhook={fields.bitrix_webhook_url}
+          openLineId={fields.bitrix_openline_id}
+          responsibleId={fields.bitrix_responsible_id}
+          statusId={fields.bitrix_handoff_status_id}
+          onChange={onFieldsChange}
+          onDisconnected={() => onCrmDisconnected("bitrix")}
+        />
+      </SettingsSection>
+
+      {/* 3. АНАЛИТИКА И РЕКЛАМА */}
+      <SettingsSection title="Аналитика и реклама">
+        <SettingsAccordionRow
+          icon={<YandexMetrikaIcon />}
+          title="Яндекс.Метрика"
+          description="Автоматическая передача целей голосового виджета и демо в Метрику для Яндекс.Директа"
+          open={openMetrika}
+          onToggleOpen={() => setOpenMetrika((value) => !value)}
+          badge={<SettingsStatusPill label={metrikaConnected ? "Подключено" : "Не подключено"} active={metrikaConnected} />}
+        >
+          <div className="space-y-4">
+            <label className="block">
+              <span className={settingsLabelClass}>ID счётчика Яндекс.Метрики</span>
+              <input
+                className={settingsInputClass}
+                value={fields.ym_counter_id}
+                onChange={(event) => onFieldsChange({ ym_counter_id: event.target.value.slice(0, 32) })}
+                placeholder="98765432"
+                inputMode="numeric"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+
+            <AnalyticsGoalsEditor
+              goals={integrationsConfig.analytics_goals}
+              onChangeGoal={patchGoal}
+              onReset={resetGoals}
+            />
+
+            <CollapsibleGuide label="Как настроить цель за 2 минуты">
+              <ol className="space-y-1.5 text-xs leading-5 text-neutral-500">
+                <li><span>1. Скопируйте номер счётчика в шапке Яндекс.Метрики и вставьте в поле выше.</span></li>
+                <li><span>2. В Метрике откройте Цели → Добавить цель → JavaScript-событие.</span></li>
+                <li>
+                  <span>
+                    3. В поле «Идентификатор цели» вставьте нужное событие (например,{" "}
+                    <code className="rounded bg-neutral-200/70 px-1 py-0.5 text-[11px] text-neutral-800">
+                      {integrationsConfig.analytics_goals.lead_captured}
+                    </code>
+                    ) и сохраните.
+                  </span>
+                </li>
+              </ol>
+            </CollapsibleGuide>
+          </div>
+        </SettingsAccordionRow>
+
+        <SettingsAccordionRow
+          icon={<GoogleAnalyticsIcon />}
+          title="Google Analytics 4 (GA4)"
+          description="Отправка событий звонков и заявок в GA4 и Google Tag Manager для Google Ads"
+          open={openGa4}
+          onToggleOpen={() => setOpenGa4((value) => !value)}
+          badge={<SettingsStatusPill label={ga4Connected ? "Подключено" : "Не подключено"} active={ga4Connected} />}
+          switchControl={{
+            checked: fields.ga4_enabled,
+            label: "Отправлять события в GA4 / GTM",
+            onChange: (ga4_enabled) => onFieldsChange({ ga4_enabled }),
+          }}
+        >
+          <div className="space-y-4">
+            <label className="block">
+              <span className={settingsLabelClass}>Measurement ID (опционально)</span>
+              <input
+                className={settingsInputClass}
+                value={fields.ga4_measurement_id}
+                onChange={(event) => onFieldsChange({ ga4_measurement_id: event.target.value.slice(0, 32) })}
+                placeholder="G-XXXXXXXXXX"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              <p className="mt-1.5 text-xs leading-snug text-neutral-400">
+                <span>Если на сайте установлен один счётчик GA4, поле можно оставить пустым.</span>
+              </p>
+            </label>
+
+            <AnalyticsGoalsEditor
+              goals={integrationsConfig.analytics_goals}
+              onChangeGoal={patchGoal}
+              onReset={resetGoals}
+            />
+
+            <CollapsibleGuide label="Как настроить за 2 минуты">
+              <ol className="space-y-1.5 text-xs leading-5 text-neutral-500">
+                <li><span>1. Убедитесь, что на сайте установлен стандартный код GA4 (gtag.js) или Google Tag Manager.</span></li>
+                <li><span>2. Включите отправку переключателем выше и сохраните голосового агента.</span></li>
+                <li>
+                  <span>
+                    3. В GA4 откройте Администратор → События и отметьте события (например,{" "}
+                    <code className="rounded bg-neutral-200/70 px-1 py-0.5 text-[11px] text-neutral-800">
+                      {integrationsConfig.analytics_goals.lead_captured}
+                    </code>{" "}
+                    и{" "}
+                    <code className="rounded bg-neutral-200/70 px-1 py-0.5 text-[11px] text-neutral-800">
+                      {integrationsConfig.analytics_goals.call_ended}
+                    </code>
+                    ) как Ключевые события (Key Events). Событие завершения звонка дополнительно передаёт параметр{" "}
+                    <code className="rounded bg-neutral-200/70 px-1 py-0.5 text-[11px] text-neutral-800">
+                      duration_sec
+                    </code>.
+                  </span>
+                </li>
+              </ol>
+            </CollapsibleGuide>
+          </div>
+        </SettingsAccordionRow>
+      </SettingsSection>
+
+      {/* 4. АВТОМАТИЗАЦИЯ И API */}
+      <SettingsSection title="Автоматизация и API">
+        <SettingsAccordionRow
+          icon={
+            <SettingsIcon tone="bg-neutral-100 text-neutral-700">
+              <Webhook className="h-4 w-4" aria-hidden />
+            </SettingsIcon>
+          }
+          title="Исходящий Webhook (CRM / Make / n8n)"
+          description="POST-запрос с HMAC-подписью на старт сессии, захват лида и завершение звонка с транскриптом"
+          open={openWebhook}
+          onToggleOpen={() => setOpenWebhook((value) => !value)}
+          badge={<SettingsStatusPill label={webhookConnected ? "Подключено" : "Не подключено"} active={webhookConnected} />}
+        >
+          <VoiceWebhookPanel
+            agentId={agentId}
+            url={fields.webhook_url}
+            secret={fields.webhook_secret}
+            events={integrationsConfig.webhook_events}
+            onFieldsChange={onFieldsChange}
+            onToggleEvent={toggleWebhookEvent}
+          />
+        </SettingsAccordionRow>
+      </SettingsSection>
+    </div>
+  );
+}
+
+function VoiceAmoCrmRow({
+  agentId,
+  open,
+  onToggleOpen,
+  connected,
+  domain,
+  token,
+  pipelineId,
+  statusId,
+  onChange,
+  onDisconnected,
+}: {
+  agentId: string | null;
+  open: boolean;
+  onToggleOpen: () => void;
+  connected: boolean;
+  domain: string;
+  token: string;
+  pipelineId: string;
+  statusId: string;
+  onChange: (patch: Partial<VoiceIntegrationFields>) => void;
+  onDisconnected: () => void;
+}) {
+  const [manualTokenOpen, setManualTokenOpen] = useState<{ connected: boolean; open: boolean } | null>(null);
+  const [pending, setPending] = useState<"test" | "off" | null>(null);
+  const [accountName, setAccountName] = useState("");
+  const [error, setError] = useState("");
+  const [pipelines, setPipelines] = useState<{ id: string; name: string; statuses: { id: string; name: string }[] }[]>([]);
+
+  const tokenOpen = manualTokenOpen && manualTokenOpen.connected === connected ? manualTokenOpen.open : !connected;
+
+  const pipeline = pipelines.find((item) => item.id === pipelineId);
+  const statuses = pipeline?.statuses ?? [];
+
+  async function checkConnection() {
+    if (!agentId) {
+      toast.error("Сначала сохраните голосового агента.");
+      return;
+    }
+    setPending("test");
+    setError("");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/amocrm/test`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({ amo_domain: domain.trim(), amo_access_token: token.trim() }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        accountName?: string;
+        pipelines?: { id: string; name: string; statuses: { id: string; name: string }[] }[];
+      } | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error || "Не удалось подключиться к amoCRM.");
+        return;
+      }
+      setAccountName(data.accountName || "");
+      setPipelines(data.pipelines ?? []);
+      toast.success(data.accountName ? `Аккаунт: ${data.accountName}` : "amoCRM отвечает.");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Сеть недоступна");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function disconnect() {
+    if (!agentId) return;
+    setPending("off");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/amocrm`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: authHeaders(false),
+      });
+      const data = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        toast.error(data?.error || "Не удалось отключить amoCRM.");
+        return;
+      }
+      setManualTokenOpen(null);
+      setAccountName("");
+      onDisconnected();
+      toast.success("amoCRM отключён");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  function choosePipeline(value: string) {
+    const next = pipelines.find((item) => item.id === value);
+    const keepStatus = next?.statuses.some((status) => status.id === statusId) ?? false;
+    onChange({ amo_pipeline_id: value, amo_handoff_status_id: keepStatus ? statusId : "" });
+  }
+
+  return (
+    <SettingsAccordionRow
+      icon={<AmoCrmIcon />}
+      title="amoCRM / Kommo"
+      description="Контакт, сделка, AI-резюме звонка, транскрипт и длительность в карточке"
+      open={open}
+      onToggleOpen={onToggleOpen}
+      badge={<SettingsStatusPill label={connected ? "Подключено" : "Не подключено"} active={connected} />}
+    >
+      <div className="space-y-3.5">
+        <p className="rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs leading-5 text-neutral-600">
+          <span>
+            После захвата лида или завершения разговора STRIKE создаст или обновит контакт и сделку, приложит заметку с AI-резюме, полным транскриптом, длительностью, языком и источником звонка.
+          </span>
+        </p>
+
+        <label className="block">
+          <span className={settingsLabelClass}>Домен аккаунта</span>
+          <input
+            className={settingsInputClass}
+            value={domain}
+            onChange={(event) => onChange({ amo_domain: event.target.value })}
+            placeholder="mycompany.amocrm.ru или mycompany.kommo.com"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+
+        {tokenOpen ? (
+          <label className="block">
+            <span className={settingsLabelClass}>Долгосрочный токен (Long-lived token)</span>
+            <input
+              type="password"
+              className={settingsInputClass}
+              value={token}
+              onChange={(event) => onChange({ amo_access_token: event.target.value })}
+              placeholder={connected ? "Новый токен" : "Токен из amoCRM / Kommo"}
+              autoComplete="new-password"
+              spellCheck={false}
+            />
+          </label>
+        ) : null}
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            className={actionBtnClass}
+            disabled={!agentId || !domain.trim() || pending !== null || (!token.trim() && !connected)}
+            onClick={() => void checkConnection()}
+          >
+            {pending === "test" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            <span>{pending === "test" ? "Проверяем..." : "Проверить и загрузить воронки"}</span>
+          </button>
+          {connected ? (
+            <>
+              <button
+                type="button"
+                className={actionBtnClass}
+                disabled={pending !== null}
+                onClick={() => setManualTokenOpen({ connected, open: !tokenOpen })}
+              >
+                <span>Обновить токен</span>
+              </button>
+              <button
+                type="button"
+                className={actionBtnClass}
+                disabled={pending === "off"}
+                onClick={() => void disconnect()}
+              >
+                <span>{pending === "off" ? "Отключаем..." : "Отключить"}</span>
+              </button>
+            </>
+          ) : null}
+        </div>
+
+        {accountName ? <p className="text-xs font-medium text-emerald-700"><span>Аккаунт: {accountName}</span></p> : null}
+        {error ? <p className="text-xs font-medium text-[#b91c1c]"><span>{error}</span></p> : null}
+
+        {pipelines.length > 0 || pipelineId || statusId ? (
+          <div className="grid gap-3.5 sm:grid-cols-2">
+            <label className="block">
+              <span className={settingsLabelClass}>Воронка для новых сделок</span>
+              <select
+                className={settingsInputClass}
+                value={pipelineId}
+                onChange={(event) => choosePipeline(event.target.value)}
+              >
+                <option value="">Основная воронка</option>
+                {(pipelines.length > 0 ? pipelines : pipelineId ? [{ id: pipelineId, name: `Воронка ${pipelineId}`, statuses: [] }] : []).map(
+                  (item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ),
+                )}
+              </select>
+            </label>
+            <label className="block">
+              <span className={settingsLabelClass}>Этап при захвате лида</span>
+              <select
+                className={settingsInputClass}
+                value={statusId}
+                onChange={(event) => onChange({ amo_handoff_status_id: event.target.value })}
+                disabled={Boolean(pipelineId) && pipelines.length > 0 && statuses.length === 0}
+              >
+                <option value="">По умолчанию</option>
+                {(statuses.length > 0 ? statuses : statusId ? [{ id: statusId, name: `Этап ${statusId}` }] : []).map(
+                  (item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ),
+                )}
+              </select>
+            </label>
+          </div>
+        ) : null}
+
+        {!agentId ? (
+          <p className="text-xs text-neutral-500"><span>Сначала сохраните голосового агента, чтобы проверить подключение.</span></p>
+        ) : null}
+      </div>
+    </SettingsAccordionRow>
+  );
+}
+
+function VoicePipedriveRow({
+  agentId,
+  open,
+  onToggleOpen,
+  connected,
+  token,
+  pipelineId,
+  stageId,
+  onChange,
+  onDisconnected,
+}: {
+  agentId: string | null;
+  open: boolean;
+  onToggleOpen: () => void;
+  connected: boolean;
+  token: string;
+  pipelineId: string;
+  stageId: string;
+  onChange: (patch: Partial<VoiceIntegrationFields>) => void;
+  onDisconnected: () => void;
+}) {
+  const [manualTokenOpen, setManualTokenOpen] = useState<{ connected: boolean; open: boolean } | null>(null);
+  const [pending, setPending] = useState<"test" | "off" | null>(null);
+  const [accountName, setAccountName] = useState("");
+  const [error, setError] = useState("");
+  const [pipelines, setPipelines] = useState<{ id: string; name: string; stages: { id: string; name: string }[] }[]>([]);
+
+  const tokenOpen = manualTokenOpen && manualTokenOpen.connected === connected ? manualTokenOpen.open : !connected;
+
+  const pipeline = pipelines.find((item) => item.id === pipelineId);
+  const stages = pipeline?.stages ?? (pipelineId ? [] : pipelines.flatMap((item) => item.stages));
+
+  async function checkConnection() {
+    if (!agentId) {
+      toast.error("Сначала сохраните голосового агента.");
+      return;
+    }
+    setPending("test");
+    setError("");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/pipedrive/test`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({ pipedrive_api_token: token.trim() }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        accountName?: string;
+        pipelines?: { id: string; name: string; stages: { id: string; name: string }[] }[];
+      } | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error || "Не удалось подключиться к Pipedrive.");
+        return;
+      }
+      setAccountName(data.accountName || "");
+      setPipelines(data.pipelines ?? []);
+      toast.success(data.accountName ? `Аккаунт: ${data.accountName}` : "Pipedrive отвечает.");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Сеть недоступна");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function disconnect() {
+    if (!agentId) return;
+    setPending("off");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/pipedrive`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: authHeaders(false),
+      });
+      const data = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        toast.error(data?.error || "Не удалось отключить Pipedrive.");
+        return;
+      }
+      setManualTokenOpen(null);
+      setAccountName("");
+      onDisconnected();
+      toast.success("Pipedrive отключён");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  function choosePipeline(value: string) {
+    const next = pipelines.find((item) => item.id === value);
+    const keepStage = next?.stages.some((stage) => stage.id === stageId) ?? !value;
+    onChange({ pipedrive_pipeline_id: value, pipedrive_handoff_stage_id: keepStage ? stageId : "" });
+  }
+
+  return (
+    <SettingsAccordionRow
+      icon={<PipedriveIcon />}
+      title="Pipedrive CRM"
+      description="Персона, сделка, заметка с AI-резюме звонка, транскриптом и длительностью"
+      open={open}
+      onToggleOpen={onToggleOpen}
+      badge={<SettingsStatusPill label={connected ? "Подключено" : "Не подключено"} active={connected} />}
+    >
+      <div className="space-y-3.5">
+        <p className="rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs leading-5 text-neutral-600">
+          <span>
+            При захвате контакта или завершении диалога создаётся персона и сделка в Pipedrive, а в заметку записываются AI-резюме звонка, полный транскрипт и длительность.
+          </span>
+        </p>
+
+        {tokenOpen ? (
+          <label className="block">
+            <span className={settingsLabelClass}>API Token</span>
+            <input
+              type="password"
+              className={settingsInputClass}
+              value={token}
+              onChange={(event) => onChange({ pipedrive_api_token: event.target.value })}
+              placeholder={connected ? "Новый токен" : "API-токен Pipedrive"}
+              autoComplete="new-password"
+              spellCheck={false}
+            />
+            <p className="mt-1.5 text-xs text-neutral-400">
+              <span>Найти в Pipedrive: Профиль → Личные настройки → API</span>
+            </p>
+          </label>
+        ) : null}
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            className={actionBtnClass}
+            disabled={!agentId || pending !== null || (!token.trim() && !connected)}
+            onClick={() => void checkConnection()}
+          >
+            {pending === "test" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            <span>{pending === "test" ? "Проверяем..." : "Проверить и загрузить воронки"}</span>
+          </button>
+          {connected ? (
+            <>
+              <button
+                type="button"
+                className={actionBtnClass}
+                disabled={pending !== null}
+                onClick={() => setManualTokenOpen({ connected, open: !tokenOpen })}
+              >
+                <span>Обновить токен</span>
+              </button>
+              <button
+                type="button"
+                className={actionBtnClass}
+                disabled={pending === "off"}
+                onClick={() => void disconnect()}
+              >
+                <span>{pending === "off" ? "Отключаем..." : "Отключить"}</span>
+              </button>
+            </>
+          ) : null}
+        </div>
+
+        {accountName ? <p className="text-xs font-medium text-emerald-700"><span>Аккаунт: {accountName}</span></p> : null}
+        {error ? <p className="text-xs font-medium text-[#b91c1c]"><span>{error}</span></p> : null}
+
+        {pipelines.length > 0 || pipelineId || stageId ? (
+          <div className="grid gap-3.5 sm:grid-cols-2">
+            <label className="block">
+              <span className={settingsLabelClass}>Воронка для новых сделок</span>
+              <select
+                className={settingsInputClass}
+                value={pipelineId}
+                onChange={(event) => choosePipeline(event.target.value)}
+              >
+                <option value="">Основная воронка</option>
+                {(pipelines.length > 0 ? pipelines : pipelineId ? [{ id: pipelineId, name: `Воронка ${pipelineId}`, stages: [] }] : []).map(
+                  (item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ),
+                )}
+              </select>
+            </label>
+            <label className="block">
+              <span className={settingsLabelClass}>Этап при захвате лида</span>
+              <select
+                className={settingsInputClass}
+                value={stageId}
+                onChange={(event) => onChange({ pipedrive_handoff_stage_id: event.target.value })}
+                disabled={Boolean(pipelineId) && pipelines.length > 0 && stages.length === 0}
+              >
+                <option value="">По умолчанию</option>
+                {(stages.length > 0 ? stages : stageId ? [{ id: stageId, name: `Этап ${stageId}` }] : []).map(
+                  (item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ),
+                )}
+              </select>
+            </label>
+          </div>
+        ) : null}
+
+        {!agentId ? (
+          <p className="text-xs text-neutral-500"><span>Сначала сохраните голосового агента, чтобы проверить подключение.</span></p>
+        ) : null}
+      </div>
+    </SettingsAccordionRow>
+  );
+}
+
+function VoiceBitrixRow({
+  agentId,
+  open,
+  onToggleOpen,
+  connected,
+  webhook,
+  openLineId,
+  responsibleId,
+  statusId,
+  onChange,
+  onDisconnected,
+}: {
+  agentId: string | null;
+  open: boolean;
+  onToggleOpen: () => void;
+  connected: boolean;
+  webhook: string;
+  openLineId: string;
+  responsibleId: string;
+  statusId: string;
+  onChange: (patch: Partial<VoiceIntegrationFields>) => void;
+  onDisconnected: () => void;
+}) {
+  const [manualWebhookOpen, setManualWebhookOpen] = useState<{ connected: boolean; open: boolean } | null>(null);
+  const [pending, setPending] = useState<"test" | "off" | null>(null);
+  const [portalName, setPortalName] = useState("");
+  const [error, setError] = useState("");
+  const [openLines, setOpenLines] = useState<{ id: string; name: string }[]>([]);
+  const [users, setUsers] = useState<{ id: string; name: string }[]>([]);
+  const [statuses, setStatuses] = useState<{ id: string; name: string }[]>([]);
+
+  const webhookOpen =
+    manualWebhookOpen && manualWebhookOpen.connected === connected ? manualWebhookOpen.open : !connected;
+
+  const showLists =
+    openLines.length > 0 ||
+    users.length > 0 ||
+    statuses.length > 0 ||
+    Boolean(openLineId || responsibleId || statusId);
+
+  async function checkConnection() {
+    if (!agentId) {
+      toast.error("Сначала сохраните голосового агента.");
+      return;
+    }
+    setPending("test");
+    setError("");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/bitrix24/test`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({ bitrix_webhook_url: webhook.trim(), agentType: "voice" }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        portalName?: string;
+        openLines?: { id: string; name: string }[];
+        users?: { id: string; name: string }[];
+        statuses?: { id: string; name: string }[];
+      } | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error || "Не удалось подключиться к Битрикс24.");
+        return;
+      }
+      setPortalName(data.portalName || "");
+      setOpenLines(data.openLines ?? []);
+      setUsers(data.users ?? []);
+      setStatuses(data.statuses ?? []);
+      toast.success(data.portalName ? `Портал: ${data.portalName}` : "Битрикс24 отвечает.");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Сеть недоступна");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function disconnect() {
+    if (!agentId) return;
+    setPending("off");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/bitrix24`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: authHeaders(false),
+      });
+      const data = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        toast.error(data?.error || "Не удалось отключить Битрикс24.");
+        return;
+      }
+      setManualWebhookOpen(null);
+      setPortalName("");
+      onDisconnected();
+      toast.success("Битрикс24 отключён");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  return (
+    <SettingsAccordionRow
+      icon={<BitrixIcon />}
+      title="Битрикс24 (CRM)"
+      description="Создание и обновление лида, комментарий с резюме звонка и транскриптом"
+      open={open}
+      onToggleOpen={onToggleOpen}
+      badge={<SettingsStatusPill label={connected ? "Подключено" : "Не подключено"} active={connected} />}
+    >
+      <div className="space-y-3.5">
+        <p className="rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs leading-5 text-neutral-600">
+          <span>
+            После голосового звонка или захвата контакта STRIKE создаёт или обновляет лид в Битрикс24, назначает ответственного и добавляет в таймлайн резюме, транскрипт, длительность и источник.
+          </span>
+        </p>
+
+        {webhookOpen ? (
+          <label className="block">
+            <span className={settingsLabelClass}>Входящий вебхук Битрикс24</span>
+            <input
+              type="password"
+              className={settingsInputClass}
+              value={webhook}
+              onChange={(event) => onChange({ bitrix_webhook_url: event.target.value })}
+              placeholder="https://company.bitrix24.ru/rest/1/xxxxxxxx/"
+              autoComplete="new-password"
+              spellCheck={false}
+            />
+            <p className="mt-1.5 text-xs text-neutral-400">
+              <span>Разработчикам → Другое → Входящий вебхук (права: crm, user)</span>
+            </p>
+          </label>
+        ) : null}
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            className={actionBtnClass}
+            disabled={!agentId || pending !== null || (!webhook.trim() && !connected)}
+            onClick={() => void checkConnection()}
+          >
+            {pending === "test" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            <span>{pending === "test" ? "Проверяем..." : "Проверить и загрузить настройки"}</span>
+          </button>
+          {connected ? (
+            <>
+              <button
+                type="button"
+                className={actionBtnClass}
+                disabled={pending !== null}
+                onClick={() => setManualWebhookOpen({ connected, open: !webhookOpen })}
+              >
+                <span>Обновить</span>
+              </button>
+              <button
+                type="button"
+                className={actionBtnClass}
+                disabled={pending === "off"}
+                onClick={() => void disconnect()}
+              >
+                <span>{pending === "off" ? "Отключаем..." : "Отключить"}</span>
+              </button>
+            </>
+          ) : null}
+        </div>
+
+        {portalName ? <p className="text-xs font-medium text-emerald-700"><span>Портал: {portalName}</span></p> : null}
+        {error ? <p className="text-xs font-medium text-[#b91c1c]"><span>{error}</span></p> : null}
+
+        {showLists ? (
+          <div className="grid gap-3.5 sm:grid-cols-2">
+            <label className="block">
+              <span className={settingsLabelClass}>Ответственный сотрудник</span>
+              <select
+                className={settingsInputClass}
+                value={responsibleId}
+                onChange={(event) => onChange({ bitrix_responsible_id: event.target.value })}
+              >
+                <option value="">Не назначать</option>
+                {withCurrentOption(users, responsibleId, `Сотрудник ${responsibleId}`).map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className={settingsLabelClass}>Стадия лида при захвате контакта</span>
+              <select
+                className={settingsInputClass}
+                value={statusId}
+                onChange={(event) => onChange({ bitrix_handoff_status_id: event.target.value })}
+              >
+                <option value="">По умолчанию</option>
+                {withCurrentOption(statuses, statusId, statusId).map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {openLines.length > 0 || openLineId ? (
+              <label className="block sm:col-span-2">
+                <span className={settingsLabelClass}>Открытая Линия (опционально)</span>
+                <select
+                  className={settingsInputClass}
+                  value={openLineId}
+                  onChange={(event) => onChange({ bitrix_openline_id: event.target.value })}
+                >
+                  <option value="">Не выбрана</option>
+                  {withCurrentOption(openLines, openLineId, `Линия ${openLineId}`).map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+          </div>
+        ) : null}
+
+        {!agentId ? (
+          <p className="text-xs text-neutral-500"><span>Сначала сохраните голосового агента, чтобы проверить подключение.</span></p>
+        ) : null}
+      </div>
+    </SettingsAccordionRow>
+  );
+}
+
+function AnalyticsGoalsEditor({
+  goals,
+  onChangeGoal,
+  onReset,
+}: {
+  goals: Record<VoiceAnalyticsGoalKey, string>;
+  onChangeGoal: (key: VoiceAnalyticsGoalKey, value: string) => void;
+  onReset: () => void;
+}) {
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  return (
+    <div className="space-y-2.5 rounded-xl border border-neutral-200 bg-white p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">
+          Названия целей / событий
+        </span>
+        <button
+          type="button"
+          onClick={onReset}
+          className="cursor-pointer text-xs font-medium text-neutral-500 transition-colors hover:text-neutral-900"
+        >
+          <span>Сбросить по умолчанию</span>
+        </button>
+      </div>
+      <div className="grid gap-2.5 sm:grid-cols-2">
+        {VOICE_GOAL_ITEMS.map((item) => {
+          const value = goals[item.key] || DEFAULT_VOICE_ANALYTICS_GOALS[item.key];
+          return (
+            <div key={item.key} className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-neutral-700">{item.label}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void copyText(value).then((ok) => {
+                      if (!ok) return;
+                      setCopiedKey(item.key);
+                      window.setTimeout(() => setCopiedKey(null), 1400);
+                    });
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-neutral-500 hover:text-neutral-900"
+                >
+                  {copiedKey === item.key ? (
+                    <Check className="h-3 w-3 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  <span>{copiedKey === item.key ? "Скопировано" : "Копировать"}</span>
+                </button>
+              </div>
+              <input
+                className="h-9 w-full rounded-lg border border-neutral-200 bg-neutral-50/70 px-2.5 font-mono text-xs text-neutral-900 outline-none transition focus:border-neutral-400 focus:bg-white"
+                value={goals[item.key]}
+                placeholder={DEFAULT_VOICE_ANALYTICS_GOALS[item.key]}
+                maxLength={64}
+                spellCheck={false}
+                onChange={(event) => onChangeGoal(item.key, event.target.value)}
+              />
+              <p className="text-[11px] leading-4 text-neutral-400">{item.hint}</p>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function VoiceWebhookPanel({
+  agentId,
+  url,
+  secret,
+  events,
+  onFieldsChange,
+  onToggleEvent,
+}: {
+  agentId: string | null;
+  url: string;
+  secret: string;
+  events: VoiceWebhookEvent[];
+  onFieldsChange: (patch: Partial<VoiceIntegrationFields>) => void;
+  onToggleEvent: (event: VoiceWebhookEvent) => void;
+}) {
+  const [pending, setPending] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; status: number; message?: string; error?: string } | null>(null);
+
+  function generateSecret() {
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    onFieldsChange({
+      webhook_secret: Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(""),
+    });
+  }
+
+  async function sendTest() {
+    if (!agentId) {
+      setResult({ ok: false, status: 0, error: "Сначала сохраните голосового агента, чтобы отправить тест." });
+      return;
+    }
+    setPending(true);
+    setResult(null);
+    try {
+      const response = await fetch(`/api/voice/agents/${encodeURIComponent(agentId)}/integrations/test`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          kind: "webhook",
+          webhookUrl: url.trim(),
+          webhookSecret: secret.trim(),
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        status?: number;
+        message?: string;
+        error?: string;
+      } | null;
+      setResult({
+        ok: Boolean(data?.ok) && response.ok,
+        status: typeof data?.status === "number" ? data.status : response.status,
+        message: data?.message,
+        error: data?.error,
+      });
+    } catch (error) {
+      setResult({
+        ok: false,
+        status: 0,
+        error: error instanceof Error ? error.message : "Сеть недоступна",
+      });
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <p className="rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs leading-5 text-neutral-600">
+        <span>
+          Автоматический POST-запрос с данными голосового звонка (контакт, AI-резюме, полный транскрипт, длительность и язык) для Make, n8n или собственной CRM.
+        </span>
+      </p>
+
+      <label className="block">
+        <span className={settingsLabelClass}>Webhook URL</span>
+        <input
+          className={settingsInputClass}
+          value={url}
+          onChange={(event) => onFieldsChange({ webhook_url: event.target.value.slice(0, 2000) })}
+          placeholder="https://hook.eu2.make.com/..."
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </label>
+
+      <div>
+        <span className={settingsLabelClass}>Секретный ключ</span>
+        <div className="flex items-center gap-2">
+          <input
+            className={settingsInputClass}
+            value={secret}
+            onChange={(event) => onFieldsChange({ webhook_secret: event.target.value.slice(0, 200) })}
+            placeholder="Необязательно, для заголовка X-Strike-Signature"
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <button type="button" onClick={generateSecret} className={actionBtnClass}>
+            <Sparkles className="h-3.5 w-3.5 text-neutral-500" />
+            <span>Сгенерировать</span>
+          </button>
+        </div>
+        <p className="mt-1.5 text-xs leading-snug text-neutral-400">
+          <span>
+            Если ключ задан, STRIKE подписывает тело запроса HMAC-SHA256 и передаёт подпись в заголовке{" "}
+            <code className="rounded bg-neutral-200/70 px-1 py-0.5 text-[11px] text-neutral-700">X-Strike-Signature</code>.
+          </span>
+        </p>
+      </div>
+
+      <div className="space-y-2 rounded-xl border border-neutral-200 bg-white p-3.5">
+        <span className="block text-[11px] font-semibold uppercase tracking-wide text-neutral-500">
+          События голосовой сессии
+        </span>
+        <div className="divide-y divide-neutral-100">
+          {VOICE_WEBHOOK_EVENTS.map((eventKey) => {
+            const meta = VOICE_WEBHOOK_EVENT_LABELS[eventKey];
+            const enabled = events.includes(eventKey);
+            return (
+              <div key={eventKey} className="flex items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-1">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-neutral-800">{meta.title}</p>
+                  <p className="text-[11px] leading-4 text-neutral-500">{meta.hint}</p>
+                </div>
+                <IconSwitch
+                  checked={enabled}
+                  label={meta.title}
+                  onChange={() => onToggleEvent(eventKey)}
+                />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={!url.trim() || pending}
+          className={actionBtnClass}
+          onClick={() => void sendTest()}
+        >
+          {pending ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-neutral-500" />
+          ) : (
+            <Send className="h-3.5 w-3.5 text-neutral-500" />
+          )}
+          <span>{pending ? "Отправляем..." : "Отправить тест"}</span>
+        </button>
+
+        {result?.ok ? (
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
+            <span>{result.message || `${result.status} OK — Доставлено`}</span>
+          </span>
+        ) : result ? (
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#b91c1c]">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
+            <span>
+              {result.status ? `${result.status} — ` : ""}
+              {result.error || "Ошибка доставки"}
+            </span>
+          </span>
+        ) : null}
+      </div>
+
+      {!agentId ? (
+        <p className="text-xs text-neutral-500"><span>Сначала сохраните голосового агента, чтобы отправить тест.</span></p>
+      ) : null}
+    </div>
+  );
+}
+
+function CollapsibleGuide({ label, children }: { label: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="rounded-xl border border-neutral-200 bg-white">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-xs font-medium text-neutral-700 transition-colors hover:text-neutral-900"
+      >
+        <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-neutral-400 transition-transform duration-200 ${open ? "rotate-90" : ""}`} />
+        <span>{label}</span>
+      </button>
+      {open ? <div className="border-t border-neutral-100 px-3 pb-3 pt-2.5">{children}</div> : null}
+    </div>
+  );
+}
+
+function TemplateField({
+  value,
+  onChange,
+  onReset,
+  summaryLabel = "Шаблон уведомления",
+  maxLength = 2000,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onReset: () => void;
+  summaryLabel?: string;
+  maxLength?: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+
+  function insert(token: string) {
+    const area = field.current;
+    if (!area) {
+      onChange(`${value}${token}`.slice(0, maxLength));
+      return;
+    }
+    const start = area.selectionStart ?? value.length;
+    const end = area.selectionEnd ?? value.length;
+    const next = `${value.slice(0, start)}${token}${value.slice(end)}`.slice(0, maxLength);
+    onChange(next);
+    window.requestAnimationFrame(() => {
+      area.focus();
+      const cursor = start + token.length;
+      area.setSelectionRange(cursor, cursor);
+    });
+  }
+
+  return (
+    <div className="rounded-xl border border-neutral-200 bg-white">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+        className="flex w-full cursor-pointer items-center gap-2 px-3 py-2.5 text-left text-xs font-medium text-neutral-700 transition-colors hover:text-neutral-900"
+      >
+        <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-neutral-400 transition-transform duration-200 ${open ? "rotate-90" : ""}`} />
+        <span>{summaryLabel}</span>
+      </button>
+      {open ? (
+        <div className="space-y-2 border-t border-neutral-100 px-3 pb-3 pt-2.5">
+          <div className="flex flex-wrap gap-1">
+            {VOICE_LEAD_TEMPLATE_VARS.map((token) => (
+              <button
+                key={token}
+                type="button"
+                className="cursor-pointer rounded-full border border-neutral-200 px-2 py-0.5 text-[11px] text-neutral-600 transition-colors hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+                onClick={() => insert(token)}
+              >
+                <span>{token}</span>
+              </button>
+            ))}
+          </div>
+          <textarea
+            ref={field}
+            className="h-40 w-full resize-none rounded-lg border border-neutral-200 px-2.5 py-2 text-xs leading-5 text-neutral-800 outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
+            value={value}
+            onChange={(event) => onChange(event.target.value.slice(0, maxLength))}
+          />
+          <button
+            type="button"
+            className="cursor-pointer text-xs font-medium text-neutral-500 transition-colors hover:text-neutral-800"
+            onClick={onReset}
+          >
+            <span>Сбросить по умолчанию</span>
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ScriptCopy({ script, mode }: { script: string; mode: VoiceSheetsMode }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="overflow-hidden rounded-xl border border-neutral-200 bg-white">
+      <div className="flex items-center justify-between border-b border-neutral-100 px-3 py-2">
+        <span className="text-[11px] font-medium uppercase tracking-wide text-neutral-400">
+          {mode === "existing_table" ? "Google Apps Script · По заголовкам" : "Google Apps Script · Отдельный лист"}
+        </span>
+        <button
+          type="button"
+          className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
+          onClick={() => {
+            void copyText(script).then((ok) => {
+              if (!ok) return;
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1600);
+            });
+          }}
+        >
+          {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+          <span>{copied ? "Скопировано" : "Скопировать скрипт"}</span>
+        </button>
+      </div>
+      <pre className="max-h-48 overflow-auto px-3 py-2.5 text-[11px] leading-5 text-neutral-600">
+        <code>{script}</code>
+      </pre>
+    </div>
+  );
+}
+
+function TestButton({
+  agentId,
+  kind,
+  payload,
+  idle,
+  done,
+}: {
+  agentId: string | null;
+  kind: "telegram" | "sheets" | "email";
+  payload: { agentName?: string; chatId?: string; webhookUrl?: string; recipients?: string; subject?: string; template?: string };
+  idle: string;
+  done: string;
+}) {
+  const [status, setStatus] = useState<"idle" | "busy" | "ok" | "error">("idle");
+  const [error, setError] = useState("");
+
+  async function send() {
+    if (!agentId) {
+      setStatus("error");
+      setError("Сначала сохраните голосового агента, чтобы отправить тест.");
+      return;
+    }
+    setStatus("busy");
+    setError("");
+    try {
+      const response = await fetch(`/api/voice/agents/${encodeURIComponent(agentId)}/integrations/test`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({ kind, ...payload }),
+      });
+      const body = (await response.json().catch(() => null)) as { error?: string; message?: string } | null;
+      if (!response.ok) {
+        setStatus("error");
+        setError(body?.error || "Не удалось отправить.");
+        return;
+      }
+      setStatus("ok");
+    } catch {
+      setStatus("error");
+      setError("Не удалось отправить.");
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-3 pt-0.5">
+      <button
+        type="button"
+        disabled={status === "busy"}
+        className={actionBtnClass}
+        onClick={() => void send()}
+      >
+        {status === "busy" ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-neutral-500" />
+        ) : (
+          <Send className="h-3.5 w-3.5 text-neutral-500" />
+        )}
+        <span>{idle}</span>
+      </button>
+      {status === "ok" ? (
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
+          <span>{done}</span>
+        </span>
+      ) : null}
+      {status === "error" ? (
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#b91c1c]">
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
+          <span>{error}</span>
+        </span>
+      ) : null}
+    </div>
+  );
+}

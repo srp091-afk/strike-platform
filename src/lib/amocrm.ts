@@ -22,6 +22,8 @@ export type AmoLeadClient = {
   chatId: string;
   clientName: string | null;
   clientPhone: string | null;
+  clientEmail?: string | null;
+  customTitle?: string | null;
 };
 
 /** Пустая строка — поля нет. null — домен не из amoCRM/Kommo. */
@@ -60,7 +62,7 @@ export async function findOrCreateAmoLead(agent: AmoAgent, client: AmoLeadClient
     const existing = await readLink(agent.id, channel, chatId);
     if (existing) return existing;
 
-    const query = (client.clientPhone || chatId).replace(/[^\dA-Za-z@._+-]/g, "").slice(0, 80);
+    const query = (client.clientPhone || client.clientEmail || chatId).replace(/[^\dA-Za-z@._+-]/g, "").slice(0, 80);
     const found = query ? await findContact(agent, query) : null;
     const created = found
       ? await createLeadForContact(agent, client, found)
@@ -73,6 +75,77 @@ export async function findOrCreateAmoLead(agent: AmoAgent, client: AmoLeadClient
     console.error("[amocrm] lead", agent.id, error instanceof Error ? error.message : error);
     return null;
   }
+}
+
+/** Добавляет текстовую заметку в сделку amoCRM. Ошибка CRM логируется и возвращает false. */
+export async function addAmoLeadNote(agent: AmoAgent, leadId: string, noteText: string): Promise<boolean> {
+  const body = noteText.trim();
+  if (!body || !/^\d+$/.test(leadId)) return false;
+  const result = await amoRequest(agent.domain, agent.token, `/api/v4/leads/${leadId}/notes`, {
+    method: "POST",
+    body: [{ note_type: "common", params: { text: body.slice(0, 8000) } }],
+  });
+  if (!result.ok) {
+    console.error("[amocrm] note", agent.id, result.error);
+    return false;
+  }
+  return true;
+}
+
+/** Обновляет контакт amoCRM (имя, телефон, email) при появлении новых данных. */
+export async function updateAmoContact(
+  agent: AmoAgent,
+  contactId: string,
+  client: Pick<AmoLeadClient, "clientName" | "clientPhone" | "clientEmail">,
+): Promise<boolean> {
+  if (!/^\d+$/.test(contactId)) return false;
+  const patch: Record<string, unknown> = {};
+  if (client.clientName?.trim()) {
+    patch.first_name = client.clientName.trim().slice(0, 100);
+  }
+  const customFields: Array<Record<string, unknown>> = [];
+  if (client.clientPhone?.trim()) {
+    customFields.push({
+      field_code: "PHONE",
+      values: [{ value: client.clientPhone.trim().slice(0, 40), enum_code: "WORK" }],
+    });
+  }
+  if (client.clientEmail?.trim()) {
+    customFields.push({
+      field_code: "EMAIL",
+      values: [{ value: client.clientEmail.trim().slice(0, 160), enum_code: "WORK" }],
+    });
+  }
+  if (customFields.length > 0) {
+    patch.custom_fields_values = customFields;
+  }
+  if (Object.keys(patch).length === 0) return false;
+  const result = await amoRequest(agent.domain, agent.token, `/api/v4/contacts/${contactId}`, {
+    method: "PATCH",
+    body: patch,
+  });
+  if (!result.ok) {
+    console.error("[amocrm] contact update", agent.id, result.error);
+    return false;
+  }
+  return true;
+}
+
+/** Переводит сделку amoCRM на выбранный этап Handoff. */
+export async function moveAmoLeadToHandoffStage(agent: AmoAgent, leadId: string): Promise<boolean> {
+  if (!agent.handoffStatusId || !/^\d+$/.test(leadId)) return false;
+  const moved = await amoRequest(agent.domain, agent.token, `/api/v4/leads/${leadId}`, {
+    method: "PATCH",
+    body: {
+      status_id: Number(agent.handoffStatusId),
+      ...(agent.pipelineId ? { pipeline_id: Number(agent.pipelineId) } : {}),
+    },
+  });
+  if (!moved.ok) {
+    console.error("[amocrm] status", agent.id, moved.error);
+    return false;
+  }
+  return true;
 }
 
 export async function syncMessageToAmo(agent: AmoAgent, leadId: string, role: "user" | "assistant", text: string, channel: string) {
@@ -236,12 +309,24 @@ async function findContact(agent: AmoAgent, query: string) {
 }
 
 async function createLeadWithContact(agent: AmoAgent, client: AmoLeadClient) {
-  const contact: Record<string, unknown> = { first_name: (client.clientName || client.clientPhone || "Клиент").slice(0, 100) };
+  const contact: Record<string, unknown> = {
+    first_name: (client.clientName || client.clientPhone || client.clientEmail || "Клиент").slice(0, 100),
+  };
+  const customFields: Array<Record<string, unknown>> = [];
   if (client.clientPhone) {
-    contact.custom_fields_values = [{
+    customFields.push({
       field_code: "PHONE",
       values: [{ value: client.clientPhone, enum_code: "WORK" }],
-    }];
+    });
+  }
+  if (client.clientEmail) {
+    customFields.push({
+      field_code: "EMAIL",
+      values: [{ value: client.clientEmail, enum_code: "WORK" }],
+    });
+  }
+  if (customFields.length > 0) {
+    contact.custom_fields_values = customFields;
   }
   const lead: Record<string, unknown> = {
     name: leadName(client),
@@ -278,7 +363,8 @@ async function createLeadForContact(agent: AmoAgent, client: AmoLeadClient, cont
 }
 
 function leadName(client: AmoLeadClient) {
-  const who = client.clientName || client.clientPhone || client.chatId;
+  if (client.customTitle?.trim()) return client.customTitle.trim().slice(0, 200);
+  const who = client.clientName || client.clientPhone || client.clientEmail || client.chatId;
   return `Заявка из ${client.channel}: ${who}`.slice(0, 200);
 }
 

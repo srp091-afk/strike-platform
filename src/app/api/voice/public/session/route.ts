@@ -1,9 +1,10 @@
-import { connection, type NextRequest } from "next/server";
+import { after, connection, type NextRequest } from "next/server";
 
 import { clientIp, isRateLimited } from "@/lib/demo-rate-limit";
 import { warmKnowledgePresence } from "@/lib/knowledge";
 import { evaluateDemoAvailability, loadVoiceAgentByDemoSlug } from "@/lib/voice/demo";
 import { parseDemoLangParam } from "@/lib/voice/demo-i18n";
+import { dispatchVoiceSessionStarted } from "@/lib/voice/integrations-dispatch";
 import { createPublicVoiceSession, loadPublicVoiceAgent } from "@/lib/voice/pipeline";
 import { seedVoiceAuthCache } from "@/lib/voice/public-auth";
 import { isPlatformHost, parseUrlHost, platformHosts, verifyVoiceRequestDomain } from "@/lib/voice/security";
@@ -70,6 +71,7 @@ export async function POST(request: NextRequest) {
         id: created.sessionId,
         agentId: availability.agent.id,
         userId: availability.agent.userId,
+        source: "demo",
         originHost: "demo",
         pageUrl,
         startedAt: created.startedAt,
@@ -83,6 +85,19 @@ export async function POST(request: NextRequest) {
       maxSessionSeconds: created.widgetConfig.max_session_seconds,
     });
     warmKnowledgePresence(availability.agent.id);
+    after(async () => {
+      await dispatchVoiceSessionStarted({
+        agentId: availability.agent.id,
+        agentName: availability.agent.name,
+        sessionId: created.sessionId,
+        source: "demo",
+        originHost: "demo",
+        pageUrl,
+        language: preferredLanguage ?? availability.agent.config.language,
+        startedAt: created.startedAt,
+        integrationsConfig: availability.agent.config.integrations,
+      });
+    });
 
     return Response.json(
       {
@@ -133,6 +148,7 @@ export async function POST(request: NextRequest) {
       id: created.sessionId,
       agentId: agent.id,
       userId: agent.userId,
+      source: "widget",
       originHost: domainCheck.originHost,
       pageUrl,
       startedAt: created.startedAt,
@@ -146,6 +162,19 @@ export async function POST(request: NextRequest) {
     maxSessionSeconds: created.widgetConfig.max_session_seconds,
   });
   warmKnowledgePresence(agent.id);
+  after(async () => {
+    await dispatchVoiceSessionStarted({
+      agentId: agent.id,
+      agentName: agent.name,
+      sessionId: created.sessionId,
+      source: "widget",
+      originHost: domainCheck.originHost,
+      pageUrl,
+      language: agent.config.language,
+      startedAt: created.startedAt,
+      integrationsConfig: agent.config.integrations,
+    });
+  });
 
   return Response.json(
     {

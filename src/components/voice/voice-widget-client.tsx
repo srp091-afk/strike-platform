@@ -6,6 +6,7 @@ import { VoiceHookBubble, VoiceLauncherButton } from "@/components/voice/voice-a
 import { VoiceSpherePlayer } from "@/components/voice/voice-sphere-player";
 import type { PublicVoiceWidgetConfig } from "@/lib/voice/pipeline";
 import type { VoiceWidgetPosition } from "@/lib/voice/types";
+import { trackVoiceWidgetEvent } from "@/lib/widget-analytics";
 
 const PANEL_POSITION: Record<VoiceWidgetPosition, string> = {
   "bottom-right": "right-3 origin-bottom-right",
@@ -55,7 +56,18 @@ export function VoiceWidgetClient({
     setIsOpen(true);
     setHookState((current) => (current === "shown" ? "dismissed" : current));
     notifyHost("open", config.widget_position, hasLabel, false);
-  }, [config.widget_position, hasLabel]);
+    trackVoiceWidgetEvent(
+      {
+        agentId: config.agentId,
+        ymCounterId: config.analytics.ymCounterId,
+        ga4MeasurementId: config.analytics.ga4MeasurementId,
+        ga4Enabled: config.analytics.ga4Enabled,
+      },
+      config.analytics.goals.widget_opened,
+      { agent_id: config.agentId, source: "widget" },
+      { oncePerSession: true },
+    );
+  }, [config.agentId, config.analytics, config.widget_position, hasLabel]);
 
   const close = useCallback(() => {
     setIsOpen(false);
@@ -160,6 +172,7 @@ export function VoiceWidgetClient({
             foleyTypingNotes: config.foley_typing_notes,
             foleyActionClick: config.foley_action_click,
             foleyCallConnect: config.foley_call_connect,
+            analytics: config.analytics,
           }}
         />
       </section>

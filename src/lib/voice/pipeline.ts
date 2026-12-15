@@ -14,6 +14,11 @@ import {
 } from "@/lib/voice/demo-i18n";
 import { shouldSkipVoiceRagLookup } from "@/lib/voice/fillers";
 import {
+  buildPublicVoiceAnalytics,
+  type VoicePublicAnalyticsConfig,
+} from "@/lib/voice/integrations";
+import { dispatchVoiceSessionEnded } from "@/lib/voice/integrations-dispatch";
+import {
   captureVoiceLead,
   VOICE_LEAD_SYSTEM_RULE,
   VOICE_NOTIFY_MANAGER_CHAT_TOOL,
@@ -85,6 +90,7 @@ export type PublicVoiceWidgetConfig = {
   foley_action_click: boolean;
   foley_call_connect: boolean;
   max_session_seconds: number;
+  analytics: VoicePublicAnalyticsConfig;
 };
 
 export type LoadedVoiceAgent = {
@@ -98,6 +104,8 @@ export type LoadedVoiceAgent = {
   telegramChatId: string | null;
   notifyEmailEnabled: boolean;
   notifyEmailAddress: string | null;
+  hasExternalLeadTarget: boolean;
+  analytics: VoicePublicAnalyticsConfig;
   config: VoiceAgentConfig;
 };
 
@@ -154,6 +162,7 @@ export function toPublicWidgetConfig(agent: LoadedVoiceAgent, maxSessionSecondsO
     foley_action_click: config.foley_action_click,
     foley_call_connect: config.foley_call_connect,
     max_session_seconds: maxSessionSecondsOverride ?? config.max_session_seconds,
+    analytics: agent.analytics,
   };
 }
 
@@ -166,7 +175,7 @@ export async function loadPublicVoiceAgent(agentId: string): Promise<LoadedVoice
     admin
       .from("agents")
       .select(
-        "id, user_id, agent_type, name, system_prompt, model, temperature, is_active, telegram_chat_id, notify_email_enabled, notify_email_address",
+        "id, user_id, agent_type, name, system_prompt, model, temperature, is_active, telegram_chat_id, notify_email_enabled, notify_email_address, ym_counter_id, ga4_measurement_id, ga4_enabled, amo_domain, amo_access_token, pipedrive_api_token, bitrix_webhook_url, webhook_url",
       )
       .eq("id", agentId)
       .maybeSingle(),
@@ -174,7 +183,7 @@ export async function loadPublicVoiceAgent(agentId: string): Promise<LoadedVoice
   ]);
 
   const agentResult =
-    primary.error && /telegram_chat_id|notify_email/i.test(primary.error.message)
+    primary.error && /telegram_chat_id|notify_email|ym_counter_id|ga4_|amo_|pipedrive_|bitrix_|webhook_url|schema cache/i.test(primary.error.message)
       ? await admin
           .from("agents")
           .select("id, user_id, agent_type, name, system_prompt, model, temperature, is_active")
@@ -188,6 +197,16 @@ export async function loadPublicVoiceAgent(agentId: string): Promise<LoadedVoice
 
   const row = agentResult.data as Record<string, unknown>;
   const config = readVoiceConfig((configResult.data as Record<string, unknown> | null) ?? null);
+  const hasAmo = Boolean(
+    typeof row.amo_domain === "string" &&
+      row.amo_domain.trim() &&
+      typeof row.amo_access_token === "string" &&
+      row.amo_access_token.trim(),
+  );
+  const hasPipedrive = Boolean(typeof row.pipedrive_api_token === "string" && row.pipedrive_api_token.trim());
+  const hasBitrix = Boolean(typeof row.bitrix_webhook_url === "string" && row.bitrix_webhook_url.trim());
+  const hasWebhook = Boolean(typeof row.webhook_url === "string" && row.webhook_url.trim());
+
   return {
     id: String(row.id),
     userId: String(row.user_id),
@@ -203,6 +222,8 @@ export async function loadPublicVoiceAgent(agentId: string): Promise<LoadedVoice
     notifyEmailEnabled: row.notify_email_enabled === true,
     notifyEmailAddress:
       typeof row.notify_email_address === "string" && row.notify_email_address.trim() ? row.notify_email_address.trim() : null,
+    hasExternalLeadTarget: hasAmo || hasPipedrive || hasBitrix || hasWebhook,
+    analytics: buildPublicVoiceAnalytics(row, config.integrations),
     config,
   };
 }
@@ -306,6 +327,7 @@ export type ActiveVoiceSession = {
   id: string;
   agentId: string;
   userId: string;
+  source?: "widget" | "demo";
   originHost: string | null;
   pageUrl: string | null;
   startedAt: string;
@@ -322,12 +344,23 @@ export async function verifyActiveVoiceSession(
   options?: { maxSessionSeconds?: number; agentName?: string; scPerMinute?: number },
 ): Promise<{ session: ActiveVoiceSession; expired: boolean } | null> {
   const admin = createSupabaseAdminClient();
-  const { data, error } = await admin
+  let query = await admin
     .from("voice_sessions")
-    .select("id, agent_id, user_id, origin_host, page_url, status, started_at, transcript, turns_count, tokens_used, tts_chars_used, sc_spent")
+    .select("id, agent_id, user_id, source, origin_host, page_url, status, started_at, transcript, turns_count, tokens_used, tts_chars_used, sc_spent")
     .eq("id", sessionId)
     .eq("agent_id", agentId)
     .maybeSingle();
+
+  if (query.error && /source|schema cache/i.test(query.error.message)) {
+    query = (await admin
+      .from("voice_sessions")
+      .select("id, agent_id, user_id, origin_host, page_url, status, started_at, transcript, turns_count, tokens_used, tts_chars_used, sc_spent")
+      .eq("id", sessionId)
+      .eq("agent_id", agentId)
+      .maybeSingle()) as typeof query;
+  }
+
+  const { data, error } = query;
 
   if (error || !data) return null;
   if (data.status !== "active") return null;
@@ -335,6 +368,8 @@ export async function verifyActiveVoiceSession(
   const startedAt = String(data.started_at);
   const elapsedSec = Math.max(0, Math.round((Date.now() - Date.parse(startedAt)) / 1000));
   const maxSec = options?.maxSessionSeconds;
+  const sessionSource: "widget" | "demo" =
+    (data as Record<string, unknown>).source === "demo" ? "demo" : "widget";
 
   if (typeof maxSec === "number" && Number.isFinite(maxSec) && elapsedSec > maxSec + 10) {
     await closeVoiceSession({
@@ -346,12 +381,19 @@ export async function verifyActiveVoiceSession(
       agentName: options?.agentName,
       scPerMinute: options?.scPerMinute,
     });
+    void dispatchVoiceSessionEnded({
+      agentId: String(data.agent_id),
+      sessionId: String(data.id),
+      status: "limit_reached",
+      durationSec: maxSec,
+    }).catch(() => undefined);
     return {
       expired: true,
       session: {
         id: String(data.id),
         agentId: String(data.agent_id),
         userId: String(data.user_id),
+        source: sessionSource,
         originHost: typeof data.origin_host === "string" && data.origin_host ? data.origin_host : null,
         pageUrl: typeof data.page_url === "string" && data.page_url ? data.page_url : null,
         startedAt,
@@ -370,6 +412,7 @@ export async function verifyActiveVoiceSession(
       id: String(data.id),
       agentId: String(data.agent_id),
       userId: String(data.user_id),
+      source: sessionSource,
       originHost: typeof data.origin_host === "string" && data.origin_host ? data.origin_host : null,
       pageUrl: typeof data.page_url === "string" && data.page_url ? data.page_url : null,
       startedAt,
@@ -550,7 +593,11 @@ export async function streamVoiceAgentReply(input: {
   collectFullText: () => Promise<{ text: string; tokens: number; ttftMs: number }>;
 }> {
   const isCheckIn = Boolean(input.silenceCheckIn);
-  const leadCaptureEnabled = !isCheckIn && (input.agent.config.crm_leads_enabled || input.agent.config.notify_on_lead);
+  const leadCaptureEnabled =
+    !isCheckIn &&
+    (input.agent.config.crm_leads_enabled ||
+      input.agent.config.notify_on_lead ||
+      input.agent.hasExternalLeadTarget);
   const checkInInstruction = input.silenceCheckIn
     ? `СИТУАЦИЯ ТИШИНЫ: Пользователь молчит уже ${input.silenceCheckIn.silenceSec} секунд (попытка ${input.silenceCheckIn.attempt}). Скажи ОДНУ очень короткую естественную фразу (3–8 слов), чтобы проверить, на связи ли он. Если в диалоге звучало имя клиента — обратись по имени. Не повторяй предыдущее напоминание дословно и не задавай длинных вопросов.`
     : "";
@@ -668,8 +715,11 @@ export async function streamVoiceAgentReply(input: {
                 agent: input.agent,
                 session: {
                   id: input.session.id,
+                  source: input.session.source ?? "widget",
                   originHost: input.session.originHost,
                   pageUrl: input.session.pageUrl,
+                  startedAt: input.session.startedAt,
+                  language: input.preferredLanguage ?? input.agent.config.language,
                 },
                 argsRaw: call.args,
                 transcript: transcriptForLead,
@@ -795,8 +845,11 @@ export async function streamVoiceAgentReply(input: {
               agent: input.agent,
               session: {
                 id: input.session.id,
+                source: input.session.source ?? "widget",
                 originHost: input.session.originHost,
                 pageUrl: input.session.pageUrl,
+                startedAt: input.session.startedAt,
+                language: input.preferredLanguage ?? input.agent.config.language,
               },
               argsRaw: call.arguments,
               transcript: transcriptForLead,

@@ -4,10 +4,18 @@ import { revalidatePath } from "next/cache";
 
 import { assertCanCreateAgent } from "@/lib/access";
 import { getEffectiveUserId } from "@/lib/account-context";
+import { readAmoDomain } from "@/lib/amocrm";
+import { readBitrixWebhook } from "@/lib/bitrix24";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getDemoVoiceSecondsUsed, isDemoSlugAvailable } from "@/lib/voice/demo";
 import { sanitizeDemoConfigForSave } from "@/lib/voice/demo-utils";
+import {
+  DEFAULT_VOICE_INTEGRATIONS_CONFIG,
+  readVoiceIntegrationsConfig,
+  validateOutboundWebhookUrlSyntax,
+} from "@/lib/voice/integrations";
 import { parseEmailRecipients } from "@/lib/voice/lead-integrations";
+import { readGa4MeasurementId, readYmCounterId } from "@/lib/widget-analytics";
 import {
   DEFAULT_VOICE_CONFIG,
   DEFAULT_VOICE_SYSTEM_PROMPT,
@@ -48,12 +56,23 @@ function isMissingAmbienceMigration(message: string) {
   );
 }
 
+const VOICE_AGENT_BASE_SELECT =
+  "id, agent_type, name, system_prompt, model, temperature, is_active, telegram_chat_id, notify_email_enabled, notify_email_address, created_at";
+
+const VOICE_AGENT_FULL_SELECT = `${VOICE_AGENT_BASE_SELECT}, amo_domain, amo_access_token, amo_pipeline_id, amo_handoff_status_id, pipedrive_api_token, pipedrive_pipeline_id, pipedrive_handoff_stage_id, bitrix_webhook_url, bitrix_openline_id, bitrix_responsible_id, bitrix_handoff_status_id, ym_counter_id, ga4_measurement_id, ga4_enabled, webhook_url, webhook_secret`;
+
+function isMissingAgentIntegrationColumn(message: string) {
+  return /amo_domain|amo_access_token|amo_pipeline_id|amo_handoff_status_id|pipedrive_api_token|pipedrive_pipeline_id|pipedrive_handoff_stage_id|bitrix_webhook_url|bitrix_openline_id|bitrix_responsible_id|bitrix_handoff_status_id|ym_counter_id|ga4_measurement_id|ga4_enabled|webhook_url|webhook_secret|schema cache/i.test(
+    message,
+  );
+}
+
 function isMissingOptionalConfigColumn(message: string) {
   return (
     isMissingDemoMigration(message) ||
     isMissingLeadIntegrationsMigration(message) ||
     isMissingAmbienceMigration(message) ||
-    /thinking_fillers|backchanneling|silence_reengage|visual_mode|avatar_url|show_avatar_on_launcher|dialog_mode|allow_view_switch|bubble_style|sync_text_with_speech|launcher_style|launcher_animation|hook_enabled|hook_style|hook_text|hook_subtext|hook_delay_sec|hook_show_wave|hook_typing_intro/i.test(
+    /integrations_config|thinking_fillers|backchanneling|silence_reengage|visual_mode|avatar_url|show_avatar_on_launcher|dialog_mode|allow_view_switch|bubble_style|sync_text_with_speech|launcher_style|launcher_animation|hook_enabled|hook_style|hook_text|hook_subtext|hook_delay_sec|hook_show_wave|hook_typing_intro/i.test(
       message,
     )
   );
@@ -167,7 +186,18 @@ function buildFallbackConfigPayload(
     );
   }
 
+  if (
+    /integrations_config/i.test(errorMessage) &&
+    JSON.stringify(config.integrations) !== JSON.stringify(DEFAULT_VOICE_INTEGRATIONS_CONFIG)
+  ) {
+    throw new VoiceAgentError(
+      "Примените миграцию 20261215_voice_agent_integrations.sql, чтобы сохранять события вебхука и цели аналитики.",
+      503,
+    );
+  }
+
   const next = { ...payload };
+  if (/integrations_config/i.test(errorMessage)) delete next.integrations_config;
   if (isMissingAmbienceMigration(errorMessage)) {
     delete next.ambience_preset;
     delete next.ambience_volume;
@@ -228,7 +258,7 @@ function isDuplicateDemoSlugError(error: { code?: string; message?: string } | n
 }
 
 function toVoiceConfigDbPayload(config: VoiceAgentConfig): Record<string, unknown> {
-  const { demo, ...rest } = config;
+  const { demo, integrations, ...rest } = config;
   const demoJson = {
     theme: demo.theme,
     accentColor: demo.accentColor,
@@ -246,7 +276,135 @@ function toVoiceConfigDbPayload(config: VoiceAgentConfig): Record<string, unknow
     demo_enabled: demo.enabled,
     demo_slug: demo.slug || null,
     demo_config: demoJson,
+    integrations_config: integrations,
   };
+}
+
+function readOptionalBigint(value: string | null | undefined, label: string): number | null | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return null;
+  if (!/^\d{1,18}$/.test(trimmed)) {
+    throw new VoiceAgentError(`${label} должен быть целым числом.`, 400);
+  }
+  return Number(trimmed);
+}
+
+function readOptionalCode(value: string | null | undefined, label: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return null;
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(trimmed)) {
+    throw new VoiceAgentError(`${label} содержит недопустимые символы.`, 400);
+  }
+  return trimmed;
+}
+
+function buildAgentIntegrationsPatch(input: {
+  amo_domain?: string | null;
+  amo_access_token?: string | null;
+  amo_pipeline_id?: string | null;
+  amo_handoff_status_id?: string | null;
+  pipedrive_api_token?: string | null;
+  pipedrive_pipeline_id?: string | null;
+  pipedrive_handoff_stage_id?: string | null;
+  bitrix_webhook_url?: string | null;
+  bitrix_openline_id?: string | null;
+  bitrix_responsible_id?: string | null;
+  bitrix_handoff_status_id?: string | null;
+  ym_counter_id?: string | null;
+  ga4_measurement_id?: string | null;
+  ga4_enabled?: boolean;
+  webhook_url?: string | null;
+  webhook_secret?: string | null;
+}): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+
+  if (input.amo_domain !== undefined) {
+    const domain = readAmoDomain(input.amo_domain ?? "");
+    if (domain === null) {
+      throw new VoiceAgentError("Домен amoCRM должен быть вида company.amocrm.ru или company.kommo.com.", 400);
+    }
+    patch.amo_domain = domain || null;
+  }
+  if (typeof input.amo_access_token === "string" && input.amo_access_token.trim()) {
+    patch.amo_access_token = input.amo_access_token.trim().slice(0, 4000);
+  }
+  const amoPipeline = readOptionalBigint(input.amo_pipeline_id, "ID воронки amoCRM");
+  if (amoPipeline !== undefined) patch.amo_pipeline_id = amoPipeline;
+  const amoStatus = readOptionalBigint(input.amo_handoff_status_id, "ID этапа amoCRM");
+  if (amoStatus !== undefined) patch.amo_handoff_status_id = amoStatus;
+
+  if (typeof input.pipedrive_api_token === "string" && input.pipedrive_api_token.trim()) {
+    patch.pipedrive_api_token = input.pipedrive_api_token.trim().slice(0, 4000);
+  }
+  const pipedrivePipeline = readOptionalBigint(input.pipedrive_pipeline_id, "ID воронки Pipedrive");
+  if (pipedrivePipeline !== undefined) patch.pipedrive_pipeline_id = pipedrivePipeline;
+  const pipedriveStage = readOptionalBigint(input.pipedrive_handoff_stage_id, "ID этапа Pipedrive");
+  if (pipedriveStage !== undefined) patch.pipedrive_handoff_stage_id = pipedriveStage;
+
+  if (typeof input.bitrix_webhook_url === "string" && input.bitrix_webhook_url.trim()) {
+    const bitrix = readBitrixWebhook(input.bitrix_webhook_url);
+    if (bitrix === null) {
+      throw new VoiceAgentError("Входящий вебхук Битрикс24 должен быть вида https://company.bitrix24.ru/rest/1/код/.", 400);
+    }
+    if (bitrix) patch.bitrix_webhook_url = bitrix;
+  }
+  const bitrixOpenLine = readOptionalCode(input.bitrix_openline_id, "ID Открытой Линии Битрикс24");
+  if (bitrixOpenLine !== undefined) patch.bitrix_openline_id = bitrixOpenLine;
+  const bitrixResponsible = readOptionalBigint(input.bitrix_responsible_id, "ID ответственного Битрикс24");
+  if (bitrixResponsible !== undefined) patch.bitrix_responsible_id = bitrixResponsible;
+  const bitrixStatus = readOptionalCode(input.bitrix_handoff_status_id, "ID стадии лида Битрикс24");
+  if (bitrixStatus !== undefined) patch.bitrix_handoff_status_id = bitrixStatus;
+
+  if (input.ym_counter_id !== undefined) {
+    const counter = readYmCounterId(input.ym_counter_id ?? "");
+    if (counter === null) {
+      throw new VoiceAgentError("ID счётчика Яндекс.Метрики должен содержать только цифры.", 400);
+    }
+    patch.ym_counter_id = counter || null;
+  }
+  if (input.ga4_measurement_id !== undefined) {
+    const measurement = readGa4MeasurementId(input.ga4_measurement_id ?? "");
+    if (measurement === null) {
+      throw new VoiceAgentError("Measurement ID GA4 должен быть вида G-XXXXXXXXXX.", 400);
+    }
+    patch.ga4_measurement_id = measurement || null;
+  }
+  if (input.ga4_enabled !== undefined) {
+    patch.ga4_enabled = input.ga4_enabled === true;
+  }
+
+  if (input.webhook_url !== undefined) {
+    const rawWebhook = (input.webhook_url ?? "").trim().slice(0, 2000);
+    if (rawWebhook) {
+      const checked = validateOutboundWebhookUrlSyntax(rawWebhook);
+      if (!checked.ok) {
+        throw new VoiceAgentError(checked.error, 400);
+      }
+      patch.webhook_url = checked.url.toString();
+    } else {
+      patch.webhook_url = null;
+    }
+  }
+  if (input.webhook_secret !== undefined) {
+    const secret = (input.webhook_secret ?? "").trim().slice(0, 200);
+    patch.webhook_secret = secret || null;
+  }
+
+  return patch;
+}
+
+function idString(value: unknown): string | null {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return String(value);
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) return value.trim();
+  return null;
+}
+
+function codeString(value: unknown): string | null {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) return String(value);
+  if (typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value.trim())) return value.trim();
+  return null;
 }
 
 async function resolveDemoSlugForSave(
@@ -296,6 +454,23 @@ function mapVoiceAgentRow(
     notify_email_enabled: agentRow.notify_email_enabled === true,
     notify_email_address:
       typeof agentRow.notify_email_address === "string" && agentRow.notify_email_address ? agentRow.notify_email_address : null,
+    amo_domain: typeof agentRow.amo_domain === "string" && agentRow.amo_domain ? agentRow.amo_domain : null,
+    amo_connected: Boolean(typeof agentRow.amo_access_token === "string" && agentRow.amo_access_token.trim()),
+    amo_pipeline_id: idString(agentRow.amo_pipeline_id),
+    amo_handoff_status_id: idString(agentRow.amo_handoff_status_id),
+    pipedrive_connected: Boolean(typeof agentRow.pipedrive_api_token === "string" && agentRow.pipedrive_api_token.trim()),
+    pipedrive_pipeline_id: idString(agentRow.pipedrive_pipeline_id),
+    pipedrive_handoff_stage_id: idString(agentRow.pipedrive_handoff_stage_id),
+    bitrix_connected: Boolean(typeof agentRow.bitrix_webhook_url === "string" && agentRow.bitrix_webhook_url.trim()),
+    bitrix_openline_id: codeString(agentRow.bitrix_openline_id),
+    bitrix_responsible_id: idString(agentRow.bitrix_responsible_id),
+    bitrix_handoff_status_id: codeString(agentRow.bitrix_handoff_status_id),
+    ym_counter_id: typeof agentRow.ym_counter_id === "string" && agentRow.ym_counter_id ? agentRow.ym_counter_id : null,
+    ga4_measurement_id:
+      typeof agentRow.ga4_measurement_id === "string" && agentRow.ga4_measurement_id ? agentRow.ga4_measurement_id : null,
+    ga4_enabled: agentRow.ga4_enabled === true,
+    webhook_url: typeof agentRow.webhook_url === "string" && agentRow.webhook_url ? agentRow.webhook_url : null,
+    webhook_secret: typeof agentRow.webhook_secret === "string" && agentRow.webhook_secret ? agentRow.webhook_secret : null,
     created_at: typeof agentRow.created_at === "string" ? agentRow.created_at : new Date().toISOString(),
     config: readVoiceConfig(configRow),
     demo_used_seconds: demoUsedSeconds,
@@ -308,14 +483,21 @@ export async function getVoiceAgentById(agentId: string): Promise<VoiceAgentReco
   const userId = await getEffectiveUserId();
   const admin = createSupabaseAdminClient();
 
-  const agentResult = await admin
+  let agentResult = await admin
     .from("agents")
-    .select(
-      "id, agent_type, name, system_prompt, model, temperature, is_active, telegram_chat_id, notify_email_enabled, notify_email_address, created_at",
-    )
+    .select(VOICE_AGENT_FULL_SELECT)
     .eq("id", agentId)
     .eq("user_id", userId)
     .maybeSingle();
+
+  if (agentResult.error && isMissingAgentIntegrationColumn(agentResult.error.message)) {
+    agentResult = (await admin
+      .from("agents")
+      .select(VOICE_AGENT_BASE_SELECT)
+      .eq("id", agentId)
+      .eq("user_id", userId)
+      .maybeSingle()) as typeof agentResult;
+  }
 
   if (agentResult.error) {
     if (isMissingVoiceMigration(agentResult.error.message)) {
@@ -369,25 +551,37 @@ export async function createVoiceAgent(rawInput: unknown): Promise<VoiceAgentRec
     demo: sanitizeDemoConfigForSave(null, resolvedDemo),
   };
 
-  const insertAgent = await admin
+  const integrationPatch = buildAgentIntegrationsPatch(input);
+  const insertRow: Record<string, unknown> = {
+    user_id: userId,
+    agent_type: "voice",
+    name: input.name.trim(),
+    system_prompt: input.system_prompt ?? DEFAULT_VOICE_SYSTEM_PROMPT,
+    model: normalizeVoiceModel(input.model),
+    temperature: input.temperature ?? 0.7,
+    is_active: input.is_active ?? true,
+    active_channels: { whatsapp: false, telegram: false, instagram: false, widget: false },
+    ...(input.telegram_chat_id !== undefined ? { telegram_chat_id: input.telegram_chat_id || null } : {}),
+    ...(input.notify_email_enabled !== undefined ? { notify_email_enabled: input.notify_email_enabled } : {}),
+    ...(input.notify_email_address !== undefined ? { notify_email_address: input.notify_email_address || null } : {}),
+    ...integrationPatch,
+  };
+
+  let insertAgent = await admin
     .from("agents")
-    .insert({
-      user_id: userId,
-      agent_type: "voice",
-      name: input.name.trim(),
-      system_prompt: input.system_prompt ?? DEFAULT_VOICE_SYSTEM_PROMPT,
-      model: normalizeVoiceModel(input.model),
-      temperature: input.temperature ?? 0.7,
-      is_active: input.is_active ?? true,
-      active_channels: { whatsapp: false, telegram: false, instagram: false, widget: false },
-      ...(input.telegram_chat_id !== undefined ? { telegram_chat_id: input.telegram_chat_id || null } : {}),
-      ...(input.notify_email_enabled !== undefined ? { notify_email_enabled: input.notify_email_enabled } : {}),
-      ...(input.notify_email_address !== undefined ? { notify_email_address: input.notify_email_address || null } : {}),
-    })
-    .select(
-      "id, agent_type, name, system_prompt, model, temperature, is_active, telegram_chat_id, notify_email_enabled, notify_email_address, created_at",
-    )
+    .insert(insertRow)
+    .select(VOICE_AGENT_FULL_SELECT)
     .single();
+
+  if (insertAgent.error && isMissingAgentIntegrationColumn(insertAgent.error.message)) {
+    const stripped = { ...insertRow };
+    for (const key of Object.keys(integrationPatch)) delete stripped[key];
+    insertAgent = (await admin
+      .from("agents")
+      .insert(stripped)
+      .select(VOICE_AGENT_BASE_SELECT)
+      .single()) as typeof insertAgent;
+  }
 
   if (insertAgent.error || !insertAgent.data) {
     if (insertAgent.error && isMissingVoiceMigration(insertAgent.error.message)) {
@@ -465,7 +659,8 @@ export async function updateVoiceAgent(agentId: string, rawInput: unknown): Prom
   const admin = createSupabaseAdminClient();
   const input = parsed.data;
 
-  const agentPatch: Record<string, unknown> = {};
+  const integrationPatch = buildAgentIntegrationsPatch(input);
+  const agentPatch: Record<string, unknown> = { ...integrationPatch };
   if (input.name !== undefined) agentPatch.name = input.name.trim();
   if (input.system_prompt !== undefined) agentPatch.system_prompt = input.system_prompt;
   if (input.model !== undefined) agentPatch.model = normalizeVoiceModel(input.model);
@@ -483,24 +678,63 @@ export async function updateVoiceAgent(agentId: string, rawInput: unknown): Prom
       .eq("id", agentId)
       .eq("user_id", userId)
       .eq("agent_type", "voice")
-      .select(
-        "id, agent_type, name, system_prompt, model, temperature, is_active, telegram_chat_id, notify_email_enabled, notify_email_address, created_at",
-      )
+      .select(VOICE_AGENT_FULL_SELECT)
       .maybeSingle();
 
-    if (updated.error) {
-      throw new VoiceAgentError(updated.error.message, 500);
+    if (updated.error && isMissingAgentIntegrationColumn(updated.error.message)) {
+      const hasNonEmptyIntegration = Object.values(integrationPatch).some(
+        (v) => v !== null && v !== undefined && v !== false && v !== "",
+      );
+      if (hasNonEmptyIntegration) {
+        throw new VoiceAgentError(
+          "В таблице agents отсутствуют колонки интеграций. Примените миграции CRM, аналитики и webhook.",
+          503,
+        );
+      }
+      const stripped = { ...agentPatch };
+      for (const key of Object.keys(integrationPatch)) delete stripped[key];
+      if (Object.keys(stripped).length > 0) {
+        const fallbackUpdated = await admin
+          .from("agents")
+          .update(stripped)
+          .eq("id", agentId)
+          .eq("user_id", userId)
+          .eq("agent_type", "voice")
+          .select(VOICE_AGENT_BASE_SELECT)
+          .maybeSingle();
+        if (fallbackUpdated.error) {
+          throw new VoiceAgentError(fallbackUpdated.error.message, 500);
+        }
+        if (!fallbackUpdated.data) {
+          throw new VoiceAgentError("Голосовой агент не найден.", 404);
+        }
+        agentRow = fallbackUpdated.data as Record<string, unknown>;
+      }
+    } else {
+      if (updated.error) {
+        throw new VoiceAgentError(updated.error.message, 500);
+      }
+      if (!updated.data) {
+        throw new VoiceAgentError("Голосовой агент не найден.", 404);
+      }
+      agentRow = updated.data as Record<string, unknown>;
     }
-    if (!updated.data) {
-      throw new VoiceAgentError("Голосовой агент не найден.", 404);
-    }
-    agentRow = updated.data as Record<string, unknown>;
   }
 
   const rawNextConfig = readVoiceConfig({
     ...existing.config,
     ...(input.config ?? {}),
     demo: input.config?.demo ? { ...existing.config.demo, ...input.config.demo } : existing.config.demo,
+    integrations: input.config?.integrations
+      ? readVoiceIntegrationsConfig({
+          ...existing.config.integrations,
+          ...input.config.integrations,
+          analytics_goals: {
+            ...existing.config.integrations.analytics_goals,
+            ...(input.config.integrations.analytics_goals ?? {}),
+          },
+        })
+      : existing.config.integrations,
     sc_per_minute: existing.config.sc_per_minute,
   });
   const resolvedDemo = await resolveDemoSlugForSave(rawNextConfig.demo, agentId);
