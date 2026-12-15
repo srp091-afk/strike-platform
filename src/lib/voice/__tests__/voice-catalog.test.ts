@@ -25,16 +25,27 @@ const USER_SUBMITTED_VOICE_IDS = [
   "HcaxAsrhw4ByUo4CBCBN",
 ] as const;
 
-const RESOLVED_NEW_VOICES: ReadonlyArray<{ id: string; name: string; gender: "female" | "male" }> = [
-  { id: "hU3rD0Yk7DoiYULTX1pD", name: "Дмитрий — Динамичный (Dmitry)", gender: "male" },
-  { id: "DhwIuljOm695yhWY4OpF", name: "Иван (Ivan)", gender: "male" },
-  { id: "hLjwV7lYzk15SWLUmhEH", name: "Маруся (Marusya G)", gender: "female" },
-  { id: "ycbyWsnf4hqZgdpKHqiU", name: "Рина (Rina)", gender: "female" },
-  { id: "HcaxAsrhw4ByUo4CBCBN", name: "Максим (Maxim)", gender: "male" },
-  { id: "xyu8HSCv1JYrhLx4m8UG", name: "Ариана (Ariana)", gender: "female" },
+const RESOLVED_NEW_VOICES: ReadonlyArray<{
+  id: string;
+  name: string;
+  gender: "female" | "male";
+  language: string;
+  style: "business" | "friendly" | "energetic" | "calm" | "deep" | "conversational";
+}> = [
+  { id: "hU3rD0Yk7DoiYULTX1pD", name: "Дмитрий — Динамичный (Dmitry)", gender: "male", language: "RU (нативный)", style: "energetic" },
+  { id: "DhwIuljOm695yhWY4OpF", name: "Иван (Ivan)", gender: "male", language: "RU (нативный)", style: "conversational" },
+  { id: "hLjwV7lYzk15SWLUmhEH", name: "Маруся (Marusya G)", gender: "female", language: "RU (нативный)", style: "calm" },
+  { id: "ycbyWsnf4hqZgdpKHqiU", name: "Рина (Rina)", gender: "female", language: "RU (нативный)", style: "friendly" },
+  { id: "HcaxAsrhw4ByUo4CBCBN", name: "Максим (Maxim)", gender: "male", language: "RU (нативный)", style: "calm" },
+  { id: "LlfRWlOnd3NaQBSoUtnl", name: "Алексей (Alexey)", gender: "male", language: "RU (нативный)", style: "deep" },
+  { id: "GCJjzoSdli4nhmBTHdxv", name: "Максимус (Maximus)", gender: "male", language: "RU (нативный)", style: "business" },
+  { id: "ouyTiWqmHA5WI5bbX7zj", name: "Михаил (Mikhail)", gender: "male", language: "RU (нативный)", style: "conversational" },
+  { id: "gelrownZgbRhxH6LI78J", name: "Вика Гриб (Vika Grib)", gender: "female", language: "RU (нативный)", style: "friendly" },
+  { id: "uZy6k5ZWEigWKQ7vOqbt", name: "Анна (Anna)", gender: "female", language: "RU (нативный)", style: "conversational" },
+  { id: "xyu8HSCv1JYrhLx4m8UG", name: "Ариана (Ariana)", gender: "female", language: "Мультиязычный", style: "energetic" },
 ];
 
-const PENDING_PLACEHOLDER_IDS = [
+const UPDATED_FIVE_IDS = [
   "LlfRWlOnd3NaQBSoUtnl",
   "GCJjzoSdli4nhmBTHdxv",
   "ouyTiWqmHA5WI5bbX7zj",
@@ -136,17 +147,31 @@ function runTests() {
       assert.ok(voice, `Missing resolved voice ${expected.id}`);
       assert.equal(voice.name, expected.name);
       assert.equal(voice.gender, expected.gender);
+      assert.equal(voice.language, expected.language);
+      assert.equal(voice.style, expected.style);
       assert.equal(voice.metadataPending, undefined);
     }
 
-    for (const id of PENDING_PLACEHOLDER_IDS) {
+    assert.equal(
+      CURATED_ELEVENLABS_VOICES.some((voice) => voice.metadataPending === true),
+      false,
+      "Expected zero voices with metadataPending=true in CURATED_ELEVENLABS_VOICES",
+    );
+
+    for (const id of UPDATED_FIVE_IDS) {
       const voice = findCuratedVoiceById(id, "elevenlabs");
-      assert.ok(voice, `Missing pending placeholder voice ${id}`);
-      assert.equal(voice.metadataPending, true);
-      assert.equal(voice.gender, "neutral");
-      assert.ok(voice.name.includes(id), `Expected placeholder name to contain ${id}, got ${voice.name}`);
+      assert.ok(voice, `Missing updated voice ${id}`);
+      assert.equal(voice.language, "RU (нативный)");
+      assert.equal(voice.metadataPending, undefined);
+      assert.ok(/[а-яё]/i.test(voice.description), `Expected Russian description for ${id}`);
     }
-    pass("All 12 submitted Voice IDs are deduplicated and represented accurately");
+
+    assert.equal(resolveKnownVoiceGender("LlfRWlOnd3NaQBSoUtnl"), "male");
+    assert.equal(resolveKnownVoiceGender("GCJjzoSdli4nhmBTHdxv"), "male");
+    assert.equal(resolveKnownVoiceGender("ouyTiWqmHA5WI5bbX7zj"), "male");
+    assert.equal(resolveKnownVoiceGender("gelrownZgbRhxH6LI78J"), "female");
+    assert.equal(resolveKnownVoiceGender("uZy6k5ZWEigWKQ7vOqbt"), "female");
+    pass("All 12 submitted Voice IDs are deduplicated and have finalized metadata");
   }
 
   // 5. findCuratedVoiceById helper behavior

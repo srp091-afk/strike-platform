@@ -2,22 +2,6 @@ import type { VoiceOption, VoiceProvider } from "@/lib/voice/types";
 
 export const SAFE_VOICE_ID = /^[A-Za-z0-9_-]{2,80}$/;
 
-function buildPendingElevenLabsVoice(id: string): VoiceOption {
-  return {
-    id,
-    name: `ElevenLabs (${id})`,
-    provider: "elevenlabs",
-    gender: "neutral",
-    accent: "ElevenLabs (Voice ID)",
-    language: "Мультиязычный",
-    tags: ["elevenlabs", "voice-id"],
-    description:
-      "Голос ElevenLabs, добавленный по Voice ID. Метаданные не удалось получить автоматически — прослушайте превью для уточнения.",
-    source: "catalog",
-    metadataPending: true,
-  };
-}
-
 /** Расширенный каталог мультиязычных голосов ElevenLabs и OpenAI. Работает даже если ключ в env не задан. */
 export const CURATED_ELEVENLABS_VOICES: VoiceOption[] = [
   {
@@ -224,6 +208,71 @@ export const CURATED_ELEVENLABS_VOICES: VoiceOption[] = [
     style: "calm",
     tags: ["русский", "спокойный", "нейтральный", "консультант"],
     description: "Спокойный и нейтральный русский мужской голос с ровной сбалансированной подачей.",
+    source: "catalog",
+  },
+  {
+    id: "LlfRWlOnd3NaQBSoUtnl",
+    name: "Алексей (Alexey)",
+    provider: "elevenlabs",
+    gender: "male",
+    accent: "Низкий, выразительный",
+    language: "RU (нативный)",
+    style: "deep",
+    tags: ["русский", "глубокий", "сторителлинг", "повествование"],
+    description:
+      "Низкий выразительный русский мужской голос для повествования и историй — размеренный и разговорный в спокойных сценах, с гибкой подачей для напряжения или лёгкой иронии.",
+    source: "catalog",
+  },
+  {
+    id: "GCJjzoSdli4nhmBTHdxv",
+    name: "Максимус (Maximus)",
+    provider: "elevenlabs",
+    gender: "male",
+    accent: "Твёрдый, уверенный, напористый",
+    language: "RU (нативный)",
+    style: "business",
+    tags: ["русский", "уверенный", "презентация", "обучение"],
+    description:
+      "Твёрдый, уверенный и слегка напористый русский мужской голос — подходит для презентаций, обучающих материалов, корпоративных видео и сторителлинга.",
+    source: "catalog",
+  },
+  {
+    id: "ouyTiWqmHA5WI5bbX7zj",
+    name: "Михаил (Mikhail)",
+    provider: "elevenlabs",
+    gender: "male",
+    accent: "Живой, уверенный, эмоциональный",
+    language: "RU (нативный)",
+    style: "conversational",
+    tags: ["русский", "разговорный", "эмоциональный", "живой"],
+    description:
+      "Живой и естественный русский мужской голос среднего возраста с разговорной динамикой и эмоциями — создаёт ощущение искреннего живого общения.",
+    source: "catalog",
+  },
+  {
+    id: "gelrownZgbRhxH6LI78J",
+    name: "Вика Гриб (Vika Grib)",
+    provider: "elevenlabs",
+    gender: "female",
+    accent: "Тёплый, чистый, дружелюбный",
+    language: "RU (нативный)",
+    style: "friendly",
+    tags: ["русский", "дружелюбный", "сторителлинг", "реклама"],
+    description:
+      "Тёплый, чистый и выразительный русский женский голос с естественной интонацией — подходит для сторителлинга, рекламы и дружелюбных диалогов.",
+    source: "catalog",
+  },
+  {
+    id: "uZy6k5ZWEigWKQ7vOqbt",
+    name: "Анна (Anna)",
+    provider: "elevenlabs",
+    gender: "female",
+    accent: "Тёплый, естественный, разговорный",
+    language: "RU (нативный)",
+    style: "conversational",
+    tags: ["русский", "разговорный", "консультации", "подкаст"],
+    description:
+      "Тёплый, естественный и выразительный женский голос с чёткой, дружелюбной разговорной подачей — подходит для консультаций, обучения, подкастов и повествования.",
     source: "catalog",
   },
   {
@@ -503,11 +552,6 @@ export const CURATED_ELEVENLABS_VOICES: VoiceOption[] = [
     description: "Нейтральный универсальный голос с ровной и спокойной интонацией.",
     source: "catalog",
   },
-  buildPendingElevenLabsVoice("LlfRWlOnd3NaQBSoUtnl"),
-  buildPendingElevenLabsVoice("GCJjzoSdli4nhmBTHdxv"),
-  buildPendingElevenLabsVoice("ouyTiWqmHA5WI5bbX7zj"),
-  buildPendingElevenLabsVoice("gelrownZgbRhxH6LI78J"),
-  buildPendingElevenLabsVoice("uZy6k5ZWEigWKQ7vOqbt"),
 ];
 
 export const CURATED_OPENAI_VOICES: VoiceOption[] = [
