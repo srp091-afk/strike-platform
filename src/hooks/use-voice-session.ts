@@ -54,6 +54,7 @@ import {
   VoiceAmbienceEngine,
 } from "@/lib/voice/ambience-engine";
 import { VoiceSessionRecorder } from "@/lib/voice/session-recorder";
+import { DEMO_LANGUAGES } from "@/lib/voice/demo-i18n";
 import { sanitizeTextForTts } from "@/lib/voice/widget-message";
 import type {
   VoiceAmbiencePreset,
@@ -224,23 +225,8 @@ type BrowserSpeechRecognition = {
 };
 
 const SPEECH_RECOGNITION_LANGS: Readonly<Record<string, string>> = {
-  ru: "ru-RU",
   auto: "ru-RU",
-  en: "en-US",
-  uk: "uk-UA",
-  de: "de-DE",
-  es: "es-ES",
-  pl: "pl-PL",
-  sk: "sk-SK",
-  cs: "cs-CZ",
-  ka: "ka-GE",
-  pt: "pt-PT",
-  it: "it-IT",
-  fr: "fr-FR",
-  lt: "lt-LT",
-  tr: "tr-TR",
-  ar: "ar-SA",
-  kk: "kk-KZ",
+  ...Object.fromEntries(DEMO_LANGUAGES.map((item) => [item.code, item.bcp47])),
 };
 
 function getBrowserSpeechRecognitionCtor(): (new () => BrowserSpeechRecognition) | null {

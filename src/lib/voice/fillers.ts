@@ -798,7 +798,7 @@ export function resolveThinkingFillerPhrases(input: {
     return [...input.fillers.custom_phrases];
   }
   const lang = resolveFillerLanguage(input.language, input.lastUserText, input.fallbackLanguage ?? "ru");
-  const bank = FILLER_BANKS[lang] ?? FILLER_BANKS.ru!;
+  const bank = FILLER_BANKS[lang] ?? FILLER_BANKS.en!;
   const style = resolveEffectiveFillerStyle(input.fillers.style, input.speechPreset);
   const effectiveGender = input.voiceGender ?? resolveKnownVoiceGender(input.voiceId);
   const adapted = [...new Set(bank[style].map((phrase) => adaptPhraseForVoiceGender(phrase, effectiveGender)))];
@@ -833,7 +833,7 @@ export function resolveBackchannelPhrases(input: {
     const raw = input.context ? styleEntry[input.context] : mergeStyleBackchannelContexts(styleEntry);
     return [...new Set(raw.map((phrase) => adaptPhraseForVoiceGender(phrase, effectiveGender)))];
   }
-  const bank = BACKCHANNEL_BANKS[lang] ?? BACKCHANNEL_BANKS.ru!;
+  const bank = BACKCHANNEL_BANKS[lang] ?? BACKCHANNEL_BANKS.en!;
   return bank[style].map((phrase) => adaptPhraseForVoiceGender(phrase, effectiveGender));
 }
 
@@ -895,7 +895,7 @@ export function resolveSilenceReengagePhrases(input: {
     return input.reengage.custom_phrases;
   }
   const lang = resolveFillerLanguage(input.language, input.lastUserText, input.fallbackLanguage ?? "ru");
-  const bank = SILENCE_REENGAGE_BANKS[lang] ?? SILENCE_REENGAGE_BANKS.ru!;
+  const bank = SILENCE_REENGAGE_BANKS[lang] ?? SILENCE_REENGAGE_BANKS.en!;
   const style = resolveEffectiveFillerStyle(input.reengage.style, input.speechPreset);
   return [...bank[style]];
 }

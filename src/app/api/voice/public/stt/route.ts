@@ -93,32 +93,53 @@ export async function POST(request: NextRequest) {
   const sttStart = performance.now();
   try {
     const audioBuf = Buffer.from(await audio.arrayBuffer());
+    const transcribeWith = async (model: "gpt-4o-mini-transcribe" | "whisper-1", langHint?: string) => {
+      const file = await toFile(audioBuf, `speech.${extension}`, { type: mime });
+      return getOpenAI().audio.transcriptions.create(
+        {
+          file,
+          model,
+          temperature: 0,
+          ...(langHint ? { language: langHint } : {}),
+        },
+        { signal },
+      );
+    };
+
+    const isUnsupportedLanguageError = (err: unknown): boolean => {
+      if (!err || typeof err !== "object") return false;
+      const status = "status" in err ? Number((err as { status?: unknown }).status) : 0;
+      const msg = "message" in err && typeof (err as { message?: unknown }).message === "string"
+        ? (err as { message: string }).message
+        : "";
+      return status === 400 && /language/i.test(msg);
+    };
+
     let modelUsed = "gpt-4o-mini-transcribe";
     let result: { text: string };
     try {
-      const primaryFile = await toFile(audioBuf, `speech.${extension}`, { type: mime });
-      result = await getOpenAI().audio.transcriptions.create(
-        {
-          file: primaryFile,
-          model: "gpt-4o-mini-transcribe",
-          temperature: 0,
-          ...(whisperLanguage ? { language: whisperLanguage } : {}),
-        },
-        { signal },
-      );
+      result = await transcribeWith("gpt-4o-mini-transcribe", whisperLanguage);
     } catch (primaryError) {
       if (signal.aborted) throw primaryError;
-      modelUsed = "whisper-1";
-      const fallbackFile = await toFile(audioBuf, `speech.${extension}`, { type: mime });
-      result = await getOpenAI().audio.transcriptions.create(
-        {
-          file: fallbackFile,
-          model: "whisper-1",
-          temperature: 0,
-          ...(whisperLanguage ? { language: whisperLanguage } : {}),
-        },
-        { signal },
-      );
+      if (whisperLanguage && isUnsupportedLanguageError(primaryError)) {
+        try {
+          result = await transcribeWith("gpt-4o-mini-transcribe", undefined);
+        } catch (retryError) {
+          if (signal.aborted) throw retryError;
+          modelUsed = "whisper-1";
+          result = await transcribeWith("whisper-1", undefined);
+        }
+      } else {
+        modelUsed = "whisper-1";
+        try {
+          result = await transcribeWith("whisper-1", whisperLanguage);
+        } catch (fallbackError) {
+          if (signal.aborted || !whisperLanguage || !isUnsupportedLanguageError(fallbackError)) {
+            throw fallbackError;
+          }
+          result = await transcribeWith("whisper-1", undefined);
+        }
+      }
     }
 
     const sttMs = Math.round(performance.now() - sttStart);
