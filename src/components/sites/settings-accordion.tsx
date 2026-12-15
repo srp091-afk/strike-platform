@@ -82,6 +82,7 @@ export function SettingsAccordionRow({
     checked: boolean;
     label: string;
     onChange: (checked: boolean) => void;
+    accent?: "ink" | "strike";
   };
   children: ReactNode;
 }) {
@@ -123,6 +124,7 @@ export function SettingsAccordionRow({
               <IconSwitch
                 checked={switchControl.checked}
                 label={switchControl.label}
+                accent={switchControl.accent}
                 onChange={switchControl.onChange}
               />
             </span>

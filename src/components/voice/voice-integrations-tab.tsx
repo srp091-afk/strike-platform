@@ -343,6 +343,7 @@ export function VoiceIntegrationsTab({
           switchControl={{
             checked: config.crm_leads_enabled,
             label: "Сохранять лиды в CRM",
+            accent: "strike",
             onChange: (crm_leads_enabled) => onConfigChange({ crm_leads_enabled }),
           }}
         >
@@ -373,6 +374,7 @@ export function VoiceIntegrationsTab({
           switchControl={{
             checked: telegramEnabled,
             label: "Уведомления в Telegram",
+            accent: "strike",
             onChange: (enabled) => {
               onConfigChange({ telegram_enabled: enabled });
               if (enabled && !telegramChatId.trim()) setOpenTelegram(true);
@@ -441,6 +443,7 @@ export function VoiceIntegrationsTab({
           switchControl={{
             checked: config.sheets_enabled,
             label: "Выгрузка в Google Таблицы",
+            accent: "strike",
             onChange: (sheets_enabled) => {
               onConfigChange({ sheets_enabled });
               if (sheets_enabled && !config.sheets_webhook_url.trim()) setOpenSheets(true);
@@ -563,6 +566,7 @@ export function VoiceIntegrationsTab({
           switchControl={{
             checked: notifyEmailEnabled,
             label: "Уведомления на Email",
+            accent: "strike",
             onChange: (checked) => {
               onNotifyChange({ notify_email_enabled: checked });
               if (checked && !emailRecipientsValue.trim()) setOpenEmail(true);
@@ -908,6 +912,7 @@ export function VoiceIntegrationsTab({
           switchControl={{
             checked: fields.ga4_enabled,
             label: "Отправлять события в GA4 / GTM",
+            accent: "strike",
             onChange: (ga4_enabled) => onFieldsChange({ ga4_enabled }),
           }}
         >
@@ -1848,6 +1853,7 @@ function VoiceWebhookPanel({
                 <IconSwitch
                   checked={enabled}
                   label={meta.title}
+                  accent="strike"
                   onChange={() => onToggleEvent(eventKey)}
                 />
               </div>
