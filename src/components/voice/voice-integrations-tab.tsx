@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   Loader2,
   Mail,
+  MessageSquare,
   Send,
   ShieldCheck,
   Sparkles,
@@ -21,9 +22,15 @@ import { useRef, useState } from "react";
 import {
   AmoCrmIcon,
   BitrixIcon,
+  DikidiIcon,
   GoogleAnalyticsIcon,
+  GoogleCalendarIcon,
   PipedriveIcon,
+  ProdamusIcon,
+  StripeIcon,
   YandexMetrikaIcon,
+  YclientsIcon,
+  YookassaIcon,
 } from "@/components/integration-accordion-card";
 import {
   SettingsAccordionRow,
@@ -36,6 +43,7 @@ import {
 import { IconSwitch } from "@/components/sites/studio-controls";
 import { toast } from "@/components/ui/toaster";
 import { activeAccountHeader } from "@/lib/active-account";
+import { CALENDAR_TIMEZONES } from "@/lib/calendar-timezones";
 import { copyText } from "@/lib/sites/public-url";
 import {
   DEFAULT_VOICE_ANALYTICS_GOALS,
@@ -78,12 +86,44 @@ export type VoiceIntegrationFields = {
   ga4_enabled: boolean;
   webhook_url: string;
   webhook_secret: string;
+  gcal_calendar_id: string;
+  gcal_timezone: string;
+  yclients_platform: "yclients" | "altegio";
+  yclients_company_id: string;
+  yclients_partner_token: string;
+  yclients_user_token: string;
+  dikidi_booking_url: string;
+  stripe_currency: string;
+  stripe_secret_key: string;
+  stripe_webhook_secret: string;
+  yookassa_shop_id: string;
+  yookassa_secret_key: string;
+  prodamus_shop_url: string;
+  prodamus_secret_key: string;
+  payment_success_message: string;
+  payment_return_url: string;
 };
+
+export type VoiceIntegrationProviderKey =
+  | "amo"
+  | "pipedrive"
+  | "bitrix"
+  | "gcal"
+  | "yclients"
+  | "stripe"
+  | "yookassa"
+  | "prodamus";
 
 export type VoiceCrmConnectionState = {
   amoConnected: boolean;
   pipedriveConnected: boolean;
   bitrixConnected: boolean;
+  gcalConnected: boolean;
+  yclientsConnected: boolean;
+  stripeConnected: boolean;
+  stripeWebhookConnected: boolean;
+  yookassaConnected: boolean;
+  prodamusConnected: boolean;
 };
 
 const VOICE_GOAL_ITEMS: ReadonlyArray<{
@@ -122,9 +162,21 @@ const VOICE_WEBHOOK_EVENT_LABELS: Record<VoiceWebhookEvent, { title: string; hin
     title: "Захват лида (voice.lead.captured)",
     hint: "Отправляется сразу после сбора контакта с полями lead, summary и текущим transcript",
   },
+  "voice.booking.created": {
+    title: "Создание записи (voice.booking.created)",
+    hint: "Отправляется после записи в Google Calendar или YCLIENTS с услугой, временем и контактом",
+  },
+  "voice.payment.created": {
+    title: "Выставление счёта (voice.payment.created)",
+    hint: "Отправляется при создании платёжной ссылки Stripe, ЮKassa или Продамус",
+  },
+  "voice.payment.succeeded": {
+    title: "Подтверждение оплаты (voice.payment.succeeded)",
+    hint: "Отправляется при получении webhook об успешной оплате по голосовой ссылке",
+  },
   "voice.session.ended": {
     title: "Завершение звонка (voice.session.ended)",
-    hint: "Включает durationSec, language, source, lead, AI-резюме (summary) и полный transcript",
+    hint: "Включает durationSec, language, source, lead, bookings, payments, AI-резюме (summary) и transcript",
   },
 };
 
@@ -172,7 +224,7 @@ export function VoiceIntegrationsTab({
     notify_email_address?: string;
   }) => void;
   onFieldsChange: (patch: Partial<VoiceIntegrationFields>) => void;
-  onCrmDisconnected: (provider: "amo" | "pipedrive" | "bitrix") => void;
+  onCrmDisconnected: (provider: VoiceIntegrationProviderKey) => void;
 }) {
   // Группа 1: Заявки и уведомления
   const [openCrm, setOpenCrm] = useState(false);
@@ -185,11 +237,22 @@ export function VoiceIntegrationsTab({
   const [openPipedrive, setOpenPipedrive] = useState(false);
   const [openBitrix, setOpenBitrix] = useState(false);
 
-  // Группа 3: Аналитика и реклама
+  // Группа 3: Календари и запись
+  const [openGcal, setOpenGcal] = useState(false);
+  const [openYclients, setOpenYclients] = useState(false);
+  const [openDikidi, setOpenDikidi] = useState(false);
+
+  // Группа 4: Платёжные шлюзы (E-commerce)
+  const [openStripe, setOpenStripe] = useState(false);
+  const [openYookassa, setOpenYookassa] = useState(false);
+  const [openProdamus, setOpenProdamus] = useState(false);
+  const [openAfterPay, setOpenAfterPay] = useState(false);
+
+  // Группа 5: Аналитика и реклама
   const [openMetrika, setOpenMetrika] = useState(false);
   const [openGa4, setOpenGa4] = useState(false);
 
-  // Группа 4: Автоматизация и API
+  // Группа 6: Автоматизация и API
   const [openWebhook, setOpenWebhook] = useState(false);
 
   const telegramEnabled = isVoiceTelegramEnabled(config, telegramChatId);
@@ -617,7 +680,177 @@ export function VoiceIntegrationsTab({
         />
       </SettingsSection>
 
-      {/* 3. АНАЛИТИКА И РЕКЛАМА */}
+      {/* 3. КАЛЕНДАРИ И ЗАПИСЬ */}
+      <SettingsSection title="Календари и запись">
+        <VoiceGoogleCalendarRow
+          agentId={agentId}
+          open={openGcal}
+          onToggleOpen={() => setOpenGcal((v) => !v)}
+          connected={crmStatus.gcalConnected}
+          calendarId={fields.gcal_calendar_id}
+          timezone={fields.gcal_timezone}
+          slotMinutes={integrationsConfig.gcal_slot_minutes}
+          bufferMinutes={integrationsConfig.gcal_buffer_minutes}
+          onFieldsChange={onFieldsChange}
+          onIntegrationsChange={patchIntegrations}
+          onDisconnected={() => onCrmDisconnected("gcal")}
+        />
+
+        <VoiceYclientsRow
+          agentId={agentId}
+          open={openYclients}
+          onToggleOpen={() => setOpenYclients((v) => !v)}
+          connected={crmStatus.yclientsConnected}
+          platform={fields.yclients_platform}
+          companyId={fields.yclients_company_id}
+          partnerToken={fields.yclients_partner_token}
+          userToken={fields.yclients_user_token}
+          onChange={onFieldsChange}
+          onDisconnected={() => onCrmDisconnected("yclients")}
+        />
+
+        <SettingsAccordionRow
+          icon={<DikidiIcon />}
+          title="DIKIDI"
+          description="Онлайн-запись голосом: агент выведет кнопку DIKIDI на экране виджета без озвучки URL"
+          open={openDikidi}
+          onToggleOpen={() => setOpenDikidi((v) => !v)}
+          badge={
+            <SettingsStatusPill
+              label={fields.dikidi_booking_url.trim() ? "Подключено" : "Не подключено"}
+              active={Boolean(fields.dikidi_booking_url.trim())}
+            />
+          }
+        >
+          <div className="space-y-3.5">
+            <p className="rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs leading-5 text-neutral-600">
+              <span>
+                У DIKIDI нет публичного API внешней записи: голосовой ассистент проконсультирует клиента по услугам и ценам и выведет кликабельную кнопку записи прямо в виджете, не зачитывая ссылку вслух.
+              </span>
+            </p>
+
+            <label className="block">
+              <span className={settingsLabelClass}>Прямая ссылка на онлайн-запись DIKIDI</span>
+              <input
+                className={settingsInputClass}
+                value={fields.dikidi_booking_url}
+                onChange={(event) => onFieldsChange({ dikidi_booking_url: event.target.value.slice(0, 2000) })}
+                placeholder="https://dikidi.net/..."
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+
+            <label className="block">
+              <span className={settingsLabelClass}>Правило направления на запись (опционально)</span>
+              <textarea
+                rows={2}
+                className={`${settingsInputClass} h-auto py-2.5 leading-5`}
+                value={integrationsConfig.dikidi_instructions}
+                onChange={(event) => patchIntegrations({ dikidi_instructions: event.target.value.slice(0, 400) })}
+                placeholder="Например: сначала уточнить услугу и желаемый день недели, затем вывести кнопку записи"
+              />
+            </label>
+
+            {fields.dikidi_booking_url.trim() ? (
+              <button
+                type="button"
+                className={actionBtnClass}
+                onClick={() => onFieldsChange({ dikidi_booking_url: "" })}
+              >
+                <span>Очистить ссылку</span>
+              </button>
+            ) : null}
+          </div>
+        </SettingsAccordionRow>
+      </SettingsSection>
+
+      {/* 4. ПЛАТЁЖНЫЕ ШЛЮЗЫ (E-COMMERCE) */}
+      <SettingsSection title="Платёжные шлюзы (e-commerce)">
+        <VoiceStripeRow
+          agentId={agentId}
+          open={openStripe}
+          onToggleOpen={() => setOpenStripe((v) => !v)}
+          connected={crmStatus.stripeConnected}
+          webhookConnected={crmStatus.stripeWebhookConnected}
+          currency={fields.stripe_currency}
+          secret={fields.stripe_secret_key}
+          webhookSecret={fields.stripe_webhook_secret}
+          onChange={onFieldsChange}
+          onDisconnected={() => onCrmDisconnected("stripe")}
+        />
+
+        <VoiceYookassaRow
+          agentId={agentId}
+          open={openYookassa}
+          onToggleOpen={() => setOpenYookassa((v) => !v)}
+          connected={crmStatus.yookassaConnected}
+          shopId={fields.yookassa_shop_id}
+          secret={fields.yookassa_secret_key}
+          onChange={onFieldsChange}
+          onDisconnected={() => onCrmDisconnected("yookassa")}
+        />
+
+        <VoiceProdamusRow
+          agentId={agentId}
+          open={openProdamus}
+          onToggleOpen={() => setOpenProdamus((v) => !v)}
+          connected={crmStatus.prodamusConnected}
+          shopUrl={fields.prodamus_shop_url}
+          secret={fields.prodamus_secret_key}
+          onChange={onFieldsChange}
+          onDisconnected={() => onCrmDisconnected("prodamus")}
+        />
+
+        <SettingsAccordionRow
+          icon={
+            <SettingsIcon tone="bg-neutral-100 text-neutral-700">
+              <MessageSquare className="h-4 w-4" aria-hidden />
+            </SettingsIcon>
+          }
+          title="После оплаты"
+          description="Сообщение и страница возврата клиента после завершения платежа"
+          open={openAfterPay}
+          onToggleOpen={() => setOpenAfterPay((v) => !v)}
+          badge={
+            <SettingsStatusPill
+              label={
+                fields.payment_success_message.trim() || fields.payment_return_url.trim()
+                  ? "Настроено"
+                  : "По умолчанию"
+              }
+              active={Boolean(fields.payment_success_message.trim() || fields.payment_return_url.trim())}
+            />
+          }
+        >
+          <div className="space-y-3.5">
+            <label className="block">
+              <span className={settingsLabelClass}>Сообщение после успешной оплаты</span>
+              <textarea
+                rows={3}
+                className={`${settingsInputClass} h-auto py-2.5 leading-5`}
+                value={fields.payment_success_message}
+                onChange={(event) => onFieldsChange({ payment_success_message: event.target.value.slice(0, 2000) })}
+                placeholder="Оплата прошла успешно! Спасибо за заказ."
+              />
+            </label>
+
+            <label className="block">
+              <span className={settingsLabelClass}>URL возврата после оплаты</span>
+              <input
+                className={settingsInputClass}
+                value={fields.payment_return_url}
+                onChange={(event) => onFieldsChange({ payment_return_url: event.target.value.slice(0, 2000) })}
+                placeholder="https://vash-site.com/thank-you"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+          </div>
+        </SettingsAccordionRow>
+      </SettingsSection>
+
+      {/* 5. АНАЛИТИКА И РЕКЛАМА */}
       <SettingsSection title="Аналитика и реклама">
         <SettingsAccordionRow
           icon={<YandexMetrikaIcon />}
@@ -1609,8 +1842,8 @@ function VoiceWebhookPanel({
             return (
               <div key={eventKey} className="flex items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-1">
                 <div className="min-w-0">
-                  <p className="text-xs font-medium text-neutral-800">{meta.title}</p>
-                  <p className="text-[11px] leading-4 text-neutral-500">{meta.hint}</p>
+                  <p className="text-xs font-medium text-neutral-800"><span>{meta.title}</span></p>
+                  <p className="text-[11px] leading-4 text-neutral-500"><span>{meta.hint}</span></p>
                 </div>
                 <IconSwitch
                   checked={enabled}
@@ -1858,5 +2091,1125 @@ function TestButton({
         </span>
       ) : null}
     </div>
+  );
+}
+
+const GCAL_SLOT_OPTIONS = [15, 30, 45, 60, 90] as const;
+const GCAL_BUFFER_OPTIONS = [0, 5, 10, 15, 30] as const;
+const STRIPE_CURRENCIES = ["usd", "eur", "gbp", "gel"] as const;
+
+function PaymentWebhookCopyBox({ url }: { url: string }) {
+  const [copied, setCopied] = useState(false);
+  if (!url) return null;
+  return (
+    <div className="space-y-1.5">
+      <span className={settingsLabelClass}>Webhook URL (для уведомлений об оплате)</span>
+      <div className="flex items-center gap-2">
+        <input
+          readOnly
+          value={url}
+          onFocus={(event) => event.currentTarget.select()}
+          className={`${settingsInputClass} font-mono text-[11px] text-neutral-600`}
+        />
+        <button
+          type="button"
+          className={actionBtnClass}
+          onClick={() => {
+            void copyText(url).then((ok) => {
+              if (!ok) return;
+              setCopied(true);
+              toast.success("Webhook URL скопирован");
+              window.setTimeout(() => setCopied(false), 1600);
+            });
+          }}
+        >
+          {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-neutral-500" />}
+          <span>{copied ? "Скопировано" : "Копировать"}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function VoiceGoogleCalendarRow({
+  agentId,
+  open,
+  onToggleOpen,
+  connected,
+  calendarId,
+  timezone,
+  slotMinutes,
+  bufferMinutes,
+  onFieldsChange,
+  onIntegrationsChange,
+  onDisconnected,
+}: {
+  agentId: string | null;
+  open: boolean;
+  onToggleOpen: () => void;
+  connected: boolean;
+  calendarId: string;
+  timezone: string;
+  slotMinutes: number;
+  bufferMinutes: number;
+  onFieldsChange: (patch: Partial<VoiceIntegrationFields>) => void;
+  onIntegrationsChange: (patch: Partial<VoiceIntegrationsConfig>) => void;
+  onDisconnected: () => void;
+}) {
+  const [pending, setPending] = useState<"test" | "save" | "off" | null>(null);
+  const [calendars, setCalendars] = useState<Array<{ id: string; summary: string; primary: boolean }>>([]);
+  const [statusMessage, setStatusMessage] = useState("");
+  const [error, setError] = useState("");
+
+  async function testAndLoadCalendars() {
+    if (!agentId) return;
+    setPending("test");
+    setError("");
+    setStatusMessage("");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/calendar`, {
+        method: "GET",
+        credentials: "same-origin",
+        headers: authHeaders(false),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        calendars?: Array<{ id: string; summary: string; primary: boolean }>;
+      } | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error || "Не удалось проверить Google Calendar.");
+        return;
+      }
+      const list = data.calendars ?? [];
+      setCalendars(list);
+      const msg = list.length > 0 ? `Подключено: найдено календарей — ${list.length}` : "Подключение активно";
+      setStatusMessage(msg);
+      toast.success(msg);
+    } catch {
+      setError("Сеть недоступна");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function saveCalendarSettingsNow() {
+    if (!agentId) return;
+    setPending("save");
+    setError("");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/calendar`, {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          calendarId: calendarId.trim() || "primary",
+          timezone,
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error || "Не удалось сохранить настройки календаря.");
+        return;
+      }
+      setStatusMessage("Календарь и часовой пояс сохранены");
+      toast.success("Настройки Google Calendar сохранены");
+    } catch {
+      setError("Не удалось сохранить настройки календаря.");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function disconnect() {
+    if (!agentId) return;
+    setPending("off");
+    setError("");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/calendar`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: authHeaders(false),
+      });
+      const data = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        toast.error(data?.error || "Не удалось отключить Google Calendar.");
+        return;
+      }
+      setCalendars([]);
+      setStatusMessage("");
+      onDisconnected();
+      toast.success("Google Calendar отключён");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  const calendarOptions =
+    calendars.length > 0
+      ? calendars.some((c) => c.id === calendarId)
+        ? calendars
+        : [...calendars, { id: calendarId || "primary", summary: calendarId || "primary", primary: false }]
+      : [{ id: calendarId || "primary", summary: calendarId === "primary" ? "Основной календарь (primary)" : calendarId, primary: true }];
+
+  return (
+    <SettingsAccordionRow
+      icon={<GoogleCalendarIcon />}
+      title="Google Calendar"
+      description="Проверка свободных слотов и запись клиента на встречу прямо в голосовом диалоге"
+      open={open}
+      onToggleOpen={onToggleOpen}
+      badge={<SettingsStatusPill label={connected ? "Подключено" : "Не подключено"} active={connected} />}
+    >
+      <div className="space-y-3.5">
+        <p className="rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs leading-5 text-neutral-600">
+          <span>
+            ИИ-ассистент голосом уточнит удобный день и контакты, проверит свободные окошки с учётом длительности и буфера, создаст событие в календаре и покажет карточку подтверждения на экране виджета.
+          </span>
+        </p>
+
+        {connected ? (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className={settingsLabelClass}>Календарь</span>
+                <select
+                  className={settingsInputClass}
+                  value={calendarId || "primary"}
+                  onChange={(event) => onFieldsChange({ gcal_calendar_id: event.target.value })}
+                >
+                  {calendarOptions.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.summary}
+                      {item.primary && item.id !== "primary" ? " (Основной)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className={settingsLabelClass}>Часовой пояс</span>
+                <select
+                  className={settingsInputClass}
+                  value={timezone || "UTC"}
+                  onChange={(event) => onFieldsChange({ gcal_timezone: event.target.value })}
+                >
+                  {CALENDAR_TIMEZONES.map((tz) => (
+                    <option key={tz.id} value={tz.id}>
+                      {tz.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className={settingsLabelClass}>Длительность слота</span>
+                <select
+                  className={settingsInputClass}
+                  value={slotMinutes}
+                  onChange={(event) => onIntegrationsChange({ gcal_slot_minutes: Number(event.target.value) })}
+                >
+                  {GCAL_SLOT_OPTIONS.map((mins) => (
+                    <option key={mins} value={mins}>
+                      {mins} мин
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className={settingsLabelClass}>Буфер между встречами</span>
+                <select
+                  className={settingsInputClass}
+                  value={bufferMinutes}
+                  onChange={(event) => onIntegrationsChange({ gcal_buffer_minutes: Number(event.target.value) })}
+                >
+                  {GCAL_BUFFER_OPTIONS.map((mins) => (
+                    <option key={mins} value={mins}>
+                      {mins === 0 ? "Без буфера" : `${mins} мин`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                className={actionBtnClass}
+                disabled={!agentId || pending !== null}
+                onClick={() => void saveCalendarSettingsNow()}
+              >
+                {pending === "save" ? <Loader2 className="h-3.5 w-3.5 animate-spin text-neutral-500" /> : null}
+                <span>{pending === "save" ? "Сохраняем..." : "Сохранить календарь и пояс"}</span>
+              </button>
+
+              <button
+                type="button"
+                className={actionBtnClass}
+                disabled={!agentId || pending !== null}
+                onClick={() => void testAndLoadCalendars()}
+              >
+                {pending === "test" ? <Loader2 className="h-3.5 w-3.5 animate-spin text-neutral-500" /> : null}
+                <span>{pending === "test" ? "Проверяем..." : "Проверить подключение"}</span>
+              </button>
+
+              <button
+                type="button"
+                className={`${actionBtnClass} border-rose-200 text-rose-700 hover:bg-rose-50`}
+                disabled={!agentId || pending !== null}
+                onClick={() => void disconnect()}
+              >
+                <span>{pending === "off" ? "Отключаем..." : "Отключить"}</span>
+              </button>
+            </div>
+          </>
+        ) : agentId ? (
+          <div>
+            <a
+              href={`/api/agents/${encodeURIComponent(agentId)}/calendar/auth`}
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-neutral-900 px-4 text-xs font-medium text-white transition-colors hover:bg-neutral-800"
+            >
+              <span>Подключить Google Calendar</span>
+            </a>
+          </div>
+        ) : (
+          <p className="text-xs text-neutral-500">
+            <span>Сначала сохраните голосового агента, чтобы подключить Google Calendar через OAuth.</span>
+          </p>
+        )}
+
+        {statusMessage ? (
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
+            <span>{statusMessage}</span>
+          </p>
+        ) : null}
+        {error ? (
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#b91c1c]">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
+            <span>{error}</span>
+          </p>
+        ) : null}
+      </div>
+    </SettingsAccordionRow>
+  );
+}
+
+function VoiceYclientsRow({
+  agentId,
+  open,
+  onToggleOpen,
+  connected,
+  platform,
+  companyId,
+  partnerToken,
+  userToken,
+  onChange,
+  onDisconnected,
+}: {
+  agentId: string | null;
+  open: boolean;
+  onToggleOpen: () => void;
+  connected: boolean;
+  platform: "yclients" | "altegio";
+  companyId: string;
+  partnerToken: string;
+  userToken: string;
+  onChange: (patch: Partial<VoiceIntegrationFields>) => void;
+  onDisconnected: () => void;
+}) {
+  const [manualTokenOpen, setManualTokenOpen] = useState<{ connected: boolean; open: boolean } | null>(null);
+  const [pending, setPending] = useState<"test" | "off" | null>(null);
+  const [result, setResult] = useState("");
+  const [error, setError] = useState("");
+
+  const tokenOpen = manualTokenOpen && manualTokenOpen.connected === connected ? manualTokenOpen.open : !connected;
+
+  async function checkConnection() {
+    if (!agentId) {
+      toast.error("Сначала сохраните голосового агента.");
+      return;
+    }
+    setPending("test");
+    setError("");
+    setResult("");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/yclients/test`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          platform,
+          companyId: companyId.trim(),
+          partnerToken: partnerToken.trim(),
+          userToken: userToken.trim(),
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        servicesCount?: number;
+        staffCount?: number;
+      } | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error || "Не удалось подключиться к YCLIENTS.");
+        return;
+      }
+      const message = `Подключено: услуг — ${data.servicesCount ?? 0}, мастеров — ${data.staffCount ?? 0}`;
+      setResult(message);
+      toast.success(message);
+    } catch {
+      setError("Сеть недоступна");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function disconnect() {
+    if (!agentId) return;
+    setPending("off");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/yclients`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: authHeaders(false),
+      });
+      const data = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        toast.error(data?.error || "Не удалось отключить YCLIENTS.");
+        return;
+      }
+      setManualTokenOpen(null);
+      setResult("");
+      onDisconnected();
+      toast.success("YCLIENTS / Altegio отключён");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  const canTest = Boolean(companyId.trim()) && (Boolean(partnerToken.trim()) || connected);
+
+  return (
+    <SettingsAccordionRow
+      icon={<YclientsIcon />}
+      title="YCLIENTS / Altegio"
+      description="Проверка услуг, мастеров, свободных окошек и запись голосом в реальном времени"
+      open={open}
+      onToggleOpen={onToggleOpen}
+      badge={<SettingsStatusPill label={connected ? "Подключено" : "Не подключено"} active={connected} />}
+    >
+      <div className="space-y-3.5">
+        <p className="rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs leading-5 text-neutral-600">
+          <span>
+            Голосовой агент в реальном времени подберёт услугу и мастера, предложит 2–3 свободных окошка на слух, оформит запись и выведет карточку подтверждения прямо в виджете.
+          </span>
+        </p>
+
+        <div>
+          <span className={settingsLabelClass}>Платформа</span>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => onChange({ yclients_platform: "yclients" })}
+              className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                platform === "yclients"
+                  ? "border-neutral-900 bg-neutral-900 text-white"
+                  : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50"
+              }`}
+            >
+              <span>YCLIENTS</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onChange({ yclients_platform: "altegio" })}
+              className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                platform === "altegio"
+                  ? "border-neutral-900 bg-neutral-900 text-white"
+                  : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50"
+              }`}
+            >
+              <span>Altegio</span>
+            </button>
+          </div>
+        </div>
+
+        <label className="block">
+          <span className={settingsLabelClass}>ID филиала (Company ID)</span>
+          <input
+            className={settingsInputClass}
+            value={companyId}
+            onChange={(event) => onChange({ yclients_company_id: event.target.value.slice(0, 32) })}
+            placeholder="123456"
+            inputMode="numeric"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+
+        {tokenOpen ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className={settingsLabelClass}>Partner Token</span>
+              <input
+                type="password"
+                className={settingsInputClass}
+                value={partnerToken}
+                onChange={(event) => onChange({ yclients_partner_token: event.target.value })}
+                placeholder={connected ? "Новый Partner Token" : "Partner Token"}
+                autoComplete="new-password"
+                spellCheck={false}
+              />
+            </label>
+            <label className="block">
+              <span className={settingsLabelClass}>User Token (опционально)</span>
+              <input
+                type="password"
+                className={settingsInputClass}
+                value={userToken}
+                onChange={(event) => onChange({ yclients_user_token: event.target.value })}
+                placeholder={connected ? "Новый User Token" : "User Token"}
+                autoComplete="new-password"
+                spellCheck={false}
+              />
+            </label>
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            className={actionBtnClass}
+            disabled={!agentId || !canTest || pending !== null}
+            onClick={() => void checkConnection()}
+          >
+            {pending === "test" ? <Loader2 className="h-3.5 w-3.5 animate-spin text-neutral-500" /> : null}
+            <span>{pending === "test" ? "Проверяем..." : "Проверить подключение"}</span>
+          </button>
+
+          {connected ? (
+            <>
+              <button
+                type="button"
+                className={actionBtnClass}
+                disabled={pending !== null}
+                onClick={() => setManualTokenOpen({ connected, open: !tokenOpen })}
+              >
+                <span>{tokenOpen ? "Скрыть токены" : "Обновить токены"}</span>
+              </button>
+              <button
+                type="button"
+                className={`${actionBtnClass} border-rose-200 text-rose-700 hover:bg-rose-50`}
+                disabled={pending !== null}
+                onClick={() => void disconnect()}
+              >
+                <span>{pending === "off" ? "Отключаем..." : "Отключить"}</span>
+              </button>
+            </>
+          ) : null}
+        </div>
+
+        {result ? (
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
+            <span>{result}</span>
+          </p>
+        ) : null}
+        {error ? (
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#b91c1c]">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
+            <span>{error}</span>
+          </p>
+        ) : null}
+        {!agentId ? (
+          <p className="text-xs text-neutral-500"><span>Сначала сохраните агента, чтобы проверить подключение.</span></p>
+        ) : null}
+      </div>
+    </SettingsAccordionRow>
+  );
+}
+
+function VoiceStripeRow({
+  agentId,
+  open,
+  onToggleOpen,
+  connected,
+  webhookConnected,
+  currency,
+  secret,
+  webhookSecret,
+  onChange,
+  onDisconnected,
+}: {
+  agentId: string | null;
+  open: boolean;
+  onToggleOpen: () => void;
+  connected: boolean;
+  webhookConnected: boolean;
+  currency: string;
+  secret: string;
+  webhookSecret: string;
+  onChange: (patch: Partial<VoiceIntegrationFields>) => void;
+  onDisconnected: () => void;
+}) {
+  const [manualTokenOpen, setManualTokenOpen] = useState<{ connected: boolean; open: boolean } | null>(null);
+  const [pending, setPending] = useState<"test" | "off" | null>(null);
+  const [result, setResult] = useState("");
+  const [error, setError] = useState("");
+
+  const tokenOpen = manualTokenOpen && manualTokenOpen.connected === connected ? manualTokenOpen.open : !connected;
+  const webhookUrl = agentId ? `https://www.strikeplatform.io/api/webhooks/payments/stripe/${agentId}` : "";
+
+  async function check() {
+    if (!agentId) {
+      toast.error("Сначала сохраните голосового агента.");
+      return;
+    }
+    setPending("test");
+    setError("");
+    setResult("");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/payments/test`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({ provider: "stripe", stripeSecretKey: secret.trim() }),
+      });
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error || "Не удалось подключиться к Stripe.");
+        return;
+      }
+      setResult("Подключено: Stripe отвечает");
+      toast.success("Stripe отвечает");
+    } catch {
+      setError("Сеть недоступна");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function disconnect() {
+    if (!agentId) return;
+    setPending("off");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/payments`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({ provider: "stripe" }),
+      });
+      const data = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        toast.error(data?.error || "Не удалось отключить Stripe.");
+        return;
+      }
+      setManualTokenOpen(null);
+      setResult("");
+      onDisconnected();
+      toast.success("Stripe отключён");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  return (
+    <SettingsAccordionRow
+      icon={<StripeIcon />}
+      title="Stripe"
+      description="Платёжная ссылка Checkout прямо из голосового диалога и подтверждение оплаты"
+      open={open}
+      onToggleOpen={onToggleOpen}
+      badge={<SettingsStatusPill label={connected ? "Подключено" : "Не подключено"} active={connected} />}
+    >
+      <div className="space-y-3.5">
+        <p className="rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs leading-5 text-neutral-600">
+          <span>
+            Когда клиент подтвердит заказ голосом, агент создаст ссылку Stripe Checkout и сразу выведет кликабельную карточку оплаты на экране без зачитывания URL.
+          </span>
+        </p>
+
+        <label className="block max-w-xs">
+          <span className={settingsLabelClass}>Валюта по умолчанию</span>
+          <select
+            className={settingsInputClass}
+            value={currency || "usd"}
+            onChange={(event) => onChange({ stripe_currency: event.target.value })}
+          >
+            {STRIPE_CURRENCIES.map((item) => (
+              <option key={item} value={item}>
+                {item.toUpperCase()}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {tokenOpen ? (
+          <div className="space-y-3">
+            <label className="block">
+              <span className={settingsLabelClass}>Secret Key</span>
+              <input
+                type="password"
+                className={settingsInputClass}
+                value={secret}
+                onChange={(event) => onChange({ stripe_secret_key: event.target.value })}
+                placeholder={connected ? "Новый Secret Key" : "sk_live_... или sk_test_..."}
+                autoComplete="new-password"
+                spellCheck={false}
+              />
+            </label>
+            <label className="block">
+              <span className={settingsLabelClass}>
+                Webhook Signing Secret {webhookConnected ? "(уже задан)" : ""}
+              </span>
+              <input
+                type="password"
+                className={settingsInputClass}
+                value={webhookSecret}
+                onChange={(event) => onChange({ stripe_webhook_secret: event.target.value })}
+                placeholder={webhookConnected ? "Новый whsec_..." : "whsec_..."}
+                autoComplete="new-password"
+                spellCheck={false}
+              />
+            </label>
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            className={actionBtnClass}
+            disabled={!agentId || pending !== null || (!secret.trim() && !connected)}
+            onClick={() => void check()}
+          >
+            {pending === "test" ? <Loader2 className="h-3.5 w-3.5 animate-spin text-neutral-500" /> : null}
+            <span>{pending === "test" ? "Проверяем..." : "Проверить подключение"}</span>
+          </button>
+
+          {connected ? (
+            <>
+              <button
+                type="button"
+                className={actionBtnClass}
+                disabled={pending !== null}
+                onClick={() => setManualTokenOpen({ connected, open: !tokenOpen })}
+              >
+                <span>{tokenOpen ? "Скрыть ключи" : "Обновить ключи"}</span>
+              </button>
+              <button
+                type="button"
+                className={`${actionBtnClass} border-rose-200 text-rose-700 hover:bg-rose-50`}
+                disabled={pending !== null}
+                onClick={() => void disconnect()}
+              >
+                <span>{pending === "off" ? "Отключаем..." : "Отключить"}</span>
+              </button>
+            </>
+          ) : null}
+        </div>
+
+        {result ? (
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
+            <span>{result}</span>
+          </p>
+        ) : null}
+        {error ? (
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#b91c1c]">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
+            <span>{error}</span>
+          </p>
+        ) : null}
+
+        <PaymentWebhookCopyBox url={webhookUrl} />
+
+        <CollapsibleGuide label="Как настроить за 2 минуты">
+          <ol className="space-y-1.5 text-xs leading-5 text-neutral-500">
+            <li><span>1. В Stripe откройте Developers → API keys и скопируйте Secret key (sk_live_... или sk_test_...).</span></li>
+            <li><span>2. Перейдите в Developers → Webhooks → Add endpoint, вставьте Webhook URL выше и выберите событие checkout.session.completed.</span></li>
+            <li><span>3. Скопируйте Signing secret (whsec_...) в поле Webhook Signing Secret и сохраните агента.</span></li>
+          </ol>
+        </CollapsibleGuide>
+      </div>
+    </SettingsAccordionRow>
+  );
+}
+
+function VoiceYookassaRow({
+  agentId,
+  open,
+  onToggleOpen,
+  connected,
+  shopId,
+  secret,
+  onChange,
+  onDisconnected,
+}: {
+  agentId: string | null;
+  open: boolean;
+  onToggleOpen: () => void;
+  connected: boolean;
+  shopId: string;
+  secret: string;
+  onChange: (patch: Partial<VoiceIntegrationFields>) => void;
+  onDisconnected: () => void;
+}) {
+  const [manualTokenOpen, setManualTokenOpen] = useState<{ connected: boolean; open: boolean } | null>(null);
+  const [pending, setPending] = useState<"test" | "off" | null>(null);
+  const [result, setResult] = useState("");
+  const [error, setError] = useState("");
+
+  const tokenOpen = manualTokenOpen && manualTokenOpen.connected === connected ? manualTokenOpen.open : !connected;
+  const webhookUrl = agentId ? `https://www.strikeplatform.io/api/webhooks/payments/yookassa/${agentId}` : "";
+
+  async function check() {
+    if (!agentId) {
+      toast.error("Сначала сохраните голосового агента.");
+      return;
+    }
+    setPending("test");
+    setError("");
+    setResult("");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/payments/test`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          provider: "yookassa",
+          yookassaShopId: shopId.trim(),
+          yookassaSecretKey: secret.trim(),
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; error?: string; accountId?: string } | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error || "Не удалось подключиться к ЮKassa.");
+        return;
+      }
+      const message = data.accountId ? `Подключено: магазин ${data.accountId}` : "Подключено: ЮKassa отвечает";
+      setResult(message);
+      toast.success(message);
+    } catch {
+      setError("Сеть недоступна");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function disconnect() {
+    if (!agentId) return;
+    setPending("off");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/payments`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({ provider: "yookassa" }),
+      });
+      const data = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        toast.error(data?.error || "Не удалось отключить ЮKassa.");
+        return;
+      }
+      setManualTokenOpen(null);
+      setResult("");
+      onDisconnected();
+      toast.success("ЮKassa отключена");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  return (
+    <SettingsAccordionRow
+      icon={<YookassaIcon />}
+      title="ЮKassa"
+      description="Ссылка на оплату в рублях и отслеживание подтверждения платежа"
+      open={open}
+      onToggleOpen={onToggleOpen}
+      badge={<SettingsStatusPill label={connected ? "Подключено" : "Не подключено"} active={connected} />}
+    >
+      <div className="space-y-3.5">
+        <p className="rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs leading-5 text-neutral-600">
+          <span>
+            После согласования оплаты голосовой агент выставит счёт ЮKassa, выведет кнопку оплаты на экран клиента и зафиксирует статус в CRM / вебхуке после оплаты.
+          </span>
+        </p>
+
+        <label className="block">
+          <span className={settingsLabelClass}>Shop ID</span>
+          <input
+            className={settingsInputClass}
+            value={shopId}
+            onChange={(event) => onChange({ yookassa_shop_id: event.target.value.slice(0, 32) })}
+            placeholder="123456"
+            inputMode="numeric"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+
+        {tokenOpen ? (
+          <label className="block">
+            <span className={settingsLabelClass}>Секретный ключ</span>
+            <input
+              type="password"
+              className={settingsInputClass}
+              value={secret}
+              onChange={(event) => onChange({ yookassa_secret_key: event.target.value })}
+              placeholder={connected ? "Новый секретный ключ" : "live_... или test_..."}
+              autoComplete="new-password"
+              spellCheck={false}
+            />
+          </label>
+        ) : null}
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            className={actionBtnClass}
+            disabled={!agentId || !shopId.trim() || pending !== null || (!secret.trim() && !connected)}
+            onClick={() => void check()}
+          >
+            {pending === "test" ? <Loader2 className="h-3.5 w-3.5 animate-spin text-neutral-500" /> : null}
+            <span>{pending === "test" ? "Проверяем..." : "Проверить подключение"}</span>
+          </button>
+
+          {connected ? (
+            <>
+              <button
+                type="button"
+                className={actionBtnClass}
+                disabled={pending !== null}
+                onClick={() => setManualTokenOpen({ connected, open: !tokenOpen })}
+              >
+                <span>{tokenOpen ? "Скрыть ключ" : "Обновить ключ"}</span>
+              </button>
+              <button
+                type="button"
+                className={`${actionBtnClass} border-rose-200 text-rose-700 hover:bg-rose-50`}
+                disabled={pending !== null}
+                onClick={() => void disconnect()}
+              >
+                <span>{pending === "off" ? "Отключаем..." : "Отключить"}</span>
+              </button>
+            </>
+          ) : null}
+        </div>
+
+        {result ? (
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
+            <span>{result}</span>
+          </p>
+        ) : null}
+        {error ? (
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#b91c1c]">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
+            <span>{error}</span>
+          </p>
+        ) : null}
+
+        <PaymentWebhookCopyBox url={webhookUrl} />
+
+        <CollapsibleGuide label="Как настроить за 2 минуты">
+          <ol className="space-y-1.5 text-xs leading-5 text-neutral-500">
+            <li><span>1. В личном кабинете ЮKassa откройте Интеграция → Ключи API и скопируйте shopId и Секретный ключ.</span></li>
+            <li><span>2. В разделе Интеграция → HTTP-уведомления вставьте Webhook URL выше и выберите событие payment.succeeded.</span></li>
+            <li><span>3. Сохраните изменения агента кнопкой внизу окна.</span></li>
+          </ol>
+        </CollapsibleGuide>
+      </div>
+    </SettingsAccordionRow>
+  );
+}
+
+function VoiceProdamusRow({
+  agentId,
+  open,
+  onToggleOpen,
+  connected,
+  shopUrl,
+  secret,
+  onChange,
+  onDisconnected,
+}: {
+  agentId: string | null;
+  open: boolean;
+  onToggleOpen: () => void;
+  connected: boolean;
+  shopUrl: string;
+  secret: string;
+  onChange: (patch: Partial<VoiceIntegrationFields>) => void;
+  onDisconnected: () => void;
+}) {
+  const [manualTokenOpen, setManualTokenOpen] = useState<{ connected: boolean; open: boolean } | null>(null);
+  const [pending, setPending] = useState<"test" | "off" | null>(null);
+  const [result, setResult] = useState("");
+  const [error, setError] = useState("");
+
+  const tokenOpen = manualTokenOpen && manualTokenOpen.connected === connected ? manualTokenOpen.open : !connected;
+  const webhookUrl = agentId ? `https://www.strikeplatform.io/api/webhooks/payments/prodamus/${agentId}` : "";
+
+  async function check() {
+    if (!agentId) {
+      toast.error("Сначала сохраните голосового агента.");
+      return;
+    }
+    setPending("test");
+    setError("");
+    setResult("");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/payments/test`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          provider: "prodamus",
+          prodamusShopUrl: shopUrl.trim(),
+          prodamusSecretKey: secret.trim(),
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error || "Не удалось подключиться к Продамус.");
+        return;
+      }
+      setResult("Подключено: ссылка payform формируется");
+      toast.success("Продамус отвечает");
+    } catch {
+      setError("Сеть недоступна");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function disconnect() {
+    if (!agentId) return;
+    setPending("off");
+    try {
+      const response = await fetch(`/api/agents/${encodeURIComponent(agentId)}/payments`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: authHeaders(true),
+        body: JSON.stringify({ provider: "prodamus" }),
+      });
+      const data = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        toast.error(data?.error || "Не удалось отключить Продамус.");
+        return;
+      }
+      setManualTokenOpen(null);
+      setResult("");
+      onDisconnected();
+      toast.success("Продамус отключён");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  return (
+    <SettingsAccordionRow
+      icon={<ProdamusIcon />}
+      title="Продамус (Prodamus)"
+      description="Короткая ссылка payform в рублях и проверка оплаты по подписи Sign"
+      open={open}
+      onToggleOpen={onToggleOpen}
+      badge={<SettingsStatusPill label={connected ? "Подключено" : "Не подключено"} active={connected} />}
+    >
+      <div className="space-y-3.5">
+        <p className="rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs leading-5 text-neutral-600">
+          <span>
+            Голосовой ассистент сформирует короткую ссылку payform Продамус, откроет её кнопкой на экране клиента и получит уведомление об оплате по подписи Sign.
+          </span>
+        </p>
+
+        <label className="block">
+          <span className={settingsLabelClass}>URL платёжной страницы</span>
+          <input
+            className={settingsInputClass}
+            value={shopUrl}
+            onChange={(event) => onChange({ prodamus_shop_url: event.target.value.slice(0, 400) })}
+            placeholder="https://myshop.payform.ru"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+
+        {tokenOpen ? (
+          <label className="block">
+            <span className={settingsLabelClass}>Секретный ключ</span>
+            <input
+              type="password"
+              className={settingsInputClass}
+              value={secret}
+              onChange={(event) => onChange({ prodamus_secret_key: event.target.value })}
+              placeholder={connected ? "Новый секретный ключ" : "Секретный ключ Продамус"}
+              autoComplete="new-password"
+              spellCheck={false}
+            />
+          </label>
+        ) : null}
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            className={actionBtnClass}
+            disabled={!agentId || !shopUrl.trim() || pending !== null || (!secret.trim() && !connected)}
+            onClick={() => void check()}
+          >
+            {pending === "test" ? <Loader2 className="h-3.5 w-3.5 animate-spin text-neutral-500" /> : null}
+            <span>{pending === "test" ? "Проверяем..." : "Проверить подключение"}</span>
+          </button>
+
+          {connected ? (
+            <>
+              <button
+                type="button"
+                className={actionBtnClass}
+                disabled={pending !== null}
+                onClick={() => setManualTokenOpen({ connected, open: !tokenOpen })}
+              >
+                <span>{tokenOpen ? "Скрыть ключ" : "Обновить ключ"}</span>
+              </button>
+              <button
+                type="button"
+                className={`${actionBtnClass} border-rose-200 text-rose-700 hover:bg-rose-50`}
+                disabled={pending !== null}
+                onClick={() => void disconnect()}
+              >
+                <span>{pending === "off" ? "Отключаем..." : "Отключить"}</span>
+              </button>
+            </>
+          ) : null}
+        </div>
+
+        {result ? (
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
+            <span>{result}</span>
+          </p>
+        ) : null}
+        {error ? (
+          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#b91c1c]">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />
+            <span>{error}</span>
+          </p>
+        ) : null}
+
+        <PaymentWebhookCopyBox url={webhookUrl} />
+
+        <CollapsibleGuide label="Как настроить за 2 минуты">
+          <ol className="space-y-1.5 text-xs leading-5 text-neutral-500">
+            <li><span>1. В настройках Продамус скопируйте URL вашей страницы (https://....payform.ru) и Секретный ключ.</span></li>
+            <li><span>2. В поле «URL для уведомлений» вставьте Webhook URL выше.</span></li>
+            <li><span>3. Сохраните голосового агента.</span></li>
+          </ol>
+        </CollapsibleGuide>
+      </div>
+    </SettingsAccordionRow>
   );
 }

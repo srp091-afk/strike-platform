@@ -4,6 +4,9 @@ import type { VoiceTranscriptEntry } from "@/lib/voice/types";
 export const VOICE_WEBHOOK_EVENTS = [
   "voice.session.started",
   "voice.lead.captured",
+  "voice.booking.created",
+  "voice.payment.created",
+  "voice.payment.succeeded",
   "voice.session.ended",
 ] as const;
 
@@ -12,6 +15,9 @@ export type VoiceWebhookEvent = (typeof VOICE_WEBHOOK_EVENTS)[number];
 export const DEFAULT_VOICE_WEBHOOK_EVENTS: readonly VoiceWebhookEvent[] = [
   "voice.session.started",
   "voice.lead.captured",
+  "voice.booking.created",
+  "voice.payment.created",
+  "voice.payment.succeeded",
   "voice.session.ended",
 ];
 
@@ -28,11 +34,17 @@ export type VoiceAnalyticsGoalsConfig = Record<VoiceAnalyticsGoalKey, string>;
 export type VoiceIntegrationsConfig = {
   webhook_events: VoiceWebhookEvent[];
   analytics_goals: VoiceAnalyticsGoalsConfig;
+  gcal_slot_minutes: number;
+  gcal_buffer_minutes: number;
+  dikidi_instructions: string;
 };
 
 export const DEFAULT_VOICE_INTEGRATIONS_CONFIG: VoiceIntegrationsConfig = {
   webhook_events: [...DEFAULT_VOICE_WEBHOOK_EVENTS],
   analytics_goals: { ...DEFAULT_VOICE_ANALYTICS_GOALS },
+  gcal_slot_minutes: 30,
+  gcal_buffer_minutes: 0,
+  dikidi_instructions: "",
 };
 
 export type VoicePublicAnalyticsConfig = {
@@ -51,6 +63,32 @@ export type VoiceLeadSnapshot = {
   extractedData: Record<string, string>;
 };
 
+export type VoiceSessionBookingRecord = {
+  id: string;
+  provider: "google_calendar" | "yclients";
+  title: string;
+  dateTime: string;
+  service?: string;
+  staff?: string;
+  clientName?: string;
+  clientPhone?: string;
+  clientEmail?: string;
+  eventUrl?: string;
+  createdAt: string;
+};
+
+export type VoiceSessionPaymentRecord = {
+  id: string;
+  provider: "stripe" | "yookassa" | "prodamus";
+  amount: number;
+  currency: string;
+  description: string;
+  paymentUrl?: string;
+  status: "pending" | "paid";
+  createdAt: string;
+  paidAt?: string;
+};
+
 export type VoiceCallContext = {
   sessionId: string;
   agentId: string;
@@ -64,6 +102,8 @@ export type VoiceCallContext = {
   startedAt: string;
   endedAt: string | null;
   lead: VoiceLeadSnapshot | null;
+  bookings?: VoiceSessionBookingRecord[];
+  payments?: VoiceSessionPaymentRecord[];
   summary: string;
   transcript: VoiceTranscriptEntry[];
 };
@@ -96,6 +136,12 @@ export function normalizeVoiceGoalName(value: unknown, fallback: string): string
   return GOAL_NAME_RE.test(trimmed) ? trimmed : fallback;
 }
 
+function clampIntRange(value: unknown, fallback: number, min: number, max: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(num)));
+}
+
 export function readVoiceIntegrationsConfig(raw: unknown): VoiceIntegrationsConfig {
   const source = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
 
@@ -126,6 +172,10 @@ export function readVoiceIntegrationsConfig(raw: unknown): VoiceIntegrationsConf
       lead_captured: normalizeVoiceGoalName(rawGoals.lead_captured, DEFAULT_VOICE_ANALYTICS_GOALS.lead_captured),
       call_ended: normalizeVoiceGoalName(rawGoals.call_ended, DEFAULT_VOICE_ANALYTICS_GOALS.call_ended),
     },
+    gcal_slot_minutes: clampIntRange(source.gcal_slot_minutes, DEFAULT_VOICE_INTEGRATIONS_CONFIG.gcal_slot_minutes, 15, 120),
+    gcal_buffer_minutes: clampIntRange(source.gcal_buffer_minutes, DEFAULT_VOICE_INTEGRATIONS_CONFIG.gcal_buffer_minutes, 0, 60),
+    dikidi_instructions:
+      typeof source.dikidi_instructions === "string" ? source.dikidi_instructions.trim().slice(0, 400) : "",
   };
 }
 
@@ -358,6 +408,23 @@ export function buildVoiceCrmCallNote(ctx: VoiceCallContext): string {
     }
   }
 
+  if (ctx.bookings && ctx.bookings.length > 0) {
+    lines.push("", "📅 Записи:");
+    for (const b of ctx.bookings) {
+      const providerLabel = b.provider === "yclients" ? "YCLIENTS" : "Google Calendar";
+      const parts = [providerLabel, b.title, b.dateTime, b.service, b.staff].filter(Boolean);
+      lines.push(`• ${parts.join(" — ")}`);
+    }
+  }
+
+  if (ctx.payments && ctx.payments.length > 0) {
+    lines.push("", "💳 Платежи:");
+    for (const p of ctx.payments) {
+      const stateLabel = p.status === "paid" ? "оплачен" : "ожидает оплаты";
+      lines.push(`• ${p.amount.toFixed(2)} ${p.currency.toUpperCase()} (${stateLabel}) — ${p.description}`);
+    }
+  }
+
   const summary = ctx.summary.trim();
   if (summary) {
     lines.push("", "📝 Резюме звонка:", summary);
@@ -374,7 +441,11 @@ export function buildVoiceCrmCallNote(ctx: VoiceCallContext): string {
 export function buildVoiceWebhookPayload(
   event: VoiceWebhookEvent | "voice.webhook.test",
   ctx: VoiceCallContext,
-  options?: { test?: boolean },
+  options?: {
+    test?: boolean;
+    booking?: VoiceSessionBookingRecord;
+    payment?: VoiceSessionPaymentRecord;
+  },
 ): Record<string, unknown> {
   const timestamp = new Date().toISOString();
   const base = {
@@ -393,6 +464,22 @@ export function buildVoiceWebhookPayload(
     return {
       ...base,
       startedAt: ctx.startedAt,
+      ...(options?.test ? { test: true } : {}),
+    };
+  }
+
+  if (event === "voice.booking.created") {
+    return {
+      ...base,
+      booking: options?.booking ?? ctx.bookings?.[ctx.bookings.length - 1] ?? null,
+      ...(options?.test ? { test: true } : {}),
+    };
+  }
+
+  if (event === "voice.payment.created" || event === "voice.payment.succeeded") {
+    return {
+      ...base,
+      payment: options?.payment ?? ctx.payments?.[ctx.payments.length - 1] ?? null,
       ...(options?.test ? { test: true } : {}),
     };
   }
@@ -422,6 +509,8 @@ export function buildVoiceWebhookPayload(
     startedAt: ctx.startedAt,
     endedAt: ctx.endedAt,
     lead: ctx.lead,
+    bookings: ctx.bookings ?? [],
+    payments: ctx.payments ?? [],
     summary: ctx.summary,
     transcript,
     ...(options?.test ? { test: true } : {}),

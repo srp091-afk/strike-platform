@@ -1,6 +1,7 @@
 import { after, connection, type NextRequest } from "next/server";
 
 import { clientIp, isRateLimited } from "@/lib/demo-rate-limit";
+import { stripUrlsForVoiceSpeech } from "@/lib/voice/action-cards";
 import { appendVoiceTranscriptEntries } from "@/lib/voice/pipeline";
 import { authorizePublicVoiceSession } from "@/lib/voice/public-auth";
 import { synthesizeVoiceStream } from "@/lib/voice/voices";
@@ -31,7 +32,8 @@ export async function POST(request: NextRequest) {
   } | null;
   const isFiller = body?.filler === true;
   const maxChars = isFiller ? 100 : MAX_TEXT_CHARS;
-  const text = typeof body?.text === "string" ? body.text.trim().slice(0, maxChars) : "";
+  const rawText = typeof body?.text === "string" ? body.text.trim() : "";
+  const text = stripUrlsForVoiceSpeech(rawText).slice(0, maxChars);
   if (!text) {
     return Response.json({ error: "Нужен непустой text." }, { status: 400 });
   }

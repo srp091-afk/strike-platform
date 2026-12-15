@@ -31,6 +31,7 @@ import {
   VoiceIntegrationsTab,
   type VoiceCrmConnectionState,
   type VoiceIntegrationFields,
+  type VoiceIntegrationProviderKey,
 } from "@/components/voice/voice-integrations-tab";
 import { VoicePickerModal, type VoicePreviewTarget } from "@/components/voice/voice-picker-modal";
 import { VoiceSessionsTab } from "@/components/voice/voice-sessions-tab";
@@ -186,6 +187,22 @@ function emptyIntegrationFields(): VoiceIntegrationFields {
     ga4_enabled: false,
     webhook_url: "",
     webhook_secret: "",
+    gcal_calendar_id: "primary",
+    gcal_timezone: "UTC",
+    yclients_platform: "yclients",
+    yclients_company_id: "",
+    yclients_partner_token: "",
+    yclients_user_token: "",
+    dikidi_booking_url: "",
+    stripe_currency: "usd",
+    stripe_secret_key: "",
+    stripe_webhook_secret: "",
+    yookassa_shop_id: "",
+    yookassa_secret_key: "",
+    prodamus_shop_url: "",
+    prodamus_secret_key: "",
+    payment_success_message: "",
+    payment_return_url: "",
   };
 }
 
@@ -231,6 +248,22 @@ function draftFromRecord(record: VoiceAgentRecord): VoiceDraft {
       ga4_enabled: record.ga4_enabled === true,
       webhook_url: record.webhook_url ?? "",
       webhook_secret: record.webhook_secret ?? "",
+      gcal_calendar_id: record.gcal_calendar_id ?? "primary",
+      gcal_timezone: record.gcal_timezone ?? "UTC",
+      yclients_platform: record.yclients_platform === "altegio" ? "altegio" : "yclients",
+      yclients_company_id: record.yclients_company_id ?? "",
+      yclients_partner_token: "",
+      yclients_user_token: "",
+      dikidi_booking_url: record.dikidi_booking_url ?? "",
+      stripe_currency: record.stripe_currency ?? "usd",
+      stripe_secret_key: "",
+      stripe_webhook_secret: "",
+      yookassa_shop_id: record.yookassa_shop_id ?? "",
+      yookassa_secret_key: "",
+      prodamus_shop_url: record.prodamus_shop_url ?? "",
+      prodamus_secret_key: "",
+      payment_success_message: record.payment_success_message ?? "",
+      payment_return_url: record.payment_return_url ?? "",
     },
     config: { ...record.config },
   };
@@ -256,7 +289,9 @@ export function VoiceAgentDialog({
   const [activeTab, setActiveTab] = useState<string>(() => {
     if (initialTab) return normalizeVoiceTab(initialTab);
     if (typeof window !== "undefined") {
-      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      const params = new URLSearchParams(window.location.search);
+      if (params.has("calendar")) return "integrations";
+      const tabParam = params.get("tab");
       if (tabParam) return normalizeVoiceTab(tabParam);
     }
     return "main";
@@ -265,6 +300,12 @@ export function VoiceAgentDialog({
     amoConnected: false,
     pipedriveConnected: false,
     bitrixConnected: false,
+    gcalConnected: false,
+    yclientsConnected: false,
+    stripeConnected: false,
+    stripeWebhookConnected: false,
+    yookassaConnected: false,
+    prodamusConnected: false,
   });
 
   const initial = useMemo<VoiceDraft>(() => {
@@ -473,6 +514,22 @@ export function VoiceAgentDialog({
   useEffect(() => lockBodyScroll(), []);
 
   useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    const calStatus = url.searchParams.get("calendar");
+    if (!calStatus) return;
+    const calMessage = url.searchParams.get("message");
+    url.searchParams.delete("calendar");
+    url.searchParams.delete("message");
+    window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+    if (calStatus === "connected") {
+      toast.success("Google Calendar подключён");
+    } else if (calStatus === "error") {
+      toast.error(calMessage || "Не удалось подключить Google Calendar.");
+    }
+  }, []);
+
+  useEffect(() => {
     return () => {
       if (sessionsRefreshTimerRef.current) {
         clearTimeout(sessionsRefreshTimerRef.current);
@@ -548,6 +605,12 @@ export function VoiceAgentDialog({
           amoConnected: data.agent.amo_connected === true,
           pipedriveConnected: data.agent.pipedrive_connected === true,
           bitrixConnected: data.agent.bitrix_connected === true,
+          gcalConnected: data.agent.gcal_connected === true,
+          yclientsConnected: data.agent.yclients_connected === true,
+          stripeConnected: data.agent.stripe_connected === true,
+          stripeWebhookConnected: data.agent.stripe_webhook_connected === true,
+          yookassaConnected: data.agent.yookassa_connected === true,
+          prodamusConnected: data.agent.prodamus_connected === true,
         });
         setCustomFillersText(loaded.config.thinking_fillers.custom_phrases.join(", "));
         setCustomBackchannelText(loaded.config.backchanneling.custom_phrases.join(", "));
@@ -604,7 +667,7 @@ export function VoiceAgentDialog({
     }));
   }
 
-  function handleCrmDisconnected(provider: "amo" | "pipedrive" | "bitrix") {
+  function handleCrmDisconnected(provider: VoiceIntegrationProviderKey) {
     if (provider === "amo") {
       setCrmStatus((s) => ({ ...s, amoConnected: false }));
       setDraft((c) => ({ ...c, integrations: { ...c.integrations, amo_access_token: "" } }));
@@ -613,10 +676,28 @@ export function VoiceAgentDialog({
       setCrmStatus((s) => ({ ...s, pipedriveConnected: false }));
       setDraft((c) => ({ ...c, integrations: { ...c.integrations, pipedrive_api_token: "" } }));
       setBaseline((c) => ({ ...c, integrations: { ...c.integrations, pipedrive_api_token: "" } }));
-    } else {
+    } else if (provider === "bitrix") {
       setCrmStatus((s) => ({ ...s, bitrixConnected: false }));
       setDraft((c) => ({ ...c, integrations: { ...c.integrations, bitrix_webhook_url: "" } }));
       setBaseline((c) => ({ ...c, integrations: { ...c.integrations, bitrix_webhook_url: "" } }));
+    } else if (provider === "gcal") {
+      setCrmStatus((s) => ({ ...s, gcalConnected: false }));
+    } else if (provider === "yclients") {
+      setCrmStatus((s) => ({ ...s, yclientsConnected: false }));
+      setDraft((c) => ({ ...c, integrations: { ...c.integrations, yclients_partner_token: "", yclients_user_token: "" } }));
+      setBaseline((c) => ({ ...c, integrations: { ...c.integrations, yclients_partner_token: "", yclients_user_token: "" } }));
+    } else if (provider === "stripe") {
+      setCrmStatus((s) => ({ ...s, stripeConnected: false, stripeWebhookConnected: false }));
+      setDraft((c) => ({ ...c, integrations: { ...c.integrations, stripe_secret_key: "", stripe_webhook_secret: "" } }));
+      setBaseline((c) => ({ ...c, integrations: { ...c.integrations, stripe_secret_key: "", stripe_webhook_secret: "" } }));
+    } else if (provider === "yookassa") {
+      setCrmStatus((s) => ({ ...s, yookassaConnected: false }));
+      setDraft((c) => ({ ...c, integrations: { ...c.integrations, yookassa_secret_key: "" } }));
+      setBaseline((c) => ({ ...c, integrations: { ...c.integrations, yookassa_secret_key: "" } }));
+    } else if (provider === "prodamus") {
+      setCrmStatus((s) => ({ ...s, prodamusConnected: false }));
+      setDraft((c) => ({ ...c, integrations: { ...c.integrations, prodamus_secret_key: "" } }));
+      setBaseline((c) => ({ ...c, integrations: { ...c.integrations, prodamus_secret_key: "" } }));
     }
   }
 
@@ -801,6 +882,30 @@ export function VoiceAgentDialog({
         ga4_enabled: intFields.ga4_enabled,
         webhook_url: intFields.webhook_url.trim() || null,
         webhook_secret: intFields.webhook_secret.trim() || null,
+        yclients_platform: intFields.yclients_platform,
+        yclients_company_id: intFields.yclients_company_id.trim() || null,
+        ...(intFields.yclients_partner_token.trim()
+          ? { yclients_partner_token: intFields.yclients_partner_token.trim() }
+          : {}),
+        ...(intFields.yclients_user_token.trim()
+          ? { yclients_user_token: intFields.yclients_user_token.trim() }
+          : {}),
+        dikidi_booking_url: intFields.dikidi_booking_url.trim() || null,
+        stripe_currency: intFields.stripe_currency.trim() || "usd",
+        ...(intFields.stripe_secret_key.trim() ? { stripe_secret_key: intFields.stripe_secret_key.trim() } : {}),
+        ...(intFields.stripe_webhook_secret.trim()
+          ? { stripe_webhook_secret: intFields.stripe_webhook_secret.trim() }
+          : {}),
+        yookassa_shop_id: intFields.yookassa_shop_id.trim() || null,
+        ...(intFields.yookassa_secret_key.trim()
+          ? { yookassa_secret_key: intFields.yookassa_secret_key.trim() }
+          : {}),
+        prodamus_shop_url: intFields.prodamus_shop_url.trim() || null,
+        ...(intFields.prodamus_secret_key.trim()
+          ? { prodamus_secret_key: intFields.prodamus_secret_key.trim() }
+          : {}),
+        payment_success_message: intFields.payment_success_message.trim() || null,
+        payment_return_url: intFields.payment_return_url.trim() || null,
         config: {
           ...effectiveConfig,
           email_recipients: emailRecipients,
@@ -833,6 +938,12 @@ export function VoiceAgentDialog({
         amoConnected: data.agent.amo_connected === true,
         pipedriveConnected: data.agent.pipedrive_connected === true,
         bitrixConnected: data.agent.bitrix_connected === true,
+        gcalConnected: data.agent.gcal_connected === true,
+        yclientsConnected: data.agent.yclients_connected === true,
+        stripeConnected: data.agent.stripe_connected === true,
+        stripeWebhookConnected: data.agent.stripe_webhook_connected === true,
+        yookassaConnected: data.agent.yookassa_connected === true,
+        prodamusConnected: data.agent.prodamus_connected === true,
       });
       setCustomFillersText(savedDraft.config.thinking_fillers.custom_phrases.join(", "));
       setCustomBackchannelText(savedDraft.config.backchanneling.custom_phrases.join(", "));
@@ -2567,6 +2678,22 @@ function VoiceSystemPromptDialog({
   onClose: () => void;
 }) {
   useEffect(() => lockBodyScroll(), []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    const calStatus = url.searchParams.get("calendar");
+    if (!calStatus) return;
+    const calMessage = url.searchParams.get("message");
+    url.searchParams.delete("calendar");
+    url.searchParams.delete("message");
+    window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+    if (calStatus === "connected") {
+      toast.success("Google Calendar подключён");
+    } else if (calStatus === "error") {
+      toast.error(calMessage || "Не удалось подключить Google Calendar.");
+    }
+  }, []);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {

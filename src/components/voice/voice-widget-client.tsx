@@ -23,13 +23,17 @@ const LAUNCHER_POSITION: Record<VoiceWidgetPosition, string> = {
 type HookVisibilityState = "pending" | "shown" | "dismissed";
 
 function notifyHost(
-  type: "ready" | "open" | "close" | "hook",
+  type: "ready" | "open" | "close" | "hook" | "action_card",
   position: VoiceWidgetPosition,
   hasLabel: boolean,
   hookVisible: boolean,
+  actionCardVisible = false,
 ) {
   if (typeof window === "undefined" || window.parent === window) return;
-  window.parent.postMessage({ source: "strike-voice-widget", type, position, hasLabel, hookVisible }, "*");
+  window.parent.postMessage(
+    { source: "strike-voice-widget", type, position, hasLabel, hookVisible, actionCardVisible },
+    "*",
+  );
 }
 
 export function VoiceWidgetClient({
@@ -40,6 +44,7 @@ export function VoiceWidgetClient({
   initialEmbedOrigin?: string | null;
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [actionCardOpen, setActionCardOpen] = useState(false);
   const [hookState, setHookState] = useState<HookVisibilityState>("pending");
   const touchedRef = useRef(false);
   const hasLabel = Boolean(config.widget_launcher_label.trim());
@@ -55,7 +60,7 @@ export function VoiceWidgetClient({
   const open = useCallback(() => {
     setIsOpen(true);
     setHookState((current) => (current === "shown" ? "dismissed" : current));
-    notifyHost("open", config.widget_position, hasLabel, false);
+    notifyHost("open", config.widget_position, hasLabel, false, actionCardOpen);
     trackVoiceWidgetEvent(
       {
         agentId: config.agentId,
@@ -67,11 +72,12 @@ export function VoiceWidgetClient({
       { agent_id: config.agentId, source: "widget" },
       { oncePerSession: true },
     );
-  }, [config.agentId, config.analytics, config.widget_position, hasLabel]);
+  }, [actionCardOpen, config.agentId, config.analytics, config.widget_position, hasLabel]);
 
   const close = useCallback(() => {
     setIsOpen(false);
-    notifyHost("close", config.widget_position, hasLabel, false);
+    setActionCardOpen(false);
+    notifyHost("close", config.widget_position, hasLabel, false, false);
   }, [config.widget_position, hasLabel]);
 
   const dismissHook = useCallback(() => {
@@ -127,13 +133,17 @@ export function VoiceWidgetClient({
       <section
         aria-hidden={!isOpen}
         className={`absolute bottom-3 transition-all duration-300 ease-out ${PANEL_POSITION[config.widget_position]} ${
-          isOpen
-            ? "pointer-events-auto h-[min(580px,calc(100dvh-24px))] w-[min(392px,calc(100vw-24px))] scale-100 opacity-100"
-            : "pointer-events-none h-[min(580px,calc(100dvh-24px))] w-[min(392px,calc(100vw-24px))] scale-90 opacity-0"
-        }`}
+          actionCardOpen
+            ? "h-[min(644px,calc(100dvh-24px))] w-[min(392px,calc(100vw-24px))]"
+            : "h-[min(580px,calc(100dvh-24px))] w-[min(392px,calc(100vw-24px))]"
+        } ${isOpen ? "pointer-events-auto scale-100 opacity-100" : "pointer-events-none scale-90 opacity-0"}`}
       >
         <VoiceSpherePlayer
           embedOrigin={initialEmbedOrigin}
+          onActionCardVisibilityChange={(visible) => {
+            setActionCardOpen(visible);
+            notifyHost("action_card", config.widget_position, hasLabel, false, visible);
+          }}
           onClose={() => {
             touchedRef.current = true;
             close();

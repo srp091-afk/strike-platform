@@ -75,11 +75,66 @@ export async function clearCalendarToken(agentId: string, userId: string) {
   if (error) throw new Error(error.message);
 }
 
-export async function saveCalendarTimezone(agentId: string, userId: string, timezone: string) {
-  if (!isCalendarTimezone(timezone)) throw new Error("Выберите таймзону из списка.");
+export async function saveCalendarSettings(
+  agentId: string,
+  userId: string,
+  patch: { timezone?: string; calendarId?: string },
+) {
+  const updates: Record<string, string> = {};
+  if (patch.timezone !== undefined) {
+    if (!isCalendarTimezone(patch.timezone)) throw new Error("Выберите таймзону из списка.");
+    updates.gcal_timezone = patch.timezone;
+  }
+  if (patch.calendarId !== undefined) {
+    const trimmed = patch.calendarId.trim().slice(0, 256);
+    if (!trimmed) throw new Error("Укажите корректный ID календаря.");
+    updates.gcal_calendar_id = trimmed;
+  }
+  if (Object.keys(updates).length === 0) return;
   const admin = createSupabaseAdminClient();
-  const { error } = await admin.from("agents").update({ gcal_timezone: timezone }).eq("id", agentId).eq("user_id", userId);
+  const { error } = await admin.from("agents").update(updates).eq("id", agentId).eq("user_id", userId);
   if (error) throw new Error(error.message);
+}
+
+export async function saveCalendarTimezone(agentId: string, userId: string, timezone: string) {
+  await saveCalendarSettings(agentId, userId, { timezone });
+}
+
+export type AgentCalendarEntry = {
+  id: string;
+  summary: string;
+  primary: boolean;
+  timeZone?: string;
+};
+
+/** Проверяет подключение Google Calendar и возвращает список доступных для записи календарей. */
+export async function listAgentCalendars(
+  agentId: string,
+): Promise<
+  | { ok: true; calendarId: string; timezone: string; calendars: AgentCalendarEntry[] }
+  | { ok: false; error: string }
+> {
+  try {
+    const agent = await loadCalendarAgent(agentId);
+    if (!agent) return { ok: false, error: "Google Calendar не подключён." };
+    const calendar = calendarApi(agent.refreshToken);
+    const result = await calendar.calendarList.list(
+      { minAccessRole: "writer" },
+      { timeout: 6000 },
+    );
+    const calendars: AgentCalendarEntry[] = (result.data.items ?? [])
+      .filter((item) => typeof item.id === "string" && item.id.trim().length > 0)
+      .map((item) => ({
+        id: String(item.id),
+        summary: (typeof item.summaryOverride === "string" && item.summaryOverride.trim()) || item.summary || String(item.id),
+        primary: item.primary === true,
+        ...(typeof item.timeZone === "string" && item.timeZone ? { timeZone: item.timeZone } : {}),
+      }));
+    return { ok: true, calendarId: agent.calendarId, timezone: agent.timezone, calendars };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Не удалось проверить подключение Google Calendar.";
+    return { ok: false, error: message };
+  }
 }
 
 /** Таймзона, если календарь подключён. Токен наружу не отдаётся. */
@@ -92,10 +147,22 @@ export function calendarSystemRule(timezone: string) {
   return `У тебя подключен Google Календарь. Текущая дата и время: ${currentDateLabel(timezone)}. Если клиент просит записать его, сначала вызови функцию check_availability на нужный день, предложи клиенту 2-3 свободных слота на выбор. Когда он выберет, вызови book_slot.`;
 }
 
-export async function getAvailableSlots(agentId: string, date: string, timezone?: string) {
+function clampCalendarMinutes(value: number | undefined, fallback: number, min: number, max: number) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+export async function getAvailableSlots(
+  agentId: string,
+  date: string,
+  timezone?: string,
+  options?: { slotMinutes?: number; bufferMinutes?: number },
+) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Нужна дата в формате YYYY-MM-DD.");
   const agent = await requireCalendarAgent(agentId);
   const zone = timezone && isCalendarTimezone(timezone) ? timezone : agent.timezone;
+  const slotMinutes = clampCalendarMinutes(options?.slotMinutes, SLOT_MINUTES, 15, 120);
+  const bufferMs = clampCalendarMinutes(options?.bufferMinutes, 0, 0, 60) * 60_000;
   const windowStart = zonedInstant(date, 9, 0, zone);
   const windowEnd = zonedInstant(date, 18, 0, zone);
   const calendar = calendarApi(agent.refreshToken);
@@ -115,10 +182,12 @@ export async function getAvailableSlots(agentId: string, date: string, timezone?
     .filter((item) => item.end > item.start);
 
   const slots: string[] = [];
-  for (let minute = DAY_START; minute + SLOT_MINUTES <= DAY_END; minute += SLOT_MINUTES) {
+  for (let minute = DAY_START; minute + slotMinutes <= DAY_END; minute += slotMinutes) {
     const start = zonedInstant(date, Math.floor(minute / 60), minute % 60, zone);
-    const end = new Date(start.getTime() + SLOT_MINUTES * 60_000);
-    const overlaps = blocks.some((block) => start.getTime() < block.end && end.getTime() > block.start);
+    const end = new Date(start.getTime() + slotMinutes * 60_000);
+    const overlaps = blocks.some(
+      (block) => start.getTime() < block.end + bufferMs && end.getTime() > block.start - bufferMs,
+    );
     if (overlaps) continue;
     const startLabel = formatClock(start, zone);
     const endLabel = formatClock(end, zone);
@@ -157,7 +226,12 @@ export async function bookAppointment(
   };
 }
 
-export async function runCalendarTool(name: string, rawArgs: string, agentId: string) {
+export async function runCalendarTool(
+  name: string,
+  rawArgs: string,
+  agentId: string,
+  options?: { slotMinutes?: number; bufferMinutes?: number },
+) {
   let args: Record<string, unknown> = {};
   try {
     const parsed = JSON.parse(rawArgs) as unknown;
@@ -168,7 +242,7 @@ export async function runCalendarTool(name: string, rawArgs: string, agentId: st
   try {
     if (name === "check_availability") {
       const date = typeof args.date === "string" ? args.date : "";
-      const slots = await getAvailableSlots(agentId, date);
+      const slots = await getAvailableSlots(agentId, date, undefined, options);
       return JSON.stringify({
         ok: true,
         date,

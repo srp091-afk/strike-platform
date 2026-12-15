@@ -6,6 +6,12 @@ import { assertCanCreateAgent } from "@/lib/access";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { readAmoDomain } from "@/lib/amocrm";
 import { readBitrixWebhook } from "@/lib/bitrix24";
+import {
+  readPaymentReturnUrl,
+  readPaymentSecret,
+  readProdamusShopUrl,
+  readStripeCurrency,
+} from "@/lib/payments";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getDemoVoiceSecondsUsed, isDemoSlugAvailable } from "@/lib/voice/demo";
 import { sanitizeDemoConfigForSave } from "@/lib/voice/demo-utils";
@@ -16,6 +22,12 @@ import {
 } from "@/lib/voice/integrations";
 import { parseEmailRecipients } from "@/lib/voice/lead-integrations";
 import { readGa4MeasurementId, readYmCounterId } from "@/lib/widget-analytics";
+import {
+  readDikidiBookingUrl,
+  readYclientsCompanyId,
+  readYclientsPlatform,
+  readYclientsToken,
+} from "@/lib/yclients";
 import {
   DEFAULT_VOICE_CONFIG,
   DEFAULT_VOICE_SYSTEM_PROMPT,
@@ -59,10 +71,10 @@ function isMissingAmbienceMigration(message: string) {
 const VOICE_AGENT_BASE_SELECT =
   "id, agent_type, name, system_prompt, model, temperature, is_active, telegram_chat_id, notify_email_enabled, notify_email_address, created_at";
 
-const VOICE_AGENT_FULL_SELECT = `${VOICE_AGENT_BASE_SELECT}, amo_domain, amo_access_token, amo_pipeline_id, amo_handoff_status_id, pipedrive_api_token, pipedrive_pipeline_id, pipedrive_handoff_stage_id, bitrix_webhook_url, bitrix_openline_id, bitrix_responsible_id, bitrix_handoff_status_id, ym_counter_id, ga4_measurement_id, ga4_enabled, webhook_url, webhook_secret`;
+const VOICE_AGENT_FULL_SELECT = `${VOICE_AGENT_BASE_SELECT}, amo_domain, amo_access_token, amo_pipeline_id, amo_handoff_status_id, pipedrive_api_token, pipedrive_pipeline_id, pipedrive_handoff_stage_id, bitrix_webhook_url, bitrix_openline_id, bitrix_responsible_id, bitrix_handoff_status_id, ym_counter_id, ga4_measurement_id, ga4_enabled, webhook_url, webhook_secret, gcal_refresh_token, gcal_calendar_id, gcal_timezone, yclients_platform, yclients_company_id, yclients_partner_token, yclients_user_token, dikidi_booking_url, stripe_secret_key, stripe_webhook_secret, stripe_currency, yookassa_shop_id, yookassa_secret_key, prodamus_shop_url, prodamus_secret_key, payment_success_message, payment_return_url`;
 
 function isMissingAgentIntegrationColumn(message: string) {
-  return /amo_domain|amo_access_token|amo_pipeline_id|amo_handoff_status_id|pipedrive_api_token|pipedrive_pipeline_id|pipedrive_handoff_stage_id|bitrix_webhook_url|bitrix_openline_id|bitrix_responsible_id|bitrix_handoff_status_id|ym_counter_id|ga4_measurement_id|ga4_enabled|webhook_url|webhook_secret|schema cache/i.test(
+  return /amo_domain|amo_access_token|amo_pipeline_id|amo_handoff_status_id|pipedrive_api_token|pipedrive_pipeline_id|pipedrive_handoff_stage_id|bitrix_webhook_url|bitrix_openline_id|bitrix_responsible_id|bitrix_handoff_status_id|ym_counter_id|ga4_measurement_id|ga4_enabled|webhook_url|webhook_secret|gcal_|yclients_|dikidi_|stripe_|yookassa_|prodamus_|payment_|schema cache/i.test(
     message,
   );
 }
@@ -317,6 +329,20 @@ function buildAgentIntegrationsPatch(input: {
   ga4_enabled?: boolean;
   webhook_url?: string | null;
   webhook_secret?: string | null;
+  yclients_platform?: string | null;
+  yclients_company_id?: string | null;
+  yclients_partner_token?: string | null;
+  yclients_user_token?: string | null;
+  dikidi_booking_url?: string | null;
+  stripe_currency?: string | null;
+  stripe_secret_key?: string | null;
+  stripe_webhook_secret?: string | null;
+  yookassa_shop_id?: string | null;
+  yookassa_secret_key?: string | null;
+  prodamus_shop_url?: string | null;
+  prodamus_secret_key?: string | null;
+  payment_success_message?: string | null;
+  payment_return_url?: string | null;
 }): Record<string, unknown> {
   const patch: Record<string, unknown> = {};
 
@@ -390,6 +416,89 @@ function buildAgentIntegrationsPatch(input: {
   if (input.webhook_secret !== undefined) {
     const secret = (input.webhook_secret ?? "").trim().slice(0, 200);
     patch.webhook_secret = secret || null;
+  }
+
+  if (input.yclients_platform !== undefined) {
+    const platform = readYclientsPlatform(input.yclients_platform ?? "");
+    if (!platform) throw new VoiceAgentError("Платформа записи должна быть YCLIENTS или Altegio.", 400);
+    patch.yclients_platform = platform;
+  }
+  if (input.yclients_company_id !== undefined) {
+    const companyId = readYclientsCompanyId(input.yclients_company_id ?? "");
+    if (companyId === null) throw new VoiceAgentError("ID филиала YCLIENTS должен содержать только цифры.", 400);
+    patch.yclients_company_id = companyId || null;
+  }
+  if (typeof input.yclients_partner_token === "string" && input.yclients_partner_token.trim()) {
+    const token = readYclientsToken(input.yclients_partner_token);
+    if (token === null) throw new VoiceAgentError("Partner Token YCLIENTS некорректен (8–500 символов без пробелов).", 400);
+    if (token) patch.yclients_partner_token = token;
+  }
+  if (typeof input.yclients_user_token === "string" && input.yclients_user_token.trim()) {
+    const token = readYclientsToken(input.yclients_user_token);
+    if (token === null) throw new VoiceAgentError("User Token YCLIENTS некорректен (8–500 символов без пробелов).", 400);
+    if (token) patch.yclients_user_token = token;
+  }
+
+  if (input.dikidi_booking_url !== undefined) {
+    const dikidi = readDikidiBookingUrl(input.dikidi_booking_url ?? "");
+    if (dikidi === null) {
+      throw new VoiceAgentError("Ссылка DIKIDI должна начинаться с https:// и вести на dikidi.net / dikidi.ru / dikidi.app.", 400);
+    }
+    patch.dikidi_booking_url = dikidi || null;
+  }
+
+  if (input.stripe_currency !== undefined) {
+    const currency = readStripeCurrency(input.stripe_currency ?? "");
+    if (currency === null) throw new VoiceAgentError("Валюта Stripe должна быть USD, EUR, GBP или GEL.", 400);
+    patch.stripe_currency = currency;
+  }
+  if (typeof input.stripe_secret_key === "string" && input.stripe_secret_key.trim()) {
+    const key = readPaymentSecret(input.stripe_secret_key);
+    if (key === null) throw new VoiceAgentError("Некорректный Secret Key Stripe.", 400);
+    if (key) patch.stripe_secret_key = key;
+  }
+  if (typeof input.stripe_webhook_secret === "string" && input.stripe_webhook_secret.trim()) {
+    const whsec = readPaymentSecret(input.stripe_webhook_secret);
+    if (whsec === null) throw new VoiceAgentError("Некорректный Webhook Secret Stripe.", 400);
+    if (whsec) patch.stripe_webhook_secret = whsec;
+  }
+
+  if (input.yookassa_shop_id !== undefined) {
+    const trimmed = (input.yookassa_shop_id ?? "").trim();
+    if (trimmed && !/^\d{1,20}$/.test(trimmed)) {
+      throw new VoiceAgentError("Shop ID ЮKassa должен содержать только цифры.", 400);
+    }
+    patch.yookassa_shop_id = trimmed || null;
+  }
+  if (typeof input.yookassa_secret_key === "string" && input.yookassa_secret_key.trim()) {
+    const key = readPaymentSecret(input.yookassa_secret_key);
+    if (key === null) throw new VoiceAgentError("Некорректный секретный ключ ЮKassa.", 400);
+    if (key) patch.yookassa_secret_key = key;
+  }
+
+  if (input.prodamus_shop_url !== undefined) {
+    const url = readProdamusShopUrl(input.prodamus_shop_url ?? "");
+    if (url === null) {
+      throw new VoiceAgentError("URL платёжной страницы Продамус должен быть вида https://....payform.ru.", 400);
+    }
+    patch.prodamus_shop_url = url || null;
+  }
+  if (typeof input.prodamus_secret_key === "string" && input.prodamus_secret_key.trim()) {
+    const key = readPaymentSecret(input.prodamus_secret_key);
+    if (key === null) throw new VoiceAgentError("Некорректный секретный ключ Продамус.", 400);
+    if (key) patch.prodamus_secret_key = key;
+  }
+
+  if (input.payment_success_message !== undefined) {
+    const msg = (input.payment_success_message ?? "").trim().slice(0, 2000);
+    patch.payment_success_message = msg || null;
+  }
+  if (input.payment_return_url !== undefined) {
+    const returnUrl = readPaymentReturnUrl(input.payment_return_url ?? "");
+    if (returnUrl === null) {
+      throw new VoiceAgentError("URL возврата после оплаты должен начинаться с https://.", 400);
+    }
+    patch.payment_return_url = returnUrl || null;
   }
 
   return patch;
@@ -471,6 +580,66 @@ function mapVoiceAgentRow(
     ga4_enabled: agentRow.ga4_enabled === true,
     webhook_url: typeof agentRow.webhook_url === "string" && agentRow.webhook_url ? agentRow.webhook_url : null,
     webhook_secret: typeof agentRow.webhook_secret === "string" && agentRow.webhook_secret ? agentRow.webhook_secret : null,
+    gcal_connected: Boolean(typeof agentRow.gcal_refresh_token === "string" && agentRow.gcal_refresh_token.trim()),
+    gcal_calendar_id:
+      typeof agentRow.gcal_calendar_id === "string" && agentRow.gcal_calendar_id.trim()
+        ? agentRow.gcal_calendar_id.trim()
+        : "primary",
+    gcal_timezone:
+      typeof agentRow.gcal_timezone === "string" && agentRow.gcal_timezone.trim() ? agentRow.gcal_timezone.trim() : "UTC",
+    yclients_connected: Boolean(
+      typeof agentRow.yclients_company_id === "string" &&
+        agentRow.yclients_company_id.trim() &&
+        typeof agentRow.yclients_partner_token === "string" &&
+        agentRow.yclients_partner_token.trim() &&
+        typeof agentRow.yclients_user_token === "string" &&
+        agentRow.yclients_user_token.trim(),
+    ),
+    yclients_platform: agentRow.yclients_platform === "altegio" ? "altegio" : "yclients",
+    yclients_company_id:
+      typeof agentRow.yclients_company_id === "string" && agentRow.yclients_company_id.trim()
+        ? agentRow.yclients_company_id.trim()
+        : null,
+    dikidi_booking_url:
+      typeof agentRow.dikidi_booking_url === "string" && agentRow.dikidi_booking_url.trim()
+        ? agentRow.dikidi_booking_url.trim()
+        : null,
+    stripe_connected: Boolean(typeof agentRow.stripe_secret_key === "string" && agentRow.stripe_secret_key.trim()),
+    stripe_webhook_connected: Boolean(
+      typeof agentRow.stripe_webhook_secret === "string" && agentRow.stripe_webhook_secret.trim(),
+    ),
+    stripe_currency:
+      typeof agentRow.stripe_currency === "string" && agentRow.stripe_currency.trim()
+        ? agentRow.stripe_currency.trim().toLowerCase()
+        : "usd",
+    yookassa_connected: Boolean(
+      typeof agentRow.yookassa_shop_id === "string" &&
+        agentRow.yookassa_shop_id.trim() &&
+        typeof agentRow.yookassa_secret_key === "string" &&
+        agentRow.yookassa_secret_key.trim(),
+    ),
+    yookassa_shop_id:
+      typeof agentRow.yookassa_shop_id === "string" && agentRow.yookassa_shop_id.trim()
+        ? agentRow.yookassa_shop_id.trim()
+        : null,
+    prodamus_connected: Boolean(
+      typeof agentRow.prodamus_shop_url === "string" &&
+        agentRow.prodamus_shop_url.trim() &&
+        typeof agentRow.prodamus_secret_key === "string" &&
+        agentRow.prodamus_secret_key.trim(),
+    ),
+    prodamus_shop_url:
+      typeof agentRow.prodamus_shop_url === "string" && agentRow.prodamus_shop_url.trim()
+        ? agentRow.prodamus_shop_url.trim()
+        : null,
+    payment_success_message:
+      typeof agentRow.payment_success_message === "string" && agentRow.payment_success_message.trim()
+        ? agentRow.payment_success_message.trim()
+        : null,
+    payment_return_url:
+      typeof agentRow.payment_return_url === "string" && agentRow.payment_return_url.trim()
+        ? agentRow.payment_return_url.trim()
+        : null,
     created_at: typeof agentRow.created_at === "string" ? agentRow.created_at : new Date().toISOString(),
     config: readVoiceConfig(configRow),
     demo_used_seconds: demoUsedSeconds,

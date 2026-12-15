@@ -20,6 +20,7 @@ const VOICE_EMBED_SCRIPT = `(function () {
   var open = false;
   var hasLabel = true;
   var hookVisible = false;
+  var actionCardVisible = false;
   var frame = document.createElement("iframe");
   var style = frame.style;
 
@@ -49,7 +50,7 @@ const VOICE_EMBED_SCRIPT = `(function () {
     var gap = "8px";
     if (open) {
       style.width = narrow ? "calc(100vw - 16px)" : "min(416px, calc(100vw - 16px))";
-      style.height = "min(604px, calc(100dvh - 16px))";
+      style.height = actionCardVisible ? "min(668px, calc(100dvh - 16px))" : "min(604px, calc(100dvh - 16px))";
     } else if (hookVisible) {
       style.width = narrow ? "calc(100vw - 16px)" : "352px";
       style.height = "240px";
@@ -119,11 +120,15 @@ const VOICE_EMBED_SCRIPT = `(function () {
     if (positions.indexOf(data.position) !== -1) position = data.position;
     if (typeof data.hasLabel === "boolean") hasLabel = data.hasLabel;
     if (typeof data.hookVisible === "boolean") hookVisible = data.hookVisible;
+    if (typeof data.actionCardVisible === "boolean") actionCardVisible = data.actionCardVisible;
     if (data.type === "open") {
       open = true;
       hookVisible = false;
     }
-    if (data.type === "close") open = false;
+    if (data.type === "close") {
+      open = false;
+      actionCardVisible = false;
+    }
     if (data.type === "ready") {
       style.opacity = "1";
       style.pointerEvents = "auto";

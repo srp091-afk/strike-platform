@@ -7,9 +7,11 @@ import { DemoBrandHeader } from "@/components/demo/demo-brand-header";
 import { DemoLanguageHeaderSwitcher, DemoLanguageStartOverlay } from "@/components/demo/demo-language-selector";
 import { DemoPoweredBadge } from "@/components/demo/demo-powered-badge";
 import { PlasmaSphere, type PlasmaState } from "@/components/demo/plasma-sphere";
+import { VoiceActionCard } from "@/components/voice/voice-action-card";
 import { useVoiceSession } from "@/hooks/use-voice-session";
 import { cn } from "@/lib/utils";
 import { trackVoiceWidgetEvent } from "@/lib/widget-analytics";
+import type { VoiceActionCardData } from "@/lib/voice/action-cards";
 import type { PublicDemoPayload } from "@/lib/voice/demo";
 import {
   DEFAULT_DEMO_LANGUAGE,
@@ -211,6 +213,8 @@ export function AgentDemoClient({
     lastReply,
     isMicPaused,
     micDenied,
+    activeActionCard,
+    dismissActionCard,
     idleNotice,
     error,
     supported,
@@ -344,6 +348,23 @@ export function AgentDemoClient({
   const hasHeader = Boolean(demo.logoUrl || demo.brandName.trim());
   const overlayDimmed = showStartPicker && !isPickerClosing;
 
+  const handleDemoActionCardClick = useCallback(
+    (card: VoiceActionCardData) => {
+      const eventName = card.type === "payment_link" ? "voice_payment_clicked" : "voice_booking_clicked";
+      trackVoiceWidgetEvent(
+        {
+          agentId: demo.slug,
+          ymCounterId: demo.analytics.ymCounterId,
+          ga4MeasurementId: demo.analytics.ga4MeasurementId,
+          ga4Enabled: demo.analytics.ga4Enabled,
+        },
+        eventName,
+        { agent_id: demo.slug, card_type: card.type, provider: card.provider, source: "demo" },
+      );
+    },
+    [demo.analytics.ga4Enabled, demo.analytics.ga4MeasurementId, demo.analytics.ymCounterId, demo.slug],
+  );
+
   return (
     <div
       className={cn(
@@ -432,6 +453,18 @@ export function AgentDemoClient({
           overlayDimmed ? "pointer-events-none opacity-45" : "opacity-100",
         )}
       >
+        {activeActionCard ? (
+          <VoiceActionCard
+            card={activeActionCard}
+            variant="demo"
+            theme={demo.theme}
+            accentColor={demo.accentColor}
+            dir={dir}
+            onDismiss={dismissActionCard}
+            onActionClick={handleDemoActionCardClick}
+            className="max-w-xl"
+          />
+        ) : null}
         <p
           dir={dir}
           className={cn("flex items-center gap-1.5 text-xs tracking-wide", isLight ? "text-slate-500" : "text-zinc-500")}

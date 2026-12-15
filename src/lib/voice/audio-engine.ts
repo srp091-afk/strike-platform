@@ -1,10 +1,12 @@
 import { analyzeBackchannelTranscript, type BackchannelContextKind } from "@/lib/voice/fillers";
+import { validateVoiceActionCard, type VoiceActionCardData } from "@/lib/voice/action-cards";
 
 export type VoiceEngineStatus = "idle" | "listening" | "thinking" | "speaking";
 
 export type VoiceChatChunkEvent =
   | { type: "delta"; text: string }
   | { type: "lead_captured" }
+  | { type: "action_card"; card: VoiceActionCardData }
   | { type: "done"; text?: string; tokens?: number; ttftMs?: number; ragMs?: number }
   | { type: "error"; error: string };
 
@@ -274,6 +276,7 @@ export class NdjsonChatStreamParser {
       const data = JSON.parse(line) as {
         type?: unknown;
         text?: unknown;
+        card?: unknown;
         tokens?: unknown;
         ttftMs?: unknown;
         ragMs?: unknown;
@@ -284,6 +287,10 @@ export class NdjsonChatStreamParser {
       }
       if (data.type === "lead_captured") {
         return { type: "lead_captured" };
+      }
+      if (data.type === "action_card") {
+        const card = validateVoiceActionCard(data.card);
+        return card ? { type: "action_card", card } : null;
       }
       if (data.type === "done") {
         return {

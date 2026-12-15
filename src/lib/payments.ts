@@ -251,9 +251,30 @@ export async function handlePaymentSucceeded(agentId: string, paymentId: string,
   const currency = row.currency.toUpperCase();
   const notice = agent?.successMessage.trim()
     || `Оплата ${amount.toFixed(2)} ${currency} за «${row.description}» успешно получена! Спасибо!`;
-  await notifyPaidChat(agent, row, notice);
-  await emitPaymentWebhook(agentId, row, notice);
-  const crmNote = `💳 Оплата получена (${providerLabel(isProvider(row.provider) ? row.provider : "stripe")}): ${amount.toFixed(2)} ${currency} — ${row.description}`;
+  const paidProvider = isProvider(row.provider) ? row.provider : "stripe";
+  if (row.channel === "voice") {
+    const { dispatchVoicePaymentSucceeded } = await import("@/lib/voice/integrations-dispatch");
+    await dispatchVoicePaymentSucceeded({
+      agentId,
+      sessionId: row.chat_id,
+      payment: {
+        id: row.id,
+        provider: paidProvider,
+        amount,
+        currency,
+        description: row.description,
+        status: "paid",
+        createdAt: paidAt,
+        paidAt,
+      },
+    }).catch((err) => {
+      console.error("[payments] voice dispatch", agentId, paymentId, err instanceof Error ? err.message : err);
+    });
+  } else {
+    await notifyPaidChat(agent, row, notice);
+    await emitPaymentWebhook(agentId, row, notice);
+  }
+  const crmNote = `💳 Оплата получена (${providerLabel(paidProvider)}): ${amount.toFixed(2)} ${currency} — ${row.description}`;
   await Promise.all([
     noteAmoPayment(agentId, row.chat_id, crmNote),
     notePipedrivePayment(agentId, row.chat_id, crmNote),
@@ -310,6 +331,8 @@ async function createPaymentLink(
   if (saved.error) return { ok: false as const, error: "Ссылка создана, но не сохранилась." };
   return {
     ok: true as const,
+    payment_id: draft.id,
+    provider,
     payment_url: link.paymentUrl,
     amount: input.amount,
     currency: input.currency.toUpperCase(),

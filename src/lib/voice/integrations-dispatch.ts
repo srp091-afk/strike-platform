@@ -33,6 +33,9 @@ import {
   type VoiceCallContext,
   type VoiceIntegrationsConfig,
   type VoiceLeadSnapshot,
+  type VoiceSessionBookingRecord,
+  type VoiceSessionPaymentRecord,
+  type VoiceWebhookEvent,
 } from "@/lib/voice/integrations";
 import {
   createSessionDeduplicator,
@@ -88,6 +91,197 @@ function readLeadSnapshot(raw: unknown): VoiceLeadSnapshot | null {
     return null;
   }
   return { name, phone, email, messenger, reason, extractedData };
+}
+
+function readBookingRecords(raw: unknown): VoiceSessionBookingRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const items: VoiceSessionBookingRecord[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const row = entry as Record<string, unknown>;
+    const id = typeof row.id === "string" ? row.id : "";
+    const provider = row.provider === "yclients" ? "yclients" : row.provider === "google_calendar" ? "google_calendar" : null;
+    const title = typeof row.title === "string" ? row.title : "";
+    const dateTime = typeof row.dateTime === "string" ? row.dateTime : "";
+    if (!id || !provider || !title) continue;
+    items.push({
+      id,
+      provider,
+      title,
+      dateTime,
+      ...(typeof row.service === "string" ? { service: row.service } : {}),
+      ...(typeof row.staff === "string" ? { staff: row.staff } : {}),
+      ...(typeof row.clientName === "string" ? { clientName: row.clientName } : {}),
+      ...(typeof row.clientPhone === "string" ? { clientPhone: row.clientPhone } : {}),
+      ...(typeof row.clientEmail === "string" ? { clientEmail: row.clientEmail } : {}),
+      ...(typeof row.eventUrl === "string" ? { eventUrl: row.eventUrl } : {}),
+      createdAt: typeof row.createdAt === "string" ? row.createdAt : new Date().toISOString(),
+    });
+  }
+  return items;
+}
+
+function readPaymentRecords(raw: unknown): VoiceSessionPaymentRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const items: VoiceSessionPaymentRecord[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const row = entry as Record<string, unknown>;
+    const id = typeof row.id === "string" ? row.id : "";
+    const provider =
+      row.provider === "stripe" || row.provider === "yookassa" || row.provider === "prodamus" ? row.provider : null;
+    const amount = Number(row.amount);
+    const currency = typeof row.currency === "string" ? row.currency : "";
+    const description = typeof row.description === "string" ? row.description : "";
+    if (!id || !provider || !Number.isFinite(amount)) continue;
+    items.push({
+      id,
+      provider,
+      amount,
+      currency,
+      description,
+      ...(typeof row.paymentUrl === "string" ? { paymentUrl: row.paymentUrl } : {}),
+      status: row.status === "paid" ? "paid" : "pending",
+      createdAt: typeof row.createdAt === "string" ? row.createdAt : new Date().toISOString(),
+      ...(typeof row.paidAt === "string" ? { paidAt: row.paidAt } : {}),
+    });
+  }
+  return items;
+}
+
+export async function recordVoiceSessionBooking(sessionId: string, booking: VoiceSessionBookingRecord): Promise<void> {
+  const current = await readSessionSyncState(sessionId);
+  const existing = readBookingRecords(current.bookings).filter((item) => item.id !== booking.id);
+  await mergeSessionSyncState(sessionId, {
+    bookings: [...existing, booking].slice(-20),
+  });
+}
+
+export async function recordVoiceSessionPayment(sessionId: string, payment: VoiceSessionPaymentRecord): Promise<void> {
+  const current = await readSessionSyncState(sessionId);
+  const existing = readPaymentRecords(current.payments);
+  const idx = existing.findIndex((item) => item.id === payment.id);
+  const next =
+    idx >= 0
+      ? existing.map((item, i) => (i === idx ? { ...item, ...payment } : item))
+      : [...existing, payment].slice(-20);
+  await mergeSessionSyncState(sessionId, {
+    payments: next,
+  });
+}
+
+async function sendSingleSessionEventWebhook(input: {
+  agentId: string;
+  sessionId: string;
+  event: VoiceWebhookEvent;
+  booking?: VoiceSessionBookingRecord;
+  payment?: VoiceSessionPaymentRecord;
+}) {
+  try {
+    const admin = createSupabaseAdminClient();
+    const [agentRes, configRes, sessionRes] = await Promise.all([
+      admin.from("agents").select("name").eq("id", input.agentId).maybeSingle(),
+      admin.from("voice_agent_configs").select("language, integrations_config").eq("agent_id", input.agentId).maybeSingle(),
+      admin
+        .from("voice_sessions")
+        .select("source, origin_host, page_url, language_detected, started_at, duration_seconds")
+        .eq("id", input.sessionId)
+        .eq("agent_id", input.agentId)
+        .maybeSingle(),
+    ]);
+    const configRow =
+      configRes.error && /integrations_config|schema cache/i.test(configRes.error.message)
+        ? null
+        : (configRes.data as Record<string, unknown> | null);
+    const integrationsConfig = readVoiceIntegrationsConfig(configRow?.integrations_config);
+    if (!isVoiceWebhookEventEnabled(integrationsConfig, input.event)) return;
+
+    const webhook = await loadAgentWebhook(input.agentId);
+    if (!webhook) return;
+
+    const sRow = (sessionRes.data as Record<string, unknown> | null) ?? {};
+    const ctx: VoiceCallContext = {
+      sessionId: input.sessionId,
+      agentId: input.agentId,
+      agentName:
+        typeof agentRes.data?.name === "string" && agentRes.data.name.trim()
+          ? agentRes.data.name.trim()
+          : "Голосовой агент",
+      source: sRow.source === "demo" ? "demo" : "widget",
+      originHost: typeof sRow.origin_host === "string" ? sRow.origin_host : null,
+      pageUrl: typeof sRow.page_url === "string" ? sRow.page_url : null,
+      language:
+        typeof sRow.language_detected === "string" && sRow.language_detected
+          ? sRow.language_detected
+          : typeof configRow?.language === "string"
+            ? configRow.language
+            : "auto",
+      durationSec: Number(sRow.duration_seconds ?? 0) || 0,
+      status: "active",
+      startedAt: typeof sRow.started_at === "string" ? sRow.started_at : new Date().toISOString(),
+      endedAt: null,
+      lead: null,
+      summary: "",
+      transcript: [],
+    };
+
+    const payload = buildVoiceWebhookPayload(input.event, ctx, {
+      booking: input.booking,
+      payment: input.payment,
+    });
+    const res = await sendVoiceWebhookRequest({
+      url: webhook.webhook_url,
+      secret: webhook.webhook_secret,
+      payload,
+    });
+    if (!res.ok) {
+      console.error("[voice webhook]", input.event, input.agentId, res.status, res.error);
+    }
+  } catch (error) {
+    console.error("[voice webhook]", input.event, input.agentId, error instanceof Error ? error.message : error);
+  }
+}
+
+export async function dispatchVoiceBookingCreated(input: {
+  agentId: string;
+  sessionId: string;
+  booking: VoiceSessionBookingRecord;
+}): Promise<void> {
+  await recordVoiceSessionBooking(input.sessionId, input.booking).catch(() => undefined);
+  await sendSingleSessionEventWebhook({
+    agentId: input.agentId,
+    sessionId: input.sessionId,
+    event: "voice.booking.created",
+    booking: input.booking,
+  });
+}
+
+export async function dispatchVoicePaymentCreated(input: {
+  agentId: string;
+  sessionId: string;
+  payment: VoiceSessionPaymentRecord;
+}): Promise<void> {
+  await recordVoiceSessionPayment(input.sessionId, input.payment).catch(() => undefined);
+  await sendSingleSessionEventWebhook({
+    agentId: input.agentId,
+    sessionId: input.sessionId,
+    event: "voice.payment.created",
+    payment: input.payment,
+  });
+}
+
+export async function dispatchVoicePaymentSucceeded(input: {
+  agentId: string;
+  sessionId: string;
+  payment: VoiceSessionPaymentRecord;
+}): Promise<void> {
+  await recordVoiceSessionPayment(input.sessionId, input.payment).catch(() => undefined);
+  await sendSingleSessionEventWebhook({
+    agentId: input.agentId,
+    sessionId: input.sessionId,
+    event: "voice.payment.succeeded",
+    payment: input.payment,
+  });
 }
 
 async function readSessionSyncState(sessionId: string): Promise<Record<string, unknown>> {
@@ -377,6 +571,8 @@ export async function dispatchVoiceSessionEnded(input: {
 
         const transcript = readTranscriptEntries(sessionRow.transcript);
         let lead = readLeadSnapshot(syncState.lead_snapshot);
+        const bookings = readBookingRecords(syncState.bookings);
+        const payments = readPaymentRecords(syncState.payments);
 
         if (!lead && typeof sessionRow.lead_submission_id === "string" && sessionRow.lead_submission_id) {
           const { data: sub } = await admin
@@ -415,7 +611,7 @@ export async function dispatchVoiceSessionEnded(input: {
             ? agentRes.data.name.trim()
             : "Голосовой агент";
 
-        if (transcript.length === 0 && !lead) {
+        if (transcript.length === 0 && !lead && bookings.length === 0 && payments.length === 0) {
           return true;
         }
 
@@ -447,6 +643,8 @@ export async function dispatchVoiceSessionEnded(input: {
           startedAt: typeof sessionRow.started_at === "string" ? sessionRow.started_at : new Date().toISOString(),
           endedAt: typeof sessionRow.ended_at === "string" ? sessionRow.ended_at : new Date().toISOString(),
           lead,
+          bookings,
+          payments,
           summary,
           transcript,
         };

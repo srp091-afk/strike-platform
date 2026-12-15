@@ -2,10 +2,18 @@ import "server-only";
 
 import type OpenAI from "openai";
 
+import { currentDateLabel, isCalendarTimezone } from "@/lib/calendar-timezones";
 import { normalizeAgentModel } from "@/lib/agent-models";
 import { withKnowledge } from "@/lib/knowledge";
 import { getOpenAI } from "@/lib/openai";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+import {
+  buildActiveVoiceToolDefinitions,
+  buildVoiceIntegrationsSystemRules,
+  normalizeActionCardUrl,
+  type VoiceActionCardData,
+  type VoiceToolCapabilities,
+} from "@/lib/voice/action-cards";
 import { checkVoiceStartAllowance, syncVoiceSessionBilling } from "@/lib/voice/billing";
 import {
   buildDemoLanguageSystemDirective,
@@ -18,13 +26,9 @@ import {
   type VoicePublicAnalyticsConfig,
 } from "@/lib/voice/integrations";
 import { dispatchVoiceSessionEnded } from "@/lib/voice/integrations-dispatch";
-import {
-  captureVoiceLead,
-  VOICE_LEAD_SYSTEM_RULE,
-  VOICE_NOTIFY_MANAGER_CHAT_TOOL,
-  VOICE_NOTIFY_MANAGER_RESPONSE_TOOL,
-} from "@/lib/voice/lead-capture";
+import { VOICE_LEAD_SYSTEM_RULE } from "@/lib/voice/lead-capture";
 import { signVoiceSessionToken } from "@/lib/voice/security";
+import { executeVoiceToolCall } from "@/lib/voice/voice-tools";
 import {
   DEFAULT_VOICE_SYSTEM_PROMPT,
   matchVoiceSpeechPreset,
@@ -105,6 +109,12 @@ export type LoadedVoiceAgent = {
   notifyEmailEnabled: boolean;
   notifyEmailAddress: string | null;
   hasExternalLeadTarget: boolean;
+  gcalConnected: boolean;
+  gcalTimezone: string;
+  yclientsConnected: boolean;
+  dikidiBookingUrl: string | null;
+  paymentsConnected: boolean;
+  paymentProviders: string[];
   analytics: VoicePublicAnalyticsConfig;
   config: VoiceAgentConfig;
 };
@@ -175,7 +185,7 @@ export async function loadPublicVoiceAgent(agentId: string): Promise<LoadedVoice
     admin
       .from("agents")
       .select(
-        "id, user_id, agent_type, name, system_prompt, model, temperature, is_active, telegram_chat_id, notify_email_enabled, notify_email_address, ym_counter_id, ga4_measurement_id, ga4_enabled, amo_domain, amo_access_token, pipedrive_api_token, bitrix_webhook_url, webhook_url",
+        "id, user_id, agent_type, name, system_prompt, model, temperature, is_active, telegram_chat_id, notify_email_enabled, notify_email_address, ym_counter_id, ga4_measurement_id, ga4_enabled, amo_domain, amo_access_token, pipedrive_api_token, bitrix_webhook_url, webhook_url, gcal_refresh_token, gcal_timezone, yclients_company_id, yclients_partner_token, yclients_user_token, dikidi_booking_url, stripe_secret_key, yookassa_shop_id, yookassa_secret_key, prodamus_shop_url, prodamus_secret_key",
       )
       .eq("id", agentId)
       .maybeSingle(),
@@ -183,7 +193,10 @@ export async function loadPublicVoiceAgent(agentId: string): Promise<LoadedVoice
   ]);
 
   const agentResult =
-    primary.error && /telegram_chat_id|notify_email|ym_counter_id|ga4_|amo_|pipedrive_|bitrix_|webhook_url|schema cache/i.test(primary.error.message)
+    primary.error &&
+    /telegram_chat_id|notify_email|ym_counter_id|ga4_|amo_|pipedrive_|bitrix_|webhook_url|gcal_|yclients_|dikidi_|stripe_|yookassa_|prodamus_|schema cache/i.test(
+      primary.error.message,
+    )
       ? await admin
           .from("agents")
           .select("id, user_id, agent_type, name, system_prompt, model, temperature, is_active")
@@ -207,6 +220,36 @@ export async function loadPublicVoiceAgent(agentId: string): Promise<LoadedVoice
   const hasBitrix = Boolean(typeof row.bitrix_webhook_url === "string" && row.bitrix_webhook_url.trim());
   const hasWebhook = Boolean(typeof row.webhook_url === "string" && row.webhook_url.trim());
 
+  const gcalConnected = Boolean(typeof row.gcal_refresh_token === "string" && row.gcal_refresh_token.trim());
+  const gcalTimezone =
+    typeof row.gcal_timezone === "string" && isCalendarTimezone(row.gcal_timezone) ? row.gcal_timezone : "UTC";
+  const yclientsConnected = Boolean(
+    typeof row.yclients_company_id === "string" &&
+      row.yclients_company_id.trim() &&
+      typeof row.yclients_partner_token === "string" &&
+      row.yclients_partner_token.trim() &&
+      typeof row.yclients_user_token === "string" &&
+      row.yclients_user_token.trim(),
+  );
+  const dikidiBookingUrl = normalizeActionCardUrl(row.dikidi_booking_url) ?? null;
+  const hasStripe = Boolean(typeof row.stripe_secret_key === "string" && row.stripe_secret_key.trim());
+  const hasYookassa = Boolean(
+    typeof row.yookassa_shop_id === "string" &&
+      row.yookassa_shop_id.trim() &&
+      typeof row.yookassa_secret_key === "string" &&
+      row.yookassa_secret_key.trim(),
+  );
+  const hasProdamus = Boolean(
+    typeof row.prodamus_shop_url === "string" &&
+      row.prodamus_shop_url.trim() &&
+      typeof row.prodamus_secret_key === "string" &&
+      row.prodamus_secret_key.trim(),
+  );
+  const paymentProviders: string[] = [];
+  if (hasStripe) paymentProviders.push("Stripe");
+  if (hasYookassa) paymentProviders.push("ЮKassa");
+  if (hasProdamus) paymentProviders.push("Продамус");
+
   return {
     id: String(row.id),
     userId: String(row.user_id),
@@ -223,6 +266,12 @@ export async function loadPublicVoiceAgent(agentId: string): Promise<LoadedVoice
     notifyEmailAddress:
       typeof row.notify_email_address === "string" && row.notify_email_address.trim() ? row.notify_email_address.trim() : null,
     hasExternalLeadTarget: hasAmo || hasPipedrive || hasBitrix || hasWebhook,
+    gcalConnected,
+    gcalTimezone,
+    yclientsConnected,
+    dikidiBookingUrl,
+    paymentsConnected: paymentProviders.length > 0,
+    paymentProviders,
     analytics: buildPublicVoiceAnalytics(row, config.integrations),
     config,
   };
@@ -528,6 +577,9 @@ export function buildVoiceOralSystemPrompt(input: {
   leadCaptureEnabled?: boolean;
   isCheckIn?: boolean;
   preferredLanguage?: DemoLanguageCode | null;
+  capabilities?: VoiceToolCapabilities;
+  gcalTimezone?: string;
+  paymentProviders?: string[];
 }): string {
   const preferredLangOption = input.preferredLanguage ? getDemoLanguageOption(input.preferredLanguage) : null;
   const langRule = input.preferredLanguage
@@ -564,7 +616,26 @@ ${spokenFormattingRules}
       ? `\n- ПАРАЛЛЕЛЬНЫЙ ТЕКСТОВЫЙ ЧАТ И ССЫЛКИ: клиент видит текстовую ленту чата параллельно с голосом. Если в твоих инструкциях или Базе знаний есть подходящие ссылки (на каталог, прайс, портфолио, запись или сайт) или короткий перечень условий, можешь вставить в ответ кликабельную Markdown-ссылку вида [Понятное название](https://example.com) — интерфейс покажет её красивой кнопкой-карточкой, а синтезатор речи автоматически озвучит только понятное название, не читая URL по буквам.`
       : "";
 
-  return [input.basePrompt, oralRules, hybridChatRule, input.leadCaptureEnabled ? VOICE_LEAD_SYSTEM_RULE : ""]
+  const integrationsRules =
+    !input.isCheckIn && input.capabilities
+      ? buildVoiceIntegrationsSystemRules({
+          ...input.capabilities,
+          gcalDateLabel:
+            input.capabilities.googleCalendarEnabled || input.capabilities.yclientsEnabled
+              ? currentDateLabel(input.gcalTimezone ?? "Europe/Moscow")
+              : null,
+          dikidiInstructions: input.config.integrations.dikidi_instructions,
+          paymentProviders: input.paymentProviders,
+        })
+      : "";
+
+  return [
+    input.basePrompt,
+    oralRules,
+    hybridChatRule,
+    input.leadCaptureEnabled ? VOICE_LEAD_SYSTEM_RULE : "",
+    integrationsRules,
+  ]
     .filter(Boolean)
     .join("\n\n");
 }
@@ -598,6 +669,13 @@ export async function streamVoiceAgentReply(input: {
     (input.agent.config.crm_leads_enabled ||
       input.agent.config.notify_on_lead ||
       input.agent.hasExternalLeadTarget);
+  const capabilities: VoiceToolCapabilities = {
+    leadCaptureEnabled,
+    googleCalendarEnabled: !isCheckIn && input.agent.gcalConnected,
+    yclientsEnabled: !isCheckIn && input.agent.yclientsConnected,
+    dikidiEnabled: !isCheckIn && Boolean(input.agent.dikidiBookingUrl),
+    paymentsEnabled: !isCheckIn && input.agent.paymentsConnected,
+  };
   const checkInInstruction = input.silenceCheckIn
     ? `СИТУАЦИЯ ТИШИНЫ: Пользователь молчит уже ${input.silenceCheckIn.silenceSec} секунд (попытка ${input.silenceCheckIn.attempt}). Скажи ОДНУ очень короткую естественную фразу (3–8 слов), чтобы проверить, на связи ли он. Если в диалоге звучало имя клиента — обратись по имени. Не повторяй предыдущее напоминание дословно и не задавай длинных вопросов.`
     : "";
@@ -608,6 +686,9 @@ export async function streamVoiceAgentReply(input: {
     leadCaptureEnabled,
     isCheckIn,
     preferredLanguage: input.preferredLanguage,
+    capabilities,
+    gcalTimezone: input.agent.gcalTimezone,
+    paymentProviders: input.agent.paymentProviders,
   });
   const ragStartedAt = performance.now();
   const systemWithRag =
@@ -651,13 +732,28 @@ export async function streamVoiceAgentReply(input: {
   const encodeError = (errorMessage: string) =>
     encoder.encode(`${JSON.stringify({ type: "error", error: errorMessage })}\n`);
   const encodeLeadCaptured = () => encoder.encode(`${JSON.stringify({ type: "lead_captured" })}\n`);
+  const encodeActionCard = (card: VoiceActionCardData) =>
+    encoder.encode(`${JSON.stringify({ type: "action_card", card })}\n`);
   const transcriptForLead: VoiceTranscriptEntry[] = [
     ...input.session.transcript,
     ...(input.lastUserText ? [{ role: "user" as const, text: input.lastUserText, source: "voice" as const, ts: new Date().toISOString() }] : []),
   ];
 
+  const { chatTools, responseTools, toolNames } = buildActiveVoiceToolDefinitions(capabilities);
+  const allowedToolNames = new Set(toolNames);
+  const MAX_TOOL_ROUNDS = 3;
+
+  const sessionLeadContext = {
+    id: input.session.id,
+    source: input.session.source ?? "widget",
+    originHost: input.session.originHost,
+    pageUrl: input.session.pageUrl,
+    startedAt: input.session.startedAt,
+    language: input.preferredLanguage ?? input.agent.config.language,
+  };
+
   if (model.includes("gpt-6")) {
-    const tools = leadCaptureEnabled ? [VOICE_NOTIFY_MANAGER_RESPONSE_TOOL] : undefined;
+    const tools = responseTools.length > 0 ? responseTools : undefined;
     const responseStream = await client.responses.create(
       {
         model,
@@ -675,101 +771,91 @@ export async function streamVoiceAgentReply(input: {
 
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
-        let hadError = false;
         try {
-          let responseId = "";
-          const toolCalls: Array<{ callId: string; name: string; args: string }> = [];
+          let currentStream = responseStream;
+          for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
+            let responseId = "";
+            const toolCalls: Array<{ callId: string; name: string; args: string }> = [];
 
-          for await (const event of responseStream) {
-            if (event.type === "response.created" && event.response?.id) {
-              responseId = event.response.id;
-            } else if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
-              const clean = event.delta.replace(/[*`#]/g, "");
-              if (clean) {
-                if (ttftMs === 0) ttftMs = Math.round(performance.now() - llmStartAt);
-                fullText += clean;
-                controller.enqueue(encodeDelta(clean));
-              }
-            } else if (
-              event.type === "response.output_item.done" &&
-              event.item.type === "function_call" &&
-              event.item.name === "notify_manager"
-            ) {
-              toolCalls.push({
-                callId: event.item.call_id,
-                name: event.item.name,
-                args: event.item.arguments,
-              });
-            } else if (event.type === "response.completed") {
-              if (event.response?.id) responseId = event.response.id;
-              if (event.response?.usage) {
-                totalTokens += Number(event.response.usage.total_tokens ?? 0);
-              }
-            }
-          }
-
-          if (toolCalls.length > 0 && responseId && !input.signal.aborted) {
-            const outputs: OpenAI.Responses.ResponseInputItem.FunctionCallOutput[] = [];
-            for (const call of toolCalls) {
-              const result = await captureVoiceLead({
-                agent: input.agent,
-                session: {
-                  id: input.session.id,
-                  source: input.session.source ?? "widget",
-                  originHost: input.session.originHost,
-                  pageUrl: input.session.pageUrl,
-                  startedAt: input.session.startedAt,
-                  language: input.preferredLanguage ?? input.agent.config.language,
-                },
-                argsRaw: call.args,
-                transcript: transcriptForLead,
-              });
-              if (result.ok && useNdjson && !input.signal.aborted) {
-                controller.enqueue(encodeLeadCaptured());
-              }
-              outputs.push({
-                type: "function_call_output",
-                call_id: call.callId,
-                output: JSON.stringify(result),
-              });
-            }
-
-            const followUp = await client.responses.create(
-              {
-                model,
-                stream: true,
-                max_output_tokens: 240,
-                previous_response_id: responseId,
-                input: outputs,
-                ...(tools ? { tools, tool_choice: "none" as const } : {}),
-              },
-              { signal: input.signal },
-            );
-
-            for await (const event of followUp) {
-              if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
+            for await (const event of currentStream) {
+              if (event.type === "response.created" && event.response?.id) {
+                responseId = event.response.id;
+              } else if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
                 const clean = event.delta.replace(/[*`#]/g, "");
                 if (clean) {
                   if (ttftMs === 0) ttftMs = Math.round(performance.now() - llmStartAt);
                   fullText += clean;
                   controller.enqueue(encodeDelta(clean));
                 }
-              } else if (event.type === "response.completed" && event.response?.usage) {
-                totalTokens += Number(event.response.usage.total_tokens ?? 0);
+              } else if (
+                event.type === "response.output_item.done" &&
+                event.item.type === "function_call" &&
+                allowedToolNames.has(event.item.name)
+              ) {
+                toolCalls.push({
+                  callId: event.item.call_id,
+                  name: event.item.name,
+                  args: event.item.arguments,
+                });
+              } else if (event.type === "response.completed") {
+                if (event.response?.id) responseId = event.response.id;
+                if (event.response?.usage) {
+                  totalTokens += Number(event.response.usage.total_tokens ?? 0);
+                }
               }
             }
+
+            if (toolCalls.length === 0 || !responseId || round >= MAX_TOOL_ROUNDS || input.signal.aborted) {
+              break;
+            }
+
+            const outputs: OpenAI.Responses.ResponseInputItem.FunctionCallOutput[] = [];
+            for (const call of toolCalls) {
+              const executed = await executeVoiceToolCall({
+                name: call.name,
+                argsRaw: call.args,
+                agent: input.agent,
+                session: sessionLeadContext,
+                transcript: transcriptForLead,
+                preferredLanguage: input.preferredLanguage,
+              });
+              if (executed.leadCaptured && useNdjson && !input.signal.aborted) {
+                controller.enqueue(encodeLeadCaptured());
+              }
+              if (executed.actionCard && useNdjson && !input.signal.aborted) {
+                controller.enqueue(encodeActionCard(executed.actionCard));
+              }
+              outputs.push({
+                type: "function_call_output",
+                call_id: call.callId,
+                output: executed.toolOutput,
+              });
+            }
+
+            currentStream = await client.responses.create(
+              {
+                model,
+                stream: true,
+                store: true,
+                max_output_tokens: 280,
+                previous_response_id: responseId,
+                input: outputs,
+                ...(tools
+                  ? { tools, tool_choice: round + 1 < MAX_TOOL_ROUNDS ? ("auto" as const) : ("none" as const) }
+                  : {}),
+              },
+              { signal: input.signal },
+            );
           }
           if (useNdjson && !input.signal.aborted) {
             controller.enqueue(encodeDone());
           }
         } catch (error) {
-          hadError = true;
           if (!input.signal.aborted) {
             console.error("[voice chat responses]", error instanceof Error ? error.message : error);
             if (useNdjson) controller.enqueue(encodeError("Не удалось завершить ответ агента."));
           }
         } finally {
-          void hadError;
           controller.close();
           resolveDone({ text: fullText.trim(), tokens: totalTokens, ttftMs });
         }
@@ -791,7 +877,7 @@ export async function streamVoiceAgentReply(input: {
     })),
   ];
 
-  const tools = leadCaptureEnabled ? [VOICE_NOTIFY_MANAGER_CHAT_TOOL] : undefined;
+  const tools = chatTools.length > 0 ? chatTools : undefined;
 
   const completion = await client.chat.completions.create(
     {
@@ -809,96 +895,93 @@ export async function streamVoiceAgentReply(input: {
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
-        const callsByIndex = new Map<number, { id: string; name: string; arguments: string }>();
+        let currentStream = completion;
+        const currentMessages: OpenAI.Chat.ChatCompletionMessageParam[] = [...baseMessages];
 
-        for await (const part of completion) {
-          const delta = part.choices[0]?.delta;
-          if (delta?.content) {
-            const clean = delta.content.replace(/[*`#]/g, "");
-            if (clean) {
-              if (ttftMs === 0) ttftMs = Math.round(performance.now() - llmStartAt);
-              fullText += clean;
-              controller.enqueue(encodeDelta(clean));
+        for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
+          let roundText = "";
+          const callsByIndex = new Map<number, { id: string; name: string; arguments: string }>();
+
+          for await (const part of currentStream) {
+            const delta = part.choices[0]?.delta;
+            if (delta?.content) {
+              const clean = delta.content.replace(/[*`#]/g, "");
+              if (clean) {
+                if (ttftMs === 0) ttftMs = Math.round(performance.now() - llmStartAt);
+                roundText += clean;
+                fullText += clean;
+                controller.enqueue(encodeDelta(clean));
+              }
+            }
+
+            if (Array.isArray(delta?.tool_calls)) {
+              for (const tc of delta.tool_calls) {
+                const entry = callsByIndex.get(tc.index) ?? { id: "", name: "", arguments: "" };
+                if (tc.id) entry.id = tc.id;
+                if (tc.function?.name) entry.name += tc.function.name;
+                if (tc.function?.arguments) entry.arguments += tc.function.arguments;
+                callsByIndex.set(tc.index, entry);
+              }
+            }
+
+            if (part.usage?.total_tokens) {
+              totalTokens += Number(part.usage.total_tokens);
             }
           }
 
-          if (Array.isArray(delta?.tool_calls)) {
-            for (const tc of delta.tool_calls) {
-              const entry = callsByIndex.get(tc.index) ?? { id: "", name: "", arguments: "" };
-              if (tc.id) entry.id = tc.id;
-              if (tc.function?.name) entry.name += tc.function.name;
-              if (tc.function?.arguments) entry.arguments += tc.function.arguments;
-              callsByIndex.set(tc.index, entry);
-            }
+          const toolCalls = [...callsByIndex.values()].filter((call) => call.id && allowedToolNames.has(call.name));
+          if (toolCalls.length === 0 || round >= MAX_TOOL_ROUNDS || input.signal.aborted) {
+            break;
           }
 
-          if (part.usage?.total_tokens) {
-            totalTokens += Number(part.usage.total_tokens);
-          }
-        }
-
-        const toolCalls = [...callsByIndex.values()].filter((call) => call.id && call.name === "notify_manager");
-        if (toolCalls.length > 0 && !input.signal.aborted) {
           const toolMessages: OpenAI.Chat.ChatCompletionToolMessageParam[] = [];
           for (const call of toolCalls) {
-            const result = await captureVoiceLead({
-              agent: input.agent,
-              session: {
-                id: input.session.id,
-                source: input.session.source ?? "widget",
-                originHost: input.session.originHost,
-                pageUrl: input.session.pageUrl,
-                startedAt: input.session.startedAt,
-                language: input.preferredLanguage ?? input.agent.config.language,
-              },
+            const executed = await executeVoiceToolCall({
+              name: call.name,
               argsRaw: call.arguments,
+              agent: input.agent,
+              session: sessionLeadContext,
               transcript: transcriptForLead,
+              preferredLanguage: input.preferredLanguage,
             });
-            if (result.ok && useNdjson && !input.signal.aborted) {
+            if (executed.leadCaptured && useNdjson && !input.signal.aborted) {
               controller.enqueue(encodeLeadCaptured());
+            }
+            if (executed.actionCard && useNdjson && !input.signal.aborted) {
+              controller.enqueue(encodeActionCard(executed.actionCard));
             }
             toolMessages.push({
               role: "tool",
               tool_call_id: call.id,
-              content: JSON.stringify(result),
+              content: executed.toolOutput,
             });
           }
 
-          const second = await client.chat.completions.create(
+          currentMessages.push(
+            {
+              role: "assistant",
+              content: roundText || null,
+              tool_calls: toolCalls.map((call) => ({
+                id: call.id,
+                type: "function" as const,
+                function: { name: call.name, arguments: call.arguments },
+              })),
+            },
+            ...toolMessages,
+          );
+
+          currentStream = await client.chat.completions.create(
             {
               model,
               temperature,
               max_tokens: 280,
               stream: true,
               stream_options: { include_usage: true },
-              messages: [
-                ...baseMessages,
-                {
-                  role: "assistant",
-                  content: fullText || null,
-                  tool_calls: toolCalls.map((call) => ({
-                    id: call.id,
-                    type: "function" as const,
-                    function: { name: call.name, arguments: call.arguments },
-                  })),
-                },
-                ...toolMessages,
-              ],
+              messages: currentMessages,
+              ...(tools && round + 1 < MAX_TOOL_ROUNDS ? { tools, tool_choice: "auto" as const } : {}),
             },
             { signal: input.signal },
           );
-
-          for await (const part of second) {
-            const deltaText = part.choices[0]?.delta?.content?.replace(/[*`#]/g, "");
-            if (deltaText) {
-              if (ttftMs === 0) ttftMs = Math.round(performance.now() - llmStartAt);
-              fullText += deltaText;
-              controller.enqueue(encodeDelta(deltaText));
-            }
-            if (part.usage?.total_tokens) {
-              totalTokens += Number(part.usage.total_tokens);
-            }
-          }
         }
         if (useNdjson && !input.signal.aborted) {
           controller.enqueue(encodeDone());

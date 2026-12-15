@@ -55,6 +55,7 @@ import {
 } from "@/lib/voice/ambience-engine";
 import { VoiceSessionRecorder } from "@/lib/voice/session-recorder";
 import { DEMO_LANGUAGES } from "@/lib/voice/demo-i18n";
+import type { VoiceActionCardData } from "@/lib/voice/action-cards";
 import { sanitizeTextForTts } from "@/lib/voice/widget-message";
 import type {
   VoiceAmbiencePreset,
@@ -125,6 +126,7 @@ export type UseVoiceSessionConfig = {
   foleyCallConnect?: boolean;
   onSessionStarted?: (info: { sessionId: string }) => void;
   onLeadCaptured?: (info: { sessionId: string | null }) => void;
+  onActionCardReceived?: (card: VoiceActionCardData) => void;
   onSessionEnded?: (info: { sessionId: string | null; durationSeconds: number; status: "completed" | "limit_reached" }) => void;
 };
 
@@ -330,6 +332,11 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const [isMicPaused, setIsMicPaused] = useState(false);
   const [micDenied, setMicDenied] = useState(false);
   const [activeSpokenMessageId, setActiveSpokenMessageId] = useState<string | null>(null);
+  const [activeActionCard, setActiveActionCard] = useState<VoiceActionCardData | null>(null);
+
+  const dismissActionCard = useCallback(() => {
+    setActiveActionCard(null);
+  }, []);
 
   const supported = useSyncExternalStore(subscribeNoop, getClientMediaSupport, () => true);
 
@@ -1762,9 +1769,10 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
 
   const enqueueSpeech = useCallback(
     (sentence: string, token: string, isFirstChunk = false) => {
-      if (!sanitizeTextForTts(sentence).trim()) return;
+      const spoken = sanitizeTextForTts(sentence).trim();
+      if (!spoken) return;
       const signal = coordinatorRef.current?.getTtsSignal() ?? new AbortController().signal;
-      playbackQueueRef.current?.enqueue(fetchSpeech(sentence, token, signal, isFirstChunk));
+      playbackQueueRef.current?.enqueue(fetchSpeech(spoken, token, signal, isFirstChunk));
     },
     [fetchSpeech],
   );
@@ -2122,7 +2130,8 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
 
   const speakGreetingViaWs = useCallback(
     async (greeting: string, token: string, langCode: string): Promise<boolean> => {
-      if (!sanitizeTextForTts(greeting).trim()) return true;
+      const spokenGreeting = sanitizeTextForTts(greeting).trim();
+      if (!spokenGreeting) return true;
       if (!wsTtsEnabledRef.current || !ttsWsClientRef.current || !pcmPlayerRef.current) {
         return false;
       }
@@ -2145,7 +2154,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         pcmPlayerRef.current.stopAll();
         return false;
       }
-      ttsWsClientRef.current.pushText(contextId, `${greeting.trim()} `, true);
+      ttsWsClientRef.current.pushText(contextId, `${spokenGreeting} `, true);
       ttsWsClientRef.current.finishContext(contextId);
 
       await new Promise<void>((resolve) => {
@@ -2639,8 +2648,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         if (sentences.length === 0 || controllers.chatSignal.aborted) return;
         for (const sentence of sentences) {
           const isFirst = ttsEnqueued === 0;
-          const sentenceToSpeak = isFirst ? stripRedundantLeadingAck(sentence, turnBridgePhrase) : sentence;
-          if (!sanitizeTextForTts(sentenceToSpeak).trim()) continue;
+          const candidate = isFirst ? stripRedundantLeadingAck(sentence, turnBridgePhrase) : sentence;
+          const sentenceToSpeak = sanitizeTextForTts(candidate).trim();
+          if (!sentenceToSpeak) continue;
           if (isFirst) {
             firstChunkDispatched = true;
             firstChunkStartsWithAck = startsWithVoiceAck(sentenceToSpeak);
@@ -2778,10 +2788,11 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
 
         const sendWsPiece = (piece: string, isFirstPiece: boolean) => {
           if (!piece || activeHttpMode || !wsTurnState || controllers.chatSignal.aborted) return;
-          if (!sanitizeTextForTts(piece).trim()) return;
+          const cleanedPiece = sanitizeTextForTts(piece);
+          if (!cleanedPiece.trim()) return;
           if (isFirstPiece) {
             firstChunkDispatched = true;
-            firstChunkStartsWithAck = startsWithVoiceAck(piece);
+            firstChunkStartsWithAck = startsWithVoiceAck(cleanedPiece);
             firstMainClipReady = true;
             cancelPendingFiller();
             stopTurnThinkingFoley();
@@ -2793,13 +2804,15 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           if (perfRef.current) {
             perfRef.current.chunksCount = ttsEnqueued;
           }
+          const spokenPayload = piece.endsWith(" ") && !cleanedPiece.endsWith(" ") ? `${cleanedPiece} ` : cleanedPiece;
           const flushNow =
-            /[.!?…][»"')\]\s]*$/u.test(piece) || (isFirstPiece && /[,:;—–]\s*$/u.test(piece) && piece.trim().length >= 58);
+            /[.!?…][»"')\]\s]*$/u.test(spokenPayload) ||
+            (isFirstPiece && /[,:;—–]\s*$/u.test(spokenPayload) && spokenPayload.trim().length >= 58);
           if (ttsWsClientRef.current?.isOpen()) {
-            const sent = ttsWsClientRef.current.pushText(wsTurnState.contextId, piece, flushNow);
+            const sent = ttsWsClientRef.current.pushText(wsTurnState.contextId, spokenPayload, flushNow);
             if (sent) return;
           }
-          wsPendingChunks.push({ text: piece, flush: flushNow });
+          wsPendingChunks.push({ text: spokenPayload, flush: flushNow });
         };
 
         const pushDeltaToOutput = (deltaText: string) => {
@@ -2856,6 +2869,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
               pushDeltaToOutput(ev.text);
             } else if (ev.type === "lead_captured") {
               configRef.current.onLeadCaptured?.({ sessionId: sessionIdRef.current });
+            } else if (ev.type === "action_card") {
+              setActiveActionCard(ev.card);
+              configRef.current.onActionCardReceived?.(ev.card);
             } else if (ev.type === "error") {
               throw new Error(ev.error);
             }
@@ -2872,6 +2888,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             pushDeltaToOutput(ev.text);
           } else if (ev.type === "lead_captured") {
             configRef.current.onLeadCaptured?.({ sessionId: sessionIdRef.current });
+          } else if (ev.type === "action_card") {
+            setActiveActionCard(ev.card);
+            configRef.current.onActionCardReceived?.(ev.card);
           }
         }
 
@@ -4577,6 +4596,8 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
     isMicPaused,
     micDenied,
     activeSpokenMessageId,
+    activeActionCard,
+    dismissActionCard,
     idleNotice,
     error,
     supported,

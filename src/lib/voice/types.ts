@@ -585,6 +585,22 @@ export type VoiceAgentRecord = {
   ga4_enabled?: boolean;
   webhook_url?: string | null;
   webhook_secret?: string | null;
+  gcal_connected?: boolean;
+  gcal_calendar_id?: string | null;
+  gcal_timezone?: string | null;
+  yclients_connected?: boolean;
+  yclients_platform?: "yclients" | "altegio";
+  yclients_company_id?: string | null;
+  dikidi_booking_url?: string | null;
+  stripe_connected?: boolean;
+  stripe_webhook_connected?: boolean;
+  stripe_currency?: string | null;
+  yookassa_connected?: boolean;
+  yookassa_shop_id?: string | null;
+  prodamus_connected?: boolean;
+  prodamus_shop_url?: string | null;
+  payment_success_message?: string | null;
+  payment_return_url?: string | null;
   created_at: string;
   config: VoiceAgentConfig;
   demo_used_seconds?: number;
@@ -902,6 +918,9 @@ export const voiceConfigInputSchema = z.object({
           call_ended: z.string().trim().max(64).optional(),
         })
         .optional(),
+      gcal_slot_minutes: z.number().int().min(15).max(120).optional(),
+      gcal_buffer_minutes: z.number().int().min(0).max(60).optional(),
+      dikidi_instructions: z.string().trim().max(400).optional(),
     })
     .optional(),
 });
@@ -931,6 +950,20 @@ export const voiceAgentCreateSchema = z.object({
   ga4_enabled: z.boolean().optional(),
   webhook_url: z.string().trim().max(2000).nullable().optional(),
   webhook_secret: z.string().trim().max(200).nullable().optional(),
+  yclients_platform: z.enum(["yclients", "altegio"]).nullable().optional(),
+  yclients_company_id: z.string().trim().max(32).nullable().optional(),
+  yclients_partner_token: z.string().trim().max(500).nullable().optional(),
+  yclients_user_token: z.string().trim().max(500).nullable().optional(),
+  dikidi_booking_url: z.string().trim().max(2000).nullable().optional(),
+  stripe_currency: z.string().trim().max(16).nullable().optional(),
+  stripe_secret_key: z.string().trim().max(500).nullable().optional(),
+  stripe_webhook_secret: z.string().trim().max(500).nullable().optional(),
+  yookassa_shop_id: z.string().trim().max(32).nullable().optional(),
+  yookassa_secret_key: z.string().trim().max(500).nullable().optional(),
+  prodamus_shop_url: z.string().trim().max(400).nullable().optional(),
+  prodamus_secret_key: z.string().trim().max(500).nullable().optional(),
+  payment_success_message: z.string().trim().max(2000).nullable().optional(),
+  payment_return_url: z.string().trim().max(2000).nullable().optional(),
   config: voiceConfigInputSchema.optional(),
 });
 

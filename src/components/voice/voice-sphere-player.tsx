@@ -4,11 +4,13 @@ import { ArrowUp, ArrowUpRight, MessageSquareText, Mic, MicOff, Sparkles, Volume
 import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
 
+import { VoiceActionCard } from "@/components/voice/voice-action-card";
 import { VoiceAvatarStage, VoiceHeaderAvatar, VoiceLiveStatusBar, type VoiceLiveBarState } from "@/components/voice/voice-avatar-stage";
 import { VoiceChatFeed } from "@/components/voice/voice-chat-feed";
 import type { VoiceSphereState } from "@/components/voice/voice-sphere";
 import { useVoiceSession } from "@/hooks/use-voice-session";
 import { cn } from "@/lib/utils";
+import type { VoiceActionCardData } from "@/lib/voice/action-cards";
 import type { VoicePublicAnalyticsConfig } from "@/lib/voice/integrations";
 import { trackVoiceWidgetEvent } from "@/lib/widget-analytics";
 import {
@@ -81,12 +83,14 @@ export function VoiceSpherePlayer({
   previewMode = false,
   syncDemoToken = 0,
   onClose,
+  onActionCardVisibilityChange,
 }: {
   settings: VoicePlayerSettings;
   embedOrigin?: string | null;
   previewMode?: boolean;
   syncDemoToken?: number;
   onClose?: () => void;
+  onActionCardVisibilityChange?: (visible: boolean) => void;
 }) {
   const [draft, setDraft] = useState("");
   const [viewOverride, setViewOverride] = useState<{
@@ -108,6 +112,8 @@ export function VoiceSpherePlayer({
     isMicPaused,
     micDenied,
     activeSpokenMessageId,
+    activeActionCard,
+    dismissActionCard,
     idleNotice,
     error,
     supported,
@@ -170,6 +176,9 @@ export function VoiceSpherePlayer({
         { agent_id: settings.agentId, ...(sessionId ? { session_id: sessionId } : {}), source: "widget" },
       );
     },
+    onActionCardReceived: () => {
+      onActionCardVisibilityChange?.(true);
+    },
     onSessionEnded: ({ sessionId, durationSeconds, status }) => {
       if (previewMode || !settings.analytics) return;
       trackVoiceWidgetEvent(
@@ -201,6 +210,21 @@ export function VoiceSpherePlayer({
     const text = draft;
     setDraft("");
     void sendTextTurn(text);
+  }
+
+  function handleActionCardClick(card: VoiceActionCardData) {
+    if (previewMode || !settings.analytics) return;
+    const eventName = card.type === "payment_link" ? "voice_payment_clicked" : "voice_booking_clicked";
+    trackVoiceWidgetEvent(
+      {
+        agentId: settings.agentId,
+        ymCounterId: settings.analytics.ymCounterId,
+        ga4MeasurementId: settings.analytics.ga4MeasurementId,
+        ga4Enabled: settings.analytics.ga4Enabled,
+      },
+      eventName,
+      { agent_id: settings.agentId, card_type: card.type, provider: card.provider, source: "widget" },
+    );
   }
 
   const isLight = settings.theme === "light";
@@ -507,7 +531,12 @@ export function VoiceSpherePlayer({
               sphereClickable ? "cursor-pointer" : "cursor-default",
             )}
           >
-            <div className="pointer-events-none flex w-full justify-center">
+            <div
+              className={cn(
+                "pointer-events-none flex w-full justify-center transition-transform duration-200",
+                activeActionCard && visualMode === "avatar" ? "scale-[0.82] -my-3" : "",
+              )}
+            >
               {visualMode === "avatar" ? (
                 <VoiceAvatarStage
                   avatarUrl={settings.avatarUrl}
@@ -523,7 +552,7 @@ export function VoiceSpherePlayer({
                   state={sphereState}
                   analyserRef={analyserRef}
                   sphereColor={settings.sphereColor}
-                  className="h-44 w-full shrink-0"
+                  className={cn("w-full shrink-0 transition-all duration-200", activeActionCard ? "h-28" : "h-44")}
                 />
               )}
             </div>
@@ -573,6 +602,28 @@ export function VoiceSpherePlayer({
           </div>
         </div>
       )}
+
+      {/* Интерактивная карточка оплаты или записи */}
+      {activeActionCard ? (
+        <div
+          className={cn(
+            "shrink-0 border-t px-3 py-2",
+            isLight ? "border-zinc-200/80 bg-zinc-50/75" : "border-zinc-800/80 bg-zinc-950/95",
+          )}
+        >
+          <VoiceActionCard
+            card={activeActionCard}
+            variant="widget"
+            theme={settings.theme}
+            accentColor={settings.accentColor}
+            onDismiss={() => {
+              dismissActionCard();
+              onActionCardVisibilityChange?.(false);
+            }}
+            onActionClick={handleActionCardClick}
+          />
+        </div>
+      ) : null}
 
       {/* Нижняя панель: чипсы (в режиме сцены) + текстовый ввод + микрофон */}
       <div
