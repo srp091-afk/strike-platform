@@ -6,6 +6,7 @@ import { assertCanCreateAgent } from "@/lib/access";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getDemoVoiceSecondsUsed, isDemoSlugAvailable } from "@/lib/voice/demo";
+import { sanitizeDemoConfigForSave } from "@/lib/voice/demo-utils";
 import { parseEmailRecipients } from "@/lib/voice/lead-integrations";
 import {
   DEFAULT_VOICE_CONFIG,
@@ -362,9 +363,10 @@ export async function createVoiceAgent(rawInput: unknown): Promise<VoiceAgentRec
     ...(input.config ?? {}),
     sc_per_minute: DEFAULT_VOICE_CONFIG.sc_per_minute,
   });
+  const resolvedDemo = await resolveDemoSlugForSave(rawMerged.demo);
   const mergedConfig: VoiceAgentConfig = {
     ...rawMerged,
-    demo: await resolveDemoSlugForSave(rawMerged.demo),
+    demo: sanitizeDemoConfigForSave(null, resolvedDemo),
   };
 
   const insertAgent = await admin
@@ -501,9 +503,10 @@ export async function updateVoiceAgent(agentId: string, rawInput: unknown): Prom
     demo: input.config?.demo ? { ...existing.config.demo, ...input.config.demo } : existing.config.demo,
     sc_per_minute: existing.config.sc_per_minute,
   });
+  const resolvedDemo = await resolveDemoSlugForSave(rawNextConfig.demo, agentId);
   const nextConfig: VoiceAgentConfig = {
     ...rawNextConfig,
-    demo: await resolveDemoSlugForSave(rawNextConfig.demo, agentId),
+    demo: sanitizeDemoConfigForSave(existing.config.demo, resolvedDemo),
   };
 
   let upsertPayload = toVoiceConfigDbPayload(nextConfig);

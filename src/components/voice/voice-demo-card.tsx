@@ -21,7 +21,11 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toaster";
 import { activeAccountHeader } from "@/lib/active-account";
 import {
-  generateRandomDemoSlug,
+  buildEnableDemoPatch,
+  buildRegeneratedDemoPatch,
+  isDemoLinkExpired,
+} from "@/lib/voice/demo-utils";
+import {
   normalizeDemoSlug,
   validateDemoSlug,
   VOICE_DEMO_ACCENT_PRESETS,
@@ -65,17 +69,24 @@ export function VoiceDemoCard({
   demo,
   demoUsedSeconds,
   hasUnsavedChanges,
+  saving = false,
   onChange,
+  onSaveDemo,
+  onSaveChanges,
 }: {
   agentId: string | null;
   demo: VoiceDemoConfig;
   demoUsedSeconds: number;
   hasUnsavedChanges: boolean;
+  saving?: boolean;
   onChange: (patch: Partial<VoiceDemoConfig>) => void;
+  onSaveDemo?: (nextDemo: VoiceDemoConfig) => Promise<boolean>;
+  onSaveChanges?: () => Promise<boolean>;
 }) {
   const [questionInput, setQuestionInput] = useState("");
   const [copied, setCopied] = useState(false);
   const [confirmRegen, setConfirmRegen] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [customHex, setCustomHex] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -84,25 +95,48 @@ export function VoiceDemoCard({
   const currentSlug = demo.slug.trim();
   const slugValidation = currentSlug ? validateDemoSlug(currentSlug) : null;
   const demoUrl = currentSlug ? `${origin}/demo/${currentSlug}` : "";
+  const demoExpired = isDemoLinkExpired(demo.expiresAt);
 
   const usedMinutes = Number((Math.max(0, demoUsedSeconds) / 60).toFixed(1));
   const displayUsedMinutes = demo.usageResetAt ? 0 : usedMinutes;
 
   function handleToggleEnabled(enabled: boolean) {
-    if (enabled && !demo.slug.trim()) {
-      onChange({ enabled: true, slug: generateRandomDemoSlug(9) });
+    if (enabled) {
+      onChange(buildEnableDemoPatch(demo));
       return;
     }
-    onChange({ enabled });
+    onChange({ enabled: false });
   }
 
-  function handleRegenerateSlug() {
-    onChange({
-      slug: generateRandomDemoSlug(9),
-      usageResetAt: new Date().toISOString(),
-    });
+  async function handleRegenerateSlug() {
+    const wasExpired = isDemoLinkExpired(demo.expiresAt);
+    const patch = buildRegeneratedDemoPatch(demo);
+    const nextDemo: VoiceDemoConfig = { ...demo, ...patch };
+    onChange(patch);
     setConfirmRegen(false);
-    toast.success("Новая демо-ссылка сгенерирована. Не забудьте сохранить изменения.");
+
+    if (agentId && !hasUnsavedChanges && onSaveDemo) {
+      setRegenerating(true);
+      try {
+        const saved = await onSaveDemo(nextDemo);
+        if (saved) {
+          toast.success(
+            wasExpired
+              ? "Новая демо-ссылка сохранена, истёкший срок сброшен (бессрочно)."
+              : "Новая демо-ссылка сохранена и готова к открытию.",
+          );
+          return;
+        }
+      } finally {
+        setRegenerating(false);
+      }
+    }
+
+    toast.success(
+      wasExpired
+        ? "Новая демо-ссылка сгенерирована, истёкший срок сброшен. Нажмите «Сохранить»."
+        : "Новая демо-ссылка сгенерирована. Не забудьте сохранить изменения.",
+    );
   }
 
   async function handleCopyUrl() {
@@ -249,10 +283,11 @@ export function VoiceDemoCard({
                 type="button"
                 size="sm"
                 variant="outline"
+                disabled={regenerating || saving}
                 onClick={() => setConfirmRegen((prev) => !prev)}
                 title="Перегенерировать ссылку"
               >
-                <RefreshCw className="size-3.5" />
+                {regenerating ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
                 Перегенерировать
               </Button>
             </div>
@@ -260,8 +295,26 @@ export function VoiceDemoCard({
             {slugValidation && !slugValidation.ok ? (
               <p className="text-xs text-red-400">{slugValidation.error}</p>
             ) : hasUnsavedChanges ? (
-              <p className="text-[11px] text-amber-600">
-                Есть несохранённые изменения — нажмите «Сохранить» внизу окна, чтобы новая ссылка заработала.
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] text-amber-500">
+                  Есть несохранённые изменения — сохраните агента, чтобы новая ссылка заработала.
+                </p>
+                {onSaveChanges ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={saving || regenerating}
+                    onClick={() => void onSaveChanges()}
+                  >
+                    {saving ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                    Сохранить
+                  </Button>
+                ) : null}
+              </div>
+            ) : demoExpired ? (
+              <p className="text-xs text-red-400">
+                Срок действия этой ссылки истёк — выберите новый срок ниже или нажмите «Перегенерировать».
               </p>
             ) : (
               <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
@@ -274,7 +327,7 @@ export function VoiceDemoCard({
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50/80 px-3 py-2 text-xs text-neutral-900">
                 <span>Старая ссылка сразу перестанет работать. Перегенерировать адрес?</span>
                 <div className="flex items-center gap-2">
-                  <Button type="button" size="sm" onClick={handleRegenerateSlug}>
+                  <Button type="button" size="sm" disabled={regenerating || saving} onClick={() => void handleRegenerateSlug()}>
                     Подтвердить
                   </Button>
                   <Button type="button" size="sm" variant="outline" onClick={() => setConfirmRegen(false)}>
@@ -498,9 +551,15 @@ export function VoiceDemoCard({
             <div className="grid gap-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className={labelClass}>Срок действия ссылки</span>
-                <span className="text-[11px] font-medium text-zinc-300">
-                  {demo.expiresAt ? `Истекает: ${formatExpiry(demo.expiresAt)}` : "Без ограничения по дате"}
-                </span>
+                {demoExpired ? (
+                  <span className="text-[11px] font-semibold text-red-400">
+                    Срок истёк: {formatExpiry(demo.expiresAt)}
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-medium text-zinc-300">
+                    {demo.expiresAt ? `Истекает: ${formatExpiry(demo.expiresAt)}` : "Без ограничения по дате"}
+                  </span>
+                )}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {EXPIRY_PRESETS.map((preset) => (

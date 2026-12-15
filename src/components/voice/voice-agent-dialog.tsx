@@ -40,6 +40,7 @@ import { toast } from "@/components/ui/toaster";
 import { activeAccountHeader } from "@/lib/active-account";
 import { AGENT_MODELS, DEFAULT_VOICE_AGENT_MODEL, type AgentModel } from "@/lib/agent-models";
 import { lockBodyScroll } from "@/lib/scroll-lock";
+import { isDemoLinkExpired } from "@/lib/voice/demo-utils";
 import {
   parseCustomFillerPhrases,
   resolveBackchannelPhrases,
@@ -588,15 +589,22 @@ export function VoiceAgentDialog({
   );
   const isDefaultSpeech = activeSpeechPreset === "business";
 
-  async function saveVoiceAgent(showToast = true): Promise<string | null> {
+  async function saveVoiceAgent(
+    showToast = true,
+    configOverride?: Partial<VoiceAgentConfig>,
+  ): Promise<string | null> {
     if (!draft.name.trim()) {
       toast.error("Укажите имя голосового агента.");
       setActiveTab("main");
       return null;
     }
 
+    const effectiveConfig: VoiceAgentConfig = configOverride
+      ? { ...draft.config, ...configOverride }
+      : draft.config;
+
     const tgId = draft.telegram_chat_id.trim();
-    const tgEnabled = isVoiceTelegramEnabled(draft.config, tgId);
+    const tgEnabled = isVoiceTelegramEnabled(effectiveConfig, tgId);
     if (tgId && !/^-?\d{5,20}$/.test(tgId)) {
       toast.error("ID чата Telegram должен быть числом, например -1001234567890.");
       setActiveTab("limits");
@@ -608,7 +616,7 @@ export function VoiceAgentDialog({
       return null;
     }
 
-    const emailRecipients = resolveVoiceEmailRecipients(draft.config.email_recipients, draft.notify_email_address);
+    const emailRecipients = resolveVoiceEmailRecipients(effectiveConfig.email_recipients, draft.notify_email_address);
     const emailParsed = parseEmailRecipients(emailRecipients);
     if (draft.notify_email_enabled) {
       if (emailParsed.invalid.length > 0) {
@@ -623,7 +631,7 @@ export function VoiceAgentDialog({
       }
     }
 
-    if (draft.config.sheets_enabled && !normalizeGoogleAppsScriptUrl(draft.config.sheets_webhook_url)) {
+    if (effectiveConfig.sheets_enabled && !normalizeGoogleAppsScriptUrl(effectiveConfig.sheets_webhook_url)) {
       toast.error("Укажите корректный URL веб-приложения Google Apps Script (https://script.google.com/macros/s/.../exec).");
       setActiveTab("limits");
       return null;
@@ -641,10 +649,10 @@ export function VoiceAgentDialog({
         notify_email_enabled: draft.notify_email_enabled,
         notify_email_address: emailParsed.valid[0] ?? (draft.notify_email_address.trim().toLowerCase() || null),
         config: {
-          ...draft.config,
+          ...effectiveConfig,
           email_recipients: emailRecipients,
           notify_on_lead:
-            draft.config.notify_on_lead || tgEnabled || draft.notify_email_enabled || draft.config.sheets_enabled,
+            effectiveConfig.notify_on_lead || tgEnabled || draft.notify_email_enabled || effectiveConfig.sheets_enabled,
         },
       };
 
@@ -832,6 +840,10 @@ export function VoiceAgentDialog({
               : template.demoPreset.enabled
                 ? generateRandomDemoSlug(9)
                 : "",
+            expiresAt:
+              template.demoPreset.enabled && isDemoLinkExpired(current.config.demo.expiresAt)
+                ? null
+                : current.config.demo.expiresAt,
             brandName: current.config.demo.brandName.trim() || template.demoPreset.brandName || template.agentName,
             maxTotalMinutes: template.demoPreset.maxTotalMinutes ?? current.config.demo.maxTotalMinutes,
             maxSessionMinutes: template.demoPreset.maxSessionMinutes ?? current.config.demo.maxSessionMinutes,
@@ -2207,6 +2219,7 @@ export function VoiceAgentDialog({
                       config={draft.config}
                       onChange={patchConfig}
                       onSaveAgent={() => saveVoiceAgent(true)}
+                      onSaveDemo={(nextDemo) => saveVoiceAgent(false, { demo: nextDemo }).then(Boolean)}
                     />
                   </TabsContent>
                   {/* 6. ЛИМИТЫ И ЛИДЫ */}

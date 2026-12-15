@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+import { evaluateDemoLinkStatus } from "@/lib/voice/demo-utils";
 import { loadPublicVoiceAgent, type LoadedVoiceAgent } from "@/lib/voice/pipeline";
 import {
   matchVoiceSpeechPreset,
@@ -185,19 +186,18 @@ export async function evaluateDemoAvailability(agent: LoadedVoiceAgent | null): 
     showPoweredBy: demo.showPoweredBy !== false,
   };
 
-  if (!agent.isActive || !demo.enabled || !demo.slug) {
-    return {
-      ok: false,
-      reason: "disabled",
-      status: 404,
-      error: "Публичное демо отключено владельцем.",
-      ...baseMeta,
-    };
-  }
-
-  if (demo.expiresAt) {
-    const expiresMs = Date.parse(demo.expiresAt);
-    if (Number.isFinite(expiresMs) && expiresMs <= Date.now()) {
+  const initialStatus = evaluateDemoLinkStatus({ isActive: agent.isActive, demo });
+  if (!initialStatus.ok) {
+    if (initialStatus.reason === "disabled") {
+      return {
+        ok: false,
+        reason: "disabled",
+        status: 404,
+        error: "Публичное демо отключено владельцем.",
+        ...baseMeta,
+      };
+    }
+    if (initialStatus.reason === "expired") {
       return {
         ok: false,
         reason: "expired",
@@ -209,9 +209,9 @@ export async function evaluateDemoAvailability(agent: LoadedVoiceAgent | null): 
   }
 
   const usedSeconds = await getDemoVoiceSecondsUsed(agent.id, demo);
-  const maxTotalSeconds = demo.maxTotalMinutes ? demo.maxTotalMinutes * 60 : null;
+  const finalStatus = evaluateDemoLinkStatus({ isActive: agent.isActive, demo, usedSeconds });
 
-  if (maxTotalSeconds !== null && usedSeconds >= maxTotalSeconds) {
+  if (!finalStatus.ok) {
     return {
       ok: false,
       reason: "limit_reached",
@@ -221,7 +221,7 @@ export async function evaluateDemoAvailability(agent: LoadedVoiceAgent | null): 
     };
   }
 
-  const remainingTotalSeconds = maxTotalSeconds !== null ? Math.max(0, maxTotalSeconds - usedSeconds) : null;
+  const { remainingTotalSeconds } = finalStatus;
   const demoSessionCap = demo.maxSessionMinutes ? demo.maxSessionMinutes * 60 : config.max_session_seconds;
   const effectiveMaxSessionSeconds = Math.max(
     15,

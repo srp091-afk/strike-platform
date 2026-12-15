@@ -148,6 +148,7 @@ function buildClonedVoiceConfigPayload(
   if ("demo_config" in next && next.demo_config && typeof next.demo_config === "object" && !Array.isArray(next.demo_config)) {
     next.demo_config = {
       ...(next.demo_config as Record<string, unknown>),
+      expiresAt: null,
       usageResetAt: null,
     };
   }

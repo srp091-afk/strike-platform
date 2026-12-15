@@ -49,6 +49,7 @@ export function VoiceWidgetBuilder({
   config,
   onChange,
   onSaveAgent,
+  onSaveDemo,
 }: {
   agentId: string | null;
   draftName?: string;
@@ -59,6 +60,7 @@ export function VoiceWidgetBuilder({
   config: VoiceAgentConfig;
   onChange: (patch: Partial<VoiceAgentConfig>) => void;
   onSaveAgent: () => Promise<string | null>;
+  onSaveDemo?: (nextDemo: VoiceAgentConfig["demo"]) => Promise<boolean>;
 }) {
   const [chipInput, setChipInput] = useState("");
   const [domainInput, setDomainInput] = useState("");
@@ -242,7 +244,10 @@ export function VoiceWidgetBuilder({
           demo={config.demo}
           demoUsedSeconds={demoUsedSeconds}
           hasUnsavedChanges={hasUnsavedChanges}
+          saving={saving}
           onChange={(patch) => onChange({ demo: { ...config.demo, ...patch } })}
+          onSaveDemo={onSaveDemo}
+          onSaveChanges={async () => Boolean(await onSaveAgent())}
         />
 
         <section className={cardClass}>
