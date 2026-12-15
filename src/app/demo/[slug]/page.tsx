@@ -1,5 +1,6 @@
 import { Clock, ShieldAlert, VolumeX } from "lucide-react";
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { connection } from "next/server";
 import { Suspense } from "react";
 
@@ -7,53 +8,77 @@ import { AgentDemoClient } from "@/components/demo/agent-demo-client";
 import { DemoBrandHeader } from "@/components/demo/demo-brand-header";
 import { DemoPoweredBadge } from "@/components/demo/demo-powered-badge";
 import { evaluateDemoAvailability, loadVoiceAgentByDemoSlug, type DemoUnavailableReason } from "@/lib/voice/demo";
+import {
+  DEFAULT_DEMO_LANGUAGE,
+  getDemoDictionary,
+  getDemoDirection,
+  parseDemoLangParam,
+  resolveDemoLangFromAcceptLanguage,
+  type DemoUiDictionary,
+} from "@/lib/voice/demo-i18n";
 
 export const metadata: Metadata = {
-  title: "Демо голосового ИИ-агента — STRIKE",
-  description: "Интерактивная демонстрация голосового ИИ-агента на платформе STRIKE.",
+  title: "Voice AI Agent Demo — STRIKE",
+  description: "Interactive voice AI agent demonstration powered by STRIKE.",
   robots: { index: false, follow: false },
 };
 
-const UNAVAILABLE_COPY: Record<DemoUnavailableReason, { title: string; subtitle: string }> = {
-  not_found: {
-    title: "Демо-ссылка не найдена",
-    subtitle: "Проверьте адрес или запросите актуальную ссылку у владельца агента.",
-  },
-  disabled: {
-    title: "Публичное демо отключено",
-    subtitle: "Владелец временно закрыл доступ к этой демонстрационной странице.",
-  },
-  expired: {
-    title: "Срок действия демо-ссылки истёк",
-    subtitle: "Обратитесь к представителю компании или менеджеру STRIKE, чтобы получить новую ссылку.",
-  },
-  limit_reached: {
-    title: "Лимит времени этого демо исчерпан",
-    subtitle: "Отведённый лимит демонстрационных минут для этой ссылки завершён.",
-  },
-};
+function getUnavailableCopy(
+  reason: DemoUnavailableReason,
+  dict: DemoUiDictionary,
+): { title: string; subtitle: string } {
+  switch (reason) {
+    case "not_found":
+      return { title: dict.unavailableNotFoundTitle, subtitle: dict.unavailableNotFoundSubtitle };
+    case "disabled":
+      return { title: dict.unavailableDisabledTitle, subtitle: dict.unavailableDisabledSubtitle };
+    case "expired":
+      return { title: dict.unavailableExpiredTitle, subtitle: dict.unavailableExpiredSubtitle };
+    case "limit_reached":
+      return { title: dict.unavailableLimitReachedTitle, subtitle: dict.unavailableLimitReachedSubtitle };
+  }
+}
 
-export default function AgentDemoSlugPage({ params }: { params: Promise<{ slug: string }> }) {
+export default function AgentDemoSlugPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<{ lang?: string | string[] }>;
+}) {
   return (
     <Suspense fallback={<div className="fixed inset-0 bg-[#050507]" />}>
-      <AgentDemoSlugContent params={params} />
+      <AgentDemoSlugContent params={params} searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function AgentDemoSlugContent({ params }: { params: Promise<{ slug: string }> }) {
+async function AgentDemoSlugContent({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<{ lang?: string | string[] }>;
+}) {
   await connection();
-  const { slug } = await params;
+  const [{ slug }, resolvedSearchParams] = await Promise.all([params, searchParams]);
+  const initialLang = parseDemoLangParam(resolvedSearchParams?.lang);
 
   const agent = await loadVoiceAgentByDemoSlug(slug);
   const availability = await evaluateDemoAvailability(agent);
 
   if (availability.ok) {
-    return <AgentDemoClient demo={availability.publicDemo} />;
+    return <AgentDemoClient demo={availability.publicDemo} initialLang={initialLang} />;
   }
 
+  const reqHeaders = await headers();
+  const unavailableLang =
+    initialLang ?? resolveDemoLangFromAcceptLanguage(reqHeaders.get("accept-language")) ?? DEFAULT_DEMO_LANGUAGE;
+  const dict = getDemoDictionary(unavailableLang);
+  const dir = getDemoDirection(unavailableLang);
+
   const isLight = availability.theme === "light";
-  const copy = UNAVAILABLE_COPY[availability.reason];
+  const copy = getUnavailableCopy(availability.reason, dict);
   const Icon =
     availability.reason === "expired"
       ? Clock
@@ -73,11 +98,13 @@ async function AgentDemoSlugContent({ params }: { params: Promise<{ slug: string
         logoUrl={availability.logoUrl}
         brandName={availability.brandName}
         theme={availability.theme}
+        logoAltFallback={dict.logoAltFallback}
       />
 
       <div aria-hidden />
 
       <div
+        dir={dir}
         className={
           isLight
             ? "w-full max-w-md rounded-3xl border border-slate-200 bg-white px-7 py-8 text-center shadow-lg"

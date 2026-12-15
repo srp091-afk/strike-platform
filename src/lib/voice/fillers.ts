@@ -132,6 +132,41 @@ const FILLER_BANKS: Record<string, StyleBank> = {
     business: ["Түсіндім.", "Жақсы.", "Бір минут."],
     calm: ["Жақсы.", "Түсіндім.", "Бір секунд."],
   },
+  pl: {
+    friendly: ["Rozumiem.", "Jasne.", "Chwileczkę."],
+    business: ["Rozumiem.", "Oczywiście.", "Chwilę."],
+    calm: ["Rozumiem.", "Dobrze.", "Chwileczkę."],
+  },
+  sk: {
+    friendly: ["Rozumiem.", "Jasné.", "Moment."],
+    business: ["Rozumiem.", "Dobre.", "Chvíľku."],
+    calm: ["Chápem.", "Dobre.", "Moment."],
+  },
+  cs: {
+    friendly: ["Rozumím.", "Jasně.", "Moment."],
+    business: ["Rozumím.", "Dobře.", "Chvilku."],
+    calm: ["Chápu.", "Dobře.", "Moment."],
+  },
+  pt: {
+    friendly: ["Entendi.", "Certo.", "Um segundo."],
+    business: ["Compreendido.", "Certo.", "Um momento."],
+    calm: ["Entendi.", "Tudo bem.", "Um momento."],
+  },
+  it: {
+    friendly: ["Capito.", "Certo.", "Un attimo."],
+    business: ["Perfetto.", "Chiaro.", "Un momento."],
+    calm: ["Capisco.", "Va bene.", "Un attimo."],
+  },
+  lt: {
+    friendly: ["Supratau.", "Gerai.", "Sekundėlę."],
+    business: ["Supratau.", "Žinoma.", "Akimirką."],
+    calm: ["Supratau.", "Gerai.", "Akimirką."],
+  },
+  ar: {
+    friendly: ["فهمت.", "حسناً.", "لحظة من فضلك."],
+    business: ["مفهوم.", "بالتأكيد.", "لحظة واحدة."],
+    calm: ["فهمت.", "حسناً.", "لحظة."],
+  },
 };
 
 export type BackchannelContextKind = "empathy" | "statement" | "conclusion";
@@ -302,6 +337,41 @@ const BACKCHANNEL_BANKS: Record<string, StyleBank> = {
     friendly: ["Иә.", "Аха.", "Жарайды."],
     business: ["Түсіндім.", "Иә.", "Жақсы."],
     calm: ["Иә.", "Жақсы.", "Аха."],
+  },
+  pl: {
+    friendly: ["Aha.", "Tak.", "Jasne."],
+    business: ["Rozumiem.", "Tak.", "Zgadza się."],
+    calm: ["Tak.", "Dobrze.", "Aha."],
+  },
+  sk: {
+    friendly: ["Aha.", "Áno.", "Jasné."],
+    business: ["Rozumiem.", "Áno.", "Dobre."],
+    calm: ["Áno.", "Dobre.", "Aha."],
+  },
+  cs: {
+    friendly: ["Aha.", "Ano.", "Jasně."],
+    business: ["Rozumím.", "Ano.", "Dobře."],
+    calm: ["Ano.", "Dobře.", "Aha."],
+  },
+  pt: {
+    friendly: ["Aham.", "Sim.", "Claro."],
+    business: ["Entendi.", "Sim.", "Certo."],
+    calm: ["Sim.", "Certo.", "Aham."],
+  },
+  it: {
+    friendly: ["Sì.", "Certo.", "Esatto."],
+    business: ["Capito.", "Sì.", "Chiaro."],
+    calm: ["Sì.", "Va bene.", "Mm-hm."],
+  },
+  lt: {
+    friendly: ["Aha.", "Taip.", "Žinoma."],
+    business: ["Supratau.", "Taip.", "Gerai."],
+    calm: ["Taip.", "Gerai.", "Aha."],
+  },
+  ar: {
+    friendly: ["نعم.", "أها.", "صحيح."],
+    business: ["فهمت.", "نعم.", "حسناً."],
+    calm: ["نعم.", "حسناً.", "تمام."],
   },
 };
 
@@ -600,6 +670,41 @@ const SILENCE_REENGAGE_BANKS: Record<string, StyleBank> = {
     friendly: ["Осындасыз ба?", "Алло, байланыстасыз ба?", "Мен осындамын, жауабыңызды күтіп тұрмын…"],
     business: ["Байланыстасыз ба?", "Мені естіп тұрсыз ба?", "Жауабыңызды күтіп отырмын…"],
     calm: ["Осындасыз ба?", "Асықпаңыз, мен байланыстамын…", "Даусым естіліп тұр ма?"],
+  },
+  pl: {
+    friendly: ["Czy nadal tam jesteś?", "Halo, słyszysz mnie?", "Nadal tu jestem i czekam na odpowiedź…"],
+    business: ["Czy nadal jest Pan na linii?", "Czy dobrze mnie słychać?", "Czekam na odpowiedź…"],
+    calm: ["Czy tam jesteś?", "Bez pośpiechu, nadal słucham…", "Czy słyszysz mnie dobrze?"],
+  },
+  sk: {
+    friendly: ["Ste ešte tu?", "Haló, počujete ma?", "Stále som tu a čakám na vašu odpoveď…"],
+    business: ["Ste stále na linke?", "Počujete ma prosím?", "Čakám na vašu odpoveď…"],
+    calm: ["Ste tu?", "Neponáhľajte sa, stále počúvam…", "Počujete ma dobre?"],
+  },
+  cs: {
+    friendly: ["Jste ještě tam?", "Haló, slyšíte mě?", "Stále jsem tu a čekám na vaši odpověď…"],
+    business: ["Jste stále na lince?", "Slyšíte mě prosím?", "Čekám na vaši odpověď…"],
+    calm: ["Jste tady?", "Nespěchejte, stále poslouchám…", "Slyšíte mě dobře?"],
+  },
+  pt: {
+    friendly: ["Ainda está aí?", "Olá, consegue ouvir-me?", "Continuo aqui à espera da sua resposta…"],
+    business: ["Ainda está em linha?", "Confirma que me consegue ouvir?", "Aguardo a sua resposta…"],
+    calm: ["Está aí?", "Sem pressa, continuo aqui…", "Consegue ouvir-me bem?"],
+  },
+  it: {
+    friendly: ["Ci sei ancora?", "Pronto, mi senti?", "Sono ancora qui, aspetto una tua risposta…"],
+    business: ["È ancora in linea?", "Mi sente bene?", "Resto in attesa di una sua risposta…"],
+    calm: ["È ancora lì?", "Faccia pure con calma, sono qui…", "Mi sente chiaramente?"],
+  },
+  lt: {
+    friendly: ["Ar dar esate čia?", "Alio, ar girdite mane?", "Vis dar esu čia ir laukiu jūsų atsakymo…"],
+    business: ["Ar vis dar esate linijoje?", "Ar gerai mane girdite?", "Laukiu jūsų atsakymo…"],
+    calm: ["Ar esate čia?", "Neskubėkite, aš vis dar klausau…", "Ar gerai mane girdite?"],
+  },
+  ar: {
+    friendly: ["هل ما زلت هنا؟", "مرحباً، هل تسمعني؟", "ما زلت هنا بانتظار ردك…"],
+    business: ["هل ما زلت على الخط؟", "هل يمكنك تأكيد سماعي؟", "أنا بانتظار ردك…"],
+    calm: ["هل أنت هنا؟", "خذ وقتك، ما زلت أستمع…", "هل تسمعني جيداً؟"],
   },
 };
 

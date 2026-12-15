@@ -3,6 +3,7 @@ import { connection, type NextRequest } from "next/server";
 import { clientIp, isRateLimited } from "@/lib/demo-rate-limit";
 import { warmKnowledgePresence } from "@/lib/knowledge";
 import { evaluateDemoAvailability, loadVoiceAgentByDemoSlug } from "@/lib/voice/demo";
+import { parseDemoLangParam } from "@/lib/voice/demo-i18n";
 import { createPublicVoiceSession, loadPublicVoiceAgent } from "@/lib/voice/pipeline";
 import { seedVoiceAuthCache } from "@/lib/voice/public-auth";
 import { isPlatformHost, parseUrlHost, platformHosts, verifyVoiceRequestDomain } from "@/lib/voice/security";
@@ -24,11 +25,13 @@ export async function POST(request: NextRequest) {
     visitorId?: unknown;
     embedOrigin?: unknown;
     pageUrl?: unknown;
+    preferredLanguage?: unknown;
   } | null;
 
   const demoSlug = typeof body?.demoSlug === "string" ? body.demoSlug.trim() : "";
   const visitorId = typeof body?.visitorId === "string" ? body.visitorId : "";
   const pageUrl = typeof body?.pageUrl === "string" ? body.pageUrl : null;
+  const preferredLanguage = parseDemoLangParam(body?.preferredLanguage);
 
   if (demoSlug) {
     const ownHosts = platformHosts(request.headers.get("x-forwarded-host") ?? request.headers.get("host"));
@@ -54,6 +57,7 @@ export async function POST(request: NextRequest) {
       source: "demo",
       demoSlug: availability.agent.config.demo.slug,
       maxSessionSecondsOverride: availability.effectiveMaxSessionSeconds,
+      preferredLanguage,
     });
 
     if (!created.ok) {

@@ -86,6 +86,19 @@ export type VoiceSessionTarget =
   | { kind: "widget"; agentId: string; embedOrigin?: string | null; previewMode?: boolean }
   | { kind: "demo"; slug: string };
 
+export type VoiceSessionDemoMessages = {
+  micDenied: string;
+  listening: string;
+  endedIdle: string;
+  sessionFailed: string;
+  sessionLimitReached: string;
+  sttFailed: string;
+  chatFailed: string;
+  streamTimeout: string;
+  expired: string;
+  disabled: string;
+};
+
 export type UseVoiceSessionConfig = {
   target: VoiceSessionTarget;
   greetingText: string;
@@ -94,6 +107,9 @@ export type UseVoiceSessionConfig = {
   idleTimeoutSec: number;
   maxSessionSeconds: number;
   language: string;
+  preferredLanguage?: string | null;
+  prepareGreeting?: () => Promise<string | null>;
+  demoMessages?: Partial<VoiceSessionDemoMessages>;
   voiceId?: string;
   ttsModel?: string;
   speechPreset: VoiceSpeechPresetId | null;
@@ -214,9 +230,16 @@ const SPEECH_RECOGNITION_LANGS: Readonly<Record<string, string>> = {
   uk: "uk-UA",
   de: "de-DE",
   es: "es-ES",
-  fr: "fr-FR",
-  tr: "tr-TR",
+  pl: "pl-PL",
+  sk: "sk-SK",
+  cs: "cs-CZ",
   ka: "ka-GE",
+  pt: "pt-PT",
+  it: "it-IT",
+  fr: "fr-FR",
+  lt: "lt-LT",
+  tr: "tr-TR",
+  ar: "ar-SA",
   kk: "kk-KZ",
 };
 
@@ -415,7 +438,9 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
 
   const userIdleSinceRef = useRef<number | null>(null);
   const lastUserSpeechActivityAtRef = useRef(0);
-  const activeLanguageRef = useRef<string>(resolveFillerLanguage(config.language, config.greetingText, "ru"));
+  const activeLanguageRef = useRef<string>(
+    resolveFillerLanguage(config.preferredLanguage || config.language, config.greetingText, "ru"),
+  );
   const lastCheckInPhraseRef = useRef<string | null>(null);
   const perfRef = useRef<PerfMark | null>(null);
 
@@ -477,12 +502,16 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   }, [config.silenceTimeoutMs]);
 
   useEffect(() => {
-    activeLanguageRef.current = resolveFillerLanguage(
-      config.language,
+    const nextLang = resolveFillerLanguage(
+      config.preferredLanguage || config.language,
       historyRef.current.length === 0 ? config.greetingText : "",
       activeLanguageRef.current,
     );
-  }, [config.greetingText, config.language]);
+    activeLanguageRef.current = nextLang;
+    if (speechRecRef.current) {
+      speechRecRef.current.lang = resolveSpeechRecognitionLang(nextLang);
+    }
+  }, [config.greetingText, config.language, config.preferredLanguage]);
 
   const setReplyingState = useCallback((next: boolean) => {
     isReplyingRef.current = next;
@@ -643,7 +672,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
   const setUserSpeakingState = useCallback((next: boolean, label = "") => {
     userSpeakingRef.current = next;
     setUserSpeaking(next);
-    setInterim(next ? label || "Слушаю…" : "");
+    setInterim(next ? label || configRef.current.demoMessages?.listening || "Слушаю…" : "");
   }, []);
 
   const applyFadeInGain = useCallback((gainNode: GainNode | null, targetGain: number) => {
@@ -1409,7 +1438,11 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
     lastBackchannelAtRef.current = 0;
     lastAckPhraseRef.current = null;
     lastUserSpeechActivityAtRef.current = 0;
-    activeLanguageRef.current = resolveFillerLanguage(configRef.current.language, configRef.current.greetingText, "ru");
+    activeLanguageRef.current = resolveFillerLanguage(
+      configRef.current.preferredLanguage || configRef.current.language,
+      configRef.current.greetingText,
+      "ru",
+    );
     mainVoiceActiveRmsRef.current = null;
     activeSttPromiseRef.current = null;
     pendingUserMessageRef.current = null;
@@ -1752,13 +1785,14 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
       const cfg = configRef.current;
 
       const activeLang = activeLanguageRef.current;
+      const effectiveCfgLang = cfg.preferredLanguage?.trim().toLowerCase() || cfg.language;
       const phrases: string[] = [];
       if (cfg.backchanneling.enabled) {
         phrases.push(
           ...resolveBackchannelPhrases({
             backchanneling: cfg.backchanneling,
             speechPreset: cfg.speechPreset,
-            language: cfg.language,
+            language: effectiveCfgLang,
             fallbackLanguage: activeLang,
             voiceId: cfg.voiceId,
           }).slice(0, 3),
@@ -1769,7 +1803,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           ...resolveThinkingFillerPhrases({
             fillers: cfg.thinkingFillers,
             speechPreset: cfg.speechPreset,
-            language: cfg.language,
+            language: effectiveCfgLang,
             fallbackLanguage: activeLang,
             voiceId: cfg.voiceId,
           }).slice(0, 2),
@@ -1818,6 +1852,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           demoSlug: cfg.target.slug,
           visitorId: getVisitorId(cfg.target),
           pageUrl: typeof window !== "undefined" ? window.location.href : undefined,
+          ...(cfg.preferredLanguage ? { preferredLanguage: cfg.preferredLanguage } : {}),
         };
       } else {
         let resolvedEmbedOrigin = cfg.target.embedOrigin ?? null;
@@ -1854,6 +1889,16 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
         } | null;
 
         if (!response.ok || !payload?.sessionToken) {
+          const demoMsgs = cfg.demoMessages;
+          const mappedReasonMsg =
+            payload?.reason === "limit_reached"
+              ? demoMsgs?.sessionLimitReached
+              : payload?.reason === "expired"
+                ? demoMsgs?.expired
+                : payload?.reason === "disabled"
+                  ? demoMsgs?.disabled
+                  : undefined;
+          const fallbackErr = mappedReasonMsg ?? demoMsgs?.sessionFailed ?? payload?.error;
           if (
             cfg.target.kind === "demo" &&
             (payload?.reason === "limit_reached" ||
@@ -1861,9 +1906,9 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
               response.status === 403 ||
               response.status === 404)
           ) {
-            markSessionLimit(payload?.error ?? "Не удалось запустить демо-сессию.");
+            markSessionLimit(fallbackErr ?? "Не удалось запустить демо-сессию.");
           }
-          throw new Error(payload?.error ?? "Не удалось запустить голосовую сессию.");
+          throw new Error(fallbackErr ?? "Не удалось запустить голосовую сессию.");
         }
 
         sessionIdRef.current = typeof payload.sessionId === "string" ? payload.sessionId : null;
@@ -1876,7 +1921,7 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
           endRemoteSession("limit_reached");
           markSessionLimit(
             cfg.target.kind === "demo"
-              ? "Достигнут лимит длительности демо-звонка."
+              ? cfg.demoMessages?.sessionLimitReached ?? "Достигнут лимит длительности демо-звонка."
               : "Достигнут лимит длительности разговора.",
           );
         }, Math.max(15, maxSec) * 1000);
@@ -1985,7 +2030,9 @@ export function useVoiceSession(config: UseVoiceSessionConfig) {
             configRef.current.target.kind === "demo" &&
             (response.status === 403 || payload?.reason === "limit_reached" || payload?.reason === "expired")
           ) {
-            markSessionLimitRef.current(payload?.error ?? "Лимит демо-звонка исчерпан.");
+            markSessionLimitRef.current(
+              configRef.current.demoMessages?.sessionLimitReached ?? payload?.error ?? "Лимит демо-звонка исчерпан.",
+            );
           }
           return { stt: null, tts: null };
         }
@@ -2458,7 +2505,8 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       }
       const chatStartAt = perfRef.current.chatStartAt;
 
-      const turnLang = resolveFillerLanguage(cfg.language, trimmed, activeLanguageRef.current);
+      const effectiveCfgLang = cfg.preferredLanguage?.trim().toLowerCase() || cfg.language;
+      const turnLang = resolveFillerLanguage(effectiveCfgLang, trimmed, activeLanguageRef.current);
       activeLanguageRef.current = turnLang;
 
       const fillerCfg = cfg.thinkingFillers;
@@ -2502,7 +2550,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         const phrases = resolveThinkingFillerPhrases({
           fillers: fillerCfg,
           speechPreset: cfg.speechPreset,
-          language: cfg.language,
+          language: effectiveCfgLang,
           lastUserText: trimmed,
           fallbackLanguage: turnLang,
           voiceId: cfg.voiceId,
@@ -2701,6 +2749,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             source,
             stream: true,
             ...(useWsTts ? { wsTts: true } : {}),
+            ...(cfg.preferredLanguage ? { preferredLanguage: cfg.preferredLanguage } : {}),
           }),
           signal: ttftLinked.signal,
         });
@@ -2712,9 +2761,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             cfg.target.kind === "demo" &&
             (response.status === 403 || payload?.reason === "limit_reached" || payload?.reason === "expired")
           ) {
-            markSessionLimit(payload?.error ?? "Лимит демо-звонка исчерпан.");
+            markSessionLimit(cfg.demoMessages?.sessionLimitReached ?? payload?.error ?? "Лимит демо-звонка исчерпан.");
           }
-          throw new Error(payload?.error ?? "Не удалось получить ответ агента.");
+          throw new Error(cfg.demoMessages?.chatFailed ?? payload?.error ?? "Не удалось получить ответ агента.");
         }
 
         const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
@@ -2889,7 +2938,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           pcmPlayerRef.current?.stopAll();
         }
         if (ttftLinked.isTimedOut()) {
-          throw new Error("Агент отвечает слишком долго. Попробуйте ещё раз.");
+          throw new Error(cfg.demoMessages?.streamTimeout ?? "Агент отвечает слишком долго. Попробуйте ещё раз.");
         }
         throw failure;
       } finally {
@@ -3087,6 +3136,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             if (!token || signal.aborted) return "";
             const form = new FormData();
             form.append("audio", blob, "speech");
+            if (cfg.preferredLanguage) {
+              form.append("languageCode", cfg.preferredLanguage);
+            }
             const response = await fetch("/api/voice/public/stt", {
               method: "POST",
               headers: { Authorization: `Bearer ${token}` },
@@ -3103,9 +3155,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
                 cfg.target.kind === "demo" &&
                 (response.status === 403 || payload?.reason === "limit_reached" || payload?.reason === "expired")
               ) {
-                markSessionLimit(payload?.error ?? "Лимит демо-звонка исчерпан.");
+                markSessionLimit(cfg.demoMessages?.sessionLimitReached ?? payload?.error ?? "Лимит демо-звонка исчерпан.");
               }
-              throw new Error(payload?.error ?? "Не удалось распознать речь.");
+              throw new Error(cfg.demoMessages?.sttFailed ?? payload?.error ?? "Не удалось распознать речь.");
             }
             if (perfRef.current) {
               const srvTiming = response.headers.get("server-timing");
@@ -3465,6 +3517,9 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
     const form = new FormData();
     form.append("audio", blob, "speech");
     form.append("partial", "1");
+    if (configRef.current.preferredLanguage) {
+      form.append("languageCode", configRef.current.preferredLanguage);
+    }
 
     void (async () => {
       try {
@@ -3517,10 +3572,11 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
         return false;
       }
       const activeLang = activeLanguageRef.current;
+      const effectiveCfgLang = cfg.preferredLanguage?.trim().toLowerCase() || cfg.language;
       const phrases = resolveBackchannelPhrases({
         backchanneling: cfg.backchanneling,
         speechPreset: cfg.speechPreset,
-        language: cfg.language,
+        language: effectiveCfgLang,
         fallbackLanguage: activeLang,
         voiceId: cfg.voiceId,
       });
@@ -3532,7 +3588,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       const phrase = selectContextualBackchannelPhrase({
         backchanneling: cfg.backchanneling,
         speechPreset: cfg.speechPreset,
-        language: cfg.language,
+        language: effectiveCfgLang,
         fallbackLanguage: activeLang,
         voiceId: cfg.voiceId,
         context: contextKind,
@@ -3816,7 +3872,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           const phrases = resolveBackchannelPhrases({
             backchanneling: cfg.backchanneling,
             speechPreset: cfg.speechPreset,
-            language: cfg.language,
+            language: cfg.preferredLanguage?.trim().toLowerCase() || cfg.language,
             fallbackLanguage: activeLang,
             voiceId: cfg.voiceId,
           });
@@ -3887,7 +3943,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           const phrases = resolveBackchannelPhrases({
             backchanneling: cfg.backchanneling,
             speechPreset: cfg.speechPreset,
-            language: cfg.language,
+            language: cfg.preferredLanguage?.trim().toLowerCase() || cfg.language,
             fallbackLanguage: activeLang,
             voiceId: cfg.voiceId,
           });
@@ -3971,7 +4027,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
             const templates = resolveSilenceReengagePhrases({
               reengage,
               speechPreset: cfg.speechPreset,
-              language: cfg.language,
+              language: cfg.preferredLanguage?.trim().toLowerCase() || cfg.language,
               fallbackLanguage: activeLang,
             });
             const pickedTemplate = pickNextFillerPhrase(templates, lastCheckInPhraseRef.current);
@@ -4026,6 +4082,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
                 attempt,
                 silenceSec,
                 stream: true,
+                ...(cfg.preferredLanguage ? { preferredLanguage: cfg.preferredLanguage } : {}),
               }),
               signal: ttftLinked.signal,
             });
@@ -4130,7 +4187,10 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       }
       releaseMic();
       endRemoteSession("completed");
-      setIdleNotice("Разговор завершён из-за тишины. Нажмите на микрофон, чтобы продолжить.");
+      setIdleNotice(
+        configRef.current.demoMessages?.endedIdle ??
+          "Разговор завершён из-за тишины. Нажмите на микрофон, чтобы продолжить.",
+      );
     }, remainingIdleMs);
 
     const reengage = config.silenceReengage;
@@ -4237,11 +4297,19 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
     void (async () => {
       let localStream: MediaStream | null = null;
       try {
-        const [token, stream] = await Promise.all([
+        const prepareGreetingPromise = cfg.prepareGreeting
+          ? Promise.race([
+              cfg.prepareGreeting().catch(() => null),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+            ])
+          : Promise.resolve(null);
+
+        const [token, stream, preparedGreeting] = await Promise.all([
           ensureSession(),
           navigator.mediaDevices.getUserMedia({
             audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
           }),
+          prepareGreetingPromise,
         ]);
         localStream = stream;
         if (!token || !micOnRef.current) {
@@ -4347,7 +4415,7 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
 
               vadRef.current.notifyExternalSpeechActivity();
               backchannelTrackerRef.current.seedSpeech(180);
-              setUserSpeakingState(true, "Слушаю…");
+              setUserSpeakingState(true, configRef.current.demoMessages?.listening ?? "Слушаю…");
             },
             onInterimTranscript: (interimText) => {
               if (!micOnRef.current || isSpeakingRef.current) return;
@@ -4432,17 +4500,17 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
           wsSttActiveRef.current = false;
         }
 
-        if (historyRef.current.length === 0 && cfg.greetingText.trim()) {
-          const greeting = cfg.greetingText.trim();
+        const resolvedGreeting = (preparedGreeting?.trim() || configRef.current.greetingText.trim());
+        if (historyRef.current.length === 0 && resolvedGreeting) {
           const greetId = `assistant-${++msgSeqRef.current}`;
-          historyRef.current = [{ role: "assistant", content: greeting }];
-          setMessages([{ id: greetId, role: "assistant", content: greeting, source: "voice" }]);
-          setLastReply(greeting);
+          historyRef.current = [{ role: "assistant", content: resolvedGreeting }];
+          setMessages([{ id: greetId, role: "assistant", content: resolvedGreeting, source: "voice" }]);
+          setLastReply(resolvedGreeting);
           beginSpokenMessage(greetId, wsTtsEnabledRef.current ? "ws" : "http");
-          const spokeViaWs = await speakGreetingViaWs(greeting, token, activeLanguageRef.current);
+          const spokeViaWs = await speakGreetingViaWs(resolvedGreeting, token, activeLanguageRef.current);
           if (!spokeViaWs && micOnRef.current) {
             speechPlaybackModeRef.current = "http";
-            enqueueSpeech(greeting, token);
+            enqueueSpeech(resolvedGreeting, token);
             httpStreamEndedRef.current = true;
           }
         } else if (!wsSttActiveRef.current) {
@@ -4453,10 +4521,11 @@ registerProcessor("strike-pcm-capture", StrikePcmCapture);`;
       } catch (failure) {
         localStream?.getTracks().forEach((track) => track.stop());
         releaseMic();
+        const deniedMsg = configRef.current.demoMessages?.micDenied ?? MIC_DENIED;
         if (failure instanceof DOMException) {
           setMicDenied(true);
         }
-        setError(failure instanceof DOMException ? MIC_DENIED : failure instanceof Error ? failure.message : MIC_DENIED);
+        setError(failure instanceof DOMException ? deniedMsg : failure instanceof Error ? failure.message : deniedMsg);
       } finally {
         isBootingRef.current = false;
         setIsBooting(false);

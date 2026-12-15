@@ -427,44 +427,51 @@ export function resolveMicButtonVisualState(input: {
   isRecording: boolean;
   isMicPaused?: boolean;
   limitReached?: boolean;
+  labels?: Partial<Record<MicButtonVisualState, string>>;
 }): MicButtonVisualInfo {
+  const custom = input.labels;
   if (!input.supported || input.micDenied) {
+    const label = custom?.denied ?? "Нет доступа к микрофону";
     return {
       state: "denied",
       showMicOffIcon: true,
-      label: "Нет доступа к микрофону",
-      tooltip: "Нет доступа к микрофону",
+      label,
+      tooltip: label,
     };
   }
   if (input.isConnecting) {
+    const label = custom?.connecting ?? "Подключаю микрофон…";
     return {
       state: "connecting",
       showMicOffIcon: false,
-      label: "Подключаю микрофон…",
-      tooltip: "Подключаю микрофон…",
+      label,
+      tooltip: label,
     };
   }
   if (input.isRecording && !input.limitReached) {
+    const label = custom?.active ?? "Микрофон включён — нажмите, чтобы поставить на паузу";
     return {
       state: "active",
       showMicOffIcon: false,
-      label: "Микрофон включён — нажмите, чтобы поставить на паузу",
-      tooltip: "Микрофон включён — нажмите, чтобы поставить на паузу",
+      label,
+      tooltip: label,
     };
   }
   if (input.isMicPaused && !input.limitReached) {
+    const label = custom?.muted ?? "Микрофон на паузе — нажмите, чтобы включить";
     return {
       state: "muted",
       showMicOffIcon: true,
-      label: "Микрофон на паузе — нажмите, чтобы включить",
-      tooltip: "Микрофон на паузе — нажмите, чтобы включить",
+      label,
+      tooltip: label,
     };
   }
+  const label = custom?.idle ?? "Нажмите, чтобы говорить";
   return {
     state: "idle",
     showMicOffIcon: false,
-    label: "Нажмите, чтобы говорить",
-    tooltip: "Нажмите, чтобы говорить",
+    label,
+    tooltip: label,
   };
 }
 

@@ -2,6 +2,7 @@ import { after, connection, type NextRequest } from "next/server";
 
 import { clientIp, isRateLimited } from "@/lib/demo-rate-limit";
 import { syncVoiceSessionBilling } from "@/lib/voice/billing";
+import { parseDemoLangParam } from "@/lib/voice/demo-i18n";
 import {
   appendVoiceTranscriptEntries,
   closeVoiceSession,
@@ -51,6 +52,7 @@ export async function POST(request: NextRequest) {
     silenceSec?: unknown;
     stream?: unknown;
     wsTts?: unknown;
+    preferredLanguage?: unknown;
   } | null;
 
   const isCheckIn = body?.silenceCheckIn === true;
@@ -65,7 +67,8 @@ export async function POST(request: NextRequest) {
   const lastUserText = isCheckIn ? "" : messages[messages.length - 1]!.content;
   const attempt = Math.min(3, Math.max(1, Math.round(Number(body?.attempt) || 1)));
   const silenceSec = Math.min(180, Math.max(1, Math.round(Number(body?.silenceSec) || 8)));
-  const { agent, session } = auth.context;
+  const { agent, session, payload } = auth.context;
+  const preferredLanguage = parseDemoLangParam(body?.preferredLanguage) ?? parseDemoLangParam(payload.lang);
 
   try {
     const llmInitStart = performance.now();
@@ -77,6 +80,7 @@ export async function POST(request: NextRequest) {
       signal: request.signal,
       silenceCheckIn: isCheckIn ? { attempt, silenceSec } : undefined,
       ndjson: wantsNdjson,
+      preferredLanguage,
     });
     const llmInitMs = Math.max(0, Math.round(performance.now() - llmInitStart - ragMs));
     const totalInitMs = Math.round(performance.now() - reqStart);

@@ -3,6 +3,7 @@ import { toFile } from "openai";
 
 import { clientIp, isRateLimited } from "@/lib/demo-rate-limit";
 import { getOpenAI } from "@/lib/openai";
+import { parseDemoLangParam } from "@/lib/voice/demo-i18n";
 import { authorizePublicVoiceSession } from "@/lib/voice/public-auth";
 
 export const maxDuration = 30;
@@ -82,8 +83,10 @@ export async function POST(request: NextRequest) {
   }
 
   const { config } = auth.context.agent;
+  const preferredDemoLang =
+    parseDemoLangParam(form?.get("languageCode")) ?? parseDemoLangParam(auth.context.payload.lang);
   const whisperLanguage =
-    !config.multilingual && config.language !== "auto" ? config.language : undefined;
+    preferredDemoLang ?? (!config.multilingual && config.language !== "auto" ? config.language : undefined);
 
   const timeoutMs = isPartial ? 4_500 : STT_TIMEOUT_MS;
   const { signal, cleanup } = linkSttAbortSignal(request.signal, timeoutMs);

@@ -2,6 +2,7 @@ import { connection, type NextRequest } from "next/server";
 
 import { clientIp, isRateLimited } from "@/lib/demo-rate-limit";
 import { buildElevenLabsVoiceSettings } from "@/lib/voice/audio-engine";
+import { parseDemoLangParam } from "@/lib/voice/demo-i18n";
 import { authorizePublicVoiceSession } from "@/lib/voice/public-auth";
 import {
   isElevenLabsTtdModel,
@@ -42,6 +43,7 @@ export async function POST(request: NextRequest) {
   const wantTts = requestedChannels ? requestedChannels.has("tts") : true;
 
   const { config } = auth.context.agent;
+  const preferredDemoLang = parseDemoLangParam(body?.languageCode) ?? parseDemoLangParam(auth.context.payload.lang);
   const rawBodyLang = typeof body?.languageCode === "string" ? body.languageCode.trim().toLowerCase() : "";
   const rawConfigLang = config.language.trim().toLowerCase();
   const explicitLang = /^[a-z]{2}$/.test(rawBodyLang)
@@ -56,36 +58,42 @@ export async function POST(request: NextRequest) {
   const mintSttToken = async (): Promise<SttWsTokenPayload | null> => {
     if (!wantStt || !oaKey) return null;
     try {
-      const whisperLang = !config.multilingual && explicitLang ? explicitLang : undefined;
-      const response = await fetch("https://api.openai.com/v1/realtime/client_secrets", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${oaKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          expires_after: { anchor: "created_at", seconds: 300 },
-          session: {
-            type: "transcription",
-            audio: {
-              input: {
-                format: { type: "audio/pcm", rate: 24_000 },
-                noise_reduction: { type: "far_field" },
-                transcription: {
-                  model: "gpt-4o-mini-transcribe",
-                  ...(whisperLang ? { language: whisperLang } : {}),
-                },
-                turn_detection: {
-                  type: "semantic_vad",
-                  eagerness: "high",
-                  interrupt_response: true,
+      const whisperLang = preferredDemoLang ?? (!config.multilingual && explicitLang ? explicitLang : undefined);
+      const requestRealtimeSecret = async (langHint?: string) =>
+        fetch("https://api.openai.com/v1/realtime/client_secrets", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${oaKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            expires_after: { anchor: "created_at", seconds: 300 },
+            session: {
+              type: "transcription",
+              audio: {
+                input: {
+                  format: { type: "audio/pcm", rate: 24_000 },
+                  noise_reduction: { type: "far_field" },
+                  transcription: {
+                    model: "gpt-4o-mini-transcribe",
+                    ...(langHint ? { language: langHint } : {}),
+                  },
+                  turn_detection: {
+                    type: "semantic_vad",
+                    eagerness: "high",
+                    interrupt_response: true,
+                  },
                 },
               },
             },
-          },
-        }),
-        signal: AbortSignal.timeout(8000),
-      });
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+
+      let response = await requestRealtimeSecret(whisperLang);
+      if (!response.ok && whisperLang) {
+        response = await requestRealtimeSecret(undefined);
+      }
       if (!response.ok) return null;
       const data = (await response.json().catch(() => null)) as { value?: string; expires_at?: number } | null;
       if (!data?.value) return null;

@@ -1,15 +1,27 @@
 "use client";
 
 import { ArrowUp, Globe, Mic, MicOff } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { DemoBrandHeader } from "@/components/demo/demo-brand-header";
+import { DemoLanguageHeaderSwitcher, DemoLanguageStartOverlay } from "@/components/demo/demo-language-selector";
 import { DemoPoweredBadge } from "@/components/demo/demo-powered-badge";
 import { PlasmaSphere, type PlasmaState } from "@/components/demo/plasma-sphere";
 import { useVoiceSession } from "@/hooks/use-voice-session";
 import { cn } from "@/lib/utils";
 import type { PublicDemoPayload } from "@/lib/voice/demo";
+import {
+  DEFAULT_DEMO_LANGUAGE,
+  getDemoDictionary,
+  getDemoDirection,
+  type DemoLanguageCode,
+} from "@/lib/voice/demo-i18n";
 import { resolveMicButtonVisualState } from "@/lib/voice/widget-message";
+
+type TranslatedDemoCopy = {
+  greetingText: string;
+  suggestedQuestions: string[];
+};
 
 function getAccentContrastText(hex: string): string {
   const clean = hex.replace("#", "");
@@ -21,14 +33,172 @@ function getAccentContrastText(hex: string): string {
   return luminance > 0.68 ? "#09090b" : "#ffffff";
 }
 
-export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
+export function AgentDemoClient({
+  demo,
+  initialLang = null,
+}: {
+  demo: PublicDemoPayload;
+  initialLang?: DemoLanguageCode | null;
+}) {
   const [draft, setDraft] = useState("");
+  const [selectedLang, setSelectedLang] = useState<DemoLanguageCode>(initialLang ?? DEFAULT_DEMO_LANGUAGE);
+  const [showStartPicker, setShowStartPicker] = useState<boolean>(initialLang === null);
+  const [isPickerClosing, setIsPickerClosing] = useState(false);
+  const [translatedGreeting, setTranslatedGreeting] = useState<string>(demo.greetingText);
+  const [translatedQuestions, setTranslatedQuestions] = useState<string[]>(demo.suggestedQuestions);
+
+  const selectedLangRef = useRef<DemoLanguageCode>(selectedLang);
+  const translationCacheRef = useRef<Map<DemoLanguageCode, TranslatedDemoCopy>>(new Map());
+  const translationPromisesRef = useRef<Map<DemoLanguageCode, Promise<string | null>>>(new Map());
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (demo.brandName) {
-      document.title = `${demo.brandName} — Голосовой ИИ-агент`;
+    selectedLangRef.current = selectedLang;
+  }, [selectedLang]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const dict = useMemo(() => getDemoDictionary(selectedLang), [selectedLang]);
+  const dir = useMemo(() => getDemoDirection(selectedLang), [selectedLang]);
+
+  useEffect(() => {
+    const titleBrand = demo.brandName.trim() || dict.defaultBrandTitle;
+    document.title = `${titleBrand} — ${dict.pageTitleSuffix}`;
+  }, [demo.brandName, dict.defaultBrandTitle, dict.pageTitleSuffix]);
+
+  const preloadTranslation = useCallback(
+    async (lang: DemoLanguageCode): Promise<string | null> => {
+      const cached = translationCacheRef.current.get(lang);
+      if (cached) {
+        if (selectedLangRef.current === lang) {
+          setTranslatedGreeting(cached.greetingText);
+          setTranslatedQuestions(cached.suggestedQuestions);
+        }
+        return cached.greetingText;
+      }
+
+      if (!demo.greetingText.trim() && demo.suggestedQuestions.length === 0) {
+        return "";
+      }
+
+      const existing = translationPromisesRef.current.get(lang);
+      if (existing) {
+        return existing;
+      }
+
+      const task = (async (): Promise<string | null> => {
+        try {
+          const response = await fetch("/api/voice/demo/translate-greeting", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ slug: demo.slug, targetLang: lang }),
+          });
+          if (!response.ok) {
+            return demo.greetingText;
+          }
+          const data = (await response.json().catch(() => null)) as {
+            greetingText?: unknown;
+            suggestedQuestions?: unknown;
+          } | null;
+          const nextGreeting = typeof data?.greetingText === "string" ? data.greetingText : demo.greetingText;
+          const nextQuestions = Array.isArray(data?.suggestedQuestions)
+            ? data.suggestedQuestions.filter((item): item is string => typeof item === "string")
+            : demo.suggestedQuestions;
+
+          const entry: TranslatedDemoCopy = {
+            greetingText: nextGreeting,
+            suggestedQuestions: nextQuestions.length === demo.suggestedQuestions.length ? nextQuestions : demo.suggestedQuestions,
+          };
+          translationCacheRef.current.set(lang, entry);
+
+          if (selectedLangRef.current === lang) {
+            setTranslatedGreeting(entry.greetingText);
+            setTranslatedQuestions(entry.suggestedQuestions);
+          }
+          return entry.greetingText;
+        } catch {
+          return demo.greetingText;
+        } finally {
+          translationPromisesRef.current.delete(lang);
+        }
+      })();
+
+      translationPromisesRef.current.set(lang, task);
+      return task;
+    },
+    [demo.greetingText, demo.slug, demo.suggestedQuestions],
+  );
+
+  useEffect(() => {
+    if (initialLang) {
+      void preloadTranslation(initialLang);
     }
-  }, [demo.brandName]);
+  }, [initialLang, preloadTranslation]);
+
+  const handleSelectLanguage = useCallback(
+    (lang: DemoLanguageCode, source: "start" | "header") => {
+      selectedLangRef.current = lang;
+      setSelectedLang(lang);
+
+      const cached = translationCacheRef.current.get(lang);
+      if (cached) {
+        setTranslatedGreeting(cached.greetingText);
+        setTranslatedQuestions(cached.suggestedQuestions);
+      } else {
+        setTranslatedGreeting(demo.greetingText);
+        setTranslatedQuestions(demo.suggestedQuestions);
+      }
+
+      if (typeof window !== "undefined") {
+        try {
+          const nextUrl = new URL(window.location.href);
+          nextUrl.searchParams.set("lang", lang);
+          window.history.replaceState(null, "", nextUrl.toString());
+        } catch {
+          // ignore history errors
+        }
+      }
+
+      if (source === "start") {
+        setIsPickerClosing(true);
+        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = setTimeout(() => {
+          setShowStartPicker(false);
+          setIsPickerClosing(false);
+        }, 280);
+      }
+
+      void preloadTranslation(lang);
+    },
+    [demo.greetingText, demo.suggestedQuestions, preloadTranslation],
+  );
+
+  const prepareGreeting = useCallback(
+    () => preloadTranslation(selectedLangRef.current),
+    [preloadTranslation],
+  );
+
+  const demoMessages = useMemo(
+    () => ({
+      micDenied: dict.errorMicDenied,
+      listening: dict.statusListening,
+      endedIdle: dict.statusEndedIdle,
+      sessionFailed: dict.errorSessionFailed,
+      sessionLimitReached: dict.errorSessionLimitReached,
+      sttFailed: dict.errorSttFailed,
+      chatFailed: dict.errorChatFailed,
+      streamTimeout: dict.errorStreamTimeout,
+      expired: dict.unavailableExpiredTitle,
+      disabled: dict.unavailableDisabledTitle,
+    }),
+    [dict],
+  );
 
   const {
     isRecording,
@@ -50,12 +220,15 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
     sendTextTurn,
   } = useVoiceSession({
     target: { kind: "demo", slug: demo.slug },
-    greetingText: demo.greetingText,
+    greetingText: translatedGreeting,
     allowInterruptions: demo.allowInterruptions,
     silenceTimeoutMs: demo.silenceTimeoutMs,
     idleTimeoutSec: demo.idleTimeoutSec,
     maxSessionSeconds: demo.maxSessionSeconds,
     language: demo.language,
+    preferredLanguage: selectedLang,
+    prepareGreeting,
+    demoMessages,
     voiceId: demo.voiceId,
     ttsModel: demo.ttsModel,
     speechPreset: demo.speechPreset,
@@ -92,6 +265,13 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
     isRecording,
     isMicPaused,
     limitReached,
+    labels: {
+      idle: dict.micLabelIdle,
+      connecting: dict.micLabelConnecting,
+      active: dict.micLabelActive,
+      muted: dict.micLabelPaused,
+      denied: dict.micLabelDenied,
+    },
   });
   const sphereState: PlasmaState = isSpeaking
     ? "speaking"
@@ -108,31 +288,52 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
     ? null
     : userSpeaking
       ? interim
-      : isReplying && !isSpeaking
-        ? "Думаю…"
-        : isSpeaking
-          ? "Говорю…"
-          : isRecording
-            ? "Слушаю…"
-            : idleNotice || lastReply;
+      : isBooting && !isSpeaking
+        ? dict.statusConnecting
+        : isReplying && !isSpeaking
+          ? dict.statusThinking
+          : isSpeaking
+            ? dict.statusSpeaking
+            : isRecording
+              ? dict.statusListening
+              : idleNotice || lastReply;
 
   const hasHeader = Boolean(demo.logoUrl || demo.brandName.trim());
+  const overlayDimmed = showStartPicker && !isPickerClosing;
 
   return (
     <div
       className={cn(
         "fixed inset-0 z-30 flex flex-col items-center overflow-hidden px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]",
-        hasHeader ? "pt-16 sm:pt-20" : "pt-4",
+        hasHeader ? "pt-16 sm:pt-20" : "pt-14 sm:pt-16",
         isLight
           ? "bg-gradient-to-b from-[#ffffff] to-[#f8fafc] text-[#0f172a]"
           : "bg-[#050507] text-white",
       )}
     >
-      {/* Шапка клиента в левом верхнем углу */}
-      <DemoBrandHeader logoUrl={demo.logoUrl} brandName={demo.brandName} theme={demo.theme} />
+      {/* Шапка клиента + компактный переключатель языка в правом верхнем углу */}
+      <DemoBrandHeader
+        logoUrl={demo.logoUrl}
+        brandName={demo.brandName}
+        theme={demo.theme}
+        logoAltFallback={dict.logoAltFallback}
+        rightSlot={
+          <DemoLanguageHeaderSwitcher
+            currentLang={selectedLang}
+            theme={demo.theme}
+            accentColor={demo.accentColor}
+            onSelect={(lang) => handleSelectLanguage(lang, "header")}
+          />
+        }
+      />
 
       {/* Центральная сцена со сферой */}
-      <div className="relative flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-2">
+      <div
+        className={cn(
+          "relative flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-2 transition-opacity duration-300",
+          overlayDimmed ? "pointer-events-none opacity-55" : "opacity-100",
+        )}
+      >
         {isLight ? (
           <div
             aria-hidden
@@ -147,10 +348,10 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
           disabled={!sphereClickable}
           aria-label={
             canInterruptNow
-              ? "Перебить агента и начать говорить"
+              ? dict.sphereInterruptAriaLabel
               : !isRecording
-                ? "Начать голосовой диалог"
-                : "Сфера голосового ассистента"
+                ? dict.sphereStartAriaLabel
+                : dict.sphereActiveAriaLabel
           }
           className={cn(
             "flex h-full max-h-[26rem] min-h-40 w-full max-w-6xl items-center justify-center rounded-3xl outline-none focus-visible:ring-2 focus-visible:ring-white/30 disabled:pointer-events-none",
@@ -162,7 +363,7 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
           </div>
         </button>
 
-        <div className="flex min-h-10 max-w-xl shrink-0 flex-col items-center justify-center gap-1 px-2 text-center">
+        <div dir={dir} className="flex min-h-10 max-w-xl shrink-0 flex-col items-center justify-center gap-1 px-2 text-center">
           {error ? (
             <p role="alert" className={cn("text-sm font-medium", isLight ? "text-rose-600" : "text-red-400")}>
               {error}
@@ -170,7 +371,7 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
           ) : null}
           {!supported ? (
             <p role="alert" className={cn("text-sm", isLight ? "text-amber-700" : "text-amber-400")}>
-              Голосовой ввод недоступен в этом браузере — используйте Chrome, Edge или Safari, либо пишите текстом.
+              {dict.errorBrowserUnsupported}
             </p>
           ) : null}
           {caption ? (
@@ -182,17 +383,28 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
       </div>
 
       {/* Нижняя панель управления */}
-      <div className="flex w-full max-w-3xl shrink-0 flex-col items-center gap-3">
-        <p className={cn("flex items-center gap-1.5 text-xs tracking-wide", isLight ? "text-slate-500" : "text-zinc-500")}>
+      <div
+        className={cn(
+          "flex w-full max-w-3xl shrink-0 flex-col items-center gap-3 transition-opacity duration-300",
+          overlayDimmed ? "pointer-events-none opacity-45" : "opacity-100",
+        )}
+      >
+        <p
+          dir={dir}
+          className={cn("flex items-center gap-1.5 text-xs tracking-wide", isLight ? "text-slate-500" : "text-zinc-500")}
+        >
           <Globe className="size-3.5" strokeWidth={1.5} />
-          Говорю на любом языке
+          {dict.speaksAnyLanguage}
         </p>
 
-        {demo.suggestedQuestions.length > 0 ? (
-          <div className="flex w-full flex-nowrap gap-2 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {demo.suggestedQuestions.map((chip) => (
+        {translatedQuestions.length > 0 ? (
+          <div
+            dir={dir}
+            className="flex w-full flex-nowrap gap-2 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {translatedQuestions.map((chip, idx) => (
               <button
-                key={chip}
+                key={`${idx}-${chip}`}
                 type="button"
                 onClick={() => handleChip(chip)}
                 disabled={limitReached}
@@ -209,15 +421,16 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
           </div>
         ) : null}
 
-        <form onSubmit={handleSubmit} className="flex w-full max-w-xl items-center gap-2">
+        <form dir={dir} onSubmit={handleSubmit} className="flex w-full max-w-xl items-center gap-2">
           <input
             type="text"
+            dir={dir}
             autoComplete="off"
             value={draft}
             disabled={limitReached}
             onChange={(event) => setDraft(event.target.value)}
-            placeholder="Спросите о чем угодно…"
-            aria-label="Сообщение агенту"
+            placeholder={dict.inputPlaceholder}
+            aria-label={dict.inputAriaLabel}
             className={cn(
               "min-w-0 flex-1 border-b bg-transparent px-1 py-2.5 text-sm outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-40",
               isLight
@@ -229,7 +442,7 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
           <button
             type="submit"
             disabled={!draft.trim() || limitReached}
-            aria-label="Отправить"
+            aria-label={dict.sendAriaLabel}
             className={cn(
               "grid size-10 shrink-0 place-items-center rounded-full transition-all",
               draft.trim()
@@ -293,7 +506,7 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
         </form>
 
         {/* Подсказка под строкой ввода — никогда не перекрывает чипсы */}
-        <div className="flex min-h-7 w-full max-w-xl items-center justify-end">
+        <div dir={dir} className="flex min-h-7 w-full max-w-xl items-center justify-end">
           {!isRecording && supported && !limitReached ? (
             <span
               role="tooltip"
@@ -307,9 +520,9 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
               <span
                 aria-hidden
                 style={{ backgroundColor: demo.accentColor }}
-                className="absolute -top-1 right-5 size-2 rotate-45"
+                className={cn("absolute -top-1 size-2 rotate-45", dir === "rtl" ? "left-5" : "right-5")}
               />
-              Нажмите, чтобы начать диалог
+              {dict.micTapHint}
             </span>
           ) : null}
         </div>
@@ -320,6 +533,16 @@ export function AgentDemoClient({ demo }: { demo: PublicDemoPayload }) {
           </div>
         ) : null}
       </div>
+
+      {/* Стартовый оверлей выбора языка поверх живой сферы */}
+      {showStartPicker ? (
+        <DemoLanguageStartOverlay
+          theme={demo.theme}
+          accentColor={demo.accentColor}
+          isClosing={isPickerClosing}
+          onSelect={(lang) => handleSelectLanguage(lang, "start")}
+        />
+      ) : null}
     </div>
   );
 }

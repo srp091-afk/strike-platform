@@ -18,6 +18,7 @@ export type VoiceSessionTokenPayload = {
   src?: "widget" | "demo";
   dslug?: string;
   max?: number;
+  lang?: string;
 };
 
 let cachedFallbackSecret: Buffer | null = null;
@@ -184,10 +185,12 @@ export function signVoiceSessionToken(input: {
   source?: "widget" | "demo";
   demoSlug?: string | null;
   maxSessionSeconds?: number;
+  lang?: string | null;
 }): { token: string; expiresAt: number } {
   const now = Date.now();
   const ttlSec = Math.min(MAX_TOKEN_TTL_SEC, Math.max(30, Math.round(input.ttlSeconds ?? DEFAULT_TOKEN_TTL_SEC)));
   const exp = now + ttlSec * 1000;
+  const cleanLang = typeof input.lang === "string" ? input.lang.trim().toLowerCase() : "";
 
   const payload: VoiceSessionTokenPayload = {
     sid: input.sessionId,
@@ -200,6 +203,7 @@ export function signVoiceSessionToken(input: {
     ...(typeof input.maxSessionSeconds === "number" && Number.isFinite(input.maxSessionSeconds)
       ? { max: Math.max(15, Math.round(input.maxSessionSeconds)) }
       : {}),
+    ...(/^[a-z]{2}$/.test(cleanLang) ? { lang: cleanLang } : {}),
   };
 
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
@@ -271,6 +275,8 @@ export function verifyVoiceSessionToken(
   const dslug = typeof record.dslug === "string" && record.dslug.trim() ? record.dslug.trim() : undefined;
   const maxRaw = Number(record.max);
   const max = Number.isFinite(maxRaw) && maxRaw > 0 ? Math.round(maxRaw) : undefined;
+  const langRaw = typeof record.lang === "string" ? record.lang.trim().toLowerCase() : "";
+  const lang = /^[a-z]{2}$/.test(langRaw) ? langRaw : undefined;
 
   return {
     ok: true,
@@ -283,6 +289,7 @@ export function verifyVoiceSessionToken(
       ...(src ? { src } : {}),
       ...(dslug ? { dslug } : {}),
       ...(max ? { max } : {}),
+      ...(lang ? { lang } : {}),
     },
   };
 }
