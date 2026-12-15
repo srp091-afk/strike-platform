@@ -1,3 +1,4 @@
+import { CURATED_VOICE_GENDERS } from "@/lib/voice/catalog";
 import type {
   VoiceBackchannelFrequency,
   VoiceBackchannelingConfig,
@@ -151,54 +152,9 @@ export type BackchannelTranscriptAnalysis = {
   wordCount: number;
 };
 
-const KNOWN_VOICE_GENDERS: Readonly<Record<string, "female" | "male" | "neutral">> = {
-  // Female curated voices
-  ymDCYd8puC7gYjxIamPt: "female",
-  YjESejviApN7SHrbfnA2: "female",
-  AB9XsbSA4eLG12t2myjN: "female",
-  "7G0NvIkWRnU0Dqjgz13p": "female",
-  gedzfqL7OGdPbwm0ynTP: "female",
-  FZGeNF7bE3syeQOynDKC: "female",
-  "21m00Tcm4TlvDq8ikWAM": "female",
-  EXAVITQu4vr4xnSDxMaL: "female",
-  FGY2WhTYpPnrIDTdsKH5: "female",
-  Xb7hH8MSUJpSbSDYk0k2: "female",
-  XrExE9yKIg1WjnnlVkGX: "female",
-  pFZP5JQG7iQjIQuC4Bku: "female",
-  cgSgspJ2msm6clMCkdW9: "female",
-  XB0fDUnXU5powFXDhCwa: "female",
-  AZnzlk1XvdvUeBnXmlld: "female",
-  MF3mGyEYCl7XYWbV9V6O: "female",
-  coral: "female",
-  sage: "female",
-  // Male curated voices
-  "3EuKHIEZbSzrHGNmdYsx": "male",
-  "0BcDz9UPwL3MpsnTeUlO": "male",
-  ogi2DyUAKJb7CEdqqvlU: "male",
-  kwajW3Xh5svCeKU5ky2S: "male",
-  Vl27Cllkuw8BhyPqus2n: "male",
-  rQOBu7YxCDxGiFdTm28w: "male",
-  ErXwobaYiN019PkySvjV: "male",
-  TxGEqnHWrfWFTfGW9XjX: "male",
-  JBFqnCBsd6RMkjVDRZzb: "male",
-  nPczCjzI2devNBz1zQrb: "male",
-  IKne3meq5aSn9XLyUdCD: "male",
-  N2lVS1w4EtoT3dr4eOWO: "male",
-  TX3LPaxmHKxFdv7VOQHJ: "male",
-  onwK4e9ZLuTAKqWW03F9: "male",
-  pNInz6obpgDQGcFmaJgB: "male",
-  cjVigY5qzO86Huf0OWal: "male",
-  bIHbv24MWmeRgasZH58o: "male",
-  ash: "male",
-  verse: "male",
-  // Neutral curated voices
-  SAz9YHcvj6GT2YYXdXww: "neutral",
-  alloy: "neutral",
-};
-
 export function resolveKnownVoiceGender(voiceId?: string): "female" | "male" | "neutral" {
   if (!voiceId) return "neutral";
-  return KNOWN_VOICE_GENDERS[voiceId.trim()] ?? "neutral";
+  return CURATED_VOICE_GENDERS[voiceId.trim()] ?? "neutral";
 }
 
 function adaptPhraseForVoiceGender(phrase: string, voiceGender?: "female" | "male" | "neutral"): string {

@@ -189,6 +189,7 @@ export type VoiceOption = {
   style?: VoiceStyleTag;
   tags?: string[];
   source?: "catalog" | "account" | "custom";
+  metadataPending?: boolean;
 };
 
 export type VoiceTranscriptEntry = {

@@ -2,6 +2,12 @@ import "server-only";
 
 import { getOpenAI } from "@/lib/openai";
 import { buildElevenLabsVoiceSettings, selectElevenLabsCandidateModels } from "@/lib/voice/audio-engine";
+import {
+  CURATED_ELEVENLABS_VOICES,
+  CURATED_OPENAI_VOICES,
+  findCuratedVoiceById,
+  SAFE_VOICE_ID,
+} from "@/lib/voice/catalog";
 import { normalizeTextForVoiceTts, resolvePronunciationDictionaryLocators } from "@/lib/voice/tts-normalizer";
 import {
   DEFAULT_VOICE_TTS_MODEL,
@@ -11,484 +17,15 @@ import {
   type VoiceStyleTag,
 } from "@/lib/voice/types";
 
-export { buildElevenLabsVoiceSettings, selectElevenLabsCandidateModels };
+export {
+  buildElevenLabsVoiceSettings,
+  CURATED_ELEVENLABS_VOICES,
+  CURATED_OPENAI_VOICES,
+  findCuratedVoiceById,
+  SAFE_VOICE_ID,
+  selectElevenLabsCandidateModels,
+};
 
-/** Расширенный каталог мультиязычных голосов ElevenLabs и OpenAI. Работает даже если ключ в env не задан. */
-export const CURATED_ELEVENLABS_VOICES: VoiceOption[] = [
-  {
-    id: "ymDCYd8puC7gYjxIamPt",
-    name: "Марина (Marina)",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Мягкий, тёплый и чистый",
-    language: "RU (нативный)",
-    style: "friendly",
-    tags: ["русский", "разговорный", "поддержка", "продажи"],
-    description: "Живой нативный русский женский голос — тёплый, естественный, без «роботизированной» подачи.",
-    source: "catalog",
-  },
-  {
-    id: "YjESejviApN7SHrbfnA2",
-    name: "Настя (Nastya)",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Живой разговорный",
-    language: "RU (нативный)",
-    style: "conversational",
-    tags: ["русский", "диалог", "живой", "молодёжный"],
-    description: "Естественный молодёжный женский голос с живой разговорной интонацией на русском языке.",
-    source: "catalog",
-  },
-  {
-    id: "AB9XsbSA4eLG12t2myjN",
-    name: "Лариса (Larisa)",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Уверенный, чёткий деловой",
-    language: "RU (нативный)",
-    style: "business",
-    tags: ["русский", "b2b", "консультант", "чёткий"],
-    description: "Собранный нативный русский женский голос для экспертных консультаций и B2B-звонков.",
-    source: "catalog",
-  },
-  {
-    id: "7G0NvIkWRnU0Dqjgz13p",
-    name: "Катя (Kate)",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Спокойный, естественный",
-    language: "RU (нативный)",
-    style: "calm",
-    tags: ["русский", "спокойный", "запись", "универсальный"],
-    description: "Мягкий уравновешенный русский женский тембр для записи клиентов, медицины и сервиса.",
-    source: "catalog",
-  },
-  {
-    id: "gedzfqL7OGdPbwm0ynTP",
-    name: "Надя (Nadia)",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Энергичный, ясный",
-    language: "RU (нативный)",
-    style: "energetic",
-    tags: ["русский", "продажи", "квалификация", "бодрый"],
-    description: "Динамичный и чёткий русский женский голос для активных продаж и вовлечения клиентов.",
-    source: "catalog",
-  },
-  {
-    id: "FZGeNF7bE3syeQOynDKC",
-    name: "Виктория (Victoria)",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Выразительный, вовлекающий",
-    language: "RU (нативный)",
-    style: "conversational",
-    tags: ["русский", "харизматичный", "онлайн-школы", "живой"],
-    description: "Выразительный женский голос с богатой русской интонацией для презентаций и диалогов.",
-    source: "catalog",
-  },
-  {
-    id: "3EuKHIEZbSzrHGNmdYsx",
-    name: "Николай (Nikolay)",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Уверенный, чистый деловой",
-    language: "RU (нативный)",
-    style: "business",
-    tags: ["русский", "b2b", "консультант", "уверенный"],
-    description: "Естественный нативный русский мужской голос — уверенный и разборчивый для деловых диалогов.",
-    source: "catalog",
-  },
-  {
-    id: "0BcDz9UPwL3MpsnTeUlO",
-    name: "Денис (Denis)",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Приятный, дружелюбный",
-    language: "RU (нативный)",
-    style: "friendly",
-    tags: ["русский", "дружелюбный", "сервис", "живой"],
-    description: "Тёплый открытый русский мужской голос для дружелюбных консультаций и поддержки.",
-    source: "catalog",
-  },
-  {
-    id: "ogi2DyUAKJb7CEdqqvlU",
-    name: "Станислав (Stanislav)",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Глубокий, тёплый, эмпатичный",
-    language: "RU (нативный)",
-    style: "calm",
-    tags: ["русский", "спокойный", "доверие", "премиум"],
-    description: "Бархатный спокойный русский мужской голос для доверительных и неторопливых разговоров.",
-    source: "catalog",
-  },
-  {
-    id: "kwajW3Xh5svCeKU5ky2S",
-    name: "Дмитрий (Dmitry)",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Чёткий, бодрый, энергичный",
-    language: "RU (нативный)",
-    style: "energetic",
-    tags: ["русский", "продажи", "авто", "динамичный"],
-    description: "Бодрый энергичный русский мужской голос с хорошей дикцией для продаж и квалификации.",
-    source: "catalog",
-  },
-  {
-    id: "Vl27Cllkuw8BhyPqus2n",
-    name: "Васко (Vasko)",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Глубокий, солидный",
-    language: "RU (нативный)",
-    style: "deep",
-    tags: ["русский", "глубокий", "недвижимость", "солидный"],
-    description: "Низкий солидный русский мужской тембр для премиальных продуктов и крупных сделок.",
-    source: "catalog",
-  },
-  {
-    id: "rQOBu7YxCDxGiFdTm28w",
-    name: "Артём (Artem)",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Живой, современный",
-    language: "RU (нативный)",
-    style: "conversational",
-    tags: ["русский", "диалог", "стартап", "современный"],
-    description: "Современный разговорный русский мужской голос с живыми человеческими паузами и интонациями.",
-    source: "catalog",
-  },
-  {
-    id: "21m00Tcm4TlvDq8ikWAM",
-    name: "Rachel",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Мягкий, уверенный",
-    language: "RU / EN",
-    style: "conversational",
-    tags: ["консультации", "демо", "уверенный"],
-    description: "Живой женский голос — используется в демо STRIKE, уверенно звучит на русском и английском.",
-    source: "catalog",
-  },
-  {
-    id: "EXAVITQu4vr4xnSDxMaL",
-    name: "Sarah",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Тёплый, дружелюбный",
-    language: "Мультиязычный",
-    style: "friendly",
-    tags: ["поддержка", "запись", "мягкий"],
-    description: "Спокойный женский голос для консультаций, записи и поддержки клиентов.",
-    source: "catalog",
-  },
-  {
-    id: "FGY2WhTYpPnrIDTdsKH5",
-    name: "Laura",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Энергичный, деловой",
-    language: "Мультиязычный",
-    style: "energetic",
-    tags: ["продажи", "квалификация", "бодрый"],
-    description: "Чёткая дикция и бодрая интонация для продаж и квалификации лидов.",
-    source: "catalog",
-  },
-  {
-    id: "Xb7hH8MSUJpSbSDYk0k2",
-    name: "Alice",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Нейтральный, ясный",
-    language: "Мультиязычный",
-    style: "business",
-    tags: ["деловой", "ровный", "презентация"],
-    description: "Деловой женский голос с ровным темпом речи.",
-    source: "catalog",
-  },
-  {
-    id: "XrExE9yKIg1WjnnlVkGX",
-    name: "Matilda",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Тёплый, харизматичный",
-    language: "Мультиязычный",
-    style: "friendly",
-    tags: ["сервис", "клиенты", "живой"],
-    description: "Дружелюбный выразительный женский тембр для общения с клиентами.",
-    source: "catalog",
-  },
-  {
-    id: "pFZP5JQG7iQjIQuC4Bku",
-    name: "Lily",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Мягкий, бархатный",
-    language: "Мультиязычный",
-    style: "calm",
-    tags: ["премиум", "спокойный", "консьерж"],
-    description: "Спокойный бархатный женский голос для премиальных брендов и записи.",
-    source: "catalog",
-  },
-  {
-    id: "cgSgspJ2msm6clMCkdW9",
-    name: "Jessica",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Лёгкий, разговорный",
-    language: "Мультиязычный",
-    style: "conversational",
-    tags: ["диалог", "естественный", "молодёжный"],
-    description: "Естественный разговорный женский голос для живых диалогов на сайте.",
-    source: "catalog",
-  },
-  {
-    id: "XB0fDUnXU5powFXDhCwa",
-    name: "Charlotte",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Выразительный, уверенный",
-    language: "Мультиязычный",
-    style: "business",
-    tags: ["b2b", "эксперт", "чёткий"],
-    description: "Уверенный женский голос с аккуратной артикуляцией для экспертных консультаций.",
-    source: "catalog",
-  },
-  {
-    id: "AZnzlk1XvdvUeBnXmlld",
-    name: "Domi",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Яркий, динамичный",
-    language: "Мультиязычный",
-    style: "energetic",
-    tags: ["продажи", "акции", "динамичный"],
-    description: "Энергичный женский голос для вовлечения посетителей и презентации офферов.",
-    source: "catalog",
-  },
-  {
-    id: "MF3mGyEYCl7XYWbV9V6O",
-    name: "Elli",
-    provider: "elevenlabs",
-    gender: "female",
-    accent: "Светлый, приветливый",
-    language: "Мультиязычный",
-    style: "friendly",
-    tags: ["поддержка", "приветливый", "лёгкий"],
-    description: "Доброжелательный лёгкий голос для первой линии поддержки и FAQ.",
-    source: "catalog",
-  },
-  {
-    id: "ErXwobaYiN019PkySvjV",
-    name: "Antoni",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Спокойный, мужской",
-    language: "Мультиязычный",
-    style: "calm",
-    tags: ["сервис", "эксперт", "уравновешенный"],
-    description: "Сбалансированный мужской голос для сервисных и экспертных сценариев.",
-    source: "catalog",
-  },
-  {
-    id: "TxGEqnHWrfWFTfGW9XjX",
-    name: "Josh",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Глубокий, уверенный",
-    language: "Мультиязычный",
-    style: "deep",
-    tags: ["продажи", "презентация", "глубокий"],
-    description: "Выразительный мужской голос для презентации продукта и продаж.",
-    source: "catalog",
-  },
-  {
-    id: "JBFqnCBsd6RMkjVDRZzb",
-    name: "George",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Солидный, тёплый",
-    language: "Мультиязычный",
-    style: "business",
-    tags: ["b2b", "премиум", "солидный"],
-    description: "Размеренный мужской голос для B2B и премиального сегмента.",
-    source: "catalog",
-  },
-  {
-    id: "nPczCjzI2devNBz1zQrb",
-    name: "Brian",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Бархатный, спокойный",
-    language: "Мультиязычный",
-    style: "deep",
-    tags: ["доверие", "спокойный", "бархатный"],
-    description: "Чистый, доверительный мужской тембр.",
-    source: "catalog",
-  },
-  {
-    id: "IKne3meq5aSn9XLyUdCD",
-    name: "Charlie",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Живой, разговорный",
-    language: "Мультиязычный",
-    style: "conversational",
-    tags: ["диалог", "дружелюбный", "быстрый"],
-    description: "Естественный мужской голос с непринуждённой разговорной подачей.",
-    source: "catalog",
-  },
-  {
-    id: "N2lVS1w4EtoT3dr4eOWO",
-    name: "Callum",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Фактурный, выразительный",
-    language: "Мультиязычный",
-    style: "deep",
-    tags: ["характерный", "уверенный", "презентация"],
-    description: "Выразительный мужской голос для запоминающейся подачи бренда.",
-    source: "catalog",
-  },
-  {
-    id: "TX3LPaxmHKxFdv7VOQHJ",
-    name: "Liam",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Энергичный, современный",
-    language: "Мультиязычный",
-    style: "energetic",
-    tags: ["стартап", "продажи", "молодой"],
-    description: "Современный энергичный мужской голос для IT, SaaS и активных продаж.",
-    source: "catalog",
-  },
-  {
-    id: "onwK4e9ZLuTAKqWW03F9",
-    name: "Daniel",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Деловой, чёткий",
-    language: "Мультиязычный",
-    style: "business",
-    tags: ["деловой", "консультант", "чёткий"],
-    description: "Собранный деловой мужской тембр для финансовой, юридической и B2B-тематики.",
-    source: "catalog",
-  },
-  {
-    id: "pNInz6obpgDQGcFmaJgB",
-    name: "Adam",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Глубокий, дикторский",
-    language: "Мультиязычный",
-    style: "deep",
-    tags: ["дикторский", "уверенный", "низкий"],
-    description: "Насыщенный низкий мужской голос с высокой разборчивостью речи.",
-    source: "catalog",
-  },
-  {
-    id: "cjVigY5qzO86Huf0OWal",
-    name: "Eric",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Тёплый, дружелюбный",
-    language: "Мультиязычный",
-    style: "friendly",
-    tags: ["поддержка", "отзывчивый", "мягкий"],
-    description: "Открытый дружелюбный мужской голос для заботливого клиентского сервиса.",
-    source: "catalog",
-  },
-  {
-    id: "bIHbv24MWmeRgasZH58o",
-    name: "Will",
-    provider: "elevenlabs",
-    gender: "male",
-    accent: "Мягкий, естественный",
-    language: "Мультиязычный",
-    style: "conversational",
-    tags: ["диалог", "непринуждённый", "тёплый"],
-    description: "Непринуждённый разговорный мужской тембр для комфортного общения.",
-    source: "catalog",
-  },
-  {
-    id: "SAz9YHcvj6GT2YYXdXww",
-    name: "River",
-    provider: "elevenlabs",
-    gender: "neutral",
-    accent: "Нейтральный, спокойный",
-    language: "Мультиязычный",
-    style: "calm",
-    tags: ["нейтральный", "универсальный", "мягкий"],
-    description: "Нейтральный универсальный голос с ровной и спокойной интонацией.",
-    source: "catalog",
-  },
-];
-
-export const CURATED_OPENAI_VOICES: VoiceOption[] = [
-  {
-    id: "alloy",
-    name: "Alloy",
-    provider: "openai",
-    gender: "neutral",
-    accent: "Универсальный",
-    language: "Мультиязычный",
-    style: "business",
-    tags: ["универсальный", "openai"],
-    description: "Сбалансированный нейтральный голос OpenAI.",
-    source: "catalog",
-  },
-  {
-    id: "ash",
-    name: "Ash",
-    provider: "openai",
-    gender: "male",
-    accent: "Чёткий, деловой",
-    language: "Мультиязычный",
-    style: "business",
-    tags: ["деловой", "быстрый"],
-    description: "Ясный голос OpenAI для быстрых диалогов.",
-    source: "catalog",
-  },
-  {
-    id: "coral",
-    name: "Coral",
-    provider: "openai",
-    gender: "female",
-    accent: "Дружелюбный",
-    language: "Мультиязычный",
-    style: "friendly",
-    tags: ["тёплый", "поддержка"],
-    description: "Тёплый женский голос OpenAI.",
-    source: "catalog",
-  },
-  {
-    id: "sage",
-    name: "Sage",
-    provider: "openai",
-    gender: "female",
-    accent: "Спокойный, экспертный",
-    language: "Мультиязычный",
-    style: "calm",
-    tags: ["спокойный", "консультации"],
-    description: "Спокойный голос OpenAI для консультаций.",
-    source: "catalog",
-  },
-  {
-    id: "verse",
-    name: "Verse",
-    provider: "openai",
-    gender: "male",
-    accent: "Выразительный",
-    language: "Мультиязычный",
-    style: "conversational",
-    tags: ["живой", "диалог"],
-    description: "Живой интонационный голос OpenAI.",
-    source: "catalog",
-  },
-];
-
-const SAFE_VOICE_ID = /^[A-Za-z0-9_-]{2,80}$/;
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const UNSUPPORTED_MODEL_TTL_MS = 30 * 60 * 1000;
 
@@ -522,11 +59,13 @@ function mapRemoteElevenLabsVoice(
   if (!id || !SAFE_VOICE_ID.test(id)) return null;
 
   const curated = curatedById?.get(id);
+  const hasCuratedMetadata = Boolean(curated && !curated.metadataPending);
   const labels = remote.labels ?? {};
   const genderLabel = labels.gender?.toLowerCase();
+  const remoteGender: VoiceOption["gender"] | null =
+    genderLabel === "female" ? "female" : genderLabel === "male" ? "male" : genderLabel === "neutral" ? "neutral" : null;
   const gender: VoiceOption["gender"] =
-    curated?.gender ??
-    (genderLabel === "female" ? "female" : genderLabel === "male" ? "male" : "neutral");
+    (hasCuratedMetadata ? curated?.gender : remoteGender ?? curated?.gender) ?? "neutral";
 
   const combinedText = [labels.description, labels.use_case, labels.accent, remote.description]
     .filter(Boolean)
@@ -535,31 +74,53 @@ function mapRemoteElevenLabsVoice(
   const accentParts = [labels.accent, labels.descriptive, labels.description].filter(
     (item): item is string => typeof item === "string" && item.trim().length > 0,
   );
-  const accent = curated?.accent ?? (accentParts.slice(0, 2).join(", ") || "ElevenLabs");
-  const language = curated?.language ?? (labels.language?.trim() || "Мультиязычный");
-  const style = curated?.style ?? inferStyleFromLabels(combinedText);
+  const remoteAccent = accentParts.slice(0, 2).join(", ");
+  const accent = hasCuratedMetadata
+    ? curated!.accent
+    : remoteAccent || curated?.accent || "ElevenLabs";
+
+  const remoteLanguage = labels.language?.trim();
+  const language = hasCuratedMetadata
+    ? curated!.language
+    : remoteLanguage || curated?.language || "Мультиязычный";
+
+  const remoteStyle = combinedText ? inferStyleFromLabels(combinedText) : undefined;
+  const style = hasCuratedMetadata
+    ? curated!.style
+    : remoteStyle ?? curated?.style;
 
   const remoteTags = [labels.use_case, labels.age, labels.accent, remote.category]
     .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
     .map((item) => item.trim());
-  const tags = curated?.tags ?? [...new Set(remoteTags)].slice(0, 4);
+  const uniqueRemoteTags = [...new Set(remoteTags)].slice(0, 4);
+  const tags = hasCuratedMetadata
+    ? curated!.tags
+    : uniqueRemoteTags.length > 0
+      ? uniqueRemoteTags
+      : curated?.tags ?? [];
+
+  const remoteName = typeof remote.name === "string" ? remote.name.trim() : "";
+  const remoteDescription = typeof remote.description === "string" ? remote.description.trim() : "";
+  const resolvedName = hasCuratedMetadata
+    ? curated!.name
+    : remoteName || curated?.name || id;
+  const resolvedDescription = hasCuratedMetadata
+    ? curated!.description
+    : remoteDescription || labels.use_case?.trim() || curated?.description || "Голос из вашего аккаунта ElevenLabs.";
 
   return {
     id,
-    name: curated?.name ?? (typeof remote.name === "string" && remote.name.trim() ? remote.name.trim() : id),
+    name: resolvedName,
     provider: "elevenlabs",
     gender,
     accent,
     language,
     style,
     tags,
-    description:
-      curated?.description ??
-      (typeof remote.description === "string" && remote.description.trim()
-        ? remote.description.trim()
-        : labels.use_case || "Голос из вашего аккаунта ElevenLabs."),
+    description: resolvedDescription,
     previewUrl: typeof remote.preview_url === "string" ? remote.preview_url : null,
     source: curated ? "catalog" : "account",
+    ...(curated?.metadataPending && !remoteName && !remoteDescription ? { metadataPending: true } : {}),
   };
 }
 
@@ -656,12 +217,12 @@ export async function lookupVoiceById(
   }
 
   if (provider === "openai") {
-    const found = CURATED_OPENAI_VOICES.find((item) => item.id === voiceId);
+    const found = findCuratedVoiceById(voiceId, "openai");
     if (!found) return { ok: false, status: 404, error: "Голос OpenAI не найден." };
     return { ok: true, voice: found, verified: true };
   }
 
-  const fromCurated = CURATED_ELEVENLABS_VOICES.find((item) => item.id === voiceId);
+  const fromCurated = findCuratedVoiceById(voiceId, "elevenlabs");
   if (fromCurated) return { ok: true, voice: fromCurated, verified: true };
 
   const fromCache = cachedElevenLabsVoices?.items.find((item) => item.id === voiceId);
