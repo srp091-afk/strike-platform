@@ -2,13 +2,18 @@ import "server-only";
 
 import { Resend } from "resend";
 
+import type { CabinetNotice } from "@/lib/cabinet-notices";
 import {
   SUPPORT_CATEGORY_LABELS,
   dispatchSupportNotifications,
+  isMissingAdminNotificationsSchemaError,
+  recordSupportCabinetNoticeSafe,
   type NotificationTask,
   type SupportAdminTicket,
+  type SupportCabinetNoticeEventInput,
   type SupportSettingsRecord,
 } from "@/lib/support/pure";
+import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { sendTelegramNotification } from "@/lib/telegram-notify";
 
 function escapeHtml(value: string): string {
@@ -235,4 +240,65 @@ export async function sendSupportWidgetReplyEmail(input: {
     html: `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f4f5;font-family:Inter,Arial,sans-serif;color:#111113;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:14px;"><tr><td style="padding:18px 24px;background:#111113;color:#ffffff;border-radius:14px 14px 0 0;font-size:15px;font-weight:600;">STRIKE<span style="color:#cf0234;">.</span> Поддержка · ${escapeHtml(input.ticketNumber)}</td></tr><tr><td style="padding:20px 24px;font-size:14px;line-height:1.6;color:#18181b;white-space:pre-wrap;">${escapeHtml(input.content)}</td></tr></table></body></html>`,
     text: `Ответ команды поддержки STRIKE (${input.ticketNumber}):\n\n${input.content}`,
   });
+}
+
+/**
+ * Записывает уведомление о событии поддержки в колокольчик администраторов (идемпотентно по dedup_key).
+ * Никогда не бросает исключение: при ошибке записи только логирует предупреждение.
+ */
+export async function recordSupportCabinetNotice(input: SupportCabinetNoticeEventInput) {
+  const result = await recordSupportCabinetNoticeSafe(input, async (payload) => {
+    const admin = createSupabaseAdminClient();
+    const { error } = await admin.from("platform_admin_notifications").upsert(
+      {
+        dedup_key: payload.dedupKey,
+        notice_id: payload.noticeId,
+        event_type: payload.eventType,
+        ticket_id: payload.ticketId,
+        tone: payload.tone,
+        title: payload.title,
+        detail: payload.detail,
+        href: payload.href,
+      },
+      { onConflict: "dedup_key", ignoreDuplicates: true },
+    );
+    if (error) {
+      if (isMissingAdminNotificationsSchemaError(error.message)) return;
+      throw new Error(error.message);
+    }
+  });
+
+  if (!result.ok) {
+    console.warn("[support-cabinet-notice]", result.error);
+  }
+  return result;
+}
+
+/** Читает последние уведомления поддержки для колокольчика администратора платформы. */
+export async function readPlatformAdminSupportNotices(limit = 15): Promise<CabinetNotice[]> {
+  try {
+    const admin = createSupabaseAdminClient();
+    const { data, error } = await admin
+      .from("platform_admin_notifications")
+      .select("notice_id, tone, title, detail, href")
+      .order("created_at", { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      if (!isMissingAdminNotificationsSchemaError(error.message)) {
+        console.warn("[support-cabinet-notice:read]", error.message);
+      }
+      return [];
+    }
+
+    return (data ?? []).map((row) => ({
+      id: String(row.notice_id),
+      tone: row.tone === "warning" ? "warning" : "info",
+      title: String(row.title ?? ""),
+      detail: String(row.detail ?? ""),
+      href: String(row.href ?? "/admin/support?tab=tickets"),
+    }));
+  } catch {
+    return [];
+  }
 }

@@ -7,6 +7,7 @@ import {
   ESCALATION_MARKER,
   PLATFORM_SUPPORT_SYSTEM_ROLE,
   SUPPORT_CHAT_CHARGES_SC,
+  buildSupportCabinetNoticePayload,
   buildSupportTechContext,
   buildTelegramDeepLink,
   dispatchSupportNotifications,
@@ -16,6 +17,7 @@ import {
   isPlatformAdminUser,
   isValidTelegramBotToken,
   parseTelegramSupportUpdate,
+  recordSupportCabinetNoticeSafe,
   resolveQuickPrompts,
   validateSupportAttachment,
   validateTicketInput,
@@ -306,6 +308,104 @@ async function runTests() {
     assert.equal(/getOpenAI|streamSupportChatCompletion|withKnowledge|completeWith/.test(tgWebhookSrc), false);
 
     pass("validates Telegram webhook secrets, parses /start & photo updates, and guarantees zero AI replies");
+  }
+
+  // 7. Cabinet bell notifications for widget tickets, new Telegram tickets, follow-up Telegram messages & resilience
+  {
+    const ticketId = "c5e4b77d-8a19-4f7c-b334-1d48d04a1101";
+    const noticeIdPattern = /^[a-z0-9-]{1,120}$/i;
+
+    const widgetNotice = buildSupportCabinetNoticePayload({
+      eventType: "widget_ticket",
+      ticketId,
+      ticketNumber: "STR-1042",
+      senderName: "Анна Иванова",
+      senderEmail: "anna@company.ru",
+      category: "billing",
+      messagePreview: "Не сработала оплата картой и токен 123456:AAHabcdefghijklmnopqrstuvwx",
+    });
+    assert.equal(widgetNotice.tone, "warning");
+    assert.ok(widgetNotice.title.includes("STR-1042"));
+    assert.ok(widgetNotice.title.includes("Виджет"));
+    assert.ok(widgetNotice.detail.includes("Анна Иванова"));
+    assert.ok(widgetNotice.detail.includes("anna@company.ru"));
+    assert.ok(widgetNotice.detail.includes("Биллинг"));
+    assert.equal(widgetNotice.detail.includes("AAHabcdefghijklmnopqrstuvwx"), false);
+    assert.equal(widgetNotice.href, `/admin/support?tab=tickets&ticket=${ticketId}`);
+    assert.match(widgetNotice.noticeId, noticeIdPattern);
+
+    const tgNewTicket = buildSupportCabinetNoticePayload({
+      eventType: "telegram_ticket",
+      ticketId,
+      ticketNumber: "STR-1043",
+      senderName: "Дмитрий",
+      senderTelegram: "@dmitry_k",
+      messagePreview: "Здравствуйте, не подключается WhatsApp канал",
+    });
+    assert.equal(tgNewTicket.tone, "warning");
+    assert.ok(tgNewTicket.title.includes("STR-1043"));
+    assert.ok(tgNewTicket.title.includes("Telegram"));
+    assert.ok(tgNewTicket.detail.includes("@dmitry_k"));
+    assert.equal(tgNewTicket.href, `/admin/support?tab=tickets&ticket=${ticketId}`);
+    assert.match(tgNewTicket.noticeId, noticeIdPattern);
+
+    const tgFollowup1 = buildSupportCabinetNoticePayload({
+      eventType: "telegram_message",
+      ticketId,
+      ticketNumber: "STR-1043",
+      senderName: "Дмитрий",
+      senderTelegram: "@dmitry_k",
+      messagePreview: "Вот скриншот ошибки авторизации",
+      telegramMessageId: 501,
+    });
+    const tgFollowup2 = buildSupportCabinetNoticePayload({
+      eventType: "telegram_message",
+      ticketId,
+      ticketNumber: "STR-1043",
+      senderName: "Дмитрий",
+      senderTelegram: "@dmitry_k",
+      messagePreview: "И ещё вопрос по лимитам",
+      telegramMessageId: 502,
+    });
+    assert.equal(tgFollowup1.tone, "info");
+    assert.ok(tgFollowup1.title.includes("STR-1043"));
+    assert.equal(tgFollowup1.href, `/admin/support?tab=tickets&ticket=${ticketId}`);
+    assert.match(tgFollowup1.noticeId, noticeIdPattern);
+    assert.notEqual(tgFollowup1.dedupKey, tgFollowup2.dedupKey);
+
+    // Retry of the same message produces the exact same dedupKey
+    const tgFollowup1Retry = buildSupportCabinetNoticePayload({
+      eventType: "telegram_message",
+      ticketId,
+      ticketNumber: "STR-1043",
+      senderName: "Дмитрий",
+      senderTelegram: "@dmitry_k",
+      messagePreview: "Вот скриншот ошибки авторизации",
+      telegramMessageId: 501,
+    });
+    assert.equal(tgFollowup1Retry.dedupKey, tgFollowup1.dedupKey);
+
+    // Resilient against persistence errors
+    const failedWrite = await recordSupportCabinetNoticeSafe(
+      {
+        eventType: "widget_ticket",
+        ticketId,
+        ticketNumber: "STR-1042",
+        senderName: "Анна Иванова",
+        senderEmail: "anna@company.ru",
+        category: "billing",
+        messagePreview: "Не прошла оплата",
+      },
+      async () => {
+        throw new Error("DB connection refused");
+      },
+    );
+    assert.equal(failedWrite.ok, false);
+    if (!failedWrite.ok) {
+      assert.equal(failedWrite.error, "DB connection refused");
+    }
+
+    pass("builds deduplicated cabinet bell notices for widget & Telegram events and isolates write failures");
   }
 
   console.log(`\nALL ${passed} PLATFORM SUPPORT TESTS PASSED`);

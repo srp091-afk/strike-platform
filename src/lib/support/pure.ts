@@ -701,3 +701,136 @@ export async function dispatchSupportNotifications(
   );
   return settled;
 }
+
+export type SupportCabinetNoticeEventType = "widget_ticket" | "telegram_ticket" | "telegram_message";
+
+export type SupportCabinetNoticeEventInput = {
+  eventType: SupportCabinetNoticeEventType;
+  ticketId: string;
+  ticketNumber: string;
+  senderName: string;
+  senderEmail?: string | null;
+  senderTelegram?: string | null;
+  category?: SupportCategory | null;
+  messagePreview: string;
+  messageId?: string | null;
+  telegramMessageId?: number | null;
+};
+
+export type SupportCabinetNoticePayload = {
+  dedupKey: string;
+  noticeId: string;
+  eventType: SupportCabinetNoticeEventType;
+  ticketId: string;
+  tone: "warning" | "info";
+  title: string;
+  detail: string;
+  href: string;
+};
+
+export function isMissingAdminNotificationsSchemaError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return /platform_admin_notifications|schema cache|does not exist/i.test(message);
+}
+
+function sanitizeNoticeIdSegment(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function sanitizeNoticeText(raw: string, maxLen: number): string {
+  const redacted = raw
+    .replace(/\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g, "[hidden]")
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|Bearer\s+[A-Za-z0-9._-]+)\b/gi, "[hidden]")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (redacted.length <= maxLen) return redacted;
+  return `${redacted.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+}
+
+/**
+ * Формирует системное уведомление для колокольчика администраторов в кабинете.
+ * `noticeId` строго соответствует /^[a-z0-9-]{1,120}$/ для совместимости с user_notification_reads.
+ */
+export function buildSupportCabinetNoticePayload(
+  input: SupportCabinetNoticeEventInput,
+): SupportCabinetNoticePayload {
+  const ticketIdRaw = input.ticketId.trim();
+  const ticketSeg = sanitizeNoticeIdSegment(ticketIdRaw) || "ticket";
+  const msgSegSource =
+    typeof input.telegramMessageId === "number" && Number.isSafeInteger(input.telegramMessageId)
+      ? String(input.telegramMessageId)
+      : input.messageId
+        ? sanitizeNoticeIdSegment(input.messageId)
+        : "msg";
+
+  const rawNoticeId =
+    input.eventType === "widget_ticket"
+      ? `sup-w-${ticketSeg}`
+      : input.eventType === "telegram_ticket"
+        ? `sup-tg-${ticketSeg}`
+        : `sup-tgm-${ticketSeg}-${msgSegSource || "msg"}`;
+  const noticeId = rawNoticeId.slice(0, 120).replace(/-+$/g, "") || "sup-notice";
+
+  const ticketNum = sanitizeNoticeText(input.ticketNumber || "STR", 32);
+  const name = sanitizeNoticeText(input.senderName || "Клиент", 60);
+  const email = input.senderEmail ? sanitizeNoticeText(input.senderEmail, 80) : "";
+  const telegram = input.senderTelegram ? sanitizeNoticeText(input.senderTelegram, 48) : "";
+  const contactTag = email || telegram;
+  const identity = contactTag && !name.includes(contactTag) ? `${name} (${contactTag})` : name;
+
+  const categoryLabel =
+    input.category && input.category in SUPPORT_CATEGORY_LABELS
+      ? SUPPORT_CATEGORY_LABELS[input.category].ru
+      : null;
+  const preview = sanitizeNoticeText(input.messagePreview || "Новое сообщение", 130);
+
+  let title: string;
+  let detail: string;
+  let tone: "warning" | "info";
+
+  if (input.eventType === "widget_ticket") {
+    title = `Новое обращение ${ticketNum} · Виджет`;
+    detail = categoryLabel ? `${identity} · ${categoryLabel}: ${preview}` : `${identity}: ${preview}`;
+    tone = "warning";
+  } else if (input.eventType === "telegram_ticket") {
+    title = `Новое обращение ${ticketNum} · Telegram`;
+    detail = `${identity}: ${preview}`;
+    tone = "warning";
+  } else {
+    title = `Новое сообщение ${ticketNum} · Telegram`;
+    detail = `${identity}: ${preview}`;
+    tone = "info";
+  }
+
+  return {
+    dedupKey: noticeId,
+    noticeId,
+    eventType: input.eventType,
+    ticketId: ticketIdRaw,
+    tone,
+    title: title.slice(0, 140),
+    detail: detail.slice(0, 260),
+    href: `/admin/support?tab=tickets&ticket=${encodeURIComponent(ticketIdRaw)}`,
+  };
+}
+
+export async function recordSupportCabinetNoticeSafe(
+  input: SupportCabinetNoticeEventInput,
+  writer: (payload: SupportCabinetNoticePayload) => Promise<void>,
+): Promise<{ ok: true; payload: SupportCabinetNoticePayload } | { ok: false; payload: SupportCabinetNoticePayload; error: string }> {
+  const payload = buildSupportCabinetNoticePayload(input);
+  try {
+    await writer(payload);
+    return { ok: true, payload };
+  } catch (err) {
+    return {
+      ok: false,
+      payload,
+      error: err instanceof Error ? err.message : "Failed to persist support notification",
+    };
+  }
+}

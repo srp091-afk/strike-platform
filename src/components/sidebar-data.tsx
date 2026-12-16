@@ -13,6 +13,7 @@ import { listNewCrmCreatedAt } from "@/lib/crm/leads";
 import { countPendingApprovals } from "@/lib/proactive/load";
 import { readStrikeWallet } from "@/lib/strike-credits";
 import { getPlatformAdminStatus } from "@/lib/support/admin-auth";
+import { readPlatformAdminSupportNotices } from "@/lib/support/notifications";
 
 export async function SidebarData() {
   await io();
@@ -21,7 +22,12 @@ export async function SidebarData() {
   const gate = account ? await readAccess(access.activeAccountId) : null;
   const walletUserId = access.activeAccountId || account?.id || "";
   const wallet = walletUserId ? await readStrikeWallet(walletUserId).catch(() => null) : null;
-  const notices = walletUserId ? await readCabinetNotices(walletUserId) : [];
+  const adminStatus = account ? await getPlatformAdminStatus().catch(() => null) : null;
+  const [cabinetNotices, supportNotices] = await Promise.all([
+    walletUserId ? readCabinetNotices(walletUserId) : Promise.resolve([]),
+    adminStatus?.isAdmin ? readPlatformAdminSupportNotices(15) : Promise.resolve([]),
+  ]);
+  const notices = [...supportNotices, ...cabinetNotices];
   const readKeys = account?.id
     ? await readNotificationReads(account.id, notices.map((notice) => noticeReadKey(walletUserId, notice.id)))
     : [];
@@ -29,7 +35,6 @@ export async function SidebarData() {
   const taskCount = assistantOpen && walletUserId ? await countPendingApprovals(walletUserId) : 0;
   const crmOpen = Boolean(gate && canUseModule(gate, "crm"));
   const crmCreatedAt = crmOpen && walletUserId ? await listNewCrmCreatedAt(walletUserId).catch(() => []) : [];
-  const adminStatus = account ? await getPlatformAdminStatus().catch(() => null) : null;
   const lockedHrefs = gate ? [...lockedModuleHrefs(gate.allowedModules)] : [];
   if (!assistantOpen && !lockedHrefs.includes(ASSISTANT_PRO_HREF)) lockedHrefs.push(ASSISTANT_PRO_HREF);
   return (

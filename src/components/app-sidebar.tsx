@@ -318,6 +318,18 @@ export function AppSidebar({
     refreshInterval: crmOpen ? 10000 : 0,
     revalidateOnFocus: true,
   });
+  const liveNoticeFeed = useSWR<{ notices: CabinetNotice[]; readKeys: string[]; cabinetId?: string }>(
+    noticeCabinetId ? "/api/notices" : null,
+    jsonFetcher,
+    {
+      fallbackData: { notices, readKeys: [...readNoticeKeys], cabinetId: noticeCabinetId },
+      refreshInterval: noticeCabinetId ? 15000 : 0,
+      revalidateOnFocus: true,
+    },
+  );
+  const effectiveNotices = liveNoticeFeed.data?.notices ?? notices;
+  const effectiveReadKeys = liveNoticeFeed.data?.readKeys ?? readNoticeKeys;
+  const effectiveNoticeCabinetId = liveNoticeFeed.data?.cabinetId || noticeCabinetId;
   const onCrm = pathname === "/crm" || pathname.startsWith("/crm/");
   const crmCount = !crmOpen || onCrm || seenAt === null ? 0 : countUnseenCrmLeads(times.data?.createdAt ?? crmCreatedAt, seenAt);
 
@@ -371,9 +383,9 @@ export function AppSidebar({
           activeAccountId={activeAccountId}
           lockedHrefs={lockedHrefs}
           wallet={wallet}
-          notices={notices}
-          noticeCabinetId={noticeCabinetId}
-          readNoticeKeys={readNoticeKeys}
+          notices={effectiveNotices}
+          noticeCabinetId={effectiveNoticeCabinetId}
+          readNoticeKeys={effectiveReadKeys}
           taskCount={taskCount}
           crmCount={crmCount}
           isPlatformAdmin={isPlatformAdmin}
@@ -396,7 +408,12 @@ export function AppSidebar({
         <Link href="/dashboard" aria-label="STRIKE" className="flex items-center">
           <Logo variant="dark" />
         </Link>
-        <NoticeBell notices={notices} cabinetId={noticeCabinetId} readKeys={readNoticeKeys} className="ml-auto" />
+        <NoticeBell
+          notices={effectiveNotices}
+          cabinetId={effectiveNoticeCabinetId}
+          readKeys={effectiveReadKeys}
+          className="ml-auto"
+        />
       </div>
 
       {mobileOpen ? (

@@ -116,7 +116,9 @@ export function AdminSupportConsole() {
     initialTabParam === "tickets" || initialTabParam === "settings" || initialTabParam === "agent"
       ? initialTabParam
       : "agent";
+  const routeQueryKey = `${initialTabParam ?? ""}:${initialTicketParam ?? ""}`;
 
+  const [syncedRouteKey, setSyncedRouteKey] = useState(routeQueryKey);
   const [tab, setTab] = useState<AdminTab>(initialTab);
   const [migrationMissing, setMigrationMissing] = useState(false);
 
@@ -167,6 +169,16 @@ export function AdminSupportConsole() {
   const [techDetailsOpen, setTechDetailsOpen] = useState(false);
   const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
   const messagesScrollRef = useRef<HTMLDivElement>(null);
+
+  if (routeQueryKey !== syncedRouteKey) {
+    setSyncedRouteKey(routeQueryKey);
+    if (initialTabParam === "tickets" || initialTabParam === "settings" || initialTabParam === "agent") {
+      setTab(initialTabParam);
+    }
+    if (initialTicketParam) {
+      setSelectedTicketId(initialTicketParam);
+    }
+  }
 
   const selectedTicket = tickets.find((item) => item.id === selectedTicketId) ?? null;
 

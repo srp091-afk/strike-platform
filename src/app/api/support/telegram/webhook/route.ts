@@ -1,6 +1,6 @@
 import { after, connection, type NextRequest } from "next/server";
 
-import { notifyAdminOfTelegramSupportMessage } from "@/lib/support/notifications";
+import { notifyAdminOfTelegramSupportMessage, recordSupportCabinetNotice } from "@/lib/support/notifications";
 import {
   buildSupportTechContext,
   parseTelegramSupportUpdate,
@@ -192,7 +192,7 @@ export async function POST(request: NextRequest) {
     if (savedPhoto) attachments = [savedPhoto];
   }
 
-  await appendSupportTicketMessage({
+  const savedMsg = await appendSupportTicketMessage({
     ticketId,
     senderRole: "user",
     content: parsed.text.slice(0, 4000),
@@ -234,15 +234,28 @@ export async function POST(request: NextRequest) {
   const senderIdentity = [userSnapshot?.email, parsed.username].filter(Boolean).join(" · ");
 
   after(async () => {
-    await notifyAdminOfTelegramSupportMessage({
-      adminChatId: secrets.adminNotifyTelegramChatId,
-      ticketId,
-      ticketNumber,
-      senderName,
-      senderIdentity,
-      preview: parsed.text,
-      appUrl,
-    });
+    await Promise.allSettled([
+      notifyAdminOfTelegramSupportMessage({
+        adminChatId: secrets.adminNotifyTelegramChatId,
+        ticketId,
+        ticketNumber,
+        senderName,
+        senderIdentity,
+        preview: parsed.text,
+        appUrl,
+      }),
+      recordSupportCabinetNotice({
+        eventType: isNewTicket ? "telegram_ticket" : "telegram_message",
+        ticketId,
+        ticketNumber,
+        senderName,
+        senderEmail: userSnapshot?.email ?? null,
+        senderTelegram: parsed.username,
+        messagePreview: parsed.text,
+        messageId: savedMsg?.id ?? null,
+        telegramMessageId: parsed.messageId,
+      }),
+    ]);
   });
 
   return Response.json({ ok: true, ticketId, ticketNumber });

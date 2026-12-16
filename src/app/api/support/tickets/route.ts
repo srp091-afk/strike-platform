@@ -3,7 +3,7 @@ import { after, connection, type NextRequest } from "next/server";
 import { getAccountProfile } from "@/lib/auth-user";
 import { isRateLimited } from "@/lib/demo-rate-limit";
 import { readStrikeWallet } from "@/lib/strike-credits";
-import { notifyAdminOfSupportTicket } from "@/lib/support/notifications";
+import { notifyAdminOfSupportTicket, recordSupportCabinetNotice } from "@/lib/support/notifications";
 import {
   MAX_SUPPORT_ATTACHMENTS,
   buildSupportTechContext,
@@ -172,11 +172,21 @@ export async function POST(request: NextRequest) {
     }).catch(() => null);
 
     after(async () => {
-      try {
-        await notifyAdminOfSupportTicket(adminTicket, settings);
-      } catch (err) {
-        console.error("[support_tickets] notify failed:", err instanceof Error ? err.message : err);
-      }
+      await Promise.allSettled([
+        notifyAdminOfSupportTicket(adminTicket, settings).catch((err) => {
+          console.error("[support_tickets] notify failed:", err instanceof Error ? err.message : err);
+        }),
+        recordSupportCabinetNotice({
+          eventType: "widget_ticket",
+          ticketId: adminTicket.id,
+          ticketNumber: adminTicket.ticketNumber,
+          senderName: adminTicket.userName,
+          senderEmail: adminTicket.userEmail,
+          senderTelegram: adminTicket.userTelegram,
+          category: adminTicket.category,
+          messagePreview: adminTicket.message,
+        }),
+      ]);
     });
 
     return Response.json(
