@@ -27,6 +27,39 @@ export type ConversationsQueryOptions = {
   query?: string | null;
 };
 
+export type ChatBotStatusTone = "active" | "paused" | "inactive";
+
+export type ChatBotStatusView = {
+  label: string;
+  ariaLabel: string;
+  tone: ChatBotStatusTone;
+};
+
+export function describeChatBotStatus(
+  botActive: boolean,
+  pausedReason?: BotPauseReason | null,
+): ChatBotStatusView {
+  if (botActive) {
+    return {
+      label: "ИИ-агент активен",
+      ariaLabel: "ИИ-агент активен",
+      tone: "active",
+    };
+  }
+  if (pausedReason === "bot_detected") {
+    return {
+      label: "ИИ-агент на паузе",
+      ariaLabel: "ИИ-агент на паузе",
+      tone: "paused",
+    };
+  }
+  return {
+    label: "ИИ-агент выключен",
+    ariaLabel: "ИИ-агент выключен",
+    tone: "inactive",
+  };
+}
+
 export function isChatUuid(value: string): boolean {
   return UUID_RE.test(value);
 }

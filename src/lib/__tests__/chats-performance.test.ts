@@ -5,6 +5,7 @@ import type { ChatMessage, ChatThread } from "@/lib/chat-types";
 import {
   MAX_CONVERSATIONS_LIMIT,
   buildConversationsSearchOr,
+  describeChatBotStatus,
   escapeIlikeSearchTerm,
   handleChatMessagesGet,
   handleChatsGet,
@@ -630,6 +631,31 @@ async function runTests() {
     assert.ok(!html.includes("<script>alert(1)</script>"));
     assert.ok(html.includes("2026"));
     pass("generateChatHtml renders escaped HTML, duration, and formatted timestamps cleanly");
+  }
+
+  // 11. describeChatBotStatus keeps toggle label and tone in sync with botActive & pausedReason
+  {
+    assert.deepEqual(describeChatBotStatus(true, "bot_detected"), {
+      label: "ИИ-агент активен",
+      ariaLabel: "ИИ-агент активен",
+      tone: "active",
+    });
+    assert.deepEqual(describeChatBotStatus(false, "bot_detected"), {
+      label: "ИИ-агент на паузе",
+      ariaLabel: "ИИ-агент на паузе",
+      tone: "paused",
+    });
+    assert.deepEqual(describeChatBotStatus(false, null), {
+      label: "ИИ-агент выключен",
+      ariaLabel: "ИИ-агент выключен",
+      tone: "inactive",
+    });
+    assert.deepEqual(describeChatBotStatus(false, undefined), {
+      label: "ИИ-агент выключен",
+      ariaLabel: "ИИ-агент выключен",
+      tone: "inactive",
+    });
+    pass("describeChatBotStatus maps active, paused, and inactive states consistently");
   }
 
   console.log(`\nALL ${passed} CHATS PERFORMANCE TESTS PASSED`);

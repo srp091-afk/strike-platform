@@ -27,7 +27,11 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { activeAccountHeader } from "@/lib/active-account";
 import type { ChatAgentOption, ChatMessage, ChatThread } from "@/lib/chat-types";
-import { DEFAULT_CONVERSATIONS_LIMIT, mergeConversationPages } from "@/lib/chats-core";
+import {
+  DEFAULT_CONVERSATIONS_LIMIT,
+  describeChatBotStatus,
+  mergeConversationPages,
+} from "@/lib/chats-core";
 import { generateChatHtml } from "@/lib/export-chat";
 import { channelLabel } from "@/lib/integration-catalog";
 import { cn } from "@/lib/utils";
@@ -64,7 +68,7 @@ export function ChatInbox({
     () => initialThreads.find((thread) => thread.id === initialSelectedId) ?? null,
   );
   const [error, setError] = useState(loadError);
-  const [botSaving, setBotSaving] = useState(false);
+  const [savingBotIds, setSavingBotIds] = useState<ReadonlySet<string>>(() => new Set());
   const [deleting, setDeleting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -75,7 +79,7 @@ export function ChatInbox({
   const removedRef = useRef(new Set<string>());
   /** Optimistic botActive overrides that polls must not clobber until the server catches up. */
   const botOverrideRef = useRef<Map<string, boolean>>(new Map());
-  const toggleSeqRef = useRef(0);
+  const toggleSeqByIdRef = useRef<Map<string, number>>(new Map());
   const agentIdRef = useRef(agentId);
   const selectedIdRef = useRef(selectedId);
   const threadsRef = useRef(threads);
@@ -104,6 +108,12 @@ export function ChatInbox({
     if (!selectedId) return null;
     return threads.find((thread) => thread.id === selectedId) ?? (pinnedSelected?.id === selectedId ? pinnedSelected : null);
   }, [threads, selectedId, pinnedSelected]);
+
+  const botStatus = useMemo(
+    () => (selected ? describeChatBotStatus(selected.botActive, selected.pausedReason) : null),
+    [selected],
+  );
+  const isSelectedBotSaving = Boolean(selected && savingBotIds.has(selected.id));
 
   useEffect(() => {
     agentIdRef.current = agentId;
@@ -196,7 +206,11 @@ export function ChatInbox({
         overrides.delete(thread.id);
         return thread;
       }
-      return { ...thread, botActive: override };
+      return {
+        ...thread,
+        botActive: override,
+        pausedReason: override ? null : thread.pausedReason,
+      };
     });
   }
 
@@ -211,6 +225,10 @@ export function ChatInbox({
       mergedThreads = mergeConversationPages(threadsRef.current, incomingThreads, "poll", keepTail);
       threadsRef.current = mergedThreads;
       setThreads(mergedThreads);
+      const freshSelected = selectedIdRef.current
+        ? mergedThreads.find((thread) => thread.id === selectedIdRef.current) ?? null
+        : null;
+      if (freshSelected) setPinnedSelected(freshSelected);
       if (!keepTail) {
         const nextMore = Boolean(payload.hasMore);
         const nextOff = payload.nextOffset ?? null;
@@ -290,6 +308,10 @@ export function ChatInbox({
         hasMoreRef.current = nextMore;
         nextOffsetRef.current = nextOff;
         setThreads(nextThreads);
+        const freshSelected = selectedIdRef.current
+          ? nextThreads.find((thread) => thread.id === selectedIdRef.current) ?? null
+          : null;
+        if (freshSelected) setPinnedSelected(freshSelected);
         setHasMore(nextMore);
         setNextOffset(nextOff);
         setError(null);
@@ -488,6 +510,10 @@ export function ChatInbox({
         hasMoreRef.current = nextMore;
         nextOffsetRef.current = nextOff;
         setThreads(nextThreads);
+        if (nextSelected) {
+          const freshSelected = nextThreads.find((thread) => thread.id === nextSelected) ?? null;
+          if (freshSelected) setPinnedSelected(freshSelected);
+        }
         setHasMore(nextMore);
         setNextOffset(nextOff);
 
@@ -553,56 +579,48 @@ export function ChatInbox({
     const previousReason = selected.pausedReason ?? null;
     if (previous === active) return;
 
-    const seq = ++toggleSeqRef.current;
+    const seq = (toggleSeqByIdRef.current.get(conversationId) ?? 0) + 1;
+    toggleSeqByIdRef.current.set(conversationId, seq);
     botOverrideRef.current.set(conversationId, active);
-    setThreads((current) =>
-      current.map((thread) =>
-        thread.id === conversationId
-          ? { ...thread, botActive: active, pausedReason: active ? null : thread.pausedReason }
-          : thread,
-      ),
-    );
-    setPinnedSelected((current) =>
-      current?.id === conversationId
-        ? { ...current, botActive: active, pausedReason: active ? null : current.pausedReason }
-        : current,
-    );
-    setBotSaving(true);
+    const optimisticPatch = {
+      botActive: active,
+      pausedReason: active ? null : previousReason,
+    };
+    setThreads((current) => applyBotStateToList(current, conversationId, optimisticPatch));
+    setPinnedSelected((current) => (current?.id === conversationId ? { ...current, ...optimisticPatch } : current));
+    setSavingBotIds((current) => {
+      const next = new Set(current);
+      next.add(conversationId);
+      return next;
+    });
     setError(null);
 
     try {
       const result = await setChatBotActive(conversationId, active);
-      if (seq !== toggleSeqRef.current) return;
+      if (toggleSeqByIdRef.current.get(conversationId) !== seq) return;
       if (!result.ok) {
-        botOverrideRef.current.set(conversationId, previous);
-        setThreads((current) =>
-          current.map((thread) =>
-            thread.id === conversationId ? { ...thread, botActive: previous, pausedReason: previousReason } : thread,
-          ),
-        );
-        setPinnedSelected((current) =>
-          current?.id === conversationId
-            ? { ...current, botActive: previous, pausedReason: previousReason }
-            : current,
-        );
+        botOverrideRef.current.delete(conversationId);
+        const rollbackPatch = { botActive: previous, pausedReason: previousReason };
+        setThreads((current) => applyBotStateToList(current, conversationId, rollbackPatch));
+        setPinnedSelected((current) => (current?.id === conversationId ? { ...current, ...rollbackPatch } : current));
         setError(result.error);
       }
     } catch (failure) {
-      if (seq !== toggleSeqRef.current) return;
-      botOverrideRef.current.set(conversationId, previous);
-      setThreads((current) =>
-        current.map((thread) =>
-          thread.id === conversationId ? { ...thread, botActive: previous, pausedReason: previousReason } : thread,
-        ),
-      );
-      setPinnedSelected((current) =>
-        current?.id === conversationId
-          ? { ...current, botActive: previous, pausedReason: previousReason }
-          : current,
-      );
+      if (toggleSeqByIdRef.current.get(conversationId) !== seq) return;
+      botOverrideRef.current.delete(conversationId);
+      const rollbackPatch = { botActive: previous, pausedReason: previousReason };
+      setThreads((current) => applyBotStateToList(current, conversationId, rollbackPatch));
+      setPinnedSelected((current) => (current?.id === conversationId ? { ...current, ...rollbackPatch } : current));
       setError(failure instanceof Error ? failure.message : "Не удалось переключить агента.");
     } finally {
-      if (seq === toggleSeqRef.current) setBotSaving(false);
+      if (toggleSeqByIdRef.current.get(conversationId) === seq) {
+        setSavingBotIds((current) => {
+          if (!current.has(conversationId)) return current;
+          const next = new Set(current);
+          next.delete(conversationId);
+          return next;
+        });
+      }
     }
   }
 
@@ -622,13 +640,10 @@ export function ChatInbox({
           { id: result.messageId, role: "assistant", content: text, createdAt: new Date().toISOString() },
         ]);
         botOverrideRef.current.set(conversationId, false);
-        setThreads((current) =>
-          current.map((thread) =>
-            thread.id === conversationId ? { ...thread, botActive: false, preview: text } : thread,
-          ),
-        );
+        const replyPatch = { botActive: false, pausedReason: null, preview: text };
+        setThreads((current) => applyBotStateToList(current, conversationId, replyPatch));
         setPinnedSelected((current) =>
-          current?.id === conversationId ? { ...current, botActive: false, preview: text } : current,
+          current?.id === conversationId ? { ...current, ...replyPatch } : current,
         );
         return true;
       } catch (failure) {
@@ -734,7 +749,7 @@ export function ChatInbox({
         </aside>
 
         <section className="flex min-h-[28rem] min-w-0 flex-col">
-          {selected ? (
+          {selected && botStatus ? (
             <>
               <header className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-5 py-4">
                 <div className="flex min-w-0 items-center gap-3">
@@ -749,15 +764,24 @@ export function ChatInbox({
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <label className="flex items-center gap-3 text-sm text-zinc-300">
-                    ИИ-агент активен
+                  <label
+                    className={cn(
+                      "flex items-center gap-3 text-sm transition-colors",
+                      botStatus.tone === "active"
+                        ? "text-zinc-300"
+                        : botStatus.tone === "paused"
+                          ? "text-amber-300"
+                          : "text-zinc-400",
+                    )}
+                  >
+                    <span key={botStatus.tone}>{botStatus.label}</span>
                     <Switch
                       checked={selected.botActive}
                       disabled={deleting}
                       onCheckedChange={(checked) => void toggleBot(checked)}
-                      aria-busy={botSaving}
-                      aria-label="ИИ-агент активен"
-                      className={cn(botSaving && "opacity-70")}
+                      aria-busy={isSelectedBotSaving}
+                      aria-label={botStatus.ariaLabel}
+                      className={cn(isSelectedBotSaving && "opacity-70")}
                     />
                   </label>
                   <Button type="button" variant="outline" size="sm" onClick={exportSelectedChat} disabled={deleting}>
@@ -1042,4 +1066,12 @@ function writeChatUrl(agentId: string, conversationId: string | null) {
   if (conversationId) url.searchParams.set("chat", conversationId);
   else url.searchParams.delete("chat");
   window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+}
+
+function applyBotStateToList(
+  list: ChatThread[],
+  conversationId: string,
+  patch: Partial<Pick<ChatThread, "botActive" | "pausedReason" | "preview">>,
+) {
+  return list.map((thread) => (thread.id === conversationId ? { ...thread, ...patch } : thread));
 }
