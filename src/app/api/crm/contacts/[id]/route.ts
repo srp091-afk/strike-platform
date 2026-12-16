@@ -67,6 +67,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       tags: Array.isArray(body?.tags)
         ? body.tags.filter((t): t is string => typeof t === "string")
         : undefined,
+      customFields:
+        body?.customFields && typeof body.customFields === "object" && !Array.isArray(body.customFields)
+          ? (body.customFields as Record<string, unknown>)
+          : undefined,
     });
 
     if (!contact) return Response.json({ error: "Контакт не найден." }, { status: 404 });

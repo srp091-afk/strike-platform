@@ -48,6 +48,10 @@ export async function POST(request: Request) {
       tags: Array.isArray(body?.tags)
         ? body.tags.filter((t): t is string => typeof t === "string")
         : undefined,
+      customFields:
+        body?.customFields && typeof body.customFields === "object" && !Array.isArray(body.customFields)
+          ? (body.customFields as Record<string, unknown>)
+          : undefined,
     });
 
     return Response.json({ contact }, { status: 201 });

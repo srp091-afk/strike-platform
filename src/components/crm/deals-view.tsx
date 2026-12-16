@@ -7,6 +7,7 @@ import { crmFetch, formatMoney, periodStartIso } from "@/components/crm/crm-api"
 import { DealDrawer } from "@/components/crm/deal-drawer";
 import { DealsKanban } from "@/components/crm/deals-kanban";
 import { DealsList } from "@/components/crm/deals-list";
+import type { CrmFieldDefinition, CrmTeamMember } from "@/lib/crm/phase3-types";
 import { CRM_SOURCES, type CrmContact, type CrmDeal, type CrmDealsKpi, type CrmDealsPageResult, type CrmPipeline, type CrmStage, type CrmStageStats } from "@/lib/crm/types";
 import { markCrmLeadsSeen } from "@/lib/crm/seen";
 
@@ -39,10 +40,13 @@ type DealsViewProps = {
   viewerId: string;
   pipelines: CrmPipeline[];
   activePipelineId: string;
+  teamMembers?: CrmTeamMember[];
+  dealFieldDefinitions?: CrmFieldDefinition[];
   refreshNonce: number;
   onSelectPipeline: (pipelineId: string) => void;
   onQuickCreateDeal: (stageId?: string | null) => void;
   onFiltersChange: (filters: DealsFilterSnapshot) => void;
+  onTasksChanged?: () => void;
 };
 
 const EMPTY_KPI: CrmDealsKpi = {
@@ -59,16 +63,21 @@ export function DealsView({
   viewerId,
   pipelines,
   activePipelineId,
+  teamMembers = [],
+  dealFieldDefinitions = [],
   refreshNonce,
   onSelectPipeline,
   onQuickCreateDeal,
   onFiltersChange,
+  onTasksChanged,
 }: DealsViewProps) {
   const [viewMode, setViewMode] = useState<"kanban" | "list">("kanban");
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [source, setSource] = useState("");
   const [period, setPeriod] = useState("all");
+  const [ownerFilter, setOwnerFilter] = useState("");
+  const [taskStatus, setTaskStatus] = useState<"all" | "overdue" | "no_task">("all");
   const [stageFilterId, setStageFilterId] = useState("");
 
   const [deals, setDeals] = useState<CrmDeal[]>([]);
@@ -115,13 +124,15 @@ export function DealsView({
       params.set("view", viewMode);
       if (debouncedQuery) params.set("q", debouncedQuery);
       if (source) params.set("source", source);
+      if (ownerFilter) params.set("ownerId", ownerFilter);
+      if (taskStatus !== "all") params.set("taskStatus", taskStatus);
       if (dateFrom) params.set("dateFrom", dateFrom);
       if (viewMode === "list" && stageFilterId) params.set("stageId", stageFilterId);
       params.set("limit", viewMode === "list" ? "50" : "200");
       params.set("offset", String(offset));
       return `/api/crm/deals?${params.toString()}`;
     },
-    [activePipelineId, viewMode, debouncedQuery, source, dateFrom, stageFilterId],
+    [activePipelineId, viewMode, debouncedQuery, source, ownerFilter, taskStatus, dateFrom, stageFilterId],
   );
 
   const loadDeals = useCallback(
@@ -394,6 +405,23 @@ export function DealsView({
           ))}
         </select>
 
+        {teamMembers.length > 1 ? (
+          <select
+            aria-label="Ответственный"
+            value={ownerFilter}
+            onChange={(e) => setOwnerFilter(e.target.value)}
+            className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-800 outline-none"
+          >
+            <option value="">Все менеджеры</option>
+            <option value="unassigned">Не назначен</option>
+            {teamMembers.map((m) => (
+              <option key={m.userId} value={m.userId}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        ) : null}
+
         {viewMode === "list" && activePipeline ? (
           <select
             aria-label="Этап"
@@ -431,6 +459,34 @@ export function DealsView({
             </button>
           ))}
         </div>
+      </div>
+
+      {/* Быстрые фильтры по задачам */}
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        {(
+          [
+            ["all", "Все сделки", ""],
+            ["overdue", "Просроченные задачи", "bg-[#cf0234]"],
+            ["no_task", "Без задач", "bg-amber-400"],
+          ] as const
+        ).map(([id, label, dot]) => {
+          const active = taskStatus === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTaskStatus(id)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
+                active
+                  ? "border-zinc-900 bg-zinc-900 text-white"
+                  : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
+              }`}
+            >
+              {dot ? <span className={`h-1.5 w-1.5 rounded-full ${dot}`} /> : null}
+              <span>{label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {error ? <p className="mt-4 text-sm text-[#cf0234]">{error}</p> : null}
@@ -483,11 +539,14 @@ export function DealsView({
           key={openDeal.id}
           deal={openDeal}
           pipeline={activePipeline}
+          teamMembers={teamMembers}
+          dealFieldDefinitions={dealFieldDefinitions}
           onClose={() => setOpenDealId(null)}
           onSaveDeal={saveDeal}
           onMoveDeal={handleMoveDeal}
           onDeleteDeal={handleDeleteDeal}
           onContactUpdated={handleContactUpdated}
+          onTasksChanged={onTasksChanged}
         />
       ) : null}
 

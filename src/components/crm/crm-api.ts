@@ -129,3 +129,82 @@ export const SOURCE_META: Record<string, { label: string; tone: string }> = {
 export function sourceAppearance(source: string) {
   return SOURCE_META[source] ?? { label: source || "Вручную", tone: "bg-zinc-100 text-zinc-600" };
 }
+
+export const TASK_TYPE_LABELS: Record<string, string> = {
+  call: "Связаться",
+  meeting: "Встреча",
+  proposal: "Подготовить КП",
+  follow_up: "Follow-up",
+  other: "Другое",
+};
+
+export function taskTypeLabel(type: string): string {
+  return TASK_TYPE_LABELS[type] ?? "Задача";
+}
+
+export function trafficLightInfo(
+  nextTaskAt: string | null,
+  nowMs: number | null,
+): { status: "overdue" | "no_task" | "scheduled"; dotClass: string; textClass: string; label: string } {
+  if (!nextTaskAt) {
+    return {
+      status: "no_task",
+      dotClass: "bg-amber-400",
+      textClass: "text-amber-700",
+      label: "Без задачи",
+    };
+  }
+  const ts = Date.parse(nextTaskAt);
+  const currentMs = nowMs ?? ts;
+  if (Number.isFinite(ts) && ts < currentMs) {
+    return {
+      status: "overdue",
+      dotClass: "bg-[#cf0234]",
+      textClass: "text-[#cf0234]",
+      label: formatTaskDueShort(nextTaskAt, nowMs),
+    };
+  }
+  return {
+    status: "scheduled",
+    dotClass: "bg-emerald-500",
+    textClass: "text-emerald-700",
+    label: formatTaskDueShort(nextTaskAt, nowMs),
+  };
+}
+
+export function formatTaskDueShort(iso: string, nowMs: number | null): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const time = date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  if (nowMs !== null) {
+    const now = new Date(nowMs);
+    if (date.toDateString() === now.toDateString()) return `Сегодня, ${time}`;
+    const tomorrow = new Date(now);
+    tomorrow.setDate(now.getDate() + 1);
+    if (date.toDateString() === tomorrow.toDateString()) return `Завтра, ${time}`;
+  }
+  const day = date.toLocaleDateString("ru-RU", { day: "numeric", month: "short" }).replace(".", "");
+  return `${day}, ${time}`;
+}
+
+export function toLocalDateTimeInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function presetDueDate(preset: "2h" | "tomorrow10" | "3d"): Date {
+  const now = new Date();
+  if (preset === "2h") {
+    return new Date(now.getTime() + 2 * 3_600_000);
+  }
+  if (preset === "tomorrow10") {
+    const d = new Date(now);
+    d.setDate(d.getDate() + 1);
+    d.setHours(10, 0, 0, 0);
+    return d;
+  }
+  const d = new Date(now);
+  d.setDate(d.getDate() + 3);
+  d.setHours(10, 0, 0, 0);
+  return d;
+}

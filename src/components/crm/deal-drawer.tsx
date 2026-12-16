@@ -3,6 +3,7 @@
 import {
   Building2,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -12,14 +13,24 @@ import {
   Phone,
   Plus,
   Trash2,
+  UserCheck,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
-import { crmFetch, sourceAppearance } from "@/components/crm/crm-api";
+import { crmFetch, formatTaskDueShort, sourceAppearance, taskTypeLabel, trafficLightInfo } from "@/components/crm/crm-api";
+import { CustomFieldsEditor } from "@/components/crm/custom-fields-editor";
+import { TaskCompleteModal } from "@/components/crm/task-complete-modal";
 import { DealComposer } from "@/components/crm/timeline/deal-composer";
 import { DealTimeline } from "@/components/crm/timeline/deal-timeline";
+import type {
+  CrmFieldDefinition,
+  CrmTask,
+  CrmTaskType,
+  CrmTasksPageResult,
+  CrmTeamMember,
+} from "@/lib/crm/phase3-types";
 import type {
   CrmAiSummarySections,
   CrmLinkedConversation,
@@ -33,6 +44,8 @@ import { CRM_CURRENCIES, type CrmContact, type CrmDeal, type CrmPipeline, type C
 type DealDrawerProps = {
   deal: CrmDeal;
   pipeline: CrmPipeline;
+  teamMembers?: CrmTeamMember[];
+  dealFieldDefinitions?: CrmFieldDefinition[];
   onClose: () => void;
   onSaveDeal: (
     dealId: string,
@@ -42,6 +55,7 @@ type DealDrawerProps = {
   onMoveDeal: (deal: CrmDeal, targetStage: CrmStage) => void;
   onDeleteDeal: (dealId: string) => Promise<void>;
   onContactUpdated: (contact: CrmContact) => void;
+  onTasksChanged?: () => void;
 };
 
 const EMPTY_COUNTS: CrmTimelineCounts = {
@@ -56,11 +70,14 @@ const EMPTY_COUNTS: CrmTimelineCounts = {
 export function DealDrawer({
   deal,
   pipeline,
+  teamMembers = [],
+  dealFieldDefinitions = [],
   onClose,
   onSaveDeal,
   onMoveDeal,
   onDeleteDeal,
   onContactUpdated,
+  onTasksChanged,
 }: DealDrawerProps) {
   const [title, setTitle] = useState(deal.title);
   const [amount, setAmount] = useState(deal.amount > 0 ? String(deal.amount) : "");
@@ -92,6 +109,9 @@ export function DealDrawer({
   const [generatingSummary, setGeneratingSummary] = useState(false);
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const [retranscribingId, setRetranscribingId] = useState<string | null>(null);
+  const [openTasks, setOpenTasks] = useState<CrmTask[]>([]);
+  const [completingTask, setCompletingTask] = useState<CrmTask | null>(null);
+  const [nowMs, setNowMs] = useState<number | null>(null);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -100,6 +120,20 @@ export function DealDrawer({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void crmFetch<CrmTasksPageResult>(
+      `/api/crm/tasks?dealId=${encodeURIComponent(deal.id)}&bucket=all&limit=10`,
+      { signal: controller.signal },
+    )
+      .then((res) => {
+        setOpenTasks(res.tasks);
+        setNowMs(Date.now());
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [deal.id, timelineRefreshNonce]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -217,6 +251,39 @@ export function DealDrawer({
       return true;
     } catch (err) {
       setTimelineError(err instanceof Error ? err.message : "Не удалось сохранить заметку.");
+      return false;
+    }
+  }
+
+  async function handleSendTask(input: {
+    type: CrmTaskType;
+    title: string;
+    dueAt: string;
+    assigneeId: string | null;
+    assigneeName: string | null;
+  }) {
+    setTimelineError("");
+    try {
+      const res = await crmFetch<{ task: CrmTask }>("/api/crm/tasks", {
+        method: "POST",
+        body: JSON.stringify({
+          dealId: deal.id,
+          contactId: deal.contactId,
+          ...input,
+        }),
+      });
+      await onSaveDeal(deal.id, {}, (item) => ({
+        ...item,
+        nextTaskAt:
+          !item.nextTaskAt || Date.parse(res.task.dueAt) < Date.parse(item.nextTaskAt)
+            ? res.task.dueAt
+            : item.nextTaskAt,
+      }));
+      bumpTimeline();
+      onTasksChanged?.();
+      return true;
+    } catch (err) {
+      setTimelineError(err instanceof Error ? err.message : "Не удалось создать задачу.");
       return false;
     }
   }
@@ -522,6 +589,51 @@ export function DealDrawer({
               </div>
             </section>
 
+            <section>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                <span>Ответственный</span>
+              </p>
+              <div className="mt-2 flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-2.5">
+                <UserCheck className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                <select
+                  aria-label="Ответственный менеджер"
+                  value={deal.ownerId ?? ""}
+                  onChange={(e) => {
+                    const nextId = e.target.value || null;
+                    const member = teamMembers.find((m) => m.userId === nextId) ?? null;
+                    void onSaveDeal(
+                      deal.id,
+                      { ownerId: nextId, ownerName: member?.name ?? null },
+                      (item) => ({ ...item, ownerId: nextId, ownerName: member?.name ?? null }),
+                    );
+                  }}
+                  className="h-9 w-full border-0 bg-transparent text-[13px] font-medium text-zinc-900 outline-none"
+                >
+                  <option value="">Не назначен</option>
+                  {teamMembers.map((m) => (
+                    <option key={m.userId} value={m.userId}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </section>
+
+            <CustomFieldsEditor
+              definitions={dealFieldDefinitions}
+              values={deal.customFields}
+              onSavePatch={async (patch) => {
+                await onSaveDeal(
+                  deal.id,
+                  { customFields: patch },
+                  (item) => ({
+                    ...item,
+                    customFields: { ...item.customFields, ...patch },
+                  }),
+                );
+              }}
+            />
+
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -820,6 +932,32 @@ export function DealDrawer({
 
           {/* Правая колонка: единый таймлайн событий + мультимодальный композер */}
           <div className="flex min-h-[460px] flex-col overflow-hidden bg-white">
+            {openTasks[0] ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/80 bg-zinc-50/70 px-5 py-2.5">
+                <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
+                  <span
+                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                      trafficLightInfo(openTasks[0].dueAt, nowMs).dotClass
+                    }`}
+                  />
+                  <span className="truncate font-medium text-zinc-900">
+                    {taskTypeLabel(openTasks[0].type)}: {openTasks[0].title}
+                  </span>
+                  <span className="shrink-0 text-zinc-500">
+                    · {formatTaskDueShort(openTasks[0].dueAt, nowMs)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCompletingTask(openTasks[0]!)}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-[11.5px] font-medium text-zinc-900 hover:border-zinc-300"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>Выполнить</span>
+                </button>
+              </div>
+            ) : null}
+
             <DealTimeline
               filter={timelineFilter}
               items={timelineItems}
@@ -840,9 +978,12 @@ export function DealDrawer({
 
             <DealComposer
               dealId={deal.id}
+              dealOwnerId={deal.ownerId}
+              teamMembers={teamMembers}
               linkedConversation={linkedConversation}
               uploadingFiles={uploadingFiles}
               onSendNote={handleSendNote}
+              onSendTask={handleSendTask}
               onSendVoiceNote={handleSendVoiceNote}
               onUploadFiles={handleUploadFiles}
               onSendChatReply={handleSendChatReply}
@@ -851,6 +992,23 @@ export function DealDrawer({
           </div>
         </div>
       </aside>
+
+      {completingTask ? (
+        <TaskCompleteModal
+          task={completingTask}
+          teamMembers={teamMembers}
+          onClose={() => setCompletingTask(null)}
+          onCompleted={(res) => {
+            setCompletingTask(null);
+            void onSaveDeal(deal.id, {}, (item) => ({
+              ...item,
+              nextTaskAt: res.nextTaskAt,
+            }));
+            bumpTimeline();
+            onTasksChanged?.();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

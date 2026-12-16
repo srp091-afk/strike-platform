@@ -2,7 +2,7 @@
 
 import { Loader2 } from "lucide-react";
 
-import { formatMoney, formatWhen, sourceAppearance } from "@/components/crm/crm-api";
+import { formatMoney, formatWhen, sourceAppearance, trafficLightInfo } from "@/components/crm/crm-api";
 import type { CrmDeal, CrmPipeline, CrmStage } from "@/lib/crm/types";
 
 type DealsListProps = {
@@ -45,7 +45,10 @@ export function DealsList({
                 <span>Источник</span>
               </th>
               <th className="px-4 py-3 font-medium">
-                <span>Теги</span>
+                <span>Задача</span>
+              </th>
+              <th className="px-4 py-3 font-medium">
+                <span>Ответственный</span>
               </th>
               <th className="px-4 py-3 font-medium">
                 <span>Дата</span>
@@ -57,6 +60,7 @@ export function DealsList({
               const currentStage =
                 pipeline.stages.find((stage) => stage.id === deal.stageId) ?? pipeline.stages[0];
               const src = sourceAppearance(deal.source);
+              const light = trafficLightInfo(deal.nextTaskAt, nowMs);
 
               return (
                 <tr
@@ -114,16 +118,13 @@ export function DealsList({
                     ) : null}
                   </td>
                   <td className="px-4 py-3 align-top">
-                    <div className="flex flex-wrap gap-1">
-                      {deal.tags.slice(0, 3).map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] text-zinc-600"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
+                    <span className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${light.textClass}`}>
+                      <span className={`h-2 w-2 rounded-full ${light.dotClass}`} />
+                      <span>{currentStage?.stageType === "active" ? light.label : "Закрыта"}</span>
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 align-top text-[12.5px] text-zinc-600">
+                    <span>{deal.ownerName || "—"}</span>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 align-top text-[12.5px] text-zinc-500">
                     <span>{formatWhen(deal.createdAt, nowMs)}</span>

@@ -5,13 +5,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ContactsView } from "@/components/crm/contacts-view";
 import { CrmApiError, crmDownloadCsv, crmFetch } from "@/components/crm/crm-api";
+import { CrmSettingsModal } from "@/components/crm/crm-settings-modal";
 import { CsvImportModal } from "@/components/crm/csv-import-modal";
+import { DealDrawer } from "@/components/crm/deal-drawer";
 import { DealsView, type DealsFilterSnapshot } from "@/components/crm/deals-view";
 import { NewDealModal } from "@/components/crm/new-deal-modal";
-import { PipelineSettingsModal } from "@/components/crm/pipeline-settings-modal";
-import type { CrmPipeline } from "@/lib/crm/types";
+import { TasksView } from "@/components/crm/tasks-view";
+import type {
+  CrmFieldDefinition,
+  CrmTaskCounts,
+  CrmTasksPageResult,
+  CrmTeamMember,
+  CrmTeamResponse,
+  CrmTeamSettings,
+} from "@/lib/crm/phase3-types";
+import type { CrmDeal, CrmPipeline, CrmStage } from "@/lib/crm/types";
 
-type CrmTab = "deals" | "contacts";
+type CrmTab = "deals" | "tasks" | "contacts";
 
 export function CrmShell({ viewerId }: { viewerId: string }) {
   const [tab, setTab] = useState<CrmTab>("deals");
@@ -20,6 +30,22 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
   const [loadingPipelines, setLoadingPipelines] = useState(true);
   const [migrationRequired, setMigrationRequired] = useState(false);
   const [error, setError] = useState("");
+
+  // Phase 3 workspace state
+  const [teamMembers, setTeamMembers] = useState<CrmTeamMember[]>([]);
+  const [teamSettings, setTeamSettings] = useState<CrmTeamSettings>({
+    userId: viewerId,
+    roundRobinEnabled: false,
+    roundRobinMembers: [],
+    roundRobinCursor: 0,
+    updatedAt: "",
+  });
+  const [canManageSettings, setCanManageSettings] = useState(true);
+  const [fields, setFields] = useState<CrmFieldDefinition[]>([]);
+  const [overdueTasksCount, setOverdueTasksCount] = useState(0);
+
+  // Global deal drawer when jumping from Tasks or Contacts
+  const [linkedOpenDeal, setLinkedOpenDeal] = useState<CrmDeal | null>(null);
 
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [newDealStageId, setNewDealStageId] = useState<string | null | undefined>(undefined);
@@ -35,17 +61,39 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     dateFrom: "",
   });
 
+  const refreshOverdueCount = useCallback(() => {
+    void crmFetch<CrmTasksPageResult>("/api/crm/tasks?bucket=overdue&limit=1")
+      .then((res) => setOverdueTasksCount(res.counts.overdue))
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
-    void crmFetch<{ pipelines: CrmPipeline[]; defaultPipelineId: string }>("/api/crm/pipelines")
-      .then((res) => {
+    void Promise.all([
+      crmFetch<{ pipelines: CrmPipeline[]; defaultPipelineId: string }>("/api/crm/pipelines"),
+      crmFetch<CrmTeamResponse>("/api/crm/team").catch(() => null),
+      crmFetch<{ fields: CrmFieldDefinition[] }>("/api/crm/fields?entityType=all").catch(() => null),
+      crmFetch<CrmTasksPageResult>("/api/crm/tasks?bucket=overdue&limit=1").catch(() => null),
+    ])
+      .then(([pipeRes, teamRes, fieldsRes, tasksRes]) => {
         if (cancelled) return;
-        setPipelines(res.pipelines);
+        setPipelines(pipeRes.pipelines);
         setActivePipelineId((curr) =>
-          curr && res.pipelines.some((p) => p.id === curr)
+          curr && pipeRes.pipelines.some((p) => p.id === curr)
             ? curr
-            : res.defaultPipelineId || res.pipelines[0]?.id || "",
+            : pipeRes.defaultPipelineId || pipeRes.pipelines[0]?.id || "",
         );
+        if (teamRes) {
+          setTeamMembers(teamRes.members);
+          setTeamSettings(teamRes.settings);
+          setCanManageSettings(teamRes.canManageSettings);
+        }
+        if (fieldsRes) {
+          setFields(fieldsRes.fields);
+        }
+        if (tasksRes) {
+          setOverdueTasksCount(tasksRes.counts.overdue);
+        }
         setMigrationRequired(false);
         setError("");
         setLoadingPipelines(false);
@@ -78,6 +126,19 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     filtersRef.current = snapshot;
   }, []);
 
+  const handleTasksCountsChanged = useCallback((counts: CrmTaskCounts) => {
+    setOverdueTasksCount(counts.overdue);
+  }, []);
+
+  async function openDealById(dealId: string) {
+    try {
+      const res = await crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${dealId}`);
+      setLinkedOpenDeal(res.deal);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось открыть сделку.");
+    }
+  }
+
   async function handleExportCsv() {
     setCsvMenuOpen(false);
     const snap = filtersRef.current;
@@ -96,6 +157,13 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     }
   }
 
+  const dealFieldDefinitions = fields.filter((f) => f.entityType === "deal");
+  const contactFieldDefinitions = fields.filter((f) => f.entityType === "contact");
+  const linkedPipeline =
+    linkedOpenDeal
+      ? pipelines.find((p) => p.id === linkedOpenDeal.pipelineId) ?? pipelines[0] ?? null
+      : null;
+
   return (
     <div className="studio-ink mx-auto w-full max-w-[1440px] px-6 pb-16 pt-7 text-zinc-950">
       {/* Верхняя навигация CRM */}
@@ -105,11 +173,11 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             <span>CRM</span>
           </h1>
 
-          {/* Вкладки: готова под добавление 3-й вкладки «Задачи» в Фазе 3 */}
           <nav aria-label="Разделы CRM" className="flex items-center gap-1 rounded-xl bg-zinc-100 p-1">
             {(
               [
                 ["deals", "Сделки"],
+                ["tasks", "Задачи"],
                 ["contacts", "Контакты"],
               ] as const
             ).map(([id, label]) => (
@@ -117,13 +185,18 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
-                className={`rounded-[9px] px-3.5 py-1.5 text-[13px] transition-colors ${
+                className={`inline-flex items-center gap-1.5 rounded-[9px] px-3.5 py-1.5 text-[13px] transition-colors ${
                   tab === id
                     ? "bg-white font-medium text-zinc-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
                     : "text-zinc-500 hover:text-zinc-900"
                 }`}
               >
                 <span>{label}</span>
+                {id === "tasks" && overdueTasksCount > 0 ? (
+                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#cf0234] px-1 text-[10px] font-semibold text-white">
+                    {overdueTasksCount > 99 ? "99+" : overdueTasksCount}
+                  </span>
+                ) : null}
               </button>
             ))}
           </nav>
@@ -178,8 +251,8 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
 
           <button
             type="button"
-            title="Настройка воронок"
-            aria-label="Настройка воронок"
+            title="Настройки CRM"
+            aria-label="Настройки CRM"
             disabled={!activePipelineId}
             onClick={() => setSettingsOpen(true)}
             className="grid h-9 w-9 place-items-center rounded-xl border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
@@ -198,8 +271,9 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             </p>
             <p className="mt-1 text-amber-900">
               <span>
-                Выполните файл <code>supabase/migrations/20261220_crm_core_v1.sql</code> в Supabase
-                SQL Editor и обновите страницу.
+                Выполните миграции <code>supabase/migrations/20261220_crm_core_v1.sql</code> –{" "}
+                <code>20261222_crm_tasks_team_fields_v3.sql</code> в Supabase SQL Editor и обновите
+                страницу.
               </span>
             </p>
           </div>
@@ -213,7 +287,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
       {loadingPipelines ? (
         <div className="mt-8 flex items-center gap-2 text-sm text-zinc-500">
           <Loader2 className="h-4 w-4 animate-spin" />
-          <span>Загружаем воронки CRM…</span>
+          <span>Загружаем CRM…</span>
         </div>
       ) : null}
 
@@ -223,14 +297,68 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             viewerId={viewerId}
             pipelines={pipelines}
             activePipelineId={activePipelineId}
+            teamMembers={teamMembers}
+            dealFieldDefinitions={dealFieldDefinitions}
             refreshNonce={refreshNonce}
             onSelectPipeline={(id) => setActivePipelineId(id)}
             onQuickCreateDeal={(stageId) => setNewDealStageId(stageId ?? null)}
             onFiltersChange={handleFiltersChange}
+            onTasksChanged={refreshOverdueCount}
+          />
+        ) : tab === "tasks" ? (
+          <TasksView
+            teamMembers={teamMembers}
+            onOpenDeal={(dealId) => void openDealById(dealId)}
+            onCountsChanged={handleTasksCountsChanged}
           />
         ) : (
-          <ContactsView />
+          <ContactsView
+            contactFieldDefinitions={contactFieldDefinitions}
+            onOpenDeal={(dealId) => void openDealById(dealId)}
+          />
         )
+      ) : null}
+
+      {linkedOpenDeal && linkedPipeline ? (
+        <DealDrawer
+          key={linkedOpenDeal.id}
+          deal={linkedOpenDeal}
+          pipeline={linkedPipeline}
+          teamMembers={teamMembers}
+          dealFieldDefinitions={dealFieldDefinitions}
+          onClose={() => setLinkedOpenDeal(null)}
+          onSaveDeal={async (dealId, patch, optimistic) => {
+            if (optimistic) setLinkedOpenDeal((prev) => (prev ? optimistic(prev) : prev));
+            const res = await crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${dealId}`, {
+              method: "PATCH",
+              body: JSON.stringify(patch),
+            });
+            setLinkedOpenDeal(res.deal);
+            setRefreshNonce((n) => n + 1);
+            return res.deal;
+          }}
+          onMoveDeal={(deal, targetStage: CrmStage) => {
+            void crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${deal.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({ stageId: targetStage.id }),
+            }).then((res) => {
+              setLinkedOpenDeal(res.deal);
+              setRefreshNonce((n) => n + 1);
+            });
+          }}
+          onDeleteDeal={async (dealId) => {
+            await crmFetch(`/api/crm/deals/${dealId}`, { method: "DELETE" });
+            setLinkedOpenDeal(null);
+            setRefreshNonce((n) => n + 1);
+          }}
+          onContactUpdated={(contact) => {
+            setLinkedOpenDeal((prev) => (prev ? { ...prev, contact } : prev));
+          }}
+          onTasksChanged={() => {
+            refreshOverdueCount();
+            setRefreshNonce((n) => n + 1);
+          }}
+        />
       ) : null}
 
       {newDealStageId !== undefined && activePipelineId ? (
@@ -247,15 +375,21 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
       ) : null}
 
       {settingsOpen && activePipelineId ? (
-        <PipelineSettingsModal
+        <CrmSettingsModal
           pipelines={pipelines}
           activePipelineId={activePipelineId}
+          fields={fields}
+          teamMembers={teamMembers}
+          teamSettings={teamSettings}
+          canManageSettings={canManageSettings}
           onClose={() => setSettingsOpen(false)}
           onPipelinesChanged={(nextPipelines, preferredId) => {
             setPipelines(nextPipelines);
             if (preferredId) setActivePipelineId(preferredId);
             setRefreshNonce((n) => n + 1);
           }}
+          onFieldsChanged={(nextFields) => setFields(nextFields)}
+          onTeamSettingsChanged={(nextSettings) => setTeamSettings(nextSettings)}
         />
       ) : null}
 

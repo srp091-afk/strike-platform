@@ -1,12 +1,45 @@
 "use client";
 
-import { Building2, Loader2, Mail, Phone, Plus, Search, Trash2, Users, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  Building2,
+  GitMerge,
+  Loader2,
+  Mail,
+  Phone,
+  Plus,
+  Search,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { crmFetch, formatMoney } from "@/components/crm/crm-api";
-import type { CrmContact, CrmContactWithStats, CrmContactsPageResult, CrmDeal } from "@/lib/crm/types";
+import { ContactMergeModal } from "@/components/crm/contact-merge-modal";
+import { crmFetch, formatMoney, formatTaskDueShort, taskTypeLabel } from "@/components/crm/crm-api";
+import { CustomFieldsEditor } from "@/components/crm/custom-fields-editor";
+import type {
+  CrmDuplicateGroup,
+  CrmFieldDefinition,
+  CrmTask,
+} from "@/lib/crm/phase3-types";
+import type {
+  CrmContact,
+  CrmContactWithStats,
+  CrmContactsPageResult,
+  CrmDeal,
+  CrmStageType,
+} from "@/lib/crm/types";
 
-export function ContactsView() {
+type ContactsViewProps = {
+  contactFieldDefinitions?: CrmFieldDefinition[];
+  onOpenDeal?: (dealId: string) => void;
+};
+
+export function ContactsView({
+  contactFieldDefinitions = [],
+  onOpenDeal,
+}: ContactsViewProps) {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [contacts, setContacts] = useState<CrmContactWithStats[]>([]);
@@ -15,8 +48,11 @@ export function ContactsView() {
   const [loadedQuery, setLoadedQuery] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const loading = loadedQuery !== debouncedQuery;
 
+  const [duplicateGroups, setDuplicateGroups] = useState<CrmDuplicateGroup[]>([]);
+  const [mergeModalOpen, setMergeModalOpen] = useState(false);
   const [drawerContact, setDrawerContact] = useState<CrmContactWithStats | "new" | null>(null);
 
   useEffect(() => {
@@ -43,7 +79,17 @@ export function ContactsView() {
         setLoadedQuery(debouncedQuery);
       });
     return () => controller.abort();
-  }, [debouncedQuery]);
+  }, [debouncedQuery, refreshNonce]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void crmFetch<{ groups: CrmDuplicateGroup[] }>("/api/crm/contacts/duplicates", {
+      signal: controller.signal,
+    })
+      .then((res) => setDuplicateGroups(res.groups))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [refreshNonce]);
 
   const loadMore = useCallback(async () => {
     if (nextOffset === null || loadingMore) return;
@@ -65,6 +111,25 @@ export function ContactsView() {
 
   return (
     <div className="mt-5">
+      {duplicateGroups.length > 0 ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-[13px] text-amber-950">
+          <div className="flex items-center gap-2">
+            <GitMerge className="h-4 w-4 text-amber-700" />
+            <span>
+              Найдены возможные дубликаты контактов:{" "}
+              <strong>{duplicateGroups.length} групп</strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMergeModalOpen(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-zinc-900 px-3 text-[12px] font-medium text-white hover:bg-[#cf0234]"
+          >
+            <span>Проверить и объединить</span>
+          </button>
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <label className="relative min-w-[260px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
@@ -194,11 +259,24 @@ export function ContactsView() {
         </div>
       ) : null}
 
+      {mergeModalOpen ? (
+        <ContactMergeModal
+          groups={duplicateGroups}
+          onClose={() => setMergeModalOpen(false)}
+          onMerged={() => setRefreshNonce((n) => n + 1)}
+        />
+      ) : null}
+
       {drawerContact ? (
         <ContactDrawer
           key={drawerContact === "new" ? "new" : drawerContact.id}
           contact={drawerContact === "new" ? null : drawerContact}
+          contactFieldDefinitions={contactFieldDefinitions}
           onClose={() => setDrawerContact(null)}
+          onOpenDeal={(dealId) => {
+            setDrawerContact(null);
+            onOpenDeal?.(dealId);
+          }}
           onSaved={(saved, isNew) => {
             if (isNew) {
               setContacts((prev) => [{ ...saved, dealsCount: 0, totalAmount: 0 }, ...prev]);
@@ -219,14 +297,24 @@ export function ContactsView() {
   );
 }
 
+type ContactDetailDeal = CrmDeal & {
+  stageName?: string | null;
+  stageColor?: string | null;
+  stageType?: CrmStageType;
+};
+
 function ContactDrawer({
   contact,
+  contactFieldDefinitions,
   onClose,
+  onOpenDeal,
   onSaved,
   onDeleted,
 }: {
   contact: CrmContactWithStats | null;
+  contactFieldDefinitions: CrmFieldDefinition[];
   onClose: () => void;
+  onOpenDeal: (dealId: string) => void;
   onSaved: (contact: CrmContact, isNew: boolean) => void;
   onDeleted: (contactId: string) => void;
 }) {
@@ -236,7 +324,13 @@ function ContactDrawer({
   const [company, setCompany] = useState(contact?.company ?? "");
   const [telegramHandle, setTelegramHandle] = useState(contact?.telegramHandle ?? "");
   const [tagsRaw, setTagsRaw] = useState((contact?.tags ?? []).join(", "));
-  const [deals, setDeals] = useState<CrmDeal[]>([]);
+  const [customFields, setCustomFields] = useState<Record<string, unknown>>(
+    contact?.customFields ?? {},
+  );
+  const [deals, setDeals] = useState<ContactDetailDeal[]>([]);
+  const [tasks, setTasks] = useState<CrmTask[]>([]);
+  const [ltvWon, setLtvWon] = useState(0);
+  const [ltvTotal, setLtvTotal] = useState(0);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
@@ -244,11 +338,20 @@ function ContactDrawer({
   useEffect(() => {
     if (!contact) return;
     const controller = new AbortController();
-    void crmFetch<{ contact: CrmContact; deals: CrmDeal[] }>(
-      `/api/crm/contacts/${contact.id}`,
-      { signal: controller.signal },
-    )
-      .then((res) => setDeals(res.deals))
+    void crmFetch<{
+      contact: CrmContact;
+      deals: ContactDetailDeal[];
+      tasks?: CrmTask[];
+      ltvWon?: number;
+      ltvTotal?: number;
+    }>(`/api/crm/contacts/${contact.id}`, { signal: controller.signal })
+      .then((res) => {
+        setDeals(res.deals);
+        setTasks(res.tasks ?? []);
+        setLtvWon(res.ltvWon ?? 0);
+        setLtvTotal(res.ltvTotal ?? 0);
+        setCustomFields(res.contact.customFields ?? {});
+      })
       .catch(() => {});
     return () => controller.abort();
   }, [contact]);
@@ -277,6 +380,7 @@ function ContactDrawer({
           .split(",")
           .map((t) => t.trim())
           .filter(Boolean),
+        customFields,
       };
 
       if (contact) {
@@ -314,7 +418,7 @@ function ContactDrawer({
         onClick={onClose}
       />
 
-      <aside className="studio-ink relative flex h-full w-full max-w-[480px] flex-col overflow-y-auto bg-white p-6 text-zinc-950 shadow-2xl">
+      <aside className="studio-ink relative flex h-full w-full max-w-[520px] flex-col overflow-y-auto bg-white p-6 text-zinc-950 shadow-2xl">
         <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
           <h2 className="text-[18px] font-semibold text-zinc-950">
             <span>{contact ? contact.name || "Контакт" : "Новый контакт"}</span>
@@ -327,6 +431,27 @@ function ContactDrawer({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {contact ? (
+          <div className="mt-4 grid grid-cols-2 gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/60 p-3.5">
+            <div>
+              <p className="text-[11px] uppercase tracking-wider text-zinc-400">
+                <span>LTV (Успешные)</span>
+              </p>
+              <p className="mt-0.5 text-[17px] font-semibold text-emerald-600">
+                {formatMoney(ltvWon)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase tracking-wider text-zinc-400">
+                <span>Всего по сделкам</span>
+              </p>
+              <p className="mt-0.5 text-[17px] font-semibold text-zinc-950">
+                {formatMoney(ltvTotal)}
+              </p>
+            </div>
+          </div>
+        ) : null}
 
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
           <div>
@@ -395,6 +520,25 @@ function ContactDrawer({
             />
           </div>
 
+          <CustomFieldsEditor
+            definitions={contactFieldDefinitions}
+            values={customFields}
+            onSavePatch={async (patch) => {
+              const next = { ...customFields, ...patch };
+              setCustomFields(next);
+              if (contact) {
+                const res = await crmFetch<{ contact: CrmContact }>(
+                  `/api/crm/contacts/${contact.id}`,
+                  {
+                    method: "PATCH",
+                    body: JSON.stringify({ customFields: patch }),
+                  },
+                );
+                onSaved(res.contact, false);
+              }
+            }}
+          />
+
           {error ? <p className="text-[12.5px] font-medium text-[#cf0234]">{error}</p> : null}
 
           <div className="flex items-center justify-between pt-2">
@@ -448,13 +592,44 @@ function ContactDrawer({
             </h3>
             <div className="mt-2.5 space-y-2">
               {deals.map((deal) => (
-                <div
+                <button
                   key={deal.id}
-                  className="flex items-center justify-between rounded-xl border border-zinc-200/80 bg-zinc-50/50 px-3 py-2 text-[13px]"
+                  type="button"
+                  onClick={() => onOpenDeal(deal.id)}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/50 px-3 py-2 text-left text-[13px] transition-colors hover:border-zinc-300 hover:bg-white"
                 >
-                  <span className="truncate font-medium text-zinc-900">{deal.title}</span>
-                  <span className="shrink-0 font-semibold text-zinc-800">
-                    {deal.amount > 0 ? formatMoney(deal.amount, deal.currency) : "—"}
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-zinc-900">{deal.title}</p>
+                    {deal.stageName ? (
+                      <p className="text-[11px] text-zinc-500">{deal.stageName}</p>
+                    ) : null}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5 font-semibold text-zinc-800">
+                    <span>{deal.amount > 0 ? formatMoney(deal.amount, deal.currency) : "—"}</span>
+                    <ArrowUpRight className="h-3.5 w-3.5 text-zinc-400" />
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {contact && tasks.length > 0 ? (
+          <div className="mt-6 border-t border-zinc-100 pt-5">
+            <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
+              <span>Открытые задачи ({tasks.length})</span>
+            </h3>
+            <div className="mt-2.5 space-y-1.5">
+              {tasks.map((task) => (
+                <div
+                  key={task.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-white px-3 py-2 text-[12.5px]"
+                >
+                  <span className="truncate font-medium text-zinc-900">
+                    {taskTypeLabel(task.type)}: {task.title}
+                  </span>
+                  <span className="shrink-0 text-[11.5px] text-zinc-500">
+                    {formatTaskDueShort(task.dueAt, null)}
                   </span>
                 </div>
               ))}

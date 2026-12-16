@@ -137,6 +137,8 @@ export type CrmDeal = {
   closedAt: string | null;
   nextTaskAt: string | null;
   conversationId: string | null;
+  ownerId: string | null;
+  ownerName: string | null;
   customFields: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;

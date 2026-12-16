@@ -69,6 +69,22 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
           : typeof body?.sourceLabel === "string"
             ? body.sourceLabel
             : undefined,
+      ownerId:
+        body?.ownerId === null
+          ? null
+          : typeof body?.ownerId === "string"
+            ? body.ownerId
+            : undefined,
+      ownerName:
+        body?.ownerName === null
+          ? null
+          : typeof body?.ownerName === "string"
+            ? body.ownerName
+            : undefined,
+      customFields:
+        body?.customFields && typeof body.customFields === "object" && !Array.isArray(body.customFields)
+          ? (body.customFields as Record<string, unknown>)
+          : undefined,
     });
 
     if (!deal) return Response.json({ error: "Сделка не найдена." }, { status: 404 });

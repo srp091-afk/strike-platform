@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 
 import { deletePipelineCore, updatePipelineCore } from "@/lib/crm/core";
-import { requireCrmUser } from "@/lib/crm/guard";
+import { requireCrmContext } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { isCrmUuid } from "@/lib/crm/normalize";
 import type { CrmStageType } from "@/lib/crm/types";
@@ -10,7 +10,13 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const { userId, canManageSettings } = await requireCrmContext();
+    if (!canManageSettings) {
+      return Response.json(
+        { error: "Редактировать воронки может только владелец аккаунта." },
+        { status: 403 },
+      );
+    }
     const { id } = await context.params;
     if (!isCrmUuid(id)) return Response.json({ error: "Воронка не найдена." }, { status: 404 });
 
@@ -59,7 +65,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const { userId, canManageSettings } = await requireCrmContext();
+    if (!canManageSettings) {
+      return Response.json(
+        { error: "Удалять воронки может только владелец аккаунта." },
+        { status: 403 },
+      );
+    }
     const { id } = await context.params;
     if (!isCrmUuid(id)) return Response.json({ error: "Воронка не найдена." }, { status: 404 });
 

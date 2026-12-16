@@ -19,6 +19,13 @@ import {
   normalizeStageType,
   normalizeTags,
 } from "@/lib/crm/normalize";
+import {
+  assignNextRoundRobinOwnerCore,
+  listFieldDefinitionsCore,
+  listTasksCore,
+  validateAndCoerceCustomFields,
+} from "@/lib/crm/phase3";
+import type { CrmTask } from "@/lib/crm/phase3-types";
 import { recordDealActivityCore } from "@/lib/crm/timeline";
 import type {
   CrmContact,
@@ -182,6 +189,8 @@ export function mapDealRow(row: Record<string, unknown>): CrmDeal {
     closedAt: strOrNull(row.closed_at),
     nextTaskAt: strOrNull(row.next_task_at),
     conversationId: strOrNull(row.conversation_id),
+    ownerId: strOrNull(row.owner_id),
+    ownerName: strOrNull(row.owner_name),
     customFields: asRecord(row.custom_fields),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at) || str(row.created_at),
@@ -192,7 +201,7 @@ export function mapDealRow(row: Record<string, unknown>): CrmDeal {
 const CONTACT_SELECT =
   "id, user_id, name, phone, phone_normalized, email, email_normalized, company, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at";
 
-const DEAL_SELECT = `id, user_id, pipeline_id, stage_id, contact_id, legacy_lead_id, title, amount, currency, position, source, source_label, utm, answers, notes, tags, lost_reason, closed_at, next_task_at, conversation_id, custom_fields, created_at, updated_at, contact:crm_contacts(${CONTACT_SELECT})`;
+const DEAL_SELECT = `id, user_id, pipeline_id, stage_id, contact_id, legacy_lead_id, title, amount, currency, position, source, source_label, utm, answers, notes, tags, lost_reason, closed_at, next_task_at, conversation_id, owner_id, owner_name, custom_fields, created_at, updated_at, contact:crm_contacts(${CONTACT_SELECT})`;
 
 export function parseLimit(raw: string | number | null | undefined, def: number, max: number): number {
   const num = typeof raw === "number" ? raw : raw ? Number.parseInt(raw, 10) : Number.NaN;
@@ -334,6 +343,7 @@ export type ContactInput = {
   telegramHandle?: string | null;
   instagramHandle?: string | null;
   tags?: string[];
+  customFields?: Record<string, unknown>;
 };
 
 export async function findOrCreateContactCore(
@@ -703,6 +713,7 @@ export async function ingestLeadToCrmCore(
   }
 
   const nowIso = new Date().toISOString();
+  const rrOwner = await assignNextRoundRobinOwnerCore(supabase, input.userId);
   const inserted = await supabase
     .from("crm_deals")
     .insert({
@@ -729,6 +740,7 @@ export async function ingestLeadToCrmCore(
       tags: normalizeTags(input.tags),
       conversation_id:
         input.conversationId && isCrmUuid(input.conversationId) ? input.conversationId : null,
+      ...(rrOwner ? { owner_id: rrOwner.ownerId, owner_name: rrOwner.ownerName } : {}),
       created_at: nowIso,
       updated_at: nowIso,
     })
@@ -1138,6 +1150,8 @@ export type ListDealsOptions = {
   stageId?: string | null;
   source?: string | null;
   tag?: string | null;
+  ownerId?: string | null;
+  taskStatus?: "all" | "overdue" | "no_task" | "scheduled" | null;
   dateFrom?: string | null;
   dateTo?: string | null;
   limit?: number;
@@ -1179,6 +1193,9 @@ export async function listDealsCore(
   const stageId = options?.stageId && isCrmUuid(options.stageId) ? options.stageId : null;
   const source = options?.source?.trim() || null;
   const tag = options?.tag?.trim() || null;
+  const ownerId = options?.ownerId?.trim() || null;
+  const taskStatus = options?.taskStatus ?? null;
+  const nowIso = new Date().toISOString();
   const dateFrom = options?.dateFrom && Number.isFinite(Date.parse(options.dateFrom))
     ? new Date(options.dateFrom).toISOString()
     : null;
@@ -1200,6 +1217,11 @@ export async function listDealsCore(
 
   if (source) statsQuery = statsQuery.eq("source", source);
   if (tag) statsQuery = statsQuery.contains("tags", [tag]);
+  if (ownerId === "unassigned") statsQuery = statsQuery.is("owner_id", null);
+  else if (ownerId && isCrmUuid(ownerId)) statsQuery = statsQuery.eq("owner_id", ownerId);
+  if (taskStatus === "overdue") statsQuery = statsQuery.lt("next_task_at", nowIso);
+  else if (taskStatus === "no_task") statsQuery = statsQuery.is("next_task_at", null);
+  else if (taskStatus === "scheduled") statsQuery = statsQuery.gte("next_task_at", nowIso);
   if (dateFrom) statsQuery = statsQuery.gte("created_at", dateFrom);
   if (dateTo) statsQuery = statsQuery.lte("created_at", dateTo);
   if (searchOr) statsQuery = statsQuery.or(searchOr);
@@ -1235,6 +1257,11 @@ export async function listDealsCore(
 
   if (source) dealsQuery = dealsQuery.eq("source", source);
   if (tag) dealsQuery = dealsQuery.contains("tags", [tag]);
+  if (ownerId === "unassigned") dealsQuery = dealsQuery.is("owner_id", null);
+  else if (ownerId && isCrmUuid(ownerId)) dealsQuery = dealsQuery.eq("owner_id", ownerId);
+  if (taskStatus === "overdue") dealsQuery = dealsQuery.lt("next_task_at", nowIso);
+  else if (taskStatus === "no_task") dealsQuery = dealsQuery.is("next_task_at", null);
+  else if (taskStatus === "scheduled") dealsQuery = dealsQuery.gte("next_task_at", nowIso);
   if (dateFrom) dealsQuery = dealsQuery.gte("created_at", dateFrom);
   if (dateTo) dealsQuery = dealsQuery.lte("created_at", dateTo);
   if (searchOr) dealsQuery = dealsQuery.or(searchOr);
@@ -1292,6 +1319,9 @@ export async function createDealCore(
     sourceLabel?: string | null;
     notes?: string | null;
     tags?: string[];
+    ownerId?: string | null;
+    ownerName?: string | null;
+    customFields?: Record<string, unknown>;
   },
 ): Promise<CrmDeal> {
   const { pipelines, defaultPipeline } = await ensureDefaultPipelineCore(supabase, userId);
@@ -1346,6 +1376,14 @@ export async function createDealCore(
     sourceLabel: input.sourceLabel,
   });
 
+  const customFields =
+    input.customFields && Object.keys(input.customFields).length > 0
+      ? validateAndCoerceCustomFields(
+          input.customFields,
+          await listFieldDefinitionsCore(supabase, userId, "deal"),
+        )
+      : {};
+
   const inserted = await supabase
     .from("crm_deals")
     .insert({
@@ -1361,6 +1399,9 @@ export async function createDealCore(
       source_label: strOrNull(input.sourceLabel),
       notes: strOrNull(input.notes),
       tags: normalizeTags(input.tags),
+      owner_id: input.ownerId && isCrmUuid(input.ownerId) ? input.ownerId : null,
+      owner_name: strOrNull(input.ownerName)?.slice(0, 120) ?? null,
+      custom_fields: customFields,
       closed_at: transition.closed_at,
       lost_reason: transition.lost_reason,
       created_at: nowIso,
@@ -1420,6 +1461,9 @@ export async function updateDealCore(
     tags?: string[];
     lostReason?: string | null;
     sourceLabel?: string | null;
+    ownerId?: string | null;
+    ownerName?: string | null;
+    customFields?: Record<string, unknown>;
   },
 ): Promise<CrmDeal | null> {
   const current = await getDealByIdCore(supabase, userId, dealId);
@@ -1440,6 +1484,20 @@ export async function updateDealCore(
   if (patch.notes !== undefined) row.notes = strOrNull(patch.notes)?.slice(0, 8000) ?? null;
   if (patch.tags !== undefined) row.tags = normalizeTags(patch.tags);
   if (patch.sourceLabel !== undefined) row.source_label = strOrNull(patch.sourceLabel)?.slice(0, 160) ?? null;
+  if (patch.ownerId !== undefined) {
+    row.owner_id = patch.ownerId && isCrmUuid(patch.ownerId) ? patch.ownerId : null;
+  }
+  if (patch.ownerName !== undefined) {
+    row.owner_name = strOrNull(patch.ownerName)?.slice(0, 120) ?? null;
+  }
+  if (patch.customFields !== undefined) {
+    const defs = await listFieldDefinitionsCore(supabase, userId, "deal");
+    row.custom_fields = validateAndCoerceCustomFields(
+      patch.customFields,
+      defs,
+      current.customFields,
+    );
+  }
   if (patch.contactId !== undefined) {
     if (patch.contactId === null) {
       row.contact_id = null;
@@ -1824,13 +1882,21 @@ export async function listContactsCore(
   return { contacts: enriched, hasMore, nextOffset };
 }
 
+export type CrmContactDetailResult = {
+  contact: CrmContact;
+  deals: Array<CrmDeal & { stageName: string | null; stageColor: string | null; stageType: CrmStageType }>;
+  tasks: CrmTask[];
+  ltvWon: number;
+  ltvTotal: number;
+};
+
 export async function getContactByIdCore(
   supabase: SupabaseClient,
   userId: string,
   contactId: string,
-): Promise<{ contact: CrmContact; deals: CrmDeal[] } | null> {
+): Promise<CrmContactDetailResult | null> {
   if (!isCrmUuid(contactId)) return null;
-  const [contactRes, dealsRes] = await Promise.all([
+  const [contactRes, dealsRes, stagesRes, tasksPage] = await Promise.all([
     supabase
       .from("crm_contacts")
       .select(CONTACT_SELECT)
@@ -1844,15 +1910,52 @@ export async function getContactByIdCore(
       .eq("contact_id", contactId)
       .order("created_at", { ascending: false })
       .limit(50),
+    supabase
+      .from("crm_stages")
+      .select("id, name, color, stage_type")
+      .eq("user_id", userId),
+    listTasksCore(supabase, userId, { contactId, bucket: "all", limit: 30 }).catch(() => ({
+      tasks: [] as CrmTask[],
+    })),
   ]);
 
   if (contactRes.error) throwDbError(contactRes.error.message);
   if (dealsRes.error) throwDbError(dealsRes.error.message);
   if (!contactRes.data) return null;
 
+  const stageInfo = new Map<string, { name: string; color: string; stageType: CrmStageType }>();
+  for (const s of (stagesRes.data ?? []) as Array<Record<string, unknown>>) {
+    stageInfo.set(str(s.id), {
+      name: str(s.name),
+      color: str(s.color) || "#111113",
+      stageType: normalizeStageType(s.stage_type),
+    });
+  }
+
+  let ltvWon = 0;
+  let ltvTotal = 0;
+  const deals = ((dealsRes.data ?? []) as Array<Record<string, unknown>>).map((row) => {
+    const deal = mapDealRow(row);
+    const st = stageInfo.get(deal.stageId);
+    const stageType = st?.stageType ?? "active";
+    ltvTotal = Math.round((ltvTotal + deal.amount) * 100) / 100;
+    if (stageType === "won") {
+      ltvWon = Math.round((ltvWon + deal.amount) * 100) / 100;
+    }
+    return {
+      ...deal,
+      stageName: st?.name ?? null,
+      stageColor: st?.color ?? null,
+      stageType,
+    };
+  });
+
   return {
     contact: mapContactRow(contactRes.data as Record<string, unknown>),
-    deals: ((dealsRes.data ?? []) as Array<Record<string, unknown>>).map(mapDealRow),
+    deals,
+    tasks: tasksPage.tasks,
+    ltvWon,
+    ltvTotal,
   };
 }
 
@@ -1870,6 +1973,14 @@ export async function createContactCore(
     throw new CrmValidationError("Укажите имя, телефон, email или компанию контакта.");
   }
 
+  const customFields =
+    input.customFields && Object.keys(input.customFields).length > 0
+      ? validateAndCoerceCustomFields(
+          input.customFields,
+          await listFieldDefinitionsCore(supabase, userId, "contact"),
+        )
+      : {};
+
   const nowIso = new Date().toISOString();
   const res = await supabase
     .from("crm_contacts")
@@ -1884,7 +1995,7 @@ export async function createContactCore(
       telegram_handle: normalizeHandle(input.telegramHandle),
       instagram_handle: normalizeHandle(input.instagramHandle),
       tags: normalizeTags(input.tags),
-      custom_fields: {},
+      custom_fields: customFields,
       created_at: nowIso,
       updated_at: nowIso,
     })
@@ -1923,6 +2034,20 @@ export async function updateContactCore(
     row.instagram_handle = normalizeHandle(patch.instagramHandle);
   }
   if (patch.tags !== undefined) row.tags = normalizeTags(patch.tags);
+  if (patch.customFields !== undefined) {
+    const existing = await supabase
+      .from("crm_contacts")
+      .select("custom_fields")
+      .eq("id", contactId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    const defs = await listFieldDefinitionsCore(supabase, userId, "contact");
+    row.custom_fields = validateAndCoerceCustomFields(
+      patch.customFields,
+      defs,
+      asRecord((existing.data as Record<string, unknown> | null)?.custom_fields),
+    );
+  }
 
   const res = await supabase
     .from("crm_contacts")

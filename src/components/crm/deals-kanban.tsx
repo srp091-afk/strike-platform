@@ -15,7 +15,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { CheckCircle2, Globe, MessageSquare, Mic, Plus, Upload, User, Webhook, XCircle } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { formatMoney, formatWhen, sourceAppearance } from "@/components/crm/crm-api";
+import { formatMoney, formatWhen, sourceAppearance, trafficLightInfo } from "@/components/crm/crm-api";
 import type { CrmDeal, CrmPipeline, CrmStage, CrmStageStats } from "@/lib/crm/types";
 
 type DealsKanbanProps = {
@@ -241,9 +241,17 @@ function DraggableDealCard({
   );
 }
 
+function ownerInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "";
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
+}
+
 function DealCardBody({ deal, nowMs }: { deal: CrmDeal; nowMs: number | null }) {
   const src = sourceAppearance(deal.source);
   const contactLine = [deal.contact?.name, deal.contact?.company].filter(Boolean).join(" · ");
+  const light = trafficLightInfo(deal.nextTaskAt, nowMs);
 
   return (
     <>
@@ -252,10 +260,8 @@ function DealCardBody({ deal, nowMs }: { deal: CrmDeal; nowMs: number | null }) 
           <span>{deal.title}</span>
         </p>
         <span
-          title={deal.nextTaskAt ? "Запланирована задача" : "Без активной задачи"}
-          className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
-            deal.nextTaskAt ? "bg-emerald-500" : "bg-zinc-300"
-          }`}
+          title={light.label}
+          className={`mt-1 h-2 w-2 shrink-0 rounded-full ${light.dotClass}`}
         />
       </div>
 
@@ -277,9 +283,22 @@ function DealCardBody({ deal, nowMs }: { deal: CrmDeal; nowMs: number | null }) 
         </span>
       </div>
 
-      <div className="mt-2 flex items-center justify-between text-[11px] text-zinc-400">
-        <span className="truncate">{deal.sourceLabel || ""}</span>
-        <span className="shrink-0">{formatWhen(deal.createdAt, nowMs)}</span>
+      <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+        <span className={`inline-flex items-center gap-1 font-medium ${light.textClass}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${light.dotClass}`} />
+          <span>{light.label}</span>
+        </span>
+        <div className="flex items-center gap-1.5 text-zinc-400">
+          {deal.ownerName ? (
+            <span
+              title={`Ответственный: ${deal.ownerName}`}
+              className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700"
+            >
+              {ownerInitials(deal.ownerName)}
+            </span>
+          ) : null}
+          <span className="shrink-0">{formatWhen(deal.createdAt, nowMs)}</span>
+        </div>
       </div>
     </>
   );

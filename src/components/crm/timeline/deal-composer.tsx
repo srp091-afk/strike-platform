@@ -3,6 +3,7 @@
 import {
   FileUp,
   Link2,
+  ListChecks,
   Loader2,
   MessageSquare,
   Mic,
@@ -16,10 +17,20 @@ import {
 import { useEffect, useRef, useState } from "react";
 import TextareaAutosize from "react-textarea-autosize";
 
-import { crmFetch } from "@/components/crm/crm-api";
+import {
+  crmFetch,
+  presetDueDate,
+  taskTypeLabel,
+  toLocalDateTimeInput,
+} from "@/components/crm/crm-api";
+import {
+  CRM_TASK_TYPES,
+  type CrmTaskType,
+  type CrmTeamMember,
+} from "@/lib/crm/phase3-types";
 import type { CrmLinkedConversation } from "@/lib/crm/timeline-types";
 
-type ComposerMode = "note" | "voice" | "file" | "reply";
+type ComposerMode = "note" | "task" | "voice" | "file" | "reply";
 
 const PROVIDER_LABELS: Record<string, string> = {
   whatsapp: "WhatsApp",
@@ -34,9 +45,18 @@ const PROVIDER_LABELS: Record<string, string> = {
 
 type DealComposerProps = {
   dealId: string;
+  dealOwnerId?: string | null;
+  teamMembers?: CrmTeamMember[];
   linkedConversation: CrmLinkedConversation | null;
   uploadingFiles: boolean;
   onSendNote: (body: string) => Promise<boolean>;
+  onSendTask?: (input: {
+    type: CrmTaskType;
+    title: string;
+    dueAt: string;
+    assigneeId: string | null;
+    assigneeName: string | null;
+  }) => Promise<boolean>;
   onSendVoiceNote: (blob: Blob, durationSec: number) => Promise<boolean>;
   onUploadFiles: (files: File[]) => Promise<void>;
   onSendChatReply: (text: string) => Promise<boolean>;
@@ -45,9 +65,12 @@ type DealComposerProps = {
 
 export function DealComposer({
   dealId,
+  dealOwnerId = null,
+  teamMembers = [],
   linkedConversation,
   uploadingFiles,
   onSendNote,
+  onSendTask,
   onSendVoiceNote,
   onUploadFiles,
   onSendChatReply,
@@ -57,6 +80,14 @@ export function DealComposer({
   const [noteText, setNoteText] = useState("");
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
+
+  // Task composer state
+  const [taskType, setTaskType] = useState<CrmTaskType>("call");
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskDueLocal, setTaskDueLocal] = useState(() =>
+    toLocalDateTimeInput(presetDueDate("2h")),
+  );
+  const [taskAssigneeId, setTaskAssigneeId] = useState(dealOwnerId ?? teamMembers[0]?.userId ?? "");
 
   // Voice recording state
   const [recording, setRecording] = useState(false);
@@ -113,6 +144,23 @@ export function DealComposer({
     setSending(true);
     const ok = await onSendNote(clean);
     if (ok) setNoteText("");
+    setSending(false);
+  }
+
+  async function submitTask() {
+    if (!onSendTask || !taskTitle.trim() || sending) return;
+    const dueMs = Date.parse(taskDueLocal);
+    if (!Number.isFinite(dueMs)) return;
+    const assignee = teamMembers.find((m) => m.userId === taskAssigneeId) ?? null;
+    setSending(true);
+    const ok = await onSendTask({
+      type: taskType,
+      title: taskTitle.trim(),
+      dueAt: new Date(dueMs).toISOString(),
+      assigneeId: assignee?.userId ?? null,
+      assigneeName: assignee?.name ?? null,
+    });
+    if (ok) setTaskTitle("");
     setSending(false);
   }
 
@@ -200,6 +248,7 @@ export function DealComposer({
           {(
             [
               ["note", "Заметка", StickyNote],
+              ["task", "Задача", ListChecks],
               ["voice", "Голос", Mic],
               ["file", "Файл", Paperclip],
               ["reply", "Написать клиенту", MessageSquare],
@@ -262,6 +311,87 @@ export function DealComposer({
           >
             {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           </button>
+        </div>
+      ) : null}
+
+      {mode === "task" ? (
+        <div className="space-y-2.5 rounded-xl border border-zinc-200 bg-white p-3">
+          <div className="grid grid-cols-[135px_1fr] gap-2">
+            <select
+              value={taskType}
+              onChange={(e) => setTaskType(e.target.value as CrmTaskType)}
+              className="h-9 rounded-lg border border-zinc-200 bg-white px-2 text-[12.5px] outline-none"
+            >
+              {CRM_TASK_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {taskTypeLabel(t)}
+                </option>
+              ))}
+            </select>
+            <input
+              value={taskTitle}
+              onChange={(e) => setTaskTitle(e.target.value)}
+              placeholder="Что сделать по сделке?"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void submitTask();
+                }
+              }}
+              className="h-9 rounded-lg border border-zinc-200 px-2.5 text-[13px] outline-none"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ["2h", "Сегодня +2ч"],
+                  ["tomorrow10", "Завтра"],
+                  ["3d", "Через 3 дня"],
+                ] as const
+              ).map(([preset, label]) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setTaskDueLocal(toLocalDateTimeInput(presetDueDate(preset)))}
+                  className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:border-zinc-300"
+                >
+                  <span>{label}</span>
+                </button>
+              ))}
+              <input
+                type="datetime-local"
+                value={taskDueLocal}
+                onChange={(e) => setTaskDueLocal(e.target.value)}
+                className="h-7 rounded-lg border border-zinc-200 px-2 text-[11.5px] outline-none"
+              />
+              {teamMembers.length > 1 ? (
+                <select
+                  value={taskAssigneeId}
+                  onChange={(e) => setTaskAssigneeId(e.target.value)}
+                  className="h-7 rounded-lg border border-zinc-200 bg-white px-2 text-[11.5px] outline-none"
+                >
+                  <option value="">Без исполнителя</option>
+                  {teamMembers.map((m) => (
+                    <option key={m.userId} value={m.userId}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+            </div>
+
+            <button
+              type="button"
+              disabled={sending || !taskTitle.trim()}
+              onClick={() => void submitTask()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#cf0234] px-3 text-[12px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-40"
+            >
+              {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              <span>Поставить задачу</span>
+            </button>
+          </div>
         </div>
       ) : null}
 

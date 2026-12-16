@@ -433,6 +433,8 @@ async function runTests() {
           closedAt: null,
           nextTaskAt: null,
           conversationId: null,
+          ownerId: null,
+          ownerName: null,
           customFields: {},
           createdAt: "2026-12-16T10:00:00.000Z",
           updatedAt: "2026-12-16T10:00:00.000Z",

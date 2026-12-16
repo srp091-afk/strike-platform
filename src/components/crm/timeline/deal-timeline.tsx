@@ -2,12 +2,14 @@
 
 import {
   ArrowUpRight,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Download,
   FileText,
   GitCommitHorizontal,
   Link2,
+  ListChecks,
   Loader2,
   MessageCircle,
   Mic,
@@ -244,6 +246,9 @@ export function DealTimeline({
                 onDelete={() => onDeleteActivity(item.id)}
               />
             );
+          }
+          if (item.activityType === "task_created" || item.activityType === "task_done") {
+            return <TaskActivityRow key={item.id} item={item} />;
           }
           return <SystemEventRow key={item.id} item={item} />;
         })}
@@ -553,6 +558,26 @@ function VoiceCallRow({
         </p>
       ) : null}
     </article>
+  );
+}
+
+function TaskActivityRow({
+  item,
+}: {
+  item: Extract<CrmTimelineItem, { kind: "activity" }>;
+}) {
+  const isDone = item.activityType === "task_done";
+  return (
+    <div className="flex items-center justify-center gap-2 py-1 text-[11.5px] text-zinc-500">
+      {isDone ? (
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+      ) : (
+        <ListChecks className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+      )}
+      <span>{item.body}</span>
+      <span>·</span>
+      <span className="text-zinc-400">{formatTime(item.createdAt)}</span>
+    </div>
   );
 }
 

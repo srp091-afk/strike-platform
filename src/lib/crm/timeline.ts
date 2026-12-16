@@ -427,7 +427,10 @@ export function mergeAndFilterTimeline(input: {
     if (filter === "system") {
       return (
         item.kind === "activity" &&
-        (item.activityType === "stage_change" || item.activityType === "deal_created")
+        (item.activityType === "stage_change" ||
+          item.activityType === "deal_created" ||
+          item.activityType === "task_created" ||
+          item.activityType === "task_done")
       );
     }
     return true;

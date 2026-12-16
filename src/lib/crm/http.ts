@@ -2,6 +2,7 @@ import "server-only";
 
 import { deniedStatus } from "@/lib/account-context";
 import { CrmMigrationRequiredError, CrmValidationError } from "@/lib/crm/core";
+import { CrmPhase3Error } from "@/lib/crm/phase3";
 import { CrmTimelineError } from "@/lib/crm/timeline";
 
 export function crmErrorResponse(
@@ -15,7 +16,11 @@ export function crmErrorResponse(
       { status: error.status },
     );
   }
-  if (error instanceof CrmValidationError || error instanceof CrmTimelineError) {
+  if (
+    error instanceof CrmValidationError ||
+    error instanceof CrmTimelineError ||
+    error instanceof CrmPhase3Error
+  ) {
     return Response.json(
       { error: error.message, ...(error.code ? { code: error.code } : {}) },
       { status: error.status },

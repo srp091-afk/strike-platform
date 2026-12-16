@@ -1,0 +1,46 @@
+import { connection } from "next/server";
+
+import { requireCrmUser } from "@/lib/crm/guard";
+import { crmErrorResponse } from "@/lib/crm/http";
+import { isCrmUuid } from "@/lib/crm/normalize";
+import { completeTaskCore } from "@/lib/crm/phase3";
+import type { CrmTaskType } from "@/lib/crm/phase3-types";
+import { resolveCrmAuthor } from "@/lib/crm/timeline-server";
+import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  await connection();
+  try {
+    const userId = await requireCrmUser();
+    const { id } = await context.params;
+    if (!isCrmUuid(id)) return Response.json({ error: "Задача не найдена." }, { status: 404 });
+
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const rawNext =
+      body?.nextTask && typeof body.nextTask === "object" && !Array.isArray(body.nextTask)
+        ? (body.nextTask as Record<string, unknown>)
+        : null;
+
+    const author = await resolveCrmAuthor();
+    const admin = createSupabaseAdminClient();
+
+    const result = await completeTaskCore(admin, userId, id, {
+      resultNote: typeof body?.resultNote === "string" ? body.resultNote : null,
+      authorId: author.id,
+      authorName: author.name,
+      nextTask: rawNext
+        ? {
+            type: typeof rawNext.type === "string" ? (rawNext.type as CrmTaskType) : "follow_up",
+            title: typeof rawNext.title === "string" ? rawNext.title : "",
+            dueAt: typeof rawNext.dueAt === "string" ? rawNext.dueAt : "",
+            assigneeId: typeof rawNext.assigneeId === "string" ? rawNext.assigneeId : null,
+            assigneeName: typeof rawNext.assigneeName === "string" ? rawNext.assigneeName : null,
+          }
+        : null,
+    });
+
+    return Response.json(result);
+  } catch (error) {
+    return crmErrorResponse(error, "Не удалось завершить задачу.");
+  }
+}

@@ -6,6 +6,8 @@ export const CRM_ACTIVITY_TYPES = [
   "deal_created",
   "call",
   "ai_summary",
+  "task_created",
+  "task_done",
 ] as const;
 
 export type CrmActivityType = (typeof CRM_ACTIVITY_TYPES)[number];

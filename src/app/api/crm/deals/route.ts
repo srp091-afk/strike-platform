@@ -19,6 +19,11 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const viewParam = url.searchParams.get("view");
     const view = viewParam === "list" ? "list" : "kanban";
+    const rawTaskStatus = url.searchParams.get("taskStatus");
+    const taskStatus =
+      rawTaskStatus === "overdue" || rawTaskStatus === "no_task" || rawTaskStatus === "scheduled"
+        ? rawTaskStatus
+        : "all";
 
     const admin = createSupabaseAdminClient();
     const result = await listDealsCore(admin, userId, {
@@ -28,6 +33,8 @@ export async function GET(request: Request) {
       stageId: url.searchParams.get("stageId"),
       source: url.searchParams.get("source"),
       tag: url.searchParams.get("tag"),
+      ownerId: url.searchParams.get("ownerId"),
+      taskStatus,
       dateFrom: url.searchParams.get("dateFrom"),
       dateTo: url.searchParams.get("dateTo"),
       limit: parseLimit(url.searchParams.get("limit"), DEFAULT_DEALS_LIMIT, MAX_DEALS_LIMIT),
@@ -72,6 +79,12 @@ export async function POST(request: Request) {
       tags: Array.isArray(body?.tags)
         ? body.tags.filter((t): t is string => typeof t === "string")
         : undefined,
+      ownerId: typeof body?.ownerId === "string" ? body.ownerId : undefined,
+      ownerName: typeof body?.ownerName === "string" ? body.ownerName : undefined,
+      customFields:
+        body?.customFields && typeof body.customFields === "object" && !Array.isArray(body.customFields)
+          ? (body.customFields as Record<string, unknown>)
+          : undefined,
     });
 
     return Response.json({ deal }, { status: 201 });

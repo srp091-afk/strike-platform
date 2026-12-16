@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 
 import { createPipelineCore, ensureDefaultPipelineCore } from "@/lib/crm/core";
-import { requireCrmUser } from "@/lib/crm/guard";
+import { requireCrmContext, requireCrmUser } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import type { CrmStageType } from "@/lib/crm/types";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -21,7 +21,13 @@ export async function GET() {
 export async function POST(request: Request) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const { userId, canManageSettings } = await requireCrmContext();
+    if (!canManageSettings) {
+      return Response.json(
+        { error: "Создавать воронки может только владелец аккаунта." },
+        { status: 403 },
+      );
+    }
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const name = typeof body?.name === "string" ? body.name : "";
     const lostReasons = Array.isArray(body?.lostReasons)
