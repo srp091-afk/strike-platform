@@ -17,10 +17,11 @@ function escapeHtml(value: string): string {
 
 function formatTicketTelegramHtml(ticket: SupportAdminTicket): string {
   const categoryLabel = SUPPORT_CATEGORY_LABELS[ticket.category]?.ru ?? ticket.category;
+  const identity = ticket.userEmail ? `${ticket.userName} (${ticket.userEmail})` : ticket.userName;
   const lines = [
     `<b>Новое обращение в поддержку ${escapeHtml(ticket.ticketNumber)}</b>`,
     `<b>Категория:</b> ${escapeHtml(categoryLabel)}`,
-    `<b>Пользователь:</b> ${escapeHtml(ticket.userName)} (${escapeHtml(ticket.userEmail)})`,
+    `<b>Пользователь:</b> ${escapeHtml(identity)}`,
   ];
   if (ticket.userTelegram) lines.push(`<b>Telegram:</b> ${escapeHtml(ticket.userTelegram)}`);
   if (ticket.pageUrl) lines.push(`<b>Раздел:</b> ${escapeHtml(ticket.pageUrl)}`);
@@ -41,10 +42,11 @@ function formatTicketTelegramHtml(ticket: SupportAdminTicket): string {
 
 function formatTicketEmailHtml(ticket: SupportAdminTicket): string {
   const categoryLabel = SUPPORT_CATEGORY_LABELS[ticket.category]?.ru ?? ticket.category;
+  const identity = ticket.userEmail ? `${ticket.userName} (${ticket.userEmail})` : ticket.userName;
   const rows = [
     ["Номер", ticket.ticketNumber],
     ["Категория", categoryLabel],
-    ["Пользователь", `${ticket.userName} (${ticket.userEmail})`],
+    ["Пользователь", identity],
     ticket.userTelegram ? ["Telegram", ticket.userTelegram] : null,
     ticket.pageUrl ? ["Страница", ticket.pageUrl] : null,
     ticket.techContext.tier
@@ -135,7 +137,7 @@ export async function notifyAdminOfSupportTicket(
           to: email,
           subject: `[STRIKE Support ${ticket.ticketNumber}] ${categoryLabel} — ${ticket.userName}`,
           html: formatTicketEmailHtml(ticket),
-          text: `${ticket.ticketNumber} (${categoryLabel})\nОт: ${ticket.userName} <${ticket.userEmail}>\n\n${ticket.message}`,
+          text: `${ticket.ticketNumber} (${categoryLabel})\nОт: ${ticket.userName}${ticket.userEmail ? ` <${ticket.userEmail}>` : ""}\n\n${ticket.message}`,
         }),
     });
   }
@@ -195,4 +197,42 @@ export async function sendAdminTestNotification(input: {
     ok: results.some((item) => item.ok),
     results,
   };
+}
+
+export async function notifyAdminOfTelegramSupportMessage(input: {
+  adminChatId: string | null;
+  ticketId: string;
+  ticketNumber: string;
+  senderName: string;
+  senderIdentity: string;
+  preview: string;
+  appUrl: string;
+}) {
+  const chatId = input.adminChatId?.trim() ?? "";
+  if (!chatId) return;
+
+  const inboxUrl = `${input.appUrl.replace(/\/+$/, "")}/admin/support?tab=tickets&ticket=${encodeURIComponent(input.ticketId)}`;
+  const html = [
+    `<b>Сообщение в Telegram-поддержку ${escapeHtml(input.ticketNumber)}</b>`,
+    `<b>От:</b> ${escapeHtml(input.senderName)}${input.senderIdentity ? ` (${escapeHtml(input.senderIdentity)})` : ""}`,
+    "",
+    escapeHtml(input.preview.slice(0, 1200)),
+    "",
+    `<a href="${inboxUrl}">Открыть в Inbox →</a>`,
+  ].join("\n");
+
+  await sendTelegramNotification(chatId, html).catch(() => undefined);
+}
+
+export async function sendSupportWidgetReplyEmail(input: {
+  to: string;
+  ticketNumber: string;
+  content: string;
+}) {
+  return sendSupportEmailRaw({
+    to: input.to,
+    subject: `Ответ поддержки STRIKE по обращению ${input.ticketNumber}`,
+    html: `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f4f5;font-family:Inter,Arial,sans-serif;color:#111113;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:14px;"><tr><td style="padding:18px 24px;background:#111113;color:#ffffff;border-radius:14px 14px 0 0;font-size:15px;font-weight:600;">STRIKE<span style="color:#cf0234;">.</span> Поддержка · ${escapeHtml(input.ticketNumber)}</td></tr><tr><td style="padding:20px 24px;font-size:14px;line-height:1.6;color:#18181b;white-space:pre-wrap;">${escapeHtml(input.content)}</td></tr></table></body></html>`,
+    text: `Ответ команды поддержки STRIKE (${input.ticketNumber}):\n\n${input.content}`,
+  });
 }

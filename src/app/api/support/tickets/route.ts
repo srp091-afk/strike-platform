@@ -8,10 +8,12 @@ import {
   MAX_SUPPORT_ATTACHMENTS,
   buildSupportTechContext,
   isMissingSupportSchemaError,
+  isMissingTelegramInboxSchemaError,
   validateTicketInput,
   type SupportAttachmentMeta,
 } from "@/lib/support/pure";
 import {
+  appendSupportTicketMessage,
   generateSupportThreadSummary,
   getActiveSupportThread,
   getSupportSettings,
@@ -125,30 +127,49 @@ export async function POST(request: NextRequest) {
     });
 
     const admin = createSupabaseAdminClient();
-    const { data, error } = await admin
+    const nowIso = new Date().toISOString();
+    const baseInsert = {
+      user_id: account.id,
+      thread_id: activeThread.threadId,
+      user_name: validated.data.name,
+      user_email: validated.data.email,
+      user_telegram: validated.data.telegramUsername,
+      category: validated.data.category,
+      message: validated.data.message,
+      ai_summary: aiSummary,
+      page_url: validated.data.pageUrl,
+      attachments,
+      tech_context: techContext,
+      status: "new",
+    };
+
+    let inserted = await admin
       .from("support_tickets")
       .insert({
-        user_id: account.id,
-        thread_id: activeThread.threadId,
-        user_name: validated.data.name,
-        user_email: validated.data.email,
-        user_telegram: validated.data.telegramUsername,
-        category: validated.data.category,
-        message: validated.data.message,
-        ai_summary: aiSummary,
-        page_url: validated.data.pageUrl,
-        attachments,
-        tech_context: techContext,
-        status: "new",
+        ...baseInsert,
+        source: "widget",
+        unread_count: 1,
+        last_message_at: nowIso,
       })
       .select("*")
       .single();
 
-    if (error || !data) {
-      throw new Error(error?.message ?? "Не удалось сохранить обращение.");
+    if (inserted.error && isMissingTelegramInboxSchemaError(inserted.error.message)) {
+      inserted = await admin.from("support_tickets").insert(baseInsert).select("*").single();
     }
 
-    const adminTicket = mapAdminTicketRow(data as Record<string, unknown>, attachments);
+    if (inserted.error || !inserted.data) {
+      throw new Error(inserted.error?.message ?? "Не удалось сохранить обращение.");
+    }
+
+    const adminTicket = mapAdminTicketRow(inserted.data as Record<string, unknown>, attachments);
+
+    await appendSupportTicketMessage({
+      ticketId: adminTicket.id,
+      senderRole: "user",
+      content: validated.data.message,
+      attachments,
+    }).catch(() => null);
 
     after(async () => {
       try {

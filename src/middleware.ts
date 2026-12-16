@@ -91,6 +91,8 @@ export async function middleware(request: NextRequest) {
     pathname === "/pricing" ||
     pathname === "/api/webhooks" ||
     pathname.startsWith("/api/webhooks/") ||
+    // Вебхук Telegram-бота поддержки: публичный вход, защищён X-Telegram-Bot-Api-Secret-Token.
+    pathname === "/api/support/telegram/webhook" ||
     // Крон Vercel приходит без сессии, защищён CRON_SECRET внутри роута.
     pathname.startsWith("/api/cron/") ||
     // Вебхук видеодвижка (сервер-сервер): защищён WEBHOOK_SECRET внутри роута.

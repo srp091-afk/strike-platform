@@ -6,6 +6,8 @@ export const DEFAULT_TELEGRAM_BOT_USERNAME = "strikeplatformsupport_bot";
 export const DEFAULT_WELCOME_MESSAGE =
   "Здравствуйте! Я STRIKE Concierge — помогу настроить агентов, каналы, CRM и тарифы.";
 export const DEFAULT_RESPONSE_TIME_HINT = "Обычно отвечаем в течение 15 минут";
+export const DEFAULT_TELEGRAM_START_GREETING =
+  "Здравствуйте! Напишите ваш вопрос — команда поддержки STRIKE ответит вам здесь в ближайшее время.";
 export const ESCALATION_MARKER = "[[ESCALATE_TO_HUMAN]]";
 export const MAX_SUPPORT_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 export const MAX_SUPPORT_ATTACHMENTS = 2;
@@ -15,6 +17,9 @@ export type SupportCategory = (typeof SUPPORT_CATEGORIES)[number];
 
 export const SUPPORT_TICKET_STATUSES = ["new", "in_progress", "resolved"] as const;
 export type SupportTicketStatus = (typeof SUPPORT_TICKET_STATUSES)[number];
+
+export const SUPPORT_TICKET_SOURCES = ["widget", "telegram"] as const;
+export type SupportTicketSource = (typeof SUPPORT_TICKET_SOURCES)[number];
 
 export const SUPPORT_CATEGORY_LABELS: Record<SupportCategory, { ru: string; en: string }> = {
   setup: { ru: "Настройка", en: "Setup" },
@@ -42,6 +47,10 @@ export type SupportSettingsPublic = {
 export type SupportSettingsRecord = SupportSettingsPublic & {
   adminNotifyTelegramChatId: string | null;
   adminNotifyEmail: string | null;
+  telegramBotConnected: boolean;
+  telegramBotTokenSource: "db" | "env" | null;
+  telegramWebhookConnectedAt: string | null;
+  telegramStartGreeting: string;
   updatedAt: string | null;
   migrationMissing?: boolean;
 };
@@ -83,16 +92,31 @@ export type SupportTechContext = {
 };
 
 export type SupportAdminTicket = SupportTicketSummary & {
-  userId: string;
+  source: SupportTicketSource;
+  userId: string | null;
   threadId: string | null;
   userName: string;
-  userEmail: string;
+  userEmail: string | null;
   userTelegram: string | null;
+  telegramChatId: number | null;
+  telegramUsername: string | null;
+  unreadCount: number;
+  lastMessageAt: string;
   aiSummary: string | null;
   pageUrl: string | null;
   attachments: SupportAttachmentMeta[];
   techContext: Partial<SupportTechContext>;
   updatedAt: string;
+};
+
+export type SupportTicketMessageRecord = {
+  id: string;
+  ticketId: string;
+  senderRole: "user" | "admin" | "system";
+  content: string;
+  telegramMessageId: number | null;
+  attachments: SupportAttachmentMeta[];
+  createdAt: string;
 };
 
 /** Фильтр системных агентов на уровне массива: страховка к SQL-фильтру `.is("system_role", null)`. */
@@ -107,9 +131,126 @@ export function isMissingSystemRoleColumnError(message: string | null | undefine
 
 export function isMissingSupportSchemaError(message: string | null | undefined): boolean {
   if (!message) return false;
-  return /platform_support_settings|support_threads|support_messages|support_tickets|schema cache|does not exist/i.test(
+  return /platform_support_settings|support_threads|support_messages|support_tickets|support_ticket_messages|support_telegram_links|schema cache|does not exist/i.test(
     message,
   );
+}
+
+export function isMissingTelegramInboxSchemaError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return /telegram_bot_token|telegram_webhook_secret|telegram_webhook_connected_at|telegram_start_greeting|support_ticket_messages|support_telegram_links|unread_count|last_message_at|telegram_chat_id|telegram_username|source|schema cache|does not exist/i.test(
+    message,
+  );
+}
+
+export function isValidTelegramBotToken(token: string): boolean {
+  return /^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(token.trim());
+}
+
+export function verifyTelegramWebhookSecret(
+  provided: string | null | undefined,
+  expected: string | null | undefined,
+): boolean {
+  const aStr = typeof provided === "string" ? provided.trim() : "";
+  const bStr = typeof expected === "string" ? expected.trim() : "";
+  if (!aStr || !bStr) return false;
+  const a = Buffer.from(aStr, "utf8");
+  const b = Buffer.from(bStr, "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export type ParsedTelegramSupportUpdate =
+  | {
+      kind: "start";
+      chatId: number;
+      messageId: number;
+      payload: string | null;
+      firstName: string;
+      lastName: string;
+      username: string | null;
+    }
+  | {
+      kind: "message";
+      chatId: number;
+      messageId: number;
+      text: string;
+      photoFileId: string | null;
+      firstName: string;
+      lastName: string;
+      username: string | null;
+    };
+
+/**
+ * Разбирает входящий update от Telegram Bot API для бота поддержки.
+ * Игнорирует сообщения от ботов и не-private чаты.
+ */
+export function parseTelegramSupportUpdate(body: unknown): ParsedTelegramSupportUpdate | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const update = body as Record<string, unknown>;
+  const msg = update.message && typeof update.message === "object" && !Array.isArray(update.message)
+    ? (update.message as Record<string, unknown>)
+    : null;
+  if (!msg) return null;
+
+  const chat = msg.chat && typeof msg.chat === "object" && !Array.isArray(msg.chat)
+    ? (msg.chat as Record<string, unknown>)
+    : null;
+  const from = msg.from && typeof msg.from === "object" && !Array.isArray(msg.from)
+    ? (msg.from as Record<string, unknown>)
+    : null;
+
+  if (!chat || chat.type !== "private") return null;
+  if (from?.is_bot === true) return null;
+
+  const chatId = Number(chat.id);
+  const messageId = Number(msg.message_id);
+  if (!Number.isSafeInteger(chatId) || !Number.isSafeInteger(messageId) || messageId <= 0) return null;
+
+  const firstName = typeof from?.first_name === "string" ? from.first_name.trim() : "";
+  const lastName = typeof from?.last_name === "string" ? from.last_name.trim() : "";
+  const usernameRaw = typeof from?.username === "string" ? from.username.trim().replace(/^@+/, "") : "";
+  const username = usernameRaw ? `@${usernameRaw}` : null;
+
+  const rawText =
+    typeof msg.text === "string"
+      ? msg.text.trim()
+      : typeof msg.caption === "string"
+        ? msg.caption.trim()
+        : "";
+
+  const startMatch = rawText.match(/^\/start(?:@[A-Za-z0-9_]+)?(?:\s+([A-Za-z0-9_-]{1,64}))?$/);
+  if (startMatch) {
+    return {
+      kind: "start",
+      chatId,
+      messageId,
+      payload: startMatch[1] ?? null,
+      firstName,
+      lastName,
+      username,
+    };
+  }
+
+  let photoFileId: string | null = null;
+  if (Array.isArray(msg.photo) && msg.photo.length > 0) {
+    const largest = msg.photo[msg.photo.length - 1];
+    if (largest && typeof largest === "object" && typeof (largest as Record<string, unknown>).file_id === "string") {
+      photoFileId = String((largest as Record<string, unknown>).file_id);
+    }
+  }
+
+  if (!rawText && !photoFileId) return null;
+
+  return {
+    kind: "message",
+    chatId,
+    messageId,
+    text: rawText || "[Фото]",
+    photoFileId,
+    firstName,
+    lastName,
+    username,
+  };
 }
 
 export function parseAdminEmails(raw?: string | null): string[] {

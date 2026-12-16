@@ -1,21 +1,25 @@
 "use client";
 
 import {
+  ArrowLeft,
+  ArrowUp,
   Bot,
+  ChevronDown,
   CloudUpload,
   ExternalLink,
   FileText,
   Globe,
   Inbox,
   Loader2,
+  MessageSquare,
   RefreshCw,
   Send,
   Settings2,
   Sparkles,
   Trash2,
-  X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { IconSwitch } from "@/components/sites/studio-controls";
 import { SupportMarkdown } from "@/components/support/support-markdown";
@@ -29,6 +33,8 @@ import {
   type SupportAdminTicket,
   type SupportQuickPromptsMap,
   type SupportSettingsRecord,
+  type SupportTicketMessageRecord,
+  type SupportTicketSource,
   type SupportTicketStatus,
 } from "@/lib/support/pure";
 import { cn } from "@/lib/utils";
@@ -59,10 +65,34 @@ type TicketCounts = {
   resolved: number;
 };
 
+type SourceCounts = {
+  all: number;
+  widget: number;
+  telegram: number;
+};
+
+function TelegramBadgeIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
+      <path
+        d="M21.2 4.6 2.9 11.7c-1.2.5-1.2 1.2-.2 1.5l4.7 1.5 10.9-6.9c.5-.3 1-.1.6.2l-8.8 8-.3 4.8c.5 0 .7-.2 1-.5l2.3-2.2 4.8 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.9-1.5-1.6Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
 const DATE_FORMAT = new Intl.DateTimeFormat("ru-RU", {
   day: "numeric",
   month: "short",
   year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+const SHORT_TIME_FORMAT = new Intl.DateTimeFormat("ru-RU", {
+  day: "numeric",
+  month: "short",
   hour: "2-digit",
   minute: "2-digit",
 });
@@ -79,7 +109,15 @@ function serializeQuickPromptsText(custom: SupportQuickPromptsMap): string {
 }
 
 export function AdminSupportConsole() {
-  const [tab, setTab] = useState<AdminTab>("agent");
+  const searchParams = useSearchParams();
+  const initialTabParam = searchParams.get("tab");
+  const initialTicketParam = searchParams.get("ticket");
+  const initialTab: AdminTab =
+    initialTabParam === "tickets" || initialTabParam === "settings" || initialTabParam === "agent"
+      ? initialTabParam
+      : "agent";
+
+  const [tab, setTab] = useState<AdminTab>(initialTab);
   const [migrationMissing, setMigrationMissing] = useState(false);
 
   // Tab 1: Agent & Knowledge Base
@@ -103,20 +141,87 @@ export function AdminSupportConsole() {
   const [testAnswer, setTestAnswer] = useState<{ answer: string; shouldEscalate: boolean } | null>(null);
   const kbInputRef = useRef<HTMLInputElement>(null);
 
-  // Tab 2: Settings
+  // Tab 2: Settings & Telegram Webhook
   const [loadingSettings, setLoadingSettings] = useState(true);
   const [settings, setSettings] = useState<SupportSettingsRecord | null>(null);
   const [quickPromptsJson, setQuickPromptsJson] = useState("");
   const [savingSettings, setSavingSettings] = useState(false);
   const [testingNotify, setTestingNotify] = useState(false);
+  const [tgBotTokenInput, setTgBotTokenInput] = useState("");
+  const [connectingWebhook, setConnectingWebhook] = useState(false);
+  const [disconnectingWebhook, setDisconnectingWebhook] = useState(false);
 
-  // Tab 3: Tickets
+  // Tab 3: Unified Inbox
   const [loadingTickets, setLoadingTickets] = useState(true);
   const [ticketFilter, setTicketFilter] = useState<"all" | SupportTicketStatus>("all");
+  const [sourceFilter, setSourceFilter] = useState<"all" | SupportTicketSource>("all");
   const [tickets, setTickets] = useState<SupportAdminTicket[]>([]);
   const [ticketCounts, setTicketCounts] = useState<TicketCounts>({ all: 0, new: 0, in_progress: 0, resolved: 0 });
-  const [selectedTicket, setSelectedTicket] = useState<SupportAdminTicket | null>(null);
+  const [sourceCounts, setSourceCounts] = useState<SourceCounts>({ all: 0, widget: 0, telegram: 0 });
+  const [totalUnread, setTotalUnread] = useState(0);
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(initialTicketParam);
+  const [threadMessages, setThreadMessages] = useState<SupportTicketMessageRecord[]>([]);
+  const [loadedThreadForId, setLoadedThreadForId] = useState<string | null>(null);
+  const [replyDraft, setReplyDraft] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
+  const [techDetailsOpen, setTechDetailsOpen] = useState(false);
   const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
+  const messagesScrollRef = useRef<HTMLDivElement>(null);
+
+  const selectedTicket = tickets.find((item) => item.id === selectedTicketId) ?? null;
+
+  const fetchTicketsList = useCallback(
+    async (status: "all" | SupportTicketStatus, source: "all" | SupportTicketSource) => {
+      try {
+        const res = await fetch(
+          `/api/admin/support/tickets?status=${status}&source=${source}`,
+          { credentials: "same-origin" },
+        );
+        const data = (await res.json().catch(() => null)) as {
+          tickets?: SupportAdminTicket[];
+          counts?: TicketCounts;
+          sourceCounts?: SourceCounts;
+          totalUnread?: number;
+          migrationMissing?: boolean;
+        } | null;
+        if (res.ok && data) {
+          const list = data.tickets ?? [];
+          setTickets(list);
+          if (data.counts) setTicketCounts(data.counts);
+          if (data.sourceCounts) setSourceCounts(data.sourceCounts);
+          if (typeof data.totalUnread === "number") setTotalUnread(data.totalUnread);
+          if (data.migrationMissing) setMigrationMissing(true);
+        }
+      } finally {
+        setLoadingTickets(false);
+      }
+    },
+    [],
+  );
+
+  const fetchTicketMessages = useCallback(async (ticketId: string) => {
+    try {
+      const res = await fetch(`/api/admin/support/tickets/${encodeURIComponent(ticketId)}/messages`, {
+        credentials: "same-origin",
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ticket?: SupportAdminTicket;
+        messages?: SupportTicketMessageRecord[];
+      } | null;
+      if (res.ok && data?.messages) {
+        setThreadMessages(data.messages);
+        setLoadedThreadForId(ticketId);
+        if (data.ticket) {
+          setTickets((prev) =>
+            prev.map((item) => (item.id === ticketId ? { ...item, unreadCount: 0 } : item)),
+          );
+          setTotalUnread((curr) => Math.max(0, curr));
+        }
+      }
+    } catch {
+      // ignore transient poll error
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -171,45 +276,46 @@ export function AdminSupportConsole() {
   useEffect(() => {
     let active = true;
     void (async () => {
-      try {
-        const res = await fetch(`/api/admin/support/tickets?status=${ticketFilter}`, { credentials: "same-origin" });
-        if (!active) return;
-        const data = (await res.json().catch(() => null)) as {
-          tickets?: SupportAdminTicket[];
-          counts?: TicketCounts;
-          migrationMissing?: boolean;
-        } | null;
-        if (res.ok && data) {
-          setTickets(data.tickets ?? []);
-          if (data.counts) setTicketCounts(data.counts);
-          if (data.migrationMissing) setMigrationMissing(true);
-        }
-      } finally {
-        if (active) setLoadingTickets(false);
-      }
+      if (active) await fetchTicketsList(ticketFilter, sourceFilter);
     })();
     return () => {
       active = false;
     };
-  }, [ticketFilter]);
+  }, [ticketFilter, sourceFilter, fetchTicketsList]);
 
-  async function refreshTickets(status: "all" | SupportTicketStatus) {
-    setLoadingTickets(true);
-    try {
-      const res = await fetch(`/api/admin/support/tickets?status=${status}`, { credentials: "same-origin" });
-      const data = (await res.json().catch(() => null)) as {
-        tickets?: SupportAdminTicket[];
-        counts?: TicketCounts;
-        migrationMissing?: boolean;
-      } | null;
-      if (res.ok && data) {
-        setTickets(data.tickets ?? []);
-        if (data.counts) setTicketCounts(data.counts);
-        if (data.migrationMissing) setMigrationMissing(true);
+  useEffect(() => {
+    if (!selectedTicketId) return;
+    let active = true;
+    void (async () => {
+      if (active) await fetchTicketMessages(selectedTicketId);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [selectedTicketId, fetchTicketMessages]);
+
+  // Авто-опрос единого Inbox каждые 12 секунд, пока открыта вкладка «Обращения» и вкладка браузера активна
+  useEffect(() => {
+    if (tab !== "tickets") return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      void fetchTicketsList(ticketFilter, sourceFilter);
+      if (selectedTicketId) {
+        void fetchTicketMessages(selectedTicketId);
       }
-    } finally {
-      setLoadingTickets(false);
-    }
+    }, 12_000);
+    return () => window.clearInterval(timer);
+  }, [tab, ticketFilter, sourceFilter, selectedTicketId, fetchTicketsList, fetchTicketMessages]);
+
+  useEffect(() => {
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [threadMessages, selectedTicketId]);
+
+  async function refreshTickets(status: "all" | SupportTicketStatus, source: "all" | SupportTicketSource) {
+    setLoadingTickets(true);
+    await fetchTicketsList(status, source);
   }
 
   async function saveAgent() {
@@ -429,6 +535,7 @@ export function AdminSupportConsole() {
           adminNotifyEmail: settings.adminNotifyEmail,
           welcomeMessage: settings.welcomeMessage,
           responseTimeHint: settings.responseTimeHint,
+          telegramStartGreeting: settings.telegramStartGreeting,
           quickPrompts: parsedPrompts,
         }),
       });
@@ -442,6 +549,61 @@ export function AdminSupportConsole() {
       toast.success("Настройки виджета сохранены");
     } finally {
       setSavingSettings(false);
+    }
+  }
+
+  async function handleConnectWebhook() {
+    if (!settings || connectingWebhook) return;
+    setConnectingWebhook(true);
+    try {
+      const res = await fetch("/api/admin/support/telegram/webhook", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          botToken: tgBotTokenInput.trim() || undefined,
+          startGreeting: settings.telegramStartGreeting,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        username?: string;
+        settings?: SupportSettingsRecord;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.ok || !data.settings) {
+        toast.error(data?.error || "Не удалось подключить Webhook.");
+        return;
+      }
+      setSettings(data.settings);
+      setTgBotTokenInput("");
+      toast.success(`Telegram-бот @${data.username ?? data.settings.telegramBotUsername} подключён`);
+    } finally {
+      setConnectingWebhook(false);
+    }
+  }
+
+  async function handleDisconnectWebhook() {
+    if (!settings || disconnectingWebhook) return;
+    setDisconnectingWebhook(true);
+    try {
+      const res = await fetch("/api/admin/support/telegram/webhook", {
+        method: "DELETE",
+        credentials: "same-origin",
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        settings?: SupportSettingsRecord;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.ok || !data.settings) {
+        toast.error(data?.error || "Не удалось отключить Webhook.");
+        return;
+      }
+      setSettings(data.settings);
+      toast.success("Webhook Telegram-бота отключён");
+    } finally {
+      setDisconnectingWebhook(false);
     }
   }
 
@@ -515,11 +677,42 @@ export function AdminSupportConsole() {
         return;
       }
       setTickets((prev) => prev.map((item) => (item.id === ticketId ? data.ticket! : item)));
-      if (selectedTicket?.id === ticketId) setSelectedTicket(data.ticket);
-      void refreshTickets(ticketFilter);
+      void refreshTickets(ticketFilter, sourceFilter);
       toast.success(`Статус тикета ${data.ticket.ticketNumber} обновлён`);
     } finally {
       setUpdatingStatusId(null);
+    }
+  }
+
+  async function handleSendReply() {
+    if (!selectedTicket || sendingReply) return;
+    const text = replyDraft.trim();
+    if (!text) return;
+    setSendingReply(true);
+    try {
+      const res = await fetch(`/api/admin/support/tickets/${encodeURIComponent(selectedTicket.id)}/reply`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: text }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        message?: SupportTicketMessageRecord;
+        ticket?: SupportAdminTicket;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.message) {
+        toast.error(data?.error || "Не удалось отправить ответ.");
+        return;
+      }
+      setReplyDraft("");
+      setThreadMessages((prev) => [...prev, data.message!]);
+      if (data.ticket) {
+        setTickets((prev) => prev.map((item) => (item.id === data.ticket!.id ? data.ticket! : item)));
+      }
+      void fetchTicketsList(ticketFilter, sourceFilter);
+    } finally {
+      setSendingReply(false);
     }
   }
 
@@ -614,9 +807,9 @@ export function AdminSupportConsole() {
         >
           <Inbox className="size-4" strokeWidth={1.75} />
           <span>Обращения</span>
-          {ticketCounts.new > 0 ? (
+          {totalUnread > 0 || ticketCounts.new > 0 ? (
             <span className="rounded-full bg-[#cf0234] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[#ffffff]">
-              <span>{ticketCounts.new}</span>
+              <span>{totalUnread > 0 ? totalUnread : ticketCounts.new}</span>
             </span>
           ) : null}
         </button>
@@ -976,6 +1169,100 @@ export function AdminSupportConsole() {
                 </label>
               </div>
 
+              {/* Блок подключения Telegram-бота поддержки (Webhook) */}
+              <div className="space-y-3 rounded-xl border border-[#e4e4e7] bg-[#fafafa] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-semibold text-[#111113]">
+                      <span>Синхронизация Telegram-бота (Webhook)</span>
+                    </p>
+                    <p className="mt-0.5 text-xs text-[#71717a]">
+                      <span>
+                        Двусторонняя переписка с @{settings.telegramBotUsername} без ИИ-автоответов: отвечает только
+                        оператор из «Обращений».
+                      </span>
+                    </p>
+                  </div>
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
+                      settings.telegramBotConnected
+                        ? "border-[#16a34a]/25 bg-[#16a34a]/10 text-[#15803d]"
+                        : "border-[#e4e4e7] bg-[#ffffff] text-[#71717a]",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "size-1.5 rounded-full",
+                        settings.telegramBotConnected ? "bg-[#16a34a]" : "bg-[#a1a1aa]",
+                      )}
+                    />
+                    <span>{settings.telegramBotConnected ? "Подключено" : "Не подключено"}</span>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end">
+                  <label className="block space-y-1.5">
+                    <span className="block text-xs font-medium text-[#52525b]">
+                      Токен бота от @BotFather{" "}
+                      {settings.telegramBotTokenSource === "env"
+                        ? "(задан через SUPPORT_TELEGRAM_BOT_TOKEN)"
+                        : settings.telegramBotConnected
+                          ? "(сохранён на сервере)"
+                          : ""}
+                    </span>
+                    <input
+                      type="password"
+                      value={tgBotTokenInput}
+                      onChange={(e) => setTgBotTokenInput(e.target.value)}
+                      placeholder={
+                        settings.telegramBotConnected
+                          ? "•••••••••••••••••••••••• (оставьте пустым, чтобы не менять)"
+                          : "123456789:AAH..."
+                      }
+                      autoComplete="new-password"
+                      className="h-9 w-full rounded-lg border border-[#e4e4e7] bg-[#ffffff] px-3 text-sm text-[#111113] focus:outline-none"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={connectingWebhook}
+                    onClick={() => void handleConnectWebhook()}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#111113] px-3.5 text-xs font-medium text-[#ffffff] transition-colors hover:bg-[#27272a] disabled:opacity-50"
+                  >
+                    {connectingWebhook ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                    <span>{settings.telegramBotConnected ? "Переподключить Webhook" : "Подключить Webhook"}</span>
+                  </button>
+                  {settings.telegramBotConnected ? (
+                    <button
+                      type="button"
+                      disabled={disconnectingWebhook}
+                      onClick={() => void handleDisconnectWebhook()}
+                      className="inline-flex h-9 items-center justify-center rounded-lg border border-[#e4e4e7] bg-[#ffffff] px-3 text-xs font-medium text-[#cf0234] hover:border-[#cf0234]/40 disabled:opacity-50"
+                    >
+                      <span>{disconnectingWebhook ? "Отключаем…" : "Отключить"}</span>
+                    </button>
+                  ) : null}
+                </div>
+
+                <label className="block space-y-1.5">
+                  <span className="block text-xs font-medium text-[#52525b]">Приветствие бота при /start</span>
+                  <textarea
+                    rows={2}
+                    value={settings.telegramStartGreeting}
+                    onChange={(e) => setSettings({ ...settings, telegramStartGreeting: e.target.value })}
+                    placeholder="Здравствуйте! Напишите ваш вопрос — команда поддержки STRIKE ответит вам здесь в ближайшее время."
+                    className="w-full rounded-lg border border-[#e4e4e7] bg-[#ffffff] px-3 py-2 text-xs leading-relaxed text-[#111113] focus:outline-none"
+                  />
+                </label>
+
+                {settings.telegramWebhookConnectedAt ? (
+                  <p className="text-[11px] text-[#71717a]">
+                    <span>Webhook активен с {DATE_FORMAT.format(new Date(settings.telegramWebhookConnectedAt))}</span>
+                  </p>
+                ) : null}
+              </div>
+
               <div className="space-y-3 rounded-xl border border-[#e4e4e7] p-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
@@ -1060,42 +1347,77 @@ export function AdminSupportConsole() {
         </section>
       ) : null}
 
-      {/* TAB 3: TICKETS */}
+      {/* TAB 3: UNIFIED INBOX (WIDGET + TELEGRAM) */}
       {tab === "tickets" ? (
         <div className="mt-6 space-y-4">
+          {/* Top filters: Statuses + Channels + Refresh */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  { key: "all", label: "Все", count: ticketCounts.all },
-                  { key: "new", label: "Новые", count: ticketCounts.new },
-                  { key: "in_progress", label: "В работе", count: ticketCounts.in_progress },
-                  { key: "resolved", label: "Решённые", count: ticketCounts.resolved },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => {
-                    setLoadingTickets(true);
-                    setTicketFilter(item.key);
-                  }}
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
-                    ticketFilter === item.key
-                      ? "border-[#111113] bg-[#111113] text-[#ffffff]"
-                      : "border-[#e4e4e7] bg-[#ffffff] text-[#52525b] hover:text-[#111113]",
-                  )}
-                >
-                  <span>{item.label}</span>
-                  <span className="opacity-70">{item.count}</span>
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { key: "all", label: "Все", count: ticketCounts.all },
+                    { key: "new", label: "Новые", count: ticketCounts.new },
+                    { key: "in_progress", label: "В работе", count: ticketCounts.in_progress },
+                    { key: "resolved", label: "Решённые", count: ticketCounts.resolved },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      setLoadingTickets(true);
+                      setTicketFilter(item.key);
+                    }}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
+                      ticketFilter === item.key
+                        ? "border-[#111113] bg-[#111113] text-[#ffffff]"
+                        : "border-[#e4e4e7] bg-[#ffffff] text-[#52525b] hover:text-[#111113]",
+                    )}
+                  >
+                    <span>{item.label}</span>
+                    <span className="opacity-70">{item.count}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="h-4 w-px bg-[#e4e4e7] hidden sm:block" aria-hidden="true" />
+
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { key: "all", label: "Все каналы", count: sourceCounts.all },
+                    { key: "widget", label: "Виджет", count: sourceCounts.widget },
+                    { key: "telegram", label: "Telegram", count: sourceCounts.telegram },
+                  ] as const
+                ).map((ch) => (
+                  <button
+                    key={ch.key}
+                    type="button"
+                    onClick={() => {
+                      setLoadingTickets(true);
+                      setSourceFilter(ch.key);
+                    }}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
+                      sourceFilter === ch.key
+                        ? "border-[#cf0234] bg-[#cf0234]/10 text-[#cf0234]"
+                        : "border-[#e4e4e7] bg-[#ffffff] text-[#52525b] hover:text-[#111113]",
+                    )}
+                  >
+                    {ch.key === "telegram" ? <TelegramBadgeIcon className="size-3" /> : null}
+                    {ch.key === "widget" ? <MessageSquare className="size-3" /> : null}
+                    <span>{ch.label}</span>
+                    <span className="opacity-70">{ch.count}</span>
+                  </button>
+                ))}
+              </div>
             </div>
 
             <button
               type="button"
-              onClick={() => void refreshTickets(ticketFilter)}
+              onClick={() => void refreshTickets(ticketFilter, sourceFilter)}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#e4e4e7] bg-[#ffffff] px-3 text-xs font-medium text-[#3f3f46] hover:bg-[#fafafa]"
             >
               <RefreshCw className={cn("size-3.5", loadingTickets && "animate-spin")} />
@@ -1110,200 +1432,349 @@ export function AdminSupportConsole() {
             </div>
           ) : tickets.length === 0 ? (
             <div className="rounded-2xl border border-[#e4e4e7] bg-[#ffffff] p-10 text-center text-sm text-[#71717a]">
-              <span>Обращений в этом статусе пока нет.</span>
+              <span>Обращений в этом фильтре пока нет.</span>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-2xl border border-[#e4e4e7] bg-[#ffffff]">
-              <table className="w-full border-collapse text-left text-[13px]">
-                <thead className="border-b border-[#e4e4e7] bg-[#fafafa] text-[11px] font-semibold uppercase tracking-[0.08em] text-[#71717a]">
-                  <tr>
-                    <th className="px-4 py-3">Номер</th>
-                    <th className="px-4 py-3">Клиент</th>
-                    <th className="px-4 py-3">Категория</th>
-                    <th className="px-4 py-3">Сообщение</th>
-                    <th className="px-4 py-3">Статус</th>
-                    <th className="px-4 py-3">Дата</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#e4e4e7]">
-                  {tickets.map((ticket) => (
-                    <tr
-                      key={ticket.id}
-                      onClick={() => setSelectedTicket(ticket)}
-                      className="cursor-pointer transition-colors hover:bg-[#fafafa]"
-                    >
-                      <td className="whitespace-nowrap px-4 py-3 font-semibold text-[#111113]">
-                        <span>{ticket.ticketNumber}</span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <p className="font-medium text-[#111113]">{ticket.userName}</p>
-                        <p className="text-xs text-[#71717a]">{ticket.userEmail}</p>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-xs text-[#52525b]">
-                        <span>{SUPPORT_CATEGORY_LABELS[ticket.category]?.ru ?? ticket.category}</span>
-                      </td>
-                      <td className="max-w-xs truncate px-4 py-3 text-[#3f3f46]">{ticket.message}</td>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        <span
+            <div className="grid min-h-[620px] grid-cols-1 overflow-hidden rounded-2xl border border-[#e4e4e7] bg-[#ffffff] lg:grid-cols-[360px_1fr]">
+              {/* Left Column: Ticket & Dialog List */}
+              <div
+                className={cn(
+                  "scrollbar-studio max-h-[680px] overflow-y-auto border-b border-[#e4e4e7] lg:border-b-0 lg:border-r",
+                  selectedTicket ? "hidden lg:block" : "block",
+                )}
+              >
+                <ul className="divide-y divide-[#e4e4e7]">
+                  {tickets.map((ticket) => {
+                    const active = ticket.id === selectedTicket?.id;
+                    const identity = ticket.userEmail || ticket.telegramUsername || "Telegram";
+                    return (
+                      <li key={ticket.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedTicketId(ticket.id);
+                            setTechDetailsOpen(false);
+                          }}
                           className={cn(
-                            "inline-flex rounded-md px-2 py-0.5 text-[11px] font-medium",
-                            ticket.status === "resolved"
-                              ? "bg-[#e4e4e7] text-[#3f3f46]"
-                              : ticket.status === "in_progress"
-                                ? "bg-[#111113] text-[#ffffff]"
-                                : "bg-[#cf0234]/10 text-[#cf0234]",
+                            "w-full px-4 py-3.5 text-left transition-colors",
+                            active ? "bg-[#fafafa]" : "bg-[#ffffff] hover:bg-[#fafafa]",
                           )}
                         >
-                          <span>{SUPPORT_STATUS_LABELS[ticket.status]?.ru ?? ticket.status}</span>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="text-xs font-semibold text-[#111113]">{ticket.ticketNumber}</span>
+                              <span
+                                className={cn(
+                                  "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium",
+                                  ticket.source === "telegram"
+                                    ? "border-[#111113]/15 bg-[#111113]/[0.04] text-[#111113]"
+                                    : "border-[#e4e4e7] bg-[#fafafa] text-[#52525b]",
+                                )}
+                              >
+                                {ticket.source === "telegram" ? (
+                                  <TelegramBadgeIcon className="size-2.5" />
+                                ) : (
+                                  <MessageSquare className="size-2.5" />
+                                )}
+                                <span>{ticket.source === "telegram" ? "Telegram" : "Виджет"}</span>
+                              </span>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {ticket.unreadCount > 0 ? (
+                                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#cf0234] px-1 text-[10px] font-semibold text-[#ffffff]">
+                                  <span>{ticket.unreadCount}</span>
+                                </span>
+                              ) : null}
+                              <span className="text-[11px] text-[#a1a1aa]">
+                                <span>{SHORT_TIME_FORMAT.format(new Date(ticket.lastMessageAt || ticket.createdAt))}</span>
+                              </span>
+                            </div>
+                          </div>
+
+                          <p className="mt-1.5 truncate text-[13px] font-semibold text-[#111113]">{ticket.userName}</p>
+                          <p className="truncate text-[11.5px] text-[#71717a]">{identity}</p>
+
+                          <div className="mt-2 flex items-center justify-between gap-2">
+                            <p className="min-w-0 flex-1 truncate text-xs text-[#3f3f46]">{ticket.message}</p>
+                            <span
+                              className={cn(
+                                "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium",
+                                ticket.status === "resolved"
+                                  ? "bg-[#e4e4e7] text-[#3f3f46]"
+                                  : ticket.status === "in_progress"
+                                    ? "bg-[#111113] text-[#ffffff]"
+                                    : "bg-[#cf0234]/10 text-[#cf0234]",
+                              )}
+                            >
+                              <span>{SUPPORT_STATUS_LABELS[ticket.status]?.ru ?? ticket.status}</span>
+                            </span>
+                          </div>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+
+              {/* Right Column: Conversation & Details */}
+              <div className={cn("flex min-h-[620px] flex-col bg-[#ffffff]", !selectedTicket && "hidden lg:flex")}>
+                {!selectedTicket ? (
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-sm text-[#71717a]">
+                    <Inbox className="size-8 text-[#d4d4d8]" strokeWidth={1.5} />
+                    <p>
+                      <span>Выберите обращение слева, чтобы прочитать переписку и ответить пользователю.</span>
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {/* Ticket Header */}
+                    <div className="shrink-0 border-b border-[#e4e4e7] bg-[#ffffff] px-5 py-3.5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex items-start gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedTicketId(null)}
+                            aria-label="Назад к списку"
+                            className="mt-0.5 grid size-7 place-items-center rounded-lg border border-[#e4e4e7] text-[#52525b] hover:text-[#111113] lg:hidden"
+                          >
+                            <ArrowLeft className="size-3.5" />
+                          </button>
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="font-heading text-base font-semibold text-[#111113]">
+                                <span>{selectedTicket.userName}</span>
+                              </h3>
+                              <span className="text-xs font-semibold text-[#cf0234]">
+                                <span>{selectedTicket.ticketNumber}</span>
+                              </span>
+                              <span className="inline-flex items-center gap-1 rounded border border-[#e4e4e7] bg-[#fafafa] px-1.5 py-0.5 text-[10.5px] font-medium text-[#52525b]">
+                                {selectedTicket.source === "telegram" ? (
+                                  <TelegramBadgeIcon className="size-2.5" />
+                                ) : (
+                                  <MessageSquare className="size-2.5" />
+                                )}
+                                <span>{selectedTicket.source === "telegram" ? "Telegram" : "Виджет"}</span>
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-xs text-[#71717a]">
+                              <span>
+                                {[
+                                  selectedTicket.userEmail,
+                                  selectedTicket.telegramUsername,
+                                  SUPPORT_CATEGORY_LABELS[selectedTicket.category]?.ru,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Status Switcher */}
+                        <div className="flex flex-wrap gap-1">
+                          {SUPPORT_TICKET_STATUSES.map((st) => (
+                            <button
+                              key={st}
+                              type="button"
+                              disabled={updatingStatusId === selectedTicket.id}
+                              onClick={() => void handleTicketStatusChange(selectedTicket.id, st)}
+                              className={cn(
+                                "rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors",
+                                selectedTicket.status === st
+                                  ? "border-[#cf0234] bg-[#cf0234] text-[#ffffff]"
+                                  : "border-[#e4e4e7] bg-[#ffffff] text-[#52525b] hover:text-[#111113]",
+                              )}
+                            >
+                              <span>{SUPPORT_STATUS_LABELS[st].ru}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Collapsible Tech Context & Details */}
+                      <div className="mt-3 border-t border-[#f4f4f5] pt-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setTechDetailsOpen((prev) => !prev)}
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#52525b] hover:text-[#111113]"
+                        >
+                          <span>Техконтекст и детали</span>
+                          <ChevronDown
+                            className={cn("size-3.5 transition-transform", techDetailsOpen && "rotate-180")}
+                          />
+                        </button>
+
+                        {techDetailsOpen ? (
+                          <div className="mt-2.5 space-y-2.5 rounded-xl border border-[#e4e4e7] bg-[#fafafa] p-3 text-xs">
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                              <div>
+                                <span className="text-[#71717a]">Раздел:</span>{" "}
+                                <span className="font-mono text-[#111113]">{selectedTicket.pageUrl || "—"}</span>
+                              </div>
+                              <div>
+                                <span className="text-[#71717a]">Тариф:</span>{" "}
+                                <span className="font-medium text-[#111113]">
+                                  {selectedTicket.techContext.tier || "—"}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[#71717a]">Баланс SC:</span>{" "}
+                                <span className="font-medium text-[#111113]">
+                                  {selectedTicket.techContext.strikeCredits ?? 0} SC
+                                </span>
+                              </div>
+                            </div>
+
+                            {selectedTicket.aiSummary ? (
+                              <div className="rounded-lg border border-[#e4e4e7] bg-[#ffffff] p-2.5 text-[11.5px] leading-relaxed text-[#3f3f46]">
+                                <p className="mb-1 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#71717a]">
+                                  <span>Выжимка диалога с ИИ</span>
+                                </p>
+                                <p className="whitespace-pre-wrap">{selectedTicket.aiSummary}</p>
+                              </div>
+                            ) : null}
+
+                            {selectedTicket.attachments.length > 0 ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {selectedTicket.attachments.map((att) => (
+                                  <a
+                                    key={att.path}
+                                    href={att.signedUrl || "#"}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 rounded-md border border-[#e4e4e7] bg-[#ffffff] px-2.5 py-1 text-[11px] font-medium text-[#111113] hover:border-[#cf0234]"
+                                  >
+                                    <span>{att.name}</span>
+                                    <ExternalLink className="size-3 text-[#71717a]" />
+                                  </a>
+                                ))}
+                              </div>
+                            ) : null}
+
+                            <pre className="overflow-x-auto rounded-lg border border-[#e4e4e7] bg-[#ffffff] p-2 font-mono text-[11px] text-[#52525b]">
+                              {JSON.stringify(selectedTicket.techContext, null, 2)}
+                            </pre>
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {/* Message Thread */}
+                    <div
+                      ref={messagesScrollRef}
+                      className="scrollbar-studio min-h-0 flex-1 space-y-3 overflow-y-auto bg-[#ffffff] px-5 py-4"
+                    >
+                      {loadedThreadForId !== selectedTicket.id ? (
+                        <div className="flex items-center gap-2 py-8 text-xs text-[#71717a]">
+                          <Loader2 className="size-4 animate-spin text-[#cf0234]" />
+                          <span>Загружаем переписку…</span>
+                        </div>
+                      ) : threadMessages.length === 0 ? (
+                        <p className="py-6 text-center text-xs text-[#a1a1aa]">
+                          <span>Сообщений пока нет.</span>
+                        </p>
+                      ) : (
+                        threadMessages.map((msg) => {
+                          const isAdminMsg = msg.senderRole === "admin";
+                          return (
+                            <div
+                              key={msg.id}
+                              className={cn("flex flex-col", isAdminMsg ? "items-end" : "items-start")}
+                            >
+                              <div
+                                className={cn(
+                                  "max-w-[82%] rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed",
+                                  isAdminMsg
+                                    ? "bg-[#111113] text-[#ffffff]"
+                                    : "border border-[#e4e4e7] bg-[#f4f4f5] text-[#111113]",
+                                )}
+                              >
+                                <p className="whitespace-pre-wrap">{msg.content}</p>
+                                {msg.attachments.length > 0 ? (
+                                  <div className="mt-2 flex flex-wrap gap-2">
+                                    {msg.attachments.map((att) =>
+                                      att.signedUrl ? (
+                                        <a
+                                          key={att.path}
+                                          href={att.signedUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="block overflow-hidden rounded-lg border border-[#e4e4e7]"
+                                        >
+                                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                                          <img
+                                            src={att.signedUrl}
+                                            alt={att.name}
+                                            className="max-h-44 max-w-[240px] object-cover"
+                                          />
+                                        </a>
+                                      ) : null,
+                                    )}
+                                  </div>
+                                ) : null}
+                              </div>
+                              <span className="mt-1 px-1 text-[10.5px] text-[#a1a1aa]">
+                                {isAdminMsg ? "Команда STRIKE" : selectedTicket.userName} ·{" "}
+                                {SHORT_TIME_FORMAT.format(new Date(msg.createdAt))}
+                              </span>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    {/* Reply Composer */}
+                    <div className="shrink-0 border-t border-[#e4e4e7] bg-[#fafafa] px-4 py-3">
+                      <div className="flex items-end gap-2 rounded-xl border border-[#e4e4e7] bg-[#ffffff] px-3 py-2 focus-within:border-[#111113]/40">
+                        <textarea
+                          rows={2}
+                          value={replyDraft}
+                          disabled={sendingReply}
+                          onChange={(e) => setReplyDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              void handleSendReply();
+                            }
+                          }}
+                          placeholder={
+                            selectedTicket.source === "telegram"
+                              ? `Ответить пользователю в Telegram (@${settings?.telegramBotUsername ?? "strikeplatformsupport_bot"})…`
+                              : selectedTicket.userEmail
+                                ? `Ответить по обращению (копия уйдёт на ${selectedTicket.userEmail})…`
+                                : "Напишите ответ по обращению…"
+                          }
+                          className="min-h-[38px] max-h-32 flex-1 resize-none border-0 bg-transparent p-0 text-[13px] leading-relaxed text-[#111113] placeholder:text-[#a1a1aa] focus:outline-none focus:ring-0"
+                        />
+                        <button
+                          type="button"
+                          disabled={sendingReply || !replyDraft.trim()}
+                          onClick={() => void handleSendReply()}
+                          aria-label="Отправить ответ"
+                          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[#cf0234] px-3 text-xs font-medium text-[#ffffff] transition-colors hover:bg-[#a30128] disabled:cursor-not-allowed disabled:bg-[#e4e4e7] disabled:text-[#a1a1aa]"
+                        >
+                          {sendingReply ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <ArrowUp className="size-3.5" strokeWidth={2} />
+                          )}
+                          <span>Отправить</span>
+                        </button>
+                      </div>
+                      <p className="mt-1.5 px-1 text-[11px] text-[#a1a1aa]">
+                        <span>
+                          {selectedTicket.source === "telegram"
+                            ? "Enter — отправить сообщение напрямую в Telegram · Shift+Enter — перенос"
+                            : "Enter — сохранить ответ в истории тикета и отправить на Email · Shift+Enter — перенос"}
                         </span>
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-xs text-[#71717a]">
-                        <span>{DATE_FORMAT.format(new Date(ticket.createdAt))}</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </p>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           )}
-        </div>
-      ) : null}
-
-      {/* Ticket Detail Modal */}
-      {selectedTicket ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Обращение ${selectedTicket.ticketNumber}`}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#09090b]/45 p-4"
-          onClick={() => setSelectedTicket(null)}
-        >
-          <div
-            className="studio-ink max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#e4e4e7] bg-[#ffffff] p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-4 border-b border-[#e4e4e7] pb-4">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#cf0234]">
-                  <span>{SUPPORT_CATEGORY_LABELS[selectedTicket.category]?.ru ?? selectedTicket.category}</span>
-                </p>
-                <h3 className="mt-1 font-heading text-xl font-semibold text-[#111113]">
-                  <span>Обращение {selectedTicket.ticketNumber}</span>
-                </h3>
-                <p className="mt-0.5 text-xs text-[#71717a]">
-                  <span>{DATE_FORMAT.format(new Date(selectedTicket.createdAt))}</span>
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedTicket(null)}
-                aria-label="Закрыть детали обращения"
-                className="grid size-8 place-items-center rounded-lg text-[#71717a] hover:bg-[#f4f4f5] hover:text-[#111113]"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-4">
-              {/* Status Switcher */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e4e4e7] bg-[#fafafa] p-3">
-                <span className="text-xs font-medium text-[#52525b]">Статус обращения</span>
-                <div className="flex gap-1.5">
-                  {SUPPORT_TICKET_STATUSES.map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      disabled={updatingStatusId === selectedTicket.id}
-                      onClick={() => void handleTicketStatusChange(selectedTicket.id, st)}
-                      className={cn(
-                        "rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors",
-                        selectedTicket.status === st
-                          ? "border-[#cf0234] bg-[#cf0234] text-[#ffffff]"
-                          : "border-[#e4e4e7] bg-[#ffffff] text-[#52525b] hover:text-[#111113]",
-                      )}
-                    >
-                      <span>{SUPPORT_STATUS_LABELS[st].ru}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Client Info */}
-              <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#e4e4e7] p-4 text-xs sm:grid-cols-2">
-                <div>
-                  <span className="text-[#71717a]">Клиент:</span>{" "}
-                  <strong className="font-medium text-[#111113]">{selectedTicket.userName}</strong>
-                </div>
-                <div>
-                  <span className="text-[#71717a]">Email:</span>{" "}
-                  <strong className="font-medium text-[#111113]">{selectedTicket.userEmail}</strong>
-                </div>
-                <div>
-                  <span className="text-[#71717a]">Telegram:</span>{" "}
-                  <strong className="font-medium text-[#111113]">{selectedTicket.userTelegram || "—"}</strong>
-                </div>
-                <div>
-                  <span className="text-[#71717a]">Раздел:</span>{" "}
-                  <strong className="font-mono text-[#111113]">{selectedTicket.pageUrl || "—"}</strong>
-                </div>
-              </div>
-
-              {/* Message */}
-              <div>
-                <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.08em] text-[#71717a]">
-                  <span>Текст обращения</span>
-                </p>
-                <div className="whitespace-pre-wrap rounded-xl border border-[#e4e4e7] bg-[#fafafa] p-3.5 text-sm leading-relaxed text-[#111113]">
-                  {selectedTicket.message}
-                </div>
-              </div>
-
-              {/* AI Summary */}
-              {selectedTicket.aiSummary ? (
-                <div>
-                  <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.08em] text-[#71717a]">
-                    <span>Выжимка диалога с ИИ</span>
-                  </p>
-                  <div className="whitespace-pre-wrap rounded-xl border border-[#e4e4e7] bg-[#ffffff] p-3.5 text-xs leading-relaxed text-[#3f3f46]">
-                    {selectedTicket.aiSummary}
-                  </div>
-                </div>
-              ) : null}
-
-              {/* Attachments */}
-              {selectedTicket.attachments.length > 0 ? (
-                <div>
-                  <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.08em] text-[#71717a]">
-                    <span>Вложения ({selectedTicket.attachments.length})</span>
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {selectedTicket.attachments.map((att) => (
-                      <a
-                        key={att.path}
-                        href={att.signedUrl || "#"}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#e4e4e7] bg-[#fafafa] px-3 py-1.5 text-xs font-medium text-[#111113] hover:border-[#cf0234]"
-                      >
-                        <span>{att.name}</span>
-                        <ExternalLink className="size-3 text-[#71717a]" />
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-
-              {/* Technical Context */}
-              <div>
-                <p className="mb-1.5 text-xs font-semibold uppercase tracking-[0.08em] text-[#71717a]">
-                  <span>Скрытый техконтекст</span>
-                </p>
-                <pre className="overflow-x-auto rounded-xl border border-[#e4e4e7] bg-[#fafafa] p-3 font-mono text-[11.5px] leading-relaxed text-[#3f3f46]">
-                  {JSON.stringify(selectedTicket.techContext, null, 2)}
-                </pre>
-              </div>
-            </div>
-          </div>
         </div>
       ) : null}
     </div>

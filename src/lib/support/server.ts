@@ -7,6 +7,7 @@ import { getOpenAI } from "@/lib/openai";
 import {
   DEFAULT_RESPONSE_TIME_HINT,
   DEFAULT_TELEGRAM_BOT_USERNAME,
+  DEFAULT_TELEGRAM_START_GREETING,
   DEFAULT_WELCOME_MESSAGE,
   ESCALATION_MARKER,
   MAX_SUPPORT_ATTACHMENTS,
@@ -17,6 +18,7 @@ import {
   extractEscalationSignal,
   isMissingSupportSchemaError,
   isMissingSystemRoleColumnError,
+  isMissingTelegramInboxSchemaError,
   normalizeTelegramBotUsername,
   sanitizeQuickPromptsInput,
   validateSupportAttachment,
@@ -26,9 +28,12 @@ import {
   type SupportMessageRecord,
   type SupportQuickPromptsMap,
   type SupportSettingsRecord,
+  type SupportTicketMessageRecord,
+  type SupportTicketSource,
   type SupportTicketStatus,
   type SupportTicketSummary,
 } from "@/lib/support/pure";
+import { resolveSupportTelegramBotToken } from "@/lib/support/telegram";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { extractSiteKnowledge } from "@/lib/voice/web-to-knowledge";
 
@@ -101,12 +106,22 @@ export function buildUserTelegramSupportLink(userId: string, botUsername?: strin
   }).url;
 }
 
+const SETTINGS_BASE_COLUMNS =
+  "id, enabled, telegram_bot_username, admin_notify_telegram_chat_id, admin_notify_email, welcome_message, response_time_hint, quick_prompts, updated_at";
+const SETTINGS_TG_COLUMNS =
+  `${SETTINGS_BASE_COLUMNS}, telegram_bot_token, telegram_webhook_secret, telegram_webhook_connected_at, telegram_start_greeting`;
+
 function defaultSettings(migrationMissing = false): SupportSettingsRecord {
+  const tokenInfo = resolveSupportTelegramBotToken(null);
   return {
     enabled: true,
     telegramBotUsername: DEFAULT_TELEGRAM_BOT_USERNAME,
     adminNotifyTelegramChatId: null,
     adminNotifyEmail: null,
+    telegramBotConnected: Boolean(tokenInfo.token),
+    telegramBotTokenSource: tokenInfo.source,
+    telegramWebhookConnectedAt: null,
+    telegramStartGreeting: DEFAULT_TELEGRAM_START_GREETING,
     welcomeMessage: DEFAULT_WELCOME_MESSAGE,
     responseTimeHint: DEFAULT_RESPONSE_TIME_HINT,
     quickPrompts: {},
@@ -116,6 +131,14 @@ function defaultSettings(migrationMissing = false): SupportSettingsRecord {
 }
 
 function mapSettingsRow(row: Record<string, unknown>): SupportSettingsRecord {
+  const dbToken = typeof row.telegram_bot_token === "string" ? row.telegram_bot_token : null;
+  const tokenInfo = resolveSupportTelegramBotToken(dbToken);
+  const hasWebhookSecret = typeof row.telegram_webhook_secret === "string" && row.telegram_webhook_secret.trim().length > 0;
+  const connectedAt =
+    typeof row.telegram_webhook_connected_at === "string" && row.telegram_webhook_connected_at.trim()
+      ? row.telegram_webhook_connected_at
+      : null;
+
   return {
     enabled: row.enabled !== false,
     telegramBotUsername: normalizeTelegramBotUsername(
@@ -129,6 +152,13 @@ function mapSettingsRow(row: Record<string, unknown>): SupportSettingsRecord {
       typeof row.admin_notify_email === "string" && row.admin_notify_email.trim()
         ? row.admin_notify_email.trim()
         : null,
+    telegramBotConnected: Boolean(tokenInfo.token && (hasWebhookSecret || connectedAt || tokenInfo.source === "env")),
+    telegramBotTokenSource: tokenInfo.source,
+    telegramWebhookConnectedAt: connectedAt,
+    telegramStartGreeting:
+      typeof row.telegram_start_greeting === "string" && row.telegram_start_greeting.trim()
+        ? row.telegram_start_greeting.trim()
+        : DEFAULT_TELEGRAM_START_GREETING,
     welcomeMessage:
       typeof row.welcome_message === "string" && row.welcome_message.trim()
         ? row.welcome_message.trim()
@@ -142,15 +172,27 @@ function mapSettingsRow(row: Record<string, unknown>): SupportSettingsRecord {
   };
 }
 
-export async function getSupportSettings(): Promise<SupportSettingsRecord> {
+async function querySettingsRow() {
   const admin = createSupabaseAdminClient();
-  const { data, error } = await admin
+  let res = await admin
     .from("platform_support_settings")
-    .select(
-      "id, enabled, telegram_bot_username, admin_notify_telegram_chat_id, admin_notify_email, welcome_message, response_time_hint, quick_prompts, updated_at",
-    )
+    .select(SETTINGS_TG_COLUMNS)
     .eq("id", "default")
     .maybeSingle();
+
+  if (res.error && isMissingTelegramInboxSchemaError(res.error.message)) {
+    res = (await admin
+      .from("platform_support_settings")
+      .select(SETTINGS_BASE_COLUMNS)
+      .eq("id", "default")
+      .maybeSingle()) as typeof res;
+  }
+  return res;
+}
+
+export async function getSupportSettings(): Promise<SupportSettingsRecord> {
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await querySettingsRow();
 
   if (error) {
     if (isMissingSupportSchemaError(error.message)) {
@@ -173,9 +215,7 @@ export async function getSupportSettings(): Promise<SupportSettingsRecord> {
         },
         { onConflict: "id" },
       )
-      .select(
-        "id, enabled, telegram_bot_username, admin_notify_telegram_chat_id, admin_notify_email, welcome_message, response_time_hint, quick_prompts, updated_at",
-      )
+      .select(SETTINGS_BASE_COLUMNS)
       .maybeSingle();
 
     if (inserted.data) {
@@ -187,6 +227,42 @@ export async function getSupportSettings(): Promise<SupportSettingsRecord> {
   return mapSettingsRow(data as Record<string, unknown>);
 }
 
+export async function getSupportTelegramSecrets(): Promise<{
+  botToken: string | null;
+  botTokenSource: "db" | "env" | null;
+  webhookSecret: string | null;
+  botUsername: string;
+  startGreeting: string;
+  adminNotifyTelegramChatId: string | null;
+}> {
+  const { data, error } = await querySettingsRow();
+  if (error && !isMissingSupportSchemaError(error.message)) {
+    throw new Error(error.message);
+  }
+  const row = (data ?? {}) as Record<string, unknown>;
+  const dbToken = typeof row.telegram_bot_token === "string" ? row.telegram_bot_token.trim() : null;
+  const resolved = resolveSupportTelegramBotToken(dbToken);
+  return {
+    botToken: resolved.token,
+    botTokenSource: resolved.source,
+    webhookSecret:
+      typeof row.telegram_webhook_secret === "string" && row.telegram_webhook_secret.trim()
+        ? row.telegram_webhook_secret.trim()
+        : null,
+    botUsername: normalizeTelegramBotUsername(
+      typeof row.telegram_bot_username === "string" ? row.telegram_bot_username : null,
+    ),
+    startGreeting:
+      typeof row.telegram_start_greeting === "string" && row.telegram_start_greeting.trim()
+        ? row.telegram_start_greeting.trim()
+        : DEFAULT_TELEGRAM_START_GREETING,
+    adminNotifyTelegramChatId:
+      typeof row.admin_notify_telegram_chat_id === "string" && row.admin_notify_telegram_chat_id.trim()
+        ? row.admin_notify_telegram_chat_id.trim()
+        : null,
+  };
+}
+
 export async function saveSupportSettings(patch: {
   enabled?: boolean;
   telegramBotUsername?: string;
@@ -194,6 +270,7 @@ export async function saveSupportSettings(patch: {
   adminNotifyEmail?: string | null;
   welcomeMessage?: string;
   responseTimeHint?: string;
+  telegramStartGreeting?: string;
   quickPrompts?: SupportQuickPromptsMap;
 }): Promise<SupportSettingsRecord> {
   const admin = createSupabaseAdminClient();
@@ -202,7 +279,7 @@ export async function saveSupportSettings(patch: {
     throw new Error("Примените миграцию 20261216_platform_support.sql в Supabase.");
   }
 
-  const nextPayload = {
+  const nextPayload: Record<string, unknown> = {
     id: "default",
     enabled: typeof patch.enabled === "boolean" ? patch.enabled : current.enabled,
     telegram_bot_username:
@@ -230,18 +307,30 @@ export async function saveSupportSettings(patch: {
     updated_at: new Date().toISOString(),
   };
 
-  const { data, error } = await admin
+  if (patch.telegramStartGreeting !== undefined) {
+    nextPayload.telegram_start_greeting =
+      patch.telegramStartGreeting.trim().slice(0, 1000) || DEFAULT_TELEGRAM_START_GREETING;
+  }
+
+  let res = await admin
     .from("platform_support_settings")
     .upsert(nextPayload, { onConflict: "id" })
-    .select(
-      "id, enabled, telegram_bot_username, admin_notify_telegram_chat_id, admin_notify_email, welcome_message, response_time_hint, quick_prompts, updated_at",
-    )
+    .select(SETTINGS_TG_COLUMNS)
     .single();
 
-  if (error || !data) {
-    throw new Error(error?.message ?? "Не удалось сохранить настройки поддержки.");
+  if (res.error && isMissingTelegramInboxSchemaError(res.error.message)) {
+    delete nextPayload.telegram_start_greeting;
+    res = (await admin
+      .from("platform_support_settings")
+      .upsert(nextPayload, { onConflict: "id" })
+      .select(SETTINGS_BASE_COLUMNS)
+      .single()) as typeof res;
   }
-  return mapSettingsRow(data as Record<string, unknown>);
+
+  if (res.error || !res.data) {
+    throw new Error(res.error?.message ?? "Не удалось сохранить настройки поддержки.");
+  }
+  return mapSettingsRow(res.data as Record<string, unknown>);
 }
 
 function mapAgentRow(row: Record<string, unknown>): SupportAgentRecord {
@@ -800,14 +889,39 @@ export async function signSupportTicketAttachments(
 
 export function mapAdminTicketRow(row: Record<string, unknown>, attachments: SupportAttachmentMeta[]): SupportAdminTicket {
   const techRaw = row.tech_context && typeof row.tech_context === "object" ? (row.tech_context as Record<string, unknown>) : {};
+  const userId = typeof row.user_id === "string" && row.user_id.trim() ? row.user_id : null;
+  const userEmail = typeof row.user_email === "string" && row.user_email.trim() ? row.user_email : null;
+  const source: SupportTicketSource = row.source === "telegram" ? "telegram" : "widget";
+  const tgChatRaw = row.telegram_chat_id !== null && row.telegram_chat_id !== undefined ? Number(row.telegram_chat_id) : NaN;
+  const telegramChatId = Number.isSafeInteger(tgChatRaw) ? tgChatRaw : null;
+  const telegramUsername =
+    typeof row.telegram_username === "string" && row.telegram_username.trim()
+      ? row.telegram_username.trim()
+      : typeof row.user_telegram === "string" && row.user_telegram.trim()
+        ? row.user_telegram.trim()
+        : null;
+  const unreadRaw = Number(row.unread_count ?? 0);
+  const createdAt = String(row.created_at ?? "");
+  const lastMessageAt =
+    typeof row.last_message_at === "string" && row.last_message_at.trim()
+      ? row.last_message_at
+      : typeof row.updated_at === "string" && row.updated_at.trim()
+        ? row.updated_at
+        : createdAt;
+
   return {
     id: String(row.id),
     ticketNumber: String(row.ticket_number),
-    userId: String(row.user_id),
+    source,
+    userId,
     threadId: typeof row.thread_id === "string" ? row.thread_id : null,
     userName: String(row.user_name ?? ""),
-    userEmail: String(row.user_email ?? ""),
-    userTelegram: typeof row.user_telegram === "string" ? row.user_telegram : null,
+    userEmail,
+    userTelegram: typeof row.user_telegram === "string" ? row.user_telegram : telegramUsername,
+    telegramChatId,
+    telegramUsername,
+    unreadCount: Number.isFinite(unreadRaw) && unreadRaw > 0 ? Math.round(unreadRaw) : 0,
+    lastMessageAt,
     category: (row.category as SupportCategory) ?? "technical",
     status: (row.status as SupportTicketStatus) ?? "new",
     message: String(row.message ?? ""),
@@ -815,7 +929,7 @@ export function mapAdminTicketRow(row: Record<string, unknown>, attachments: Sup
     pageUrl: typeof row.page_url === "string" ? row.page_url : null,
     attachments,
     techContext: buildSupportTechContext({
-      userId: String(row.user_id),
+      userId: userId ?? "telegram",
       tier: typeof techRaw.tier === "string" ? techRaw.tier : null,
       strikeCredits: typeof techRaw.strikeCredits === "number" ? techRaw.strikeCredits : Number(techRaw.strikeCredits ?? 0),
       language: typeof techRaw.language === "string" ? techRaw.language : "ru",
@@ -823,9 +937,123 @@ export function mapAdminTicketRow(row: Record<string, unknown>, attachments: Sup
       userAgent: typeof techRaw.userAgent === "string" ? techRaw.userAgent : null,
       viewport: typeof techRaw.viewport === "string" ? techRaw.viewport : null,
     }),
-    createdAt: String(row.created_at ?? ""),
-    updatedAt: String(row.updated_at ?? ""),
+    createdAt,
+    updatedAt: String(row.updated_at ?? createdAt),
   };
+}
+
+export async function appendSupportTicketMessage(input: {
+  ticketId: string;
+  senderRole: "user" | "admin" | "system";
+  content: string;
+  telegramMessageId?: number | null;
+  attachments?: SupportAttachmentMeta[];
+}): Promise<SupportTicketMessageRecord | null> {
+  const admin = createSupabaseAdminClient();
+  const payload: Record<string, unknown> = {
+    ticket_id: input.ticketId,
+    sender_role: input.senderRole,
+    content: input.content,
+    attachments: input.attachments ?? [],
+  };
+  if (typeof input.telegramMessageId === "number") {
+    payload.telegram_message_id = input.telegramMessageId;
+  }
+
+  const { data, error } = await admin
+    .from("support_ticket_messages")
+    .insert(payload)
+    .select("*")
+    .single();
+
+  if (error) {
+    if (isMissingTelegramInboxSchemaError(error.message)) return null;
+    if (error.code === "23505") return null;
+    throw new Error(error.message);
+  }
+
+  const row = data as Record<string, unknown>;
+  const signed = await signSupportTicketAttachments(row.attachments);
+  return {
+    id: String(row.id),
+    ticketId: String(row.ticket_id),
+    senderRole: row.sender_role === "admin" || row.sender_role === "system" ? row.sender_role : "user",
+    content: String(row.content ?? ""),
+    telegramMessageId: typeof row.telegram_message_id === "number" ? row.telegram_message_id : null,
+    attachments: signed,
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+  };
+}
+
+export async function listSupportTicketMessages(ticket: SupportAdminTicket): Promise<{
+  messages: SupportTicketMessageRecord[];
+  migrationMissing: boolean;
+}> {
+  const admin = createSupabaseAdminClient();
+  const { data, error } = await admin
+    .from("support_ticket_messages")
+    .select("*")
+    .eq("ticket_id", ticket.id)
+    .order("created_at", { ascending: true })
+    .limit(200);
+
+  if (error) {
+    if (isMissingTelegramInboxSchemaError(error.message)) {
+      return {
+        messages: [
+          {
+            id: `legacy-${ticket.id}`,
+            ticketId: ticket.id,
+            senderRole: "user",
+            content: ticket.message,
+            telegramMessageId: null,
+            attachments: ticket.attachments,
+            createdAt: ticket.createdAt,
+          },
+        ],
+        migrationMissing: true,
+      };
+    }
+    throw new Error(error.message);
+  }
+
+  const rows = data ?? [];
+  if (rows.length === 0 && ticket.message) {
+    return {
+      messages: [
+        {
+          id: `initial-${ticket.id}`,
+          ticketId: ticket.id,
+          senderRole: "user",
+          content: ticket.message,
+          telegramMessageId: null,
+          attachments: ticket.attachments,
+          createdAt: ticket.createdAt,
+        },
+      ],
+      migrationMissing: false,
+    };
+  }
+
+  const mapped = await Promise.all(
+    rows.map(async (entry) => {
+      const row = entry as Record<string, unknown>;
+      const signed = await signSupportTicketAttachments(row.attachments);
+      return {
+        id: String(row.id),
+        ticketId: String(row.ticket_id),
+        senderRole: (row.sender_role === "admin" || row.sender_role === "system"
+          ? row.sender_role
+          : "user") as "user" | "admin" | "system",
+        content: String(row.content ?? ""),
+        telegramMessageId: typeof row.telegram_message_id === "number" ? row.telegram_message_id : null,
+        attachments: signed,
+        createdAt: String(row.created_at ?? ""),
+      };
+    }),
+  );
+
+  return { messages: mapped, migrationMissing: false };
 }
 
 // ---------------------------------------------------------------------------

@@ -14,10 +14,13 @@ import {
   filterOutSystemAgents,
   isMissingSystemRoleColumnError,
   isPlatformAdminUser,
+  isValidTelegramBotToken,
+  parseTelegramSupportUpdate,
   resolveQuickPrompts,
   validateSupportAttachment,
   validateTicketInput,
   verifyTelegramStartPayload,
+  verifyTelegramWebhookSecret,
 } from "@/lib/support/pure";
 
 async function runTests() {
@@ -207,6 +210,102 @@ async function runTests() {
     );
 
     pass("resolves route-aware quick prompts, extracts escalation signal, and guarantees zero SC deduction");
+  }
+
+  // 6. Telegram webhook secret verification, update parser, and zero AI auto-reply guarantee
+  {
+    assert.equal(verifyTelegramWebhookSecret("secret-123", "secret-123"), true);
+    assert.equal(verifyTelegramWebhookSecret("secret-124", "secret-123"), false);
+    assert.equal(verifyTelegramWebhookSecret(null, "secret-123"), false);
+    assert.equal(verifyTelegramWebhookSecret("secret-123", ""), false);
+
+    assert.equal(isValidTelegramBotToken("123456789:AAHbcdefghijklmnopqrstuvwxyz12345"), true);
+    assert.equal(isValidTelegramBotToken("invalid-token"), false);
+
+    const secret = "tg-webhook-deep-link-secret";
+    const userId = "b361877b-db6c-4fd4-bf25-6a4c97bdbb7d";
+    const deepLink = buildTelegramDeepLink({ userId, secret });
+
+    const startUpdate = parseTelegramSupportUpdate({
+      update_id: 1,
+      message: {
+        message_id: 10,
+        chat: { id: 555001, type: "private" },
+        from: { id: 555001, is_bot: false, first_name: "Сергей", username: "sergey_s" },
+        text: `/start ${deepLink.payload}`,
+      },
+    });
+    assert.ok(startUpdate && startUpdate.kind === "start");
+    if (startUpdate && startUpdate.kind === "start") {
+      assert.equal(startUpdate.chatId, 555001);
+      assert.equal(startUpdate.username, "@sergey_s");
+      assert.equal(startUpdate.payload, deepLink.payload);
+      const verified = verifyTelegramStartPayload({ payload: startUpdate.payload ?? "", secret });
+      assert.equal(verified.valid, true);
+      if (verified.valid) assert.equal(verified.userId, userId);
+    }
+
+    const photoUpdate = parseTelegramSupportUpdate({
+      update_id: 2,
+      message: {
+        message_id: 11,
+        chat: { id: 555001, type: "private" },
+        from: { id: 555001, is_bot: false, first_name: "Сергей" },
+        photo: [
+          { file_id: "small_id", width: 90 },
+          { file_id: "large_id", width: 1280 },
+        ],
+        caption: "Ошибка на экране биллинга",
+      },
+    });
+    assert.ok(photoUpdate && photoUpdate.kind === "message");
+    if (photoUpdate && photoUpdate.kind === "message") {
+      assert.equal(photoUpdate.photoFileId, "large_id");
+      assert.equal(photoUpdate.text, "Ошибка на экране биллинга");
+    }
+
+    const photoNoCaption = parseTelegramSupportUpdate({
+      update_id: 3,
+      message: {
+        message_id: 12,
+        chat: { id: 555001, type: "private" },
+        from: { id: 555001, is_bot: false, first_name: "Сергей" },
+        photo: [{ file_id: "only_photo" }],
+      },
+    });
+    assert.ok(photoNoCaption && photoNoCaption.kind === "message" && photoNoCaption.text === "[Фото]");
+
+    // Ignores bot messages and group chats
+    assert.equal(
+      parseTelegramSupportUpdate({
+        message: {
+          message_id: 13,
+          chat: { id: -100123, type: "supergroup" },
+          from: { id: 555001, is_bot: false },
+          text: "hello",
+        },
+      }),
+      null,
+    );
+    assert.equal(
+      parseTelegramSupportUpdate({
+        message: {
+          message_id: 14,
+          chat: { id: 555001, type: "private" },
+          from: { id: 999, is_bot: true },
+          text: "bot echo",
+        },
+      }),
+      null,
+    );
+
+    const tgWebhookSrc = readFileSync(
+      path.resolve(process.cwd(), "src/app/api/support/telegram/webhook/route.ts"),
+      "utf8",
+    );
+    assert.equal(/getOpenAI|streamSupportChatCompletion|withKnowledge|completeWith/.test(tgWebhookSrc), false);
+
+    pass("validates Telegram webhook secrets, parses /start & photo updates, and guarantees zero AI replies");
   }
 
   console.log(`\nALL ${passed} PLATFORM SUPPORT TESTS PASSED`);

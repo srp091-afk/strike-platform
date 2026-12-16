@@ -41,6 +41,8 @@ export async function PATCH(request: Request) {
         body.adminNotifyEmail === null || typeof body.adminNotifyEmail === "string" ? body.adminNotifyEmail : undefined,
       welcomeMessage: typeof body.welcomeMessage === "string" ? body.welcomeMessage : undefined,
       responseTimeHint: typeof body.responseTimeHint === "string" ? body.responseTimeHint : undefined,
+      telegramStartGreeting:
+        typeof body.telegramStartGreeting === "string" ? body.telegramStartGreeting : undefined,
       quickPrompts: body.quickPrompts !== undefined ? sanitizeQuickPromptsInput(body.quickPrompts) : undefined,
     });
 
