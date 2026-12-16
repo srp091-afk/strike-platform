@@ -4,6 +4,7 @@ import { readActiveChannels } from "@/lib/agent-models";
 import type { NotificationSettings } from "@/lib/auth-user";
 import { collectCabinetNotices, type ChannelAlert } from "@/lib/cabinet-notices";
 import { readTimeZone } from "@/lib/outreach-schedule";
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 const DEFAULTS: NotificationSettings = {
@@ -107,10 +108,17 @@ async function readRecentSubscription(admin: ReturnType<typeof createSupabaseAdm
 }
 
 async function readChannelAlerts(admin: ReturnType<typeof createSupabaseAdminClient>, userId: string) {
-  const full = await admin
+  let full = await admin
     .from("agents")
     .select("id, name, is_active, active_channels, wa_instance_id, wa_phone_number, wa_is_active, instagram_account_id, instagram_access_token")
-    .eq("user_id", userId);
+    .eq("user_id", userId)
+    .is("system_role", null);
+  if (full.error && isMissingSystemRoleColumnError(full.error.message)) {
+    full = await admin
+      .from("agents")
+      .select("id, name, is_active, active_channels, wa_instance_id, wa_phone_number, wa_is_active, instagram_account_id, instagram_access_token")
+      .eq("user_id", userId);
+  }
   const rows = full.error ? await readAgentsWithoutInstagram(admin, userId, full.error.message) : (full.data ?? []);
   const problems: ChannelAlert[] = [];
   for (const row of rows) {
@@ -165,10 +173,17 @@ async function readAgentsWithoutInstagram(
     console.error("[notices] agents", message);
     return [];
   }
-  const basic = await admin
+  let basic = await admin
     .from("agents")
     .select("id, name, is_active, active_channels, wa_instance_id, wa_phone_number, wa_is_active")
-    .eq("user_id", userId);
+    .eq("user_id", userId)
+    .is("system_role", null);
+  if (basic.error && isMissingSystemRoleColumnError(basic.error.message)) {
+    basic = await admin
+      .from("agents")
+      .select("id, name, is_active, active_channels, wa_instance_id, wa_phone_number, wa_is_active")
+      .eq("user_id", userId);
+  }
   if (basic.error) {
     console.error("[notices] agents", basic.error.message);
     return [];

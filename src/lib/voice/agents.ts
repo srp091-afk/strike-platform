@@ -12,6 +12,7 @@ import {
   readProdamusShopUrl,
   readStripeCurrency,
 } from "@/lib/payments";
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getDemoVoiceSecondsUsed, isDemoSlugAvailable } from "@/lib/voice/demo";
 import { sanitizeDemoConfigForSave } from "@/lib/voice/demo-utils";
@@ -657,7 +658,17 @@ export async function getVoiceAgentById(agentId: string): Promise<VoiceAgentReco
     .select(VOICE_AGENT_FULL_SELECT)
     .eq("id", agentId)
     .eq("user_id", userId)
+    .is("system_role", null)
     .maybeSingle();
+
+  if (agentResult.error && isMissingSystemRoleColumnError(agentResult.error.message)) {
+    agentResult = await admin
+      .from("agents")
+      .select(VOICE_AGENT_FULL_SELECT)
+      .eq("id", agentId)
+      .eq("user_id", userId)
+      .maybeSingle();
+  }
 
   if (agentResult.error && isMissingAgentIntegrationColumn(agentResult.error.message)) {
     agentResult = (await admin
@@ -665,7 +676,13 @@ export async function getVoiceAgentById(agentId: string): Promise<VoiceAgentReco
       .select(VOICE_AGENT_BASE_SELECT)
       .eq("id", agentId)
       .eq("user_id", userId)
-      .maybeSingle()) as typeof agentResult;
+      .is("system_role", null)
+      .maybeSingle()
+      .then(async (res) =>
+        res.error && isMissingSystemRoleColumnError(res.error.message)
+          ? admin.from("agents").select(VOICE_AGENT_BASE_SELECT).eq("id", agentId).eq("user_id", userId).maybeSingle()
+          : res,
+      )) as typeof agentResult;
   }
 
   if (agentResult.error) {

@@ -5,6 +5,7 @@ import { getLanding } from "@/lib/landings";
 import { completeWithCalendar } from "@/lib/notify-manager";
 import { getSiteDictionary, getSiteLanguageConfig, normalizeSiteLanguage } from "@/lib/sites/i18n";
 import { interpolatePrompt } from "@/lib/utils/prompt-parser";
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export const maxDuration = 60;
@@ -65,11 +66,20 @@ export async function POST(request: NextRequest) {
 
 async function loadAgent(agentId: string) {
   const supabase = createSupabaseAdminClient();
-  const { data, error } = await supabase
+  let query = await supabase
     .from("agents")
     .select("system_prompt, model, temperature, is_active")
     .eq("id", agentId)
+    .is("system_role", null)
     .maybeSingle();
+  if (query.error && isMissingSystemRoleColumnError(query.error.message)) {
+    query = await supabase
+      .from("agents")
+      .select("system_prompt, model, temperature, is_active")
+      .eq("id", agentId)
+      .maybeSingle();
+  }
+  const { data, error } = query;
   if (error || !data || data.is_active === false) return null;
   return {
     system_prompt: String(data.system_prompt ?? ""),

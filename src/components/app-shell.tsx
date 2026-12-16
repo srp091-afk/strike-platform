@@ -16,10 +16,12 @@ import { swrConfig } from "@/lib/swr";
 export function AppShell({
   sidebar,
   footer,
+  supportWidget,
   children,
 }: {
   sidebar: ReactNode;
   footer: ReactNode;
+  supportWidget?: ReactNode;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -27,6 +29,7 @@ export function AppShell({
   const content = isQuizStudioPath(pathname) ? (
     <div className="portal h-dvh w-full overflow-hidden bg-[#fafafa] text-[#52525b]">
       <main className="h-full w-full overflow-hidden">{children}</main>
+      {supportWidget}
     </div>
   ) : !isPortalPath(pathname) ? (
     <>
@@ -42,6 +45,7 @@ export function AppShell({
           <LegalLinks className="justify-center sm:justify-end" />
         </footer>
       </div>
+      {supportWidget}
     </div>
   );
 

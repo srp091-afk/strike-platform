@@ -16,6 +16,7 @@ import {
   PanelLeftOpen,
   Settings,
   Share2,
+  ShieldCheck,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -170,6 +171,7 @@ function SidebarBody({
   readNoticeKeys,
   taskCount,
   crmCount,
+  isPlatformAdmin = false,
   collapsed,
   pathname,
   onToggle,
@@ -186,6 +188,7 @@ function SidebarBody({
   readNoticeKeys: readonly string[];
   taskCount: number;
   crmCount: number;
+  isPlatformAdmin?: boolean;
   collapsed: boolean;
   pathname: string;
   onToggle?: () => void;
@@ -242,6 +245,28 @@ function SidebarBody({
         {bottomNav.map((item) => (
           <NavLink key={item.href} item={item} pathname={pathname} collapsed={collapsed} onNavigate={onNavigate} />
         ))}
+        {isPlatformAdmin ? (
+          <Link
+            href="/admin/support"
+            prefetch
+            aria-current={isNavActive(pathname, "/admin/support") ? "page" : undefined}
+            title={collapsed ? "Поддержка (Админ)" : undefined}
+            onClick={onNavigate}
+            className={cn(
+              "relative flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors",
+              collapsed && "justify-center px-0",
+              isNavActive(pathname, "/admin/support")
+                ? "bg-strike/10 text-strike"
+                : "text-gray-600 hover:bg-gray-100 hover:text-gray-900",
+            )}
+          >
+            {isNavActive(pathname, "/admin/support") ? (
+              <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-strike" />
+            ) : null}
+            <ShieldCheck className="size-[18px] shrink-0" strokeWidth={1.75} />
+            {collapsed ? null : <span className="min-w-0 flex-1 truncate">Поддержка (Админ)</span>}
+          </Link>
+        ) : null}
         {account ? (
           <div className="mt-1 border-t border-gray-100 pt-2">
             <AccountMenu account={account} collapsed={collapsed} clients={clients} activeAccountId={activeAccountId} />
@@ -268,6 +293,7 @@ export function AppSidebar({
   taskCount = 0,
   crmUserId = "",
   crmCreatedAt = [],
+  isPlatformAdmin = false,
 }: {
   account: AccountProfile | null;
   clients?: ClientAccount[];
@@ -280,6 +306,7 @@ export function AppSidebar({
   taskCount?: number;
   crmUserId?: string;
   crmCreatedAt?: readonly string[];
+  isPlatformAdmin?: boolean;
 }) {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
@@ -349,6 +376,7 @@ export function AppSidebar({
           readNoticeKeys={readNoticeKeys}
           taskCount={taskCount}
           crmCount={crmCount}
+          isPlatformAdmin={isPlatformAdmin}
           collapsed={collapsed}
           pathname={pathname}
           onToggle={toggleCollapsed}
@@ -391,6 +419,7 @@ export function AppSidebar({
               readNoticeKeys={readNoticeKeys}
               taskCount={taskCount}
               crmCount={crmCount}
+              isPlatformAdmin={isPlatformAdmin}
               collapsed={false}
               pathname={pathname}
               onToggle={() => setMobileOpen(false)}

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { readDelivery, type DeliveryConfig, type ProactiveChannel } from "@/lib/proactive/delivery";
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export type SourceCard = { id: string; name: string; type: string; status: string; detail: string };
@@ -41,7 +42,18 @@ export async function loadProactiveDesk(userId: string) {
     admin.from("proactive_sources").select("id, name, type, status, config").eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
     admin.from("proactive_campaigns").select("id, name, agent_id, source_id, channel, goal_prompt, require_approval, schedule_cron, status, delivery_config, followup_conflict_mode").eq("user_id", userId).order("created_at", { ascending: false }).limit(50),
     admin.from("agent_action_queue").select("id, campaign_id, contact_name, contact_target, channel, ai_reasoning, draft_subject, draft_message, status, scheduled_for, sent_at, error_message, created_at, dialog_category, context_payload").eq("user_id", userId).order("created_at", { ascending: false }).limit(200),
-    admin.from("agents").select("id, name, followup_enabled").eq("user_id", userId).order("name").limit(100),
+    admin
+      .from("agents")
+      .select("id, name, followup_enabled")
+      .eq("user_id", userId)
+      .is("system_role", null)
+      .order("name")
+      .limit(100)
+      .then(async (res) =>
+        res.error && isMissingSystemRoleColumnError(res.error.message)
+          ? admin.from("agents").select("id, name, followup_enabled").eq("user_id", userId).order("name").limit(100)
+          : res,
+      ),
     admin.from("profiles").select("timezone").eq("id", userId).maybeSingle(),
   ]);
   const error = sources.error || campaigns.error || tasks.error || agents.error;

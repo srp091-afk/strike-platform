@@ -12,6 +12,7 @@ import { readCabinetNotices } from "@/lib/read-cabinet-notices";
 import { listNewCrmCreatedAt } from "@/lib/crm/leads";
 import { countPendingApprovals } from "@/lib/proactive/load";
 import { readStrikeWallet } from "@/lib/strike-credits";
+import { getPlatformAdminStatus } from "@/lib/support/admin-auth";
 
 export async function SidebarData() {
   await io();
@@ -28,6 +29,7 @@ export async function SidebarData() {
   const taskCount = assistantOpen && walletUserId ? await countPendingApprovals(walletUserId) : 0;
   const crmOpen = Boolean(gate && canUseModule(gate, "crm"));
   const crmCreatedAt = crmOpen && walletUserId ? await listNewCrmCreatedAt(walletUserId).catch(() => []) : [];
+  const adminStatus = account ? await getPlatformAdminStatus().catch(() => null) : null;
   const lockedHrefs = gate ? [...lockedModuleHrefs(gate.allowedModules)] : [];
   if (!assistantOpen && !lockedHrefs.includes(ASSISTANT_PRO_HREF)) lockedHrefs.push(ASSISTANT_PRO_HREF);
   return (
@@ -43,6 +45,7 @@ export async function SidebarData() {
       taskCount={taskCount}
       crmUserId={walletUserId}
       crmCreatedAt={crmCreatedAt}
+      isPlatformAdmin={Boolean(adminStatus?.isAdmin)}
     />
   );
 }

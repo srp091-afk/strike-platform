@@ -8,6 +8,7 @@ import { AppSidebarSkeleton } from "@/components/app-sidebar";
 import { CookieConsent } from "@/components/CookieConsent";
 import { SiteFooterGate } from "@/components/site-footer-gate";
 import { SidebarData } from "@/components/sidebar-data";
+import { SupportWidgetLoader } from "@/components/support/support-widget-loader";
 import { Toaster } from "@/components/ui/toaster";
 
 import "./globals.css";
@@ -105,6 +106,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             footer={
               <Suspense fallback={null}>
                 <SiteFooterGate />
+              </Suspense>
+            }
+            supportWidget={
+              <Suspense fallback={null}>
+                <SupportWidgetLoader />
               </Suspense>
             }
           >

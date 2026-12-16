@@ -2,6 +2,7 @@ import { connection } from "next/server";
 
 import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
 import { indexKnowledgeFile } from "@/lib/knowledge";
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export const maxDuration = 120;
@@ -66,9 +67,18 @@ async function ownedAgent(agentId: string) {
   if (!UUID_PATTERN.test(agentId)) return null;
   const userId = await getEffectiveUserId();
   const admin = createSupabaseAdminClient();
-  const { data, error } = await admin.from("agents").select("id").eq("id", agentId).eq("user_id", userId).maybeSingle();
-  if (error) throw new Error(error.message);
-  if (!data) return null;
+  let query = await admin
+    .from("agents")
+    .select("id")
+    .eq("id", agentId)
+    .eq("user_id", userId)
+    .is("system_role", null)
+    .maybeSingle();
+  if (query.error && isMissingSystemRoleColumnError(query.error.message)) {
+    query = await admin.from("agents").select("id").eq("id", agentId).eq("user_id", userId).maybeSingle();
+  }
+  if (query.error) throw new Error(query.error.message);
+  if (!query.data) return null;
   return admin;
 }
 

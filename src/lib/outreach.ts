@@ -19,6 +19,7 @@ import {
   type OutreachLog,
   type OutreachLogStatus,
 } from "@/lib/outreach-types";
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export const CAMPAIGN_COLUMNS =
@@ -106,15 +107,31 @@ export async function listAgentOptions(userIdInput?: string): Promise<OutreachAg
     .from("agents")
     .select(fullSelect)
     .eq("user_id", userId)
+    .is("system_role", null)
     .order("order_index", { ascending: true })
     .order("created_at", { ascending: false });
+
+  if (query.error && isMissingSystemRoleColumnError(query.error.message)) {
+    query = await supabase
+      .from("agents")
+      .select(fullSelect)
+      .eq("user_id", userId)
+      .order("order_index", { ascending: true })
+      .order("created_at", { ascending: false });
+  }
 
   if (query.error?.message.includes("order_index")) {
     query = (await supabase
       .from("agents")
       .select(withoutOrderSelect)
       .eq("user_id", userId)
-      .order("created_at", { ascending: false })) as typeof query;
+      .is("system_role", null)
+      .order("created_at", { ascending: false })
+      .then(async (res) =>
+        res.error && isMissingSystemRoleColumnError(res.error.message)
+          ? supabase.from("agents").select(withoutOrderSelect).eq("user_id", userId).order("created_at", { ascending: false })
+          : res,
+      )) as typeof query;
   }
 
   if (
@@ -125,7 +142,13 @@ export async function listAgentOptions(userIdInput?: string): Promise<OutreachAg
       .from("agents")
       .select(basicSelect)
       .eq("user_id", userId)
-      .order("created_at", { ascending: false })) as typeof query;
+      .is("system_role", null)
+      .order("created_at", { ascending: false })
+      .then(async (res) =>
+        res.error && isMissingSystemRoleColumnError(res.error.message)
+          ? supabase.from("agents").select(basicSelect).eq("user_id", userId).order("created_at", { ascending: false })
+          : res,
+      )) as typeof query;
   }
 
   if (query.error) throw new Error(query.error.message);
@@ -245,7 +268,16 @@ export async function listCampaignCards(userId: string): Promise<OutreachCampaig
   const [counts, sentToday, nameRows, orderRows, sheetsRows] = await Promise.all([
     countLogs(campaigns.map((c) => c.id)),
     countSentToday(campaigns),
-    supabase.from("agents").select("id, name").eq("user_id", userId),
+    supabase
+      .from("agents")
+      .select("id, name")
+      .eq("user_id", userId)
+      .is("system_role", null)
+      .then(async (res) =>
+        res.error && isMissingSystemRoleColumnError(res.error.message)
+          ? supabase.from("agents").select("id, name").eq("user_id", userId)
+          : res,
+      ),
     // Порядок карточек и конфиг Google Таблиц читаются отдельно: graceful fallback до прогона миграций.
     supabase.from("outreach_campaigns").select("id, order_index").eq("user_id", userId),
     supabase.from("outreach_campaigns").select("id, google_sheets_config").eq("user_id", userId),

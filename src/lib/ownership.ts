@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getAuthenticatedUserId } from "@/lib/auth-user";
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export const OWNERSHIP_CONFIRM = "REASSIGN_TO_SESSION";
@@ -188,9 +189,16 @@ async function countByUserId(admin: ReturnType<typeof createSupabaseAdminClient>
 }
 
 async function readAgentOwners(admin: ReturnType<typeof createSupabaseAdminClient>) {
-  const { data, error } = await admin.from("agents").select("id, name, user_id").order("created_at", { ascending: true });
-  if (error) throw new Error(error.message);
-  return (data ?? []).map((row) => ({
+  let result = await admin
+    .from("agents")
+    .select("id, name, user_id")
+    .is("system_role", null)
+    .order("created_at", { ascending: true });
+  if (result.error && isMissingSystemRoleColumnError(result.error.message)) {
+    result = await admin.from("agents").select("id, name, user_id").order("created_at", { ascending: true });
+  }
+  if (result.error) throw new Error(result.error.message);
+  return (result.data ?? []).map((row) => ({
     id: String(row.id),
     name: typeof row.name === "string" ? row.name : "",
     userId: typeof row.user_id === "string" ? row.user_id : null,
@@ -206,9 +214,23 @@ async function moveRows(
 ) {
   let moved = 0;
   if (fromIds.length > 0) {
-    const { data, error } = await admin.from(table).update({ user_id: targetUserId }).in("user_id", fromIds).select("id");
-    if (error) throw new Error(`${table}: ${error.message}`);
-    moved += data?.length ?? 0;
+    if (table === "agents") {
+      let agentRes = await admin
+        .from("agents")
+        .update({ user_id: targetUserId })
+        .in("user_id", fromIds)
+        .is("system_role", null)
+        .select("id");
+      if (agentRes.error && isMissingSystemRoleColumnError(agentRes.error.message)) {
+        agentRes = await admin.from("agents").update({ user_id: targetUserId }).in("user_id", fromIds).select("id");
+      }
+      if (agentRes.error) throw new Error(`${table}: ${agentRes.error.message}`);
+      moved += agentRes.data?.length ?? 0;
+    } else {
+      const { data, error } = await admin.from(table).update({ user_id: targetUserId }).in("user_id", fromIds).select("id");
+      if (error) throw new Error(`${table}: ${error.message}`);
+      moved += data?.length ?? 0;
+    }
   }
   if (includeNulls) {
     const { data, error } = await admin.from(table).update({ user_id: targetUserId }).is("user_id", null).select("id");

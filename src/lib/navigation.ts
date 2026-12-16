@@ -44,6 +44,7 @@ const PORTAL_PREFIXES = [
   "/playground",
   "/test-creatives",
   "/smm",
+  "/admin",
 ] as const;
 
 export function isPortalPath(pathname: string) {

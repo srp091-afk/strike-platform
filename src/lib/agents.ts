@@ -24,6 +24,7 @@ import { readPublicAnalytics } from "@/lib/widget-analytics";
 import type { ChatAgentOption } from "@/lib/chat-types";
 import { readAntiBot } from "@/lib/agents/anti-bot";
 import { readHumanize } from "@/lib/agents/humanize-text";
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 const WORKSPACE_EMAIL = "owner@strike.local";
@@ -93,19 +94,39 @@ async function createWorkspaceUser(
 export async function listChatAgents(): Promise<ChatAgentOption[]> {
   const supabase = createSupabaseAdminClient();
   const userId = await getEffectiveUserId();
-  const primary = await supabase
+  let primary = await supabase
     .from("agents")
     .select("id, name, is_active, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, telegram_type, telegram_phone, created_at")
     .eq("user_id", userId)
     .eq("agent_type", "text")
+    .is("system_role", null)
     .order("created_at", { ascending: false });
+
+  if (primary.error && isMissingSystemRoleColumnError(primary.error.message)) {
+    primary = await supabase
+      .from("agents")
+      .select("id, name, is_active, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, telegram_type, telegram_phone, created_at")
+      .eq("user_id", userId)
+      .eq("agent_type", "text")
+      .order("created_at", { ascending: false });
+  }
 
   const afterTypeFallback = primary.error?.message.includes("agent_type")
     ? await supabase
         .from("agents")
         .select("id, name, is_active, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, telegram_type, telegram_phone, created_at")
         .eq("user_id", userId)
+        .is("system_role", null)
         .order("created_at", { ascending: false })
+        .then(async (res) =>
+          res.error && isMissingSystemRoleColumnError(res.error.message)
+            ? supabase
+                .from("agents")
+                .select("id, name, is_active, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, telegram_type, telegram_phone, created_at")
+                .eq("user_id", userId)
+                .order("created_at", { ascending: false })
+            : res,
+        )
     : primary;
 
   // Миграция 20261022 (telegram_type / telegram_phone) ещё не применена.
@@ -115,7 +136,17 @@ export async function listChatAgents(): Promise<ChatAgentOption[]> {
           .from("agents")
           .select("id, name, is_active, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, created_at")
           .eq("user_id", userId)
+          .is("system_role", null)
           .order("created_at", { ascending: false })
+          .then(async (res) =>
+            res.error && isMissingSystemRoleColumnError(res.error.message)
+              ? supabase
+                  .from("agents")
+                  .select("id, name, is_active, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, created_at")
+                  .eq("user_id", userId)
+                  .order("created_at", { ascending: false })
+              : res,
+          )
       : afterTypeFallback;
 
   if (listed.error) {
@@ -141,18 +172,38 @@ export async function listChatAgents(): Promise<ChatAgentOption[]> {
 }
 
 async function loadBaseAgentRows(supabase: ReturnType<typeof createSupabaseAdminClient>, userId: string) {
-  const withPosition = await supabase
+  const withPositionPrimary = await supabase
     .from("agents")
     .select("id, name, system_prompt, model, temperature, is_active, active_channels, channel_delays, human_handoff_duration, limit_agent_messages, limit_client_messages, limit_total_messages, split_messages, split_pause_min_sec, split_pause_max_sec, followup_enabled, followup_interval_hours, followup_max_count, followup_template, wa_instance_id, wa_api_token, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, telegram_type, telegram_bot_token, telegram_phone, telegram_api_id, telegram_api_hash, telegram_session, telegram_chat_id, widget_position, widget_agent_name, widget_operator_name, widget_auto_open, widget_open_delay, widget_color_header_bg, widget_color_header_text, widget_greeting, widget_avatar_agent, widget_avatar_operator, created_at")
     .eq("user_id", userId)
+    .is("system_role", null)
     .order("created_at", { ascending: false });
+
+  const withPosition =
+    withPositionPrimary.error && isMissingSystemRoleColumnError(withPositionPrimary.error.message)
+      ? await supabase
+          .from("agents")
+          .select("id, name, system_prompt, model, temperature, is_active, active_channels, channel_delays, human_handoff_duration, limit_agent_messages, limit_client_messages, limit_total_messages, split_messages, split_pause_min_sec, split_pause_max_sec, followup_enabled, followup_interval_hours, followup_max_count, followup_template, wa_instance_id, wa_api_token, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, telegram_type, telegram_bot_token, telegram_phone, telegram_api_id, telegram_api_hash, telegram_session, telegram_chat_id, widget_position, widget_agent_name, widget_operator_name, widget_auto_open, widget_open_delay, widget_color_header_bg, widget_color_header_text, widget_greeting, widget_avatar_agent, widget_avatar_operator, created_at")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: false })
+      : withPositionPrimary;
 
   const withDelay = withPosition.error?.message.includes("widget_position")
     ? await supabase
         .from("agents")
         .select("id, name, system_prompt, model, temperature, is_active, active_channels, channel_delays, human_handoff_duration, limit_agent_messages, limit_client_messages, limit_total_messages, split_messages, split_pause_min_sec, split_pause_max_sec, followup_enabled, followup_interval_hours, followup_max_count, followup_template, wa_instance_id, wa_api_token, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, telegram_type, telegram_bot_token, telegram_phone, telegram_api_id, telegram_api_hash, telegram_session, telegram_chat_id, widget_agent_name, widget_operator_name, widget_auto_open, widget_open_delay, widget_color_header_bg, widget_color_header_text, widget_greeting, widget_avatar_agent, widget_avatar_operator, created_at")
         .eq("user_id", userId)
+        .is("system_role", null)
         .order("created_at", { ascending: false })
+        .then(async (res) =>
+          res.error && isMissingSystemRoleColumnError(res.error.message)
+            ? supabase
+                .from("agents")
+                .select("id, name, system_prompt, model, temperature, is_active, active_channels, channel_delays, human_handoff_duration, limit_agent_messages, limit_client_messages, limit_total_messages, split_messages, split_pause_min_sec, split_pause_max_sec, followup_enabled, followup_interval_hours, followup_max_count, followup_template, wa_instance_id, wa_api_token, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, telegram_type, telegram_bot_token, telegram_phone, telegram_api_id, telegram_api_hash, telegram_session, telegram_chat_id, widget_agent_name, widget_operator_name, widget_auto_open, widget_open_delay, widget_color_header_bg, widget_color_header_text, widget_greeting, widget_avatar_agent, widget_avatar_operator, created_at")
+                .eq("user_id", userId)
+                .order("created_at", { ascending: false })
+            : res,
+        )
     : withPosition;
 
   const rows =
@@ -174,7 +225,17 @@ async function loadBaseAgentRows(supabase: ReturnType<typeof createSupabaseAdmin
           .from("agents")
           .select("id, name, system_prompt, model, temperature, is_active, active_channels, split_messages, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, created_at")
           .eq("user_id", userId)
+          .is("system_role", null)
           .order("created_at", { ascending: false })
+          .then(async (res) =>
+            res.error && isMissingSystemRoleColumnError(res.error.message)
+              ? supabase
+                  .from("agents")
+                  .select("id, name, system_prompt, model, temperature, is_active, active_channels, split_messages, wa_phone_number, wa_is_active, tg_bot_username, tg_is_active, created_at")
+                  .eq("user_id", userId)
+                  .order("created_at", { ascending: false })
+              : res,
+          )
       : withDelay;
 
   const listed = rows.error?.message?.includes("split_messages")
@@ -182,7 +243,17 @@ async function loadBaseAgentRows(supabase: ReturnType<typeof createSupabaseAdmin
         .from("agents")
         .select("id, name, system_prompt, model, temperature, is_active, active_channels, created_at")
         .eq("user_id", userId)
+        .is("system_role", null)
         .order("created_at", { ascending: false })
+        .then(async (res) =>
+          res.error && isMissingSystemRoleColumnError(res.error.message)
+            ? supabase
+                .from("agents")
+                .select("id, name, system_prompt, model, temperature, is_active, active_channels, created_at")
+                .eq("user_id", userId)
+                .order("created_at", { ascending: false })
+            : res,
+        )
     : rows;
 
   if (listed.error) {
@@ -575,7 +646,15 @@ export async function listAgents(): Promise<AgentRecord[]> {
 export async function getDashboardCounts() {
   const supabase = createSupabaseAdminClient();
   const [agents, conversations, messages] = await Promise.all([
-    supabase.from("agents").select("id", { count: "exact", head: true }),
+    supabase
+      .from("agents")
+      .select("id", { count: "exact", head: true })
+      .is("system_role", null)
+      .then(async (res) =>
+        res.error && isMissingSystemRoleColumnError(res.error.message)
+          ? supabase.from("agents").select("id", { count: "exact", head: true })
+          : res,
+      ),
     supabase.from("conversations").select("id", { count: "exact", head: true }),
     supabase.from("messages").select("id", { count: "exact", head: true }),
   ]);

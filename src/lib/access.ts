@@ -19,15 +19,24 @@ export function canUseModule(access: AccountAccess, module: AccessModule) {
   return access.allowedModules.includes(module);
 }
 
-/** Серверная проверка перед вставкой агента. Админ не ограничен. */
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
+
+/** Серверная проверка перед вставкой агента. Админ не ограничен. Системные агенты поддержки не учитываются. */
 export async function assertCanCreateAgent(userId: string) {
   const access = await readAccess(userId);
   if (access.isAdmin || !Number.isFinite(access.maxAgents)) return;
 
   const admin = createSupabaseAdminClient();
-  const { count, error } = await admin.from("agents").select("id", { count: "exact", head: true }).eq("user_id", userId);
-  if (error) throw new Error(error.message);
-  if ((count ?? 0) >= access.maxAgents) throw new Error(AGENT_LIMIT_MESSAGE);
+  let result = await admin
+    .from("agents")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .is("system_role", null);
+  if (result.error && isMissingSystemRoleColumnError(result.error.message)) {
+    result = await admin.from("agents").select("id", { count: "exact", head: true }).eq("user_id", userId);
+  }
+  if (result.error) throw new Error(result.error.message);
+  if ((result.count ?? 0) >= access.maxAgents) throw new Error(AGENT_LIMIT_MESSAGE);
 }
 
 async function readProfileAccess(userId: string): Promise<{ tier_agents: AgentTier; is_admin: boolean }> {

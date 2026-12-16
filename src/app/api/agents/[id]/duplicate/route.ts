@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { AGENT_LIMIT_MESSAGE, assertCanCreateAgent } from "@/lib/access";
 import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
 import { DEFAULT_ACTIVE_CHANNELS, normalizeAgentModel, readAgentType } from "@/lib/agent-models";
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { DEFAULT_VOICE_CONFIG, normalizeVoiceModel, readVoiceConfig } from "@/lib/voice/types";
 
@@ -270,12 +271,22 @@ export async function POST(
     await assertCanCreateAgent(userId);
 
     const admin = createSupabaseAdminClient();
-    const { data: source, error: sourceError } = await admin
+    let sourceQuery = await admin
       .from("agents")
       .select("*")
       .eq("id", id)
       .eq("user_id", userId)
+      .is("system_role", null)
       .maybeSingle();
+    if (sourceQuery.error && isMissingSystemRoleColumnError(sourceQuery.error.message)) {
+      sourceQuery = await admin
+        .from("agents")
+        .select("*")
+        .eq("id", id)
+        .eq("user_id", userId)
+        .maybeSingle();
+    }
+    const { data: source, error: sourceError } = sourceQuery;
 
     if (sourceError) {
       throw new Error(sourceError.message);

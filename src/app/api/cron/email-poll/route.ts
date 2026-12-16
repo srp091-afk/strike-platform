@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 
 import { pollAgentInbox } from "@/lib/email-channel";
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export const maxDuration = 60;
@@ -20,7 +21,16 @@ export async function GET(request: NextRequest) {
   }
 
   const supabase = createSupabaseAdminClient();
-  const { data, error } = await supabase.from("agents").select(COLUMNS).eq("email_enabled", true).not("email_address", "is", null);
+  let query = await supabase
+    .from("agents")
+    .select(COLUMNS)
+    .eq("email_enabled", true)
+    .not("email_address", "is", null)
+    .is("system_role", null);
+  if (query.error && isMissingSystemRoleColumnError(query.error.message)) {
+    query = await supabase.from("agents").select(COLUMNS).eq("email_enabled", true).not("email_address", "is", null);
+  }
+  const { data, error } = query;
   if (error) {
     const message = /email_|schema cache/i.test(error.message) ? "Примените миграцию 20261122_agent_viber_email.sql." : error.message;
     console.error("[cron email]", message);

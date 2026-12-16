@@ -7,6 +7,7 @@ import { interpolatePrompt } from "@/lib/utils/prompt-parser";
 import { loadAgentHumanize } from "@/lib/agents/humanize";
 import { attachSiteContext, readLinkMemory } from "@/lib/agents/link-chat";
 import { replyChunks, sleep, splitPauseMs, systemPromptWithSplit } from "@/lib/reply";
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export const maxDuration = 120;
@@ -139,18 +140,36 @@ async function loadPlaygroundAgent(
   supabase: ReturnType<typeof createSupabaseAdminClient>,
   agentId: string,
 ) {
-  const withDelay = await supabase
+  let withDelay = await supabase
     .from("agents")
     .select("id, name, system_prompt, model, temperature, is_active, split_messages, split_pause_min_sec, split_pause_max_sec, channel_delays")
     .eq("id", agentId)
+    .is("system_role", null)
     .maybeSingle();
+  if (withDelay.error && isMissingSystemRoleColumnError(withDelay.error.message)) {
+    withDelay = await supabase
+      .from("agents")
+      .select("id, name, system_prompt, model, temperature, is_active, split_messages, split_pause_min_sec, split_pause_max_sec, channel_delays")
+      .eq("id", agentId)
+      .maybeSingle();
+  }
   if (!withDelay.error) return withDelay;
 
   const withSplit = await supabase
     .from("agents")
     .select("id, name, system_prompt, model, temperature, is_active, split_messages, split_pause_min_sec, split_pause_max_sec")
     .eq("id", agentId)
-    .maybeSingle();
+    .is("system_role", null)
+    .maybeSingle()
+    .then(async (res) =>
+      res.error && isMissingSystemRoleColumnError(res.error.message)
+        ? supabase
+            .from("agents")
+            .select("id, name, system_prompt, model, temperature, is_active, split_messages, split_pause_min_sec, split_pause_max_sec")
+            .eq("id", agentId)
+            .maybeSingle()
+        : res,
+    );
 
   if (!withSplit.error || !withSplit.error.message.includes("split_messages")) {
     return { data: withSplit.data ? { ...withSplit.data, channel_delays: null } : null, error: withSplit.error };
@@ -160,7 +179,13 @@ async function loadPlaygroundAgent(
     .from("agents")
     .select("id, name, system_prompt, model, temperature, is_active")
     .eq("id", agentId)
-    .maybeSingle();
+    .is("system_role", null)
+    .maybeSingle()
+    .then(async (res) =>
+      res.error && isMissingSystemRoleColumnError(res.error.message)
+        ? supabase.from("agents").select("id, name, system_prompt, model, temperature, is_active").eq("id", agentId).maybeSingle()
+        : res,
+    );
 
   return {
     data: fallback.data ? { ...fallback.data, split_messages: null, channel_delays: null } : null,

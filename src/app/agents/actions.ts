@@ -23,6 +23,7 @@ import { readViberBotName, readViberToken } from "@/lib/viber";
 import { readGa4MeasurementId, readYmCounterId } from "@/lib/widget-analytics";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { assertCanCreateAgent } from "@/lib/access";
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { EVOLUTION_TOKEN, isEvolutionInstance } from "@/lib/evolution-api";
 import { ensureGreenIncomingWebhook, getGreenPhone } from "@/lib/green-api";
 import { leadEmailSettingsSchema } from "@/lib/lead-notify";
@@ -625,16 +626,44 @@ async function persistAgent(formData: FormData): Promise<SaveState> {
     const messengerRequested = fields.messengerEnabled;
     let agentId = fields.id;
     if (fields.id) {
-      const updated = await supabase
+      let updated = await supabase
         .from("agents")
         .update(payload)
         .eq("id", fields.id)
         .eq("user_id", userId)
+        .is("system_role", null)
         .select("id")
         .maybeSingle();
+      if (updated.error && isMissingSystemRoleColumnError(updated.error.message)) {
+        updated = await supabase
+          .from("agents")
+          .update(payload)
+          .eq("id", fields.id)
+          .eq("user_id", userId)
+          .select("id")
+          .maybeSingle();
+      }
       const updateFallback = updated.error ? dropUnavailableColumns(payload, updated.error.message, { emailRequested, webhookRequested, amoRequested, pipedriveRequested, bitrixRequested, yclientsRequested, dikidiRequested, stripeRequested, yookassaRequested, prodamusRequested, paymentCopyRequested, analyticsRequested, smsRequested, viberRequested, mailChannelRequested, messengerRequested }) : null;
       const retried = updateFallback
-        ? await supabase.from("agents").update(updateFallback).eq("id", fields.id).eq("user_id", userId).select("id").maybeSingle()
+        ? await supabase
+            .from("agents")
+            .update(updateFallback)
+            .eq("id", fields.id)
+            .eq("user_id", userId)
+            .is("system_role", null)
+            .select("id")
+            .maybeSingle()
+            .then(async (res) =>
+              res.error && isMissingSystemRoleColumnError(res.error.message)
+                ? supabase
+                    .from("agents")
+                    .update(updateFallback)
+                    .eq("id", fields.id)
+                    .eq("user_id", userId)
+                    .select("id")
+                    .maybeSingle()
+                : res,
+            )
         : updated;
 
       if (retried.error) {
@@ -951,10 +980,13 @@ export async function deleteAgent(formData: FormData) {
 
   const supabase = createSupabaseAdminClient();
   const userId = await getEffectiveUserId();
-  const { error } = await supabase.from("agents").delete().eq("id", id).eq("user_id", userId);
+  let deleted = await supabase.from("agents").delete().eq("id", id).eq("user_id", userId).is("system_role", null);
+  if (deleted.error && isMissingSystemRoleColumnError(deleted.error.message)) {
+    deleted = await supabase.from("agents").delete().eq("id", id).eq("user_id", userId);
+  }
 
-  if (error) {
-    throw new Error(error.message);
+  if (deleted.error) {
+    throw new Error(deleted.error.message);
   }
 
   revalidatePath("/dashboard");
@@ -970,7 +1002,18 @@ export async function reorderAgents(ids: string[]): Promise<{ ok: boolean; error
   const supabase = createSupabaseAdminClient();
   const userId = await getEffectiveUserId();
   const results = await Promise.all(
-    ids.map((id, index) => supabase.from("agents").update({ order_index: index }).eq("id", id).eq("user_id", userId)),
+    ids.map(async (id, index) => {
+      const res = await supabase
+        .from("agents")
+        .update({ order_index: index })
+        .eq("id", id)
+        .eq("user_id", userId)
+        .is("system_role", null);
+      if (res.error && isMissingSystemRoleColumnError(res.error.message)) {
+        return supabase.from("agents").update({ order_index: index }).eq("id", id).eq("user_id", userId);
+      }
+      return res;
+    }),
   );
   const failed = results.find((result) => result.error);
   if (failed?.error) {

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export type BillingTransaction = {
@@ -62,7 +63,17 @@ export async function getBillingOverview(userId: string): Promise<BillingOvervie
       .select("id", { count: "exact", head: true })
       .eq("user_id", userId)
       .gte("created_at", startOfMonthIso()),
-    admin.from("agents").select("id", { count: "exact", head: true }).eq("user_id", userId),
+    admin
+      .from("agents")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId)
+      .is("system_role", null)
+      .then(async (res) => {
+        if (res.error && isMissingSystemRoleColumnError(res.error.message)) {
+          return admin.from("agents").select("id", { count: "exact", head: true }).eq("user_id", userId);
+        }
+        return res;
+      }),
     admin.from("ad_projects").select("id", { count: "exact", head: true }).eq("user_id", userId),
     admin.from("landings").select("id", { count: "exact", head: true }).eq("user_id", userId),
     admin

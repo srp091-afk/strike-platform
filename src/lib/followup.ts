@@ -12,6 +12,7 @@ import { humanizePrompt, humanizeText } from "@/lib/agents/humanize-text";
 import { getOpenAI } from "@/lib/openai";
 import { assertCanSpendAgentReply, CreditsExhaustedError, readUsageTokens, spendAgentReply } from "@/lib/strike-credits";
 import { sleep, stripMarkdown } from "@/lib/reply";
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { sendTwilioSms } from "@/lib/twilio-sms";
 import { sendMessengerMessage } from "@/lib/messenger";
 import { sendViberMessage } from "@/lib/viber";
@@ -123,22 +124,56 @@ export async function runFollowups(supabase: AdminClient): Promise<FollowupSumma
   const mailColumns =
     "viber_enabled, viber_auth_token, viber_bot_name, email_enabled, email_address, email_password, email_smtp_host, email_smtp_port";
   const messengerColumns = "fb_messenger_enabled, fb_page_access_token";
-  const withMessenger = await supabase
+  let withMessenger = await supabase
     .from("agents")
     .select(`${baseColumns}, ${smsColumns}, ${mailColumns}, ${messengerColumns}`)
-    .eq("followup_enabled", true);
+    .eq("followup_enabled", true)
+    .is("system_role", null);
+  if (withMessenger.error && isMissingSystemRoleColumnError(withMessenger.error.message)) {
+    withMessenger = await supabase
+      .from("agents")
+      .select(`${baseColumns}, ${smsColumns}, ${mailColumns}, ${messengerColumns}`)
+      .eq("followup_enabled", true);
+  }
   const withChannels =
     withMessenger.error && /fb_messenger_|fb_page_|schema cache/i.test(withMessenger.error.message)
-      ? await supabase.from("agents").select(`${baseColumns}, ${smsColumns}, ${mailColumns}`).eq("followup_enabled", true)
+      ? await supabase
+          .from("agents")
+          .select(`${baseColumns}, ${smsColumns}, ${mailColumns}`)
+          .eq("followup_enabled", true)
+          .is("system_role", null)
+          .then(async (res) =>
+            res.error && isMissingSystemRoleColumnError(res.error.message)
+              ? supabase.from("agents").select(`${baseColumns}, ${smsColumns}, ${mailColumns}`).eq("followup_enabled", true)
+              : res,
+          )
       : withMessenger;
   const channelMissing =
     withChannels.error && /viber_|email_enabled|email_address|email_password|email_smtp|schema cache/i.test(withChannels.error.message);
   const withSms = channelMissing
-    ? await supabase.from("agents").select(`${baseColumns}, ${smsColumns}`).eq("followup_enabled", true)
+    ? await supabase
+        .from("agents")
+        .select(`${baseColumns}, ${smsColumns}`)
+        .eq("followup_enabled", true)
+        .is("system_role", null)
+        .then(async (res) =>
+          res.error && isMissingSystemRoleColumnError(res.error.message)
+            ? supabase.from("agents").select(`${baseColumns}, ${smsColumns}`).eq("followup_enabled", true)
+            : res,
+        )
     : withChannels;
   const agentsResult =
     withSms.error && /twilio_sms_|twilio_account_sid|twilio_auth_token|schema cache/i.test(withSms.error.message)
-      ? await supabase.from("agents").select(baseColumns).eq("followup_enabled", true)
+      ? await supabase
+          .from("agents")
+          .select(baseColumns)
+          .eq("followup_enabled", true)
+          .is("system_role", null)
+          .then(async (res) =>
+            res.error && isMissingSystemRoleColumnError(res.error.message)
+              ? supabase.from("agents").select(baseColumns).eq("followup_enabled", true)
+              : res,
+          )
       : withSms;
   if (agentsResult.error) throw new Error(agentsResult.error.message);
   const agents = agentsResult.data;

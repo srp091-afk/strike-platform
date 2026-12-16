@@ -8,6 +8,7 @@ import { interpolatePrompt } from "@/lib/utils/prompt-parser";
 import { loadAgentHumanize } from "@/lib/agents/humanize";
 import { attachSiteContext } from "@/lib/agents/link-chat";
 import { replyChunks, sleep, systemPromptWithSplit } from "@/lib/reply";
+import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { appendWidgetReply, openWidgetThread, readVisitorId, type WidgetThread } from "@/lib/widget-inbox";
 import type { NotifyChat } from "@/lib/notify-manager";
@@ -55,17 +56,35 @@ export async function POST(request: NextRequest) {
   }
 
   const supabase = createSupabaseAdminClient();
-  const withWidget = await supabase
+  let withWidget = await supabase
     .from("agents")
     .select("id, user_id, system_prompt, model, temperature, is_active, active_channels, split_messages, channel_delays, widget_greeting, widget_operator_name")
     .eq("id", agentId)
+    .is("system_role", null)
     .maybeSingle();
+  if (withWidget.error && isMissingSystemRoleColumnError(withWidget.error.message)) {
+    withWidget = await supabase
+      .from("agents")
+      .select("id, user_id, system_prompt, model, temperature, is_active, active_channels, split_messages, channel_delays, widget_greeting, widget_operator_name")
+      .eq("id", agentId)
+      .maybeSingle();
+  }
   const loaded = withWidget.error?.message.includes("widget_") || withWidget.error?.message.includes("channel_delays")
     ? await supabase
         .from("agents")
         .select("id, user_id, system_prompt, model, temperature, is_active, active_channels, split_messages")
         .eq("id", agentId)
+        .is("system_role", null)
         .maybeSingle()
+        .then(async (res) =>
+          res.error && isMissingSystemRoleColumnError(res.error.message)
+            ? supabase
+                .from("agents")
+                .select("id, user_id, system_prompt, model, temperature, is_active, active_channels, split_messages")
+                .eq("id", agentId)
+                .maybeSingle()
+            : res,
+        )
     : withWidget;
   const agent = loaded.data;
   const error = loaded.error;
