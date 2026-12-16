@@ -187,6 +187,9 @@ export async function captureVoiceLead(input: {
   let crmSaved = false;
   let notified = false;
   const admin = createSupabaseAdminClient();
+  const startedAtIso = session.startedAt || new Date().toISOString();
+  const startedMs = Date.parse(startedAtIso);
+  const durationSec = Number.isFinite(startedMs) ? Math.max(0, Math.round((Date.now() - startedMs) / 1000)) : 0;
 
   const crmTask = (async () => {
     if (!agent.config.crm_leads_enabled) {
@@ -236,6 +239,9 @@ export async function captureVoiceLead(input: {
             extractedData: parsed.extracted_data,
           },
           notes,
+          voiceSessionId: session.id,
+          callDurationSec: durationSec,
+          callTranscript: input.transcript,
         });
       }
       return;
@@ -295,6 +301,9 @@ export async function captureVoiceLead(input: {
           extractedData: parsed.extracted_data,
         },
         notes,
+        voiceSessionId: session.id,
+        callDurationSec: durationSec,
+        callTranscript: input.transcript,
       });
     } else if (inserted.error) {
       console.error("[voice lead] site_submissions insert", inserted.error.message);
@@ -351,10 +360,6 @@ export async function captureVoiceLead(input: {
         }),
     );
   }
-
-  const startedAtIso = session.startedAt || new Date().toISOString();
-  const startedMs = Date.parse(startedAtIso);
-  const durationSec = Number.isFinite(startedMs) ? Math.max(0, Math.round((Date.now() - startedMs) / 1000)) : 0;
 
   tasks.push(
     dispatchVoiceLeadCaptured({

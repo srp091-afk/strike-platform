@@ -1,0 +1,451 @@
+"use client";
+
+import {
+  FileUp,
+  Link2,
+  Loader2,
+  MessageSquare,
+  Mic,
+  Paperclip,
+  Send,
+  Square,
+  StickyNote,
+  Unlink,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import TextareaAutosize from "react-textarea-autosize";
+
+import { crmFetch } from "@/components/crm/crm-api";
+import type { CrmLinkedConversation } from "@/lib/crm/timeline-types";
+
+type ComposerMode = "note" | "voice" | "file" | "reply";
+
+const PROVIDER_LABELS: Record<string, string> = {
+  whatsapp: "WhatsApp",
+  telegram: "Telegram",
+  instagram: "Instagram",
+  widget: "Виджет",
+  viber: "Viber",
+  sms: "SMS",
+  email: "Email",
+  messenger: "Messenger",
+};
+
+type DealComposerProps = {
+  dealId: string;
+  linkedConversation: CrmLinkedConversation | null;
+  uploadingFiles: boolean;
+  onSendNote: (body: string) => Promise<boolean>;
+  onSendVoiceNote: (blob: Blob, durationSec: number) => Promise<boolean>;
+  onUploadFiles: (files: File[]) => Promise<void>;
+  onSendChatReply: (text: string) => Promise<boolean>;
+  onLinkConversation: (conversationId: string | null) => Promise<void>;
+};
+
+export function DealComposer({
+  dealId,
+  linkedConversation,
+  uploadingFiles,
+  onSendNote,
+  onSendVoiceNote,
+  onUploadFiles,
+  onSendChatReply,
+  onLinkConversation,
+}: DealComposerProps) {
+  const [mode, setMode] = useState<ComposerMode>("note");
+  const [noteText, setNoteText] = useState("");
+  const [replyText, setReplyText] = useState("");
+  const [sending, setSending] = useState(false);
+
+  // Voice recording state
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [micError, setMicError] = useState("");
+  const [savingVoice, setSavingVoice] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const startedAtRef = useRef<number>(0);
+  const cancelFlagRef = useRef<boolean>(false);
+
+  // Link chat picker
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [convSearch, setConvSearch] = useState("");
+  const [convOptions, setConvOptions] = useState<CrmLinkedConversation[]>([]);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!recording) return;
+    const timer = window.setInterval(() => {
+      setRecordSeconds(Math.floor((Date.now() - startedAtRef.current) / 1000));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [recording]);
+
+  useEffect(() => {
+    return () => {
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void crmFetch<{ conversations: CrmLinkedConversation[] }>(
+        `/api/crm/deals/${dealId}/conversation?q=${encodeURIComponent(convSearch.trim())}`,
+        { signal: controller.signal },
+      )
+        .then((res) => setConvOptions(res.conversations))
+        .catch(() => {});
+    }, 200);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [dealId, pickerOpen, convSearch]);
+
+  async function submitNote() {
+    const clean = noteText.trim();
+    if (!clean || sending) return;
+    setSending(true);
+    const ok = await onSendNote(clean);
+    if (ok) setNoteText("");
+    setSending(false);
+  }
+
+  async function submitReply() {
+    const clean = replyText.trim();
+    if (!clean || sending) return;
+    setSending(true);
+    const ok = await onSendChatReply(clean);
+    if (ok) setReplyText("");
+    setSending(false);
+  }
+
+  async function startRecording() {
+    setMicError("");
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setMicError("Запись с микрофона не поддерживается в этом браузере.");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+
+      const preferredTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
+      const mimeType = preferredTypes.find((type) =>
+        typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(type),
+      );
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+
+      chunksRef.current = [];
+      cancelFlagRef.current = false;
+      startedAtRef.current = Date.now();
+      setRecordSeconds(0);
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunksRef.current.push(event.data);
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+        setRecording(false);
+
+        if (cancelFlagRef.current || chunksRef.current.length === 0) {
+          chunksRef.current = [];
+          return;
+        }
+
+        const durationSec = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
+        const blob = new Blob(chunksRef.current, {
+          type: recorder.mimeType || mimeType || "audio/webm",
+        });
+        chunksRef.current = [];
+
+        setSavingVoice(true);
+        void onSendVoiceNote(blob, durationSec).finally(() => setSavingVoice(false));
+      };
+
+      recorderRef.current = recorder;
+      recorder.start(250);
+      setRecording(true);
+    } catch {
+      setMicError("Нет доступа к микрофону. Разрешите доступ в настройках браузера.");
+    }
+  }
+
+  function stopAndSaveRecording() {
+    cancelFlagRef.current = false;
+    recorderRef.current?.stop();
+  }
+
+  function cancelRecording() {
+    cancelFlagRef.current = true;
+    recorderRef.current?.stop();
+  }
+
+  const mm = String(Math.floor(recordSeconds / 60)).padStart(2, "0");
+  const ss = String(recordSeconds % 60).padStart(2, "0");
+
+  return (
+    <div className="border-t border-zinc-200/80 bg-zinc-50/60 px-5 py-3.5">
+      {/* Переключатель режимов композера */}
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 rounded-xl bg-zinc-200/60 p-0.5 text-[12px]">
+          {(
+            [
+              ["note", "Заметка", StickyNote],
+              ["voice", "Голос", Mic],
+              ["file", "Файл", Paperclip],
+              ["reply", "Написать клиенту", MessageSquare],
+            ] as const
+          ).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setMode(id)}
+              className={`inline-flex items-center gap-1.5 rounded-[9px] px-2.5 py-1 transition-colors ${
+                mode === id
+                  ? "bg-white font-medium text-zinc-950 shadow-xs"
+                  : "text-zinc-600 hover:text-zinc-900"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        {linkedConversation ? (
+          <div className="flex items-center gap-1.5 text-[11.5px] text-zinc-500">
+            <span>
+              {PROVIDER_LABELS[linkedConversation.provider] ?? linkedConversation.provider}
+            </span>
+            <button
+              type="button"
+              title="Отвязать диалог"
+              onClick={() => void onLinkConversation(null)}
+              className="text-zinc-400 hover:text-[#cf0234]"
+            >
+              <Unlink className="h-3 w-3" />
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      {mode === "note" ? (
+        <div className="flex items-end gap-2">
+          <TextareaAutosize
+            minRows={2}
+            maxRows={5}
+            value={noteText}
+            onChange={(e) => setNoteText(e.target.value)}
+            placeholder="Напишите внутреннюю заметку по сделке… (Enter — сохранить)"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void submitNote();
+              }
+            }}
+            className="w-full resize-none rounded-xl border border-zinc-200 bg-white px-3 py-2 text-[13px] text-zinc-950 outline-none placeholder:text-zinc-400"
+          />
+          <button
+            type="button"
+            disabled={sending || !noteText.trim()}
+            onClick={() => void submitNote()}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-zinc-900 text-white hover:bg-[#cf0234] disabled:opacity-40"
+          >
+            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+          </button>
+        </div>
+      ) : null}
+
+      {mode === "voice" ? (
+        <div className="rounded-xl border border-zinc-200 bg-white p-3">
+          {savingVoice ? (
+            <div className="flex items-center gap-2 text-[13px] text-zinc-600">
+              <Loader2 className="h-4 w-4 animate-spin text-[#cf0234]" />
+              <span>Сохраняем аудио и расшифровываем речь…</span>
+            </div>
+          ) : recording ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#cf0234]" />
+                <span className="font-mono text-[13.5px] font-semibold text-zinc-950">
+                  {mm}:{ss}
+                </span>
+                <span className="text-[12px] text-zinc-500">Идёт запись…</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={cancelRecording}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-zinc-200 px-2.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Отмена</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={stopAndSaveRecording}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#cf0234] px-3 text-[12px] font-medium text-white hover:bg-[#b5022d]"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  <span>Сохранить и расшифровать</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-[12.5px] text-zinc-500">
+                Запишите голосовую заметку — текст появится автоматически
+              </span>
+              <button
+                type="button"
+                onClick={() => void startRecording()}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#cf0234] px-3 text-[12.5px] font-medium text-white hover:bg-[#b5022d]"
+              >
+                <Mic className="h-3.5 w-3.5" />
+                <span>Начать запись</span>
+              </button>
+            </div>
+          )}
+          {micError ? (
+            <p className="mt-2 text-[12px] font-medium text-[#cf0234]">{micError}</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {mode === "file" ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-zinc-300 bg-white px-4 py-3">
+          <div className="flex items-center gap-2.5 text-[12.5px] text-zinc-600">
+            <FileUp className="h-4 w-4 text-zinc-400" />
+            <span>
+              {uploadingFiles
+                ? "Загружаем файлы…"
+                : "Выберите файлы или перетащите их прямо на ленту (до 20 МБ)"}
+            </span>
+          </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp"
+            className="hidden"
+            onChange={(e) => {
+              const selected = Array.from(e.target.files ?? []);
+              e.target.value = "";
+              if (selected.length > 0) void onUploadFiles(selected);
+            }}
+          />
+          <button
+            type="button"
+            disabled={uploadingFiles}
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-900 hover:bg-zinc-50 disabled:opacity-60"
+          >
+            {uploadingFiles ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            <span>Выбрать файлы</span>
+          </button>
+        </div>
+      ) : null}
+
+      {mode === "reply" ? (
+        linkedConversation ? (
+          <div className="space-y-1.5">
+            <p className="text-[11.5px] text-zinc-500">
+              Ответ уйдёт клиенту в{" "}
+              <strong className="text-zinc-800">
+                {PROVIDER_LABELS[linkedConversation.provider] ?? linkedConversation.provider}
+              </strong>
+            </p>
+            <div className="flex items-end gap-2">
+              <TextareaAutosize
+                minRows={2}
+                maxRows={5}
+                value={replyText}
+                onChange={(e) => setReplyText(e.target.value)}
+                placeholder={`Написать в ${PROVIDER_LABELS[linkedConversation.provider] ?? linkedConversation.provider}…`}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.ctrlKey || e.metaKey || !e.shiftKey)) {
+                    e.preventDefault();
+                    void submitReply();
+                  }
+                }}
+                className="w-full resize-none rounded-xl border border-zinc-200 bg-white px-3 py-2 text-[13px] text-zinc-950 outline-none placeholder:text-zinc-400"
+              />
+              <button
+                type="button"
+                disabled={sending || !replyText.trim()}
+                onClick={() => void submitReply()}
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#cf0234] text-white hover:bg-[#b5022d] disabled:opacity-40"
+              >
+                {sending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-xl border border-zinc-200 bg-white p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[12.5px] text-zinc-600">
+                К сделке пока не привязан диалог из Чатов.
+              </span>
+              <button
+                type="button"
+                onClick={() => setPickerOpen((prev) => !prev)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-3 text-[12px] font-medium text-zinc-900 hover:bg-zinc-50"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                <span>Привязать диалог</span>
+              </button>
+            </div>
+            {pickerOpen ? (
+              <div className="mt-2.5 space-y-2 border-t border-zinc-100 pt-2.5">
+                <input
+                  value={convSearch}
+                  onChange={(e) => setConvSearch(e.target.value)}
+                  placeholder="Поиск диалога по имени или номеру…"
+                  className="h-8 w-full rounded-lg border border-zinc-200 px-2.5 text-[12.5px] outline-none"
+                />
+                <div className="max-h-36 space-y-1 overflow-y-auto">
+                  {convOptions.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        setPickerOpen(false);
+                        void onLinkConversation(c.id);
+                      }}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] hover:bg-zinc-100"
+                    >
+                      <span className="truncate font-medium text-zinc-900">
+                        {c.contactName || c.contactHandle || c.externalChatId}
+                      </span>
+                      <span className="shrink-0 text-[11px] text-zinc-500">
+                        {PROVIDER_LABELS[c.provider] ?? c.provider}
+                      </span>
+                    </button>
+                  ))}
+                  {convOptions.length === 0 ? (
+                    <p className="py-2 text-center text-[12px] text-zinc-400">
+                      Диалоги не найдены.
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        )
+      ) : null}
+    </div>
+  );
+}

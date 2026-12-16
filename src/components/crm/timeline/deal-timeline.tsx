@@ -1,0 +1,572 @@
+"use client";
+
+import {
+  ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FileText,
+  GitCommitHorizontal,
+  Link2,
+  Loader2,
+  MessageCircle,
+  Mic,
+  PhoneCall,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  UploadCloud,
+} from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
+
+import { AiSummaryCard } from "@/components/crm/timeline/ai-summary-card";
+import { AudioPlayer } from "@/components/crm/timeline/audio-player";
+import type {
+  CrmLinkedConversation,
+  CrmTimelineCounts,
+  CrmTimelineFilter,
+  CrmTimelineItem,
+  CrmTimelineResponse,
+} from "@/lib/crm/timeline-types";
+
+const FILTER_TABS: Array<{ id: CrmTimelineFilter; label: string }> = [
+  { id: "all", label: "Всё" },
+  { id: "chats", label: "Чаты" },
+  { id: "calls", label: "Звонки" },
+  { id: "notes", label: "Заметки" },
+  { id: "files", label: "Файлы" },
+  { id: "system", label: "События" },
+];
+
+const PROVIDER_LABELS: Record<string, string> = {
+  whatsapp: "WhatsApp",
+  telegram: "Telegram",
+  instagram: "Instagram",
+  widget: "Виджет",
+  viber: "Viber",
+  sms: "SMS",
+  email: "Email",
+  messenger: "Messenger",
+};
+
+type DealTimelineProps = {
+  filter: CrmTimelineFilter;
+  items: CrmTimelineItem[];
+  countsByFilter: CrmTimelineCounts;
+  latestAiSummary: CrmTimelineResponse["latestAiSummary"];
+  suggestedConversation: CrmLinkedConversation | null;
+  loading: boolean;
+  generatingSummary: boolean;
+  retranscribingId: string | null;
+  error: string;
+  onChangeFilter: (filter: CrmTimelineFilter) => void;
+  onGenerateSummary: () => void;
+  onLinkSuggestedConversation: (conversationId: string) => void;
+  onDeleteActivity: (activityId: string) => void;
+  onRetranscribeVoice: (activityId: string) => void;
+  onDropFiles: (files: File[]) => void;
+};
+
+export function DealTimeline({
+  filter,
+  items,
+  countsByFilter,
+  latestAiSummary,
+  suggestedConversation,
+  loading,
+  generatingSummary,
+  retranscribingId,
+  error,
+  onChangeFilter,
+  onGenerateSummary,
+  onLinkSuggestedConversation,
+  onDeleteActivity,
+  onRetranscribeVoice,
+  onDropFiles,
+}: DealTimelineProps) {
+  const [dragOver, setDragOver] = useState(false);
+
+  return (
+    <div
+      className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("Files")) {
+          event.preventDefault();
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (event.currentTarget === event.target) {
+          setDragOver(false);
+        }
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragOver(false);
+        const dropped = Array.from(event.dataTransfer.files);
+        if (dropped.length > 0) onDropFiles(dropped);
+      }}
+    >
+      {/* Шапка фильтров + кнопка AI-сводки */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/80 px-5 py-3">
+        <div className="flex flex-wrap items-center gap-1">
+          {FILTER_TABS.map((tab) => {
+            const count = countsByFilter[tab.id] ?? 0;
+            const active = filter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onChangeFilter(tab.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] transition-colors ${
+                  active
+                    ? "bg-zinc-900 font-medium text-white"
+                    : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                }`}
+              >
+                <span>{tab.label}</span>
+                {count > 0 ? (
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
+                      active ? "bg-white/20 text-white" : "bg-zinc-100 text-zinc-500"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          disabled={generatingSummary}
+          onClick={onGenerateSummary}
+          className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[12px] font-medium text-zinc-900 transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-60"
+        >
+          {generatingSummary ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-600" />
+          ) : (
+            <Sparkles className="h-3.5 w-3.5 text-[#cf0234]" />
+          )}
+          <span>{latestAiSummary ? "AI-сводка" : "Сделать AI-сводку"}</span>
+        </button>
+      </div>
+
+      {/* Плашка предложенного чата */}
+      {suggestedConversation ? (
+        <div className="mx-5 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5 text-[12.5px]">
+          <div className="flex min-w-0 items-center gap-2 text-zinc-700">
+            <MessageCircle className="h-4 w-4 shrink-0 text-zinc-500" />
+            <span className="truncate">
+              Найден диалог в{" "}
+              <strong>
+                {PROVIDER_LABELS[suggestedConversation.provider] ?? suggestedConversation.provider}
+              </strong>
+              {suggestedConversation.contactName ? ` (${suggestedConversation.contactName})` : ""}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onLinkSuggestedConversation(suggestedConversation.id)}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-zinc-900 px-2.5 text-[11.5px] font-medium text-white hover:bg-[#cf0234]"
+          >
+            <Link2 className="h-3 w-3" />
+            <span>Привязать</span>
+          </button>
+        </div>
+      ) : null}
+
+      {/* AI-сводка */}
+      {latestAiSummary ? (
+        <AiSummaryCard
+          summary={latestAiSummary}
+          generating={generatingSummary}
+          onRegenerate={onGenerateSummary}
+        />
+      ) : null}
+
+      {/* Хронологическая лента */}
+      <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+        {error ? (
+          <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[12.5px] text-[#cf0234]">
+            <span>{error}</span>
+          </p>
+        ) : null}
+
+        {loading && items.length === 0 ? (
+          <div className="flex items-center gap-2 py-8 text-[13px] text-zinc-500">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>Загружаем ленту событий…</span>
+          </div>
+        ) : null}
+
+        {!loading && items.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-zinc-200 px-5 py-12 text-center text-[13px] text-zinc-400">
+            <span>Событий пока нет. Добавьте заметку, голосовую, файл или перетащите документ сюда.</span>
+          </div>
+        ) : null}
+
+        {items.map((item) => {
+          if (item.kind === "chat_message") {
+            return <ChatMessageRow key={item.id} item={item} />;
+          }
+          if (item.kind === "call") {
+            return <VoiceCallRow key={item.id} item={item} />;
+          }
+          if (item.activityType === "note_text") {
+            return (
+              <TextNoteRow
+                key={item.id}
+                item={item}
+                onDelete={() => onDeleteActivity(item.id)}
+              />
+            );
+          }
+          if (item.activityType === "note_voice") {
+            return (
+              <VoiceNoteRow
+                key={item.id}
+                item={item}
+                retranscribing={retranscribingId === item.id}
+                onRetranscribe={() => onRetranscribeVoice(item.id)}
+                onDelete={() => onDeleteActivity(item.id)}
+              />
+            );
+          }
+          if (item.activityType === "file") {
+            return (
+              <FileAttachmentRow
+                key={item.id}
+                item={item}
+                onDelete={() => onDeleteActivity(item.id)}
+              />
+            );
+          }
+          return <SystemEventRow key={item.id} item={item} />;
+        })}
+      </div>
+
+      {/* Drag & drop overlay */}
+      {dragOver ? (
+        <div className="pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#cf0234] bg-white/90 backdrop-blur-xs">
+          <UploadCloud className="h-8 w-8 text-[#cf0234]" />
+          <p className="mt-2 text-[14px] font-semibold text-zinc-900">
+            <span>Отпустите файл, чтобы прикрепить к сделке</span>
+          </p>
+          <p className="mt-0.5 text-[12px] text-zinc-500">
+            <span>PDF, DOC, XLS, PPT, изображения до 20 МБ</span>
+          </p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function formatTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString("ru-RU", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(".0", "")} МБ`;
+}
+
+function TextNoteRow({
+  item,
+  onDelete,
+}: {
+  item: Extract<CrmTimelineItem, { kind: "activity" }>;
+  onDelete: () => void;
+}) {
+  return (
+    <article className="group rounded-2xl border border-zinc-200/80 bg-amber-50/35 px-4 py-3">
+      <div className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-500">
+        <div className="flex items-center gap-2">
+          <span className="font-medium text-zinc-800">{item.authorName || "Заметка"}</span>
+          <span>·</span>
+          <span>{formatTime(item.createdAt)}</span>
+        </div>
+        <button
+          type="button"
+          aria-label="Удалить заметку"
+          onClick={onDelete}
+          className="text-zinc-400 opacity-0 transition-opacity hover:text-[#cf0234] group-hover:opacity-100"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <p className="mt-1.5 whitespace-pre-wrap text-[13.5px] leading-relaxed text-zinc-900">
+        <span>{item.body}</span>
+      </p>
+    </article>
+  );
+}
+
+function VoiceNoteRow({
+  item,
+  retranscribing,
+  onRetranscribe,
+  onDelete,
+}: {
+  item: Extract<CrmTimelineItem, { kind: "activity" }>;
+  retranscribing: boolean;
+  onRetranscribe: () => void;
+  onDelete: () => void;
+}) {
+  const attachment = item.attachments[0] ?? null;
+  const failed = item.metadata.transcriptionFailed === true;
+  const durationSec =
+    attachment?.durationSec ??
+    (typeof item.metadata.durationSec === "number" ? item.metadata.durationSec : null);
+
+  return (
+    <article className="group rounded-2xl border border-zinc-200/80 bg-white px-4 py-3">
+      <div className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-500">
+        <div className="flex items-center gap-1.5">
+          <Mic className="h-3.5 w-3.5 text-[#cf0234]" />
+          <span className="font-medium text-zinc-800">
+            {item.authorName || "Голосовая заметка"}
+          </span>
+          <span>·</span>
+          <span>{formatTime(item.createdAt)}</span>
+        </div>
+        <button
+          type="button"
+          aria-label="Удалить голосовую заметку"
+          onClick={onDelete}
+          className="text-zinc-400 opacity-0 transition-opacity hover:text-[#cf0234] group-hover:opacity-100"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {attachment?.signedUrl ? (
+        <div className="mt-2.5">
+          <AudioPlayer src={attachment.signedUrl} initialDurationSec={durationSec} />
+        </div>
+      ) : null}
+
+      {item.body ? (
+        <p className="mt-2 whitespace-pre-wrap text-[13px] leading-relaxed text-zinc-700">
+          <span>{item.body}</span>
+        </p>
+      ) : failed ? (
+        <div className="mt-2 flex items-center justify-between gap-2 text-[12px] text-zinc-500">
+          <span>Расшифровка не удалась. Аудиозапись сохранена.</span>
+          <button
+            type="button"
+            disabled={retranscribing}
+            onClick={onRetranscribe}
+            className="inline-flex items-center gap-1 font-medium text-[#cf0234] hover:underline disabled:opacity-60"
+          >
+            {retranscribing ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <RefreshCw className="h-3 w-3" />
+            )}
+            <span>Повторить</span>
+          </button>
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
+function FileAttachmentRow({
+  item,
+  onDelete,
+}: {
+  item: Extract<CrmTimelineItem, { kind: "activity" }>;
+  onDelete: () => void;
+}) {
+  const att = item.attachments[0] ?? null;
+  if (!att) return null;
+  const isImage = att.mimeType.startsWith("image/") && Boolean(att.signedUrl);
+
+  return (
+    <article className="group rounded-2xl border border-zinc-200/80 bg-white px-4 py-3">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-600">
+            <FileText className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-[13px] font-medium text-zinc-900">
+              <span>{att.fileName}</span>
+            </p>
+            <p className="text-[11.5px] text-zinc-400">
+              <span>
+                {formatBytes(att.sizeBytes)} · {item.authorName ? `${item.authorName} · ` : ""}
+                {formatTime(item.createdAt)}
+              </span>
+            </p>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {att.signedUrl ? (
+            <a
+              href={att.signedUrl}
+              target="_blank"
+              rel="noreferrer"
+              download={att.fileName}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12px] font-medium text-zinc-800 hover:bg-zinc-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Скачать</span>
+            </a>
+          ) : null}
+          <button
+            type="button"
+            aria-label="Удалить файл"
+            onClick={onDelete}
+            className="grid h-8 w-8 place-items-center rounded-lg text-zinc-400 opacity-0 transition-opacity hover:bg-rose-50 hover:text-[#cf0234] group-hover:opacity-100"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {isImage && att.signedUrl ? (
+        <a href={att.signedUrl} target="_blank" rel="noreferrer" className="mt-2.5 block">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={att.signedUrl}
+            alt={att.fileName}
+            className="max-h-48 rounded-xl border border-zinc-200/80 object-contain"
+          />
+        </a>
+      ) : null}
+    </article>
+  );
+}
+
+function ChatMessageRow({
+  item,
+}: {
+  item: Extract<CrmTimelineItem, { kind: "chat_message" }>;
+}) {
+  const isClient = item.role === "user";
+  const channelLabel = PROVIDER_LABELS[item.provider] ?? item.provider;
+
+  return (
+    <div className={`flex flex-col ${isClient ? "items-start" : "items-end"}`}>
+      <div
+        className={`max-w-[85%] rounded-2xl border px-3.5 py-2.5 text-[13px] leading-relaxed ${
+          isClient
+            ? "border-zinc-200/80 bg-zinc-50 text-zinc-900"
+            : "border-zinc-900 bg-zinc-900 text-white"
+        }`}
+      >
+        <p className="whitespace-pre-wrap">
+          <span>{item.body}</span>
+        </p>
+      </div>
+      <div className="mt-1 flex items-center gap-2 text-[11px] text-zinc-400">
+        <span>
+          {isClient ? "Клиент" : "Оператор / Агент"} · {channelLabel} · {formatTime(item.createdAt)}
+        </span>
+        <Link
+          href={`/chats?conversation=${item.conversationId}`}
+          className="inline-flex items-center gap-0.5 text-zinc-500 hover:text-[#cf0234]"
+        >
+          <span>Открыть в Чатах</span>
+          <ArrowUpRight className="h-3 w-3" />
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function VoiceCallRow({
+  item,
+}: {
+  item: Extract<CrmTimelineItem, { kind: "call" }>;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <article className="rounded-2xl border border-zinc-200/80 bg-white px-4 py-3">
+      <div className="flex items-center justify-between gap-2 text-[12px]">
+        <div className="flex items-center gap-2">
+          <PhoneCall className="h-3.5 w-3.5 text-[#cf0234]" />
+          <span className="font-medium text-zinc-900">
+            {item.authorName || "Звонок голосового агента"}
+          </span>
+          {item.durationSec > 0 ? (
+            <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] text-zinc-600">
+              {item.durationSec} сек
+            </span>
+          ) : null}
+        </div>
+        <span className="text-[11px] text-zinc-400">{formatTime(item.createdAt)}</span>
+      </div>
+
+      {item.recordingUrl ? (
+        <div className="mt-2.5">
+          <AudioPlayer src={item.recordingUrl} initialDurationSec={item.durationSec} />
+        </div>
+      ) : null}
+
+      {item.transcript.length > 0 ? (
+        <div className="mt-2.5">
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex items-center gap-1 text-[12px] font-medium text-zinc-600 hover:text-zinc-950"
+          >
+            <span>Транскрипт звонка ({item.transcript.length})</span>
+            {expanded ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
+
+          {expanded ? (
+            <div className="mt-2 space-y-1.5 rounded-xl border border-zinc-100 bg-zinc-50/70 p-3 text-[12.5px]">
+              {item.transcript.map((entry, idx) => (
+                <p key={idx} className="leading-snug text-zinc-800">
+                  <span className="font-semibold text-zinc-950">
+                    {entry.role === "user" ? "Клиент: " : "Агент: "}
+                  </span>
+                  <span>{entry.text}</span>
+                </p>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : item.summary ? (
+        <p className="mt-2 whitespace-pre-wrap text-[12.5px] text-zinc-600">
+          <span>{item.summary}</span>
+        </p>
+      ) : null}
+    </article>
+  );
+}
+
+function SystemEventRow({
+  item,
+}: {
+  item: Extract<CrmTimelineItem, { kind: "activity" }>;
+}) {
+  return (
+    <div className="flex items-center justify-center gap-2 py-1 text-[11.5px] text-zinc-400">
+      <GitCommitHorizontal className="h-3.5 w-3.5 shrink-0" />
+      <span>{item.body || (item.activityType === "deal_created" ? "Сделка создана" : "Событие")}</span>
+      <span>·</span>
+      <span>{formatTime(item.createdAt)}</span>
+    </div>
+  );
+}

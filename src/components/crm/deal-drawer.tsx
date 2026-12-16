@@ -15,9 +15,19 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { crmFetch, sourceAppearance } from "@/components/crm/crm-api";
+import { DealComposer } from "@/components/crm/timeline/deal-composer";
+import { DealTimeline } from "@/components/crm/timeline/deal-timeline";
+import type {
+  CrmAiSummarySections,
+  CrmLinkedConversation,
+  CrmTimelineCounts,
+  CrmTimelineFilter,
+  CrmTimelineItem,
+  CrmTimelineResponse,
+} from "@/lib/crm/timeline-types";
 import { CRM_CURRENCIES, type CrmContact, type CrmDeal, type CrmPipeline, type CrmStage } from "@/lib/crm/types";
 
 type DealDrawerProps = {
@@ -34,6 +44,15 @@ type DealDrawerProps = {
   onContactUpdated: (contact: CrmContact) => void;
 };
 
+const EMPTY_COUNTS: CrmTimelineCounts = {
+  all: 0,
+  chats: 0,
+  calls: 0,
+  notes: 0,
+  files: 0,
+  system: 0,
+};
+
 export function DealDrawer({
   deal,
   pipeline,
@@ -46,10 +65,9 @@ export function DealDrawer({
   const [title, setTitle] = useState(deal.title);
   const [amount, setAmount] = useState(deal.amount > 0 ? String(deal.amount) : "");
   const [currency, setCurrency] = useState(deal.currency);
-  const [notes, setNotes] = useState(deal.notes ?? "");
-  const [noteState, setNoteState] = useState("");
   const [tagDraft, setTagDraft] = useState("");
   const [attributionOpen, setAttributionOpen] = useState(false);
+  const [answersOpen, setAnswersOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState(false);
 
@@ -59,6 +77,22 @@ export function DealDrawer({
   const [contactCompany, setContactCompany] = useState(deal.contact?.company ?? "");
   const [contactSaving, setContactSaving] = useState(false);
 
+  // Timeline state (Карточка 2.0)
+  const [timelineFilter, setTimelineFilter] = useState<CrmTimelineFilter>("all");
+  const [timelineItems, setTimelineItems] = useState<CrmTimelineItem[]>([]);
+  const [countsByFilter, setCountsByFilter] = useState<CrmTimelineCounts>(EMPTY_COUNTS);
+  const [linkedConversation, setLinkedConversation] = useState<CrmLinkedConversation | null>(null);
+  const [suggestedConversation, setSuggestedConversation] =
+    useState<CrmLinkedConversation | null>(null);
+  const [latestAiSummary, setLatestAiSummary] =
+    useState<CrmTimelineResponse["latestAiSummary"]>(null);
+  const [timelineLoading, setTimelineLoading] = useState(true);
+  const [timelineError, setTimelineError] = useState("");
+  const [timelineRefreshNonce, setTimelineRefreshNonce] = useState(0);
+  const [generatingSummary, setGeneratingSummary] = useState(false);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [retranscribingId, setRetranscribingId] = useState<string | null>(null);
+
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") onClose();
@@ -66,6 +100,29 @@ export function DealDrawer({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void crmFetch<CrmTimelineResponse>(
+      `/api/crm/deals/${deal.id}/timeline?filter=${encodeURIComponent(timelineFilter)}&limit=80`,
+      { signal: controller.signal },
+    )
+      .then((res) => {
+        setTimelineItems(res.items);
+        setCountsByFilter(res.countsByFilter);
+        setLinkedConversation(res.linkedConversation);
+        setSuggestedConversation(res.suggestedConversation);
+        setLatestAiSummary(res.latestAiSummary);
+        setTimelineError("");
+        setTimelineLoading(false);
+      })
+      .catch((err) => {
+        if ((err as { name?: string }).name === "AbortError") return;
+        setTimelineError(err instanceof Error ? err.message : "Не удалось загрузить ленту.");
+        setTimelineLoading(false);
+      });
+    return () => controller.abort();
+  }, [deal.id, deal.stageId, deal.amount, deal.lostReason, timelineFilter, timelineRefreshNonce]);
 
   const activeStages = pipeline.stages.filter((s) => s.stageType === "active");
   const wonStage = pipeline.stages.find((s) => s.stageType === "won") ?? null;
@@ -84,6 +141,11 @@ export function DealDrawer({
   const utmEntries = Object.entries(deal.utm).filter(([, value]) => Boolean(value));
   const answerItems = deal.answers.items ?? [];
   const extractedEntries = Object.entries(deal.answers.extractedData ?? {});
+  const hasFormAnswers =
+    answerItems.length > 0 ||
+    extractedEntries.length > 0 ||
+    Boolean(deal.answers.resultText) ||
+    Boolean(deal.answers.eventReason);
 
   async function commitContactField(patch: {
     name?: string;
@@ -140,6 +202,154 @@ export function DealDrawer({
     void onSaveDeal(deal.id, { tags: nextTags }, (item) => ({ ...item, tags: nextTags }));
   }
 
+  const bumpTimeline = useCallback(() => {
+    setTimelineRefreshNonce((n) => n + 1);
+  }, []);
+
+  async function handleSendNote(body: string) {
+    setTimelineError("");
+    try {
+      await crmFetch<{ item: CrmTimelineItem }>(`/api/crm/deals/${deal.id}/notes`, {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      });
+      bumpTimeline();
+      return true;
+    } catch (err) {
+      setTimelineError(err instanceof Error ? err.message : "Не удалось сохранить заметку.");
+      return false;
+    }
+  }
+
+  async function handleSendVoiceNote(blob: Blob, durationSec: number) {
+    setTimelineError("");
+    try {
+      const form = new FormData();
+      form.append("audio", blob, "voice-note.webm");
+      form.append("durationSec", String(durationSec));
+      await crmFetch<{ item: CrmTimelineItem }>(`/api/crm/deals/${deal.id}/voice-notes`, {
+        method: "POST",
+        body: form,
+      });
+      bumpTimeline();
+      return true;
+    } catch (err) {
+      setTimelineError(
+        err instanceof Error ? err.message : "Не удалось сохранить голосовую заметку.",
+      );
+      return false;
+    }
+  }
+
+  async function handleUploadFiles(files: File[]) {
+    if (files.length === 0 || uploadingFiles) return;
+    setTimelineError("");
+    setUploadingFiles(true);
+    try {
+      const form = new FormData();
+      for (const file of files) {
+        form.append("files", file);
+      }
+      await crmFetch<{ items: CrmTimelineItem[] }>(`/api/crm/deals/${deal.id}/files`, {
+        method: "POST",
+        body: form,
+      });
+      bumpTimeline();
+    } catch (err) {
+      setTimelineError(err instanceof Error ? err.message : "Не удалось загрузить файл.");
+    } finally {
+      setUploadingFiles(false);
+    }
+  }
+
+  async function handleSendChatReply(text: string) {
+    setTimelineError("");
+    try {
+      await crmFetch<{ item: CrmTimelineItem }>(`/api/crm/deals/${deal.id}/reply`, {
+        method: "POST",
+        body: JSON.stringify({ text }),
+      });
+      bumpTimeline();
+      return true;
+    } catch (err) {
+      setTimelineError(err instanceof Error ? err.message : "Не удалось отправить ответ.");
+      return false;
+    }
+  }
+
+  async function handleLinkConversation(conversationId: string | null) {
+    setTimelineError("");
+    try {
+      const res = await crmFetch<{
+        conversationId: string | null;
+        linkedConversation: CrmLinkedConversation | null;
+      }>(`/api/crm/deals/${deal.id}/conversation`, {
+        method: "PATCH",
+        body: JSON.stringify({ conversationId }),
+      });
+      setLinkedConversation(res.linkedConversation);
+      if (conversationId) setSuggestedConversation(null);
+      bumpTimeline();
+    } catch (err) {
+      setTimelineError(err instanceof Error ? err.message : "Не удалось привязать диалог.");
+    }
+  }
+
+  async function handleDeleteActivity(activityId: string) {
+    setTimelineError("");
+    const prev = timelineItems;
+    setTimelineItems((curr) => curr.filter((item) => item.id !== activityId));
+    try {
+      await crmFetch(`/api/crm/deals/${deal.id}/activities/${activityId}`, {
+        method: "DELETE",
+      });
+      bumpTimeline();
+    } catch (err) {
+      setTimelineItems(prev);
+      setTimelineError(err instanceof Error ? err.message : "Не удалось удалить запись.");
+    }
+  }
+
+  async function handleRetranscribeVoice(activityId: string) {
+    setTimelineError("");
+    setRetranscribingId(activityId);
+    try {
+      await crmFetch<{ item: CrmTimelineItem }>(
+        `/api/crm/deals/${deal.id}/activities/${activityId}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ action: "retranscribe" }),
+        },
+      );
+      bumpTimeline();
+    } catch (err) {
+      setTimelineError(err instanceof Error ? err.message : "Не удалось расшифровать аудио.");
+    } finally {
+      setRetranscribingId(null);
+    }
+  }
+
+  async function handleGenerateSummary() {
+    if (generatingSummary) return;
+    setTimelineError("");
+    setGeneratingSummary(true);
+    try {
+      const res = await crmFetch<{
+        summary: {
+          id: string;
+          createdAt: string;
+          authorName: string | null;
+          sections: CrmAiSummarySections;
+        };
+      }>(`/api/crm/deals/${deal.id}/ai-summary`, { method: "POST" });
+      setLatestAiSummary(res.summary);
+    } catch (err) {
+      setTimelineError(err instanceof Error ? err.message : "Не удалось создать AI-сводку.");
+    } finally {
+      setGeneratingSummary(false);
+    }
+  }
+
   return (
     <div className="fixed inset-0 z-[80] flex justify-end">
       <button
@@ -149,9 +359,9 @@ export function DealDrawer({
         onClick={onClose}
       />
 
-      <aside className="studio-ink relative flex h-full w-full max-w-[820px] flex-col overflow-hidden bg-white text-zinc-950 shadow-2xl">
+      <aside className="studio-ink relative flex h-full w-full max-w-[980px] flex-col overflow-hidden bg-white text-zinc-950 shadow-2xl">
         {/* Шапка карточки */}
-        <header className="flex items-start justify-between gap-4 border-b border-zinc-200/80 px-5 py-4">
+        <header className="flex items-start justify-between gap-4 border-b border-zinc-200/80 px-5 py-3.5">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span
@@ -188,7 +398,7 @@ export function DealDrawer({
               onKeyDown={(event) => {
                 if (event.key === "Enter") (event.target as HTMLInputElement).blur();
               }}
-              className="mt-1.5 w-full rounded-lg border border-transparent px-1.5 py-1 -mx-1.5 text-[20px] font-semibold tracking-tight text-zinc-950 outline-none transition-colors hover:border-zinc-200 focus:border-zinc-300"
+              className="mt-1 w-full rounded-lg border border-transparent px-1.5 py-0.5 -mx-1.5 text-[19px] font-semibold tracking-tight text-zinc-950 outline-none transition-colors hover:border-zinc-200 focus:border-zinc-300"
             />
           </div>
 
@@ -203,7 +413,7 @@ export function DealDrawer({
         </header>
 
         {/* Прогресс-бар этапов воронки */}
-        <div className="border-b border-zinc-200/80 bg-zinc-50/70 px-5 py-3">
+        <div className="border-b border-zinc-200/80 bg-zinc-50/70 px-5 py-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             {activeStages.map((stage) => {
               const isCurrent = deal.stageId === stage.id;
@@ -214,7 +424,7 @@ export function DealDrawer({
                   onClick={() => {
                     if (stage.id !== deal.stageId) onMoveDeal(deal, stage);
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-all ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-all ${
                     isCurrent
                       ? "border-zinc-900 bg-zinc-900 text-white shadow-xs"
                       : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
@@ -235,7 +445,7 @@ export function DealDrawer({
                 onClick={() => {
                   if (wonStage.id !== deal.stageId) onMoveDeal(deal, wonStage);
                 }}
-                className={`ml-auto inline-flex items-center rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
+                className={`ml-auto inline-flex items-center rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors ${
                   deal.stageId === wonStage.id
                     ? "border-emerald-600 bg-emerald-600 text-white"
                     : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
@@ -251,7 +461,7 @@ export function DealDrawer({
                 onClick={() => {
                   if (lostStage.id !== deal.stageId) onMoveDeal(deal, lostStage);
                 }}
-                className={`inline-flex items-center rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
+                className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors ${
                   deal.stageId === lostStage.id
                     ? "border-[#cf0234] bg-[#cf0234] text-white"
                     : "border-rose-200 bg-rose-50 text-[#cf0234] hover:bg-rose-100"
@@ -263,11 +473,10 @@ export function DealDrawer({
           </div>
         </div>
 
-        {/* Двухколоночный контент */}
-        <div className="grid flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[340px_1fr]">
-          {/* Левая колонка: структура сделки и контакт */}
-          <div className="space-y-5 border-b border-zinc-200/80 p-5 lg:border-b-0 lg:border-r">
-            {/* Бюджет и валюта */}
+        {/* Двухколоночный корпус Карточки 2.0 */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[330px_1fr] lg:overflow-hidden">
+          {/* Левая колонка: структура сделки, контакт, атрибуция */}
+          <div className="space-y-5 border-b border-zinc-200/80 p-5 lg:overflow-y-auto lg:border-b-0 lg:border-r">
             <section>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                 <span>Бюджет</span>
@@ -313,7 +522,6 @@ export function DealDrawer({
               </div>
             </section>
 
-            {/* Контакт */}
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -380,7 +588,7 @@ export function DealDrawer({
                 </label>
               </div>
 
-              {(digits || telegramUrl || contactPhone) ? (
+              {digits || telegramUrl || contactPhone ? (
                 <div className="flex flex-wrap gap-1.5">
                   {digits ? (
                     <a
@@ -423,7 +631,6 @@ export function DealDrawer({
               ) : null}
             </section>
 
-            {/* Теги */}
             <section>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                 <span>Теги</span>
@@ -468,7 +675,63 @@ export function DealDrawer({
               </div>
             </section>
 
-            {/* Сворачиваемая атрибуция */}
+            {hasFormAnswers ? (
+              <section className="rounded-xl border border-zinc-200/80">
+                <button
+                  type="button"
+                  onClick={() => setAnswersOpen((prev) => !prev)}
+                  className="flex w-full items-center justify-between px-3 py-2.5 text-left text-[12.5px] font-medium text-zinc-800"
+                >
+                  <span>Ответы формы / квиза</span>
+                  {answersOpen ? (
+                    <ChevronUp className="h-4 w-4 text-zinc-400" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-zinc-400" />
+                  )}
+                </button>
+                {answersOpen ? (
+                  <div className="space-y-2.5 border-t border-zinc-100 px-3 py-2.5 text-[12px] text-zinc-700">
+                    {deal.answers.eventReason ? (
+                      <div>
+                        <p className="text-[11px] text-zinc-400">Причина передачи</p>
+                        <p className="font-medium text-zinc-900">{deal.answers.eventReason}</p>
+                      </div>
+                    ) : null}
+                    {deal.answers.resultText ? (
+                      <div>
+                        <p className="text-[11px] text-zinc-400">Итог расчёта</p>
+                        <p className="whitespace-pre-wrap">{deal.answers.resultText}</p>
+                      </div>
+                    ) : null}
+                    {answerItems.map((item, idx) => (
+                      <div key={`${item.questionId}-${idx}`}>
+                        <p className="text-[11px] text-zinc-400">{item.questionTitle || "Вопрос"}</p>
+                        <p className="text-zinc-900">{item.answerText || "—"}</p>
+                        {item.fileUrl ? (
+                          <a
+                            href={item.fileUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mt-1 inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#cf0234]"
+                          >
+                            <FileText className="h-3 w-3" />
+                            <span>{item.fileName || "Файл"}</span>
+                          </a>
+                        ) : null}
+                      </div>
+                    ))}
+                    {answerItems.length === 0 &&
+                      extractedEntries.map(([key, value]) => (
+                        <div key={key}>
+                          <p className="text-[11px] text-zinc-400">{key}</p>
+                          <p className="text-zinc-900">{value}</p>
+                        </div>
+                      ))}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+
             <section className="rounded-xl border border-zinc-200/80">
               <button
                 type="button"
@@ -524,8 +787,7 @@ export function DealDrawer({
               ) : null}
             </section>
 
-            {/* Удаление сделки */}
-            <div className="pt-2">
+            <div className="pt-1">
               {confirmDelete ? (
                 <div className="flex items-center gap-3">
                   <button
@@ -556,127 +818,36 @@ export function DealDrawer({
             </div>
           </div>
 
-          {/* Правая колонка: контекст, заметки и задел под таймлайн Фазы 2 */}
-          <div className="space-y-6 p-5">
-            {(answerItems.length > 0 || extractedEntries.length > 0 || deal.answers.resultText || deal.answers.eventReason) ? (
-              <section>
-                <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
-                  <span>Данные формы / агента</span>
-                </h3>
-                <div className="mt-3 space-y-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/50 p-4">
-                  {deal.answers.eventReason ? (
-                    <div>
-                      <p className="text-[11.5px] text-zinc-400">Причина передачи</p>
-                      <p className="mt-0.5 text-[14px] font-medium text-zinc-950">
-                        <span>{deal.answers.eventReason}</span>
-                      </p>
-                    </div>
-                  ) : null}
+          {/* Правая колонка: единый таймлайн событий + мультимодальный композер */}
+          <div className="flex min-h-[460px] flex-col overflow-hidden bg-white">
+            <DealTimeline
+              filter={timelineFilter}
+              items={timelineItems}
+              countsByFilter={countsByFilter}
+              latestAiSummary={latestAiSummary}
+              suggestedConversation={suggestedConversation}
+              loading={timelineLoading}
+              generatingSummary={generatingSummary}
+              retranscribingId={retranscribingId}
+              error={timelineError}
+              onChangeFilter={(next) => setTimelineFilter(next)}
+              onGenerateSummary={() => void handleGenerateSummary()}
+              onLinkSuggestedConversation={(convId) => void handleLinkConversation(convId)}
+              onDeleteActivity={(actId) => void handleDeleteActivity(actId)}
+              onRetranscribeVoice={(actId) => void handleRetranscribeVoice(actId)}
+              onDropFiles={(dropped) => void handleUploadFiles(dropped)}
+            />
 
-                  {deal.answers.resultText ? (
-                    <div>
-                      <p className="text-[11.5px] text-zinc-400">Итог расчёта</p>
-                      <p className="mt-0.5 whitespace-pre-wrap text-[13.5px] text-zinc-800">
-                        <span>{deal.answers.resultText}</span>
-                      </p>
-                    </div>
-                  ) : null}
-
-                  {answerItems.map((item, idx) => (
-                    <div key={`${item.questionId}-${idx}`}>
-                      <p className="text-[11.5px] text-zinc-400">
-                        <span>{item.questionTitle || "Вопрос"}</span>
-                      </p>
-                      <p className="mt-0.5 text-[14px] text-zinc-950">
-                        <span>{item.answerText || "—"}</span>
-                      </p>
-                      {item.fileUrl ? (
-                        <a
-                          href={item.fileUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="mt-1.5 inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#cf0234]"
-                        >
-                          <FileText className="h-3.5 w-3.5" />
-                          <span>{item.fileName || "Открыть файл"}</span>
-                        </a>
-                      ) : null}
-                    </div>
-                  ))}
-
-                  {answerItems.length === 0 &&
-                    extractedEntries.map(([key, value]) => (
-                      <div key={key}>
-                        <p className="text-[11.5px] text-zinc-400">{key}</p>
-                        <p className="mt-0.5 text-[14px] text-zinc-950">{value}</p>
-                      </div>
-                    ))}
-                </div>
-              </section>
-            ) : null}
-
-            <section>
-              <div className="flex items-center justify-between">
-                <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
-                  <span>Заметка менеджера</span>
-                </h3>
-                {noteState ? (
-                  <span className="text-[11.5px] text-zinc-500">{noteState}</span>
-                ) : null}
-              </div>
-              <textarea
-                value={notes}
-                rows={6}
-                placeholder="Зафиксируйте договорённости, бюджет или детали по клиенту…"
-                onChange={(event) => setNotes(event.target.value)}
-                onBlur={() => {
-                  const normalized = notes.trim();
-                  if (normalized === (deal.notes ?? "")) return;
-                  setNoteState("Сохраняем…");
-                  void onSaveDeal(
-                    deal.id,
-                    { notes: normalized || null },
-                    (item) => ({ ...item, notes: normalized || null }),
-                  ).then((saved) => setNoteState(saved ? "Сохранено ✓" : "Ошибка"));
-                }}
-                className="mt-2 w-full resize-y rounded-2xl border border-zinc-200 bg-white p-3.5 text-[13.5px] leading-relaxed text-zinc-950 outline-none"
-              />
-            </section>
-
-            {/* Контейнер активности / истории (задел под Фазу 2) */}
-            <section>
-              <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
-                <span>История и события</span>
-              </h3>
-              <div className="mt-3 space-y-2.5 rounded-2xl border border-zinc-200/80 bg-zinc-50/40 p-4 text-[12.5px] text-zinc-600">
-                <div className="flex items-center justify-between">
-                  <span>Сделка создана</span>
-                  <span className="text-zinc-400">
-                    {new Date(deal.createdAt).toLocaleString("ru-RU")}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>Последнее обновление</span>
-                  <span className="text-zinc-400">
-                    {new Date(deal.updatedAt).toLocaleString("ru-RU")}
-                  </span>
-                </div>
-                {deal.closedAt ? (
-                  <div className="flex items-center justify-between">
-                    <span>Дата закрытия</span>
-                    <span className="text-zinc-400">
-                      {new Date(deal.closedAt).toLocaleString("ru-RU")}
-                    </span>
-                  </div>
-                ) : null}
-                {deal.lostReason ? (
-                  <div className="flex items-center justify-between text-[#cf0234]">
-                    <span>Причина отказа</span>
-                    <span className="font-medium">{deal.lostReason}</span>
-                  </div>
-                ) : null}
-              </div>
-            </section>
+            <DealComposer
+              dealId={deal.id}
+              linkedConversation={linkedConversation}
+              uploadingFiles={uploadingFiles}
+              onSendNote={handleSendNote}
+              onSendVoiceNote={handleSendVoiceNote}
+              onUploadFiles={handleUploadFiles}
+              onSendChatReply={handleSendChatReply}
+              onLinkConversation={handleLinkConversation}
+            />
           </div>
         </div>
       </aside>

@@ -19,6 +19,7 @@ import {
   normalizeStageType,
   normalizeTags,
 } from "@/lib/crm/normalize";
+import { recordDealActivityCore } from "@/lib/crm/timeline";
 import type {
   CrmContact,
   CrmContactWithStats,
@@ -617,6 +618,9 @@ export type IngestLeadInput = {
   notes?: string | null;
   tags?: string[];
   conversationId?: string | null;
+  voiceSessionId?: string | null;
+  callDurationSec?: number | null;
+  callTranscript?: Array<{ role: "user" | "assistant"; text: string }>;
 };
 
 export async function ingestLeadToCrmCore(
@@ -677,6 +681,17 @@ export async function ingestLeadToCrmCore(
       if (title) patch.title = title;
 
       await supabase.from("crm_deals").update(patch).eq("id", dealId).eq("user_id", input.userId);
+      if (input.source === "voice_agent" && input.voiceSessionId) {
+        await recordVoiceCallActivityIfMissing(supabase, {
+          userId: input.userId,
+          dealId,
+          contactId: contact?.id ?? null,
+          voiceSessionId: input.voiceSessionId,
+          durationSec: input.callDurationSec ?? 0,
+          transcript: input.callTranscript ?? [],
+          sourceLabel: input.sourceLabel ?? null,
+        });
+      }
       return { dealId, contactId: contact?.id ?? null, updated: true };
     }
   }
@@ -727,11 +742,76 @@ export async function ingestLeadToCrmCore(
     throwDbError(inserted.error.message);
   }
 
+  const createdDealId = str((inserted.data as Record<string, unknown>).id);
+  await recordDealActivityCore(supabase, {
+    userId: input.userId,
+    dealId: createdDealId,
+    contactId: contact?.id ?? null,
+    type: "deal_created",
+    body: "Сделка создана",
+    metadata: {
+      source: str(input.source) || "manual",
+      sourceLabel: strOrNull(input.sourceLabel),
+      stageName: firstStage.name,
+    },
+    createdAt: nowIso,
+  });
+
+  if (input.source === "voice_agent" && input.voiceSessionId) {
+    await recordVoiceCallActivityIfMissing(supabase, {
+      userId: input.userId,
+      dealId: createdDealId,
+      contactId: contact?.id ?? null,
+      voiceSessionId: input.voiceSessionId,
+      durationSec: input.callDurationSec ?? 0,
+      transcript: input.callTranscript ?? [],
+      sourceLabel: input.sourceLabel ?? null,
+    });
+  }
+
   return {
-    dealId: str((inserted.data as Record<string, unknown>).id),
+    dealId: createdDealId,
     contactId: contact?.id ?? null,
     updated: false,
   };
+}
+
+async function recordVoiceCallActivityIfMissing(
+  supabase: SupabaseClient,
+  input: {
+    userId: string;
+    dealId: string;
+    contactId: string | null;
+    voiceSessionId: string;
+    durationSec: number;
+    transcript: Array<{ role: "user" | "assistant"; text: string }>;
+    sourceLabel: string | null;
+  },
+) {
+  const existing = await supabase
+    .from("crm_activities")
+    .select("id")
+    .eq("user_id", input.userId)
+    .eq("deal_id", input.dealId)
+    .eq("type", "call")
+    .contains("metadata", { voiceSessionId: input.voiceSessionId })
+    .limit(1);
+
+  if (existing.error || (existing.data && existing.data.length > 0)) return;
+
+  await recordDealActivityCore(supabase, {
+    userId: input.userId,
+    dealId: input.dealId,
+    contactId: input.contactId,
+    type: "call",
+    body: input.transcript.map((t) => `${t.role === "user" ? "Клиент" : "Агент"}: ${t.text}`).join("\n").slice(0, 4000),
+    metadata: {
+      voiceSessionId: input.voiceSessionId,
+      durationSec: Math.max(0, Math.round(input.durationSec)),
+      transcript: input.transcript.slice(-40),
+    },
+    authorName: input.sourceLabel || "Голосовой агент",
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1290,7 +1370,22 @@ export async function createDealCore(
     .single();
 
   if (inserted.error) throwDbError(inserted.error.message);
-  return mapDealRow(inserted.data as Record<string, unknown>);
+  const createdDeal = mapDealRow(inserted.data as Record<string, unknown>);
+  await recordDealActivityCore(supabase, {
+    userId,
+    dealId: createdDeal.id,
+    contactId: createdDeal.contactId,
+    type: "deal_created",
+    body: "Сделка создана",
+    metadata: {
+      source: createdDeal.source,
+      stageName: stage.name,
+      amount: createdDeal.amount,
+      currency: createdDeal.currency,
+    },
+    createdAt: createdDeal.createdAt,
+  });
+  return createdDeal;
 }
 
 export async function getDealByIdCore(
@@ -1398,6 +1493,49 @@ export async function updateDealCore(
   if (!updatedRes.data) return null;
 
   const updated = mapDealRow(updatedRes.data as Record<string, unknown>);
+
+  const stageChanged = Boolean(nextStage && nextStage.id !== current.stageId);
+  const amountChanged = patch.amount !== undefined && updated.amount !== current.amount;
+  const lostReasonChanged =
+    patch.lostReason !== undefined && updated.lostReason !== current.lostReason;
+
+  if (stageChanged || amountChanged || lostReasonChanged) {
+    let fromStageName: string | null = null;
+    if (stageChanged) {
+      const prevStageRes = await supabase
+        .from("crm_stages")
+        .select("name")
+        .eq("id", current.stageId)
+        .eq("user_id", userId)
+        .maybeSingle();
+      fromStageName = strOrNull((prevStageRes.data as Record<string, unknown> | null)?.name);
+    }
+
+    await recordDealActivityCore(supabase, {
+      userId,
+      dealId: updated.id,
+      contactId: updated.contactId,
+      type: "stage_change",
+      body: stageChanged
+        ? `Этап: ${fromStageName || "Предыдущий"} → ${nextStage!.name}`
+        : amountChanged
+          ? `Бюджет: ${current.amount} → ${updated.amount} ${updated.currency}`
+          : `Причина отказа: ${updated.lostReason || "снята"}`,
+      metadata: {
+        ...(stageChanged
+          ? {
+              fromStageId: current.stageId,
+              fromStageName,
+              toStageId: nextStage!.id,
+              toStageName: nextStage!.name,
+            }
+          : {}),
+        ...(amountChanged ? { amountFrom: current.amount, amountTo: updated.amount } : {}),
+        ...(updated.lostReason ? { lostReason: updated.lostReason } : {}),
+      },
+      createdAt: updated.updatedAt,
+    });
+  }
 
   // Best-effort backwards sync with legacy site_submissions if linked
   if (updated.legacyLeadId) {
