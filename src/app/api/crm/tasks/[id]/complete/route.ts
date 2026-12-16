@@ -1,5 +1,6 @@
-import { connection } from "next/server";
+import { after, connection } from "next/server";
 
+import { dispatchCrmEvent } from "@/lib/crm/automation-server";
 import { requireCrmUser } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { isCrmUuid } from "@/lib/crm/normalize";
@@ -37,6 +38,32 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
             assigneeName: typeof rawNext.assigneeName === "string" ? rawNext.assigneeName : null,
           }
         : null,
+    });
+
+    after(async () => {
+      const jobs: Promise<void>[] = [
+        dispatchCrmEvent(userId, "task.completed", {
+          taskId: result.task.id,
+          dealId: result.task.dealId,
+          contactId: result.task.contactId,
+          title: result.task.title,
+          resultNote: result.task.resultNote,
+          completedAt: result.task.completedAt,
+        }),
+      ];
+      if (result.nextTask) {
+        jobs.push(
+          dispatchCrmEvent(userId, "task.created", {
+            taskId: result.nextTask.id,
+            dealId: result.nextTask.dealId,
+            contactId: result.nextTask.contactId,
+            type: result.nextTask.type,
+            title: result.nextTask.title,
+            dueAt: result.nextTask.dueAt,
+          }),
+        );
+      }
+      await Promise.all(jobs);
     });
 
     return Response.json(result);

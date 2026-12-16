@@ -4,6 +4,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 import { normalizeAgentModel, readChannelDelays, readHandoffDuration, readMessageLimit } from "@/lib/agent-models";
 import { pauseBotForHandoff, pauseIfBotLoopDetected, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
+import { maybeCreateDealFromChannelMessage } from "@/lib/crm/automation-server";
 import { isEvolutionInstance, sendTextMessage } from "@/lib/evolution-api";
 import { readEvolutionContent, type EvolutionInboundMedia } from "@/lib/evolution-inbound";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
@@ -163,6 +164,16 @@ async function enqueueIncoming(request: NextRequest, body: unknown): Promise<Inc
     return null;
   }
   await markClientReplied(supabase, conversationId);
+  await maybeCreateDealFromChannelMessage({
+    userId: channel.userId,
+    provider: "whatsapp",
+    agentId: channel.agentId,
+    conversationId,
+    contactName: parsed.contactName,
+    contactPhone: phoneFromHandle(parsed.from),
+    contactHandle: parsed.from,
+    messagePreview: previewSeed || "Сообщение",
+  });
 
   if (!channel.canReply) {
     console.log("Остановка: ответы WhatsApp выключены");
@@ -1600,6 +1611,16 @@ async function enqueueEvolutionIncoming(
   });
   if (!claimed) return null;
   await markClientReplied(supabase, conversation.id);
+  await maybeCreateDealFromChannelMessage({
+    userId: channel.userId,
+    provider: "whatsapp",
+    agentId: channel.agentId,
+    conversationId: conversation.id,
+    contactName: parsed.contactName,
+    contactPhone: phoneFromHandle(parsed.from),
+    contactHandle: parsed.from,
+    messagePreview: parsed.text,
+  });
 
   if (!channel.canReply) return null;
   if (await processingLockIsFresh(supabase, conversation.id)) {

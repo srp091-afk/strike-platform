@@ -1,5 +1,6 @@
-import { connection } from "next/server";
+import { after, connection } from "next/server";
 
+import { dispatchCrmEvent } from "@/lib/crm/automation-server";
 import { parseLimit, parseOffset } from "@/lib/crm/core";
 import { requireCrmUser } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
@@ -64,6 +65,18 @@ export async function POST(request: Request) {
       dueAt: typeof body?.dueAt === "string" ? body.dueAt : "",
       createdBy: author.id,
       authorName: author.name,
+    });
+
+    after(async () => {
+      await dispatchCrmEvent(userId, "task.created", {
+        taskId: task.id,
+        dealId: task.dealId,
+        contactId: task.contactId,
+        type: task.type,
+        title: task.title,
+        dueAt: task.dueAt,
+        assigneeId: task.assigneeId,
+      });
     });
 
     return Response.json({ task }, { status: 201 });

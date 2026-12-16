@@ -2,6 +2,7 @@ import "server-only";
 
 import { DEFAULT_WIDGET_SETTINGS, readWidgetText } from "@/lib/agent-models";
 import { readBotFlags } from "@/lib/bot-state";
+import { maybeCreateDealFromChannelMessage } from "@/lib/crm/automation-server";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 type Admin = ReturnType<typeof createSupabaseAdminClient>;
@@ -75,6 +76,16 @@ export async function openWidgetThread(
     status: "sent",
   });
   if (inboundError) throw new Error(inboundError.message);
+
+  await maybeCreateDealFromChannelMessage({
+    userId: input.agent.user_id,
+    provider: "widget",
+    agentId: input.agent.id,
+    conversationId,
+    contactName: guest.name,
+    contactHandle: guest.handle,
+    messagePreview: input.userText,
+  });
 
   const flags = await readBotFlags(supabase, [conversationId]);
   return { conversationId, botActive: flags.get(conversationId) ?? true };

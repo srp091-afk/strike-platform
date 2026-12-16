@@ -628,6 +628,9 @@ export type IngestLeadInput = {
   notes?: string | null;
   tags?: string[];
   conversationId?: string | null;
+  pipelineId?: string | null;
+  stageId?: string | null;
+  customFields?: Record<string, unknown>;
   voiceSessionId?: string | null;
   callDurationSec?: number | null;
   callTranscript?: Array<{ role: "user" | "assistant"; text: string }>;
@@ -636,14 +639,25 @@ export type IngestLeadInput = {
 export async function ingestLeadToCrmCore(
   supabase: SupabaseClient,
   input: IngestLeadInput,
-): Promise<{ dealId: string | null; contactId: string | null; updated: boolean }> {
+): Promise<{
+  dealId: string | null;
+  contactId: string | null;
+  pipelineId?: string | null;
+  stageId?: string | null;
+  updated: boolean;
+}> {
   if (!isCrmUuid(input.userId)) {
-    return { dealId: null, contactId: null, updated: false };
+    return { dealId: null, contactId: null, pipelineId: null, stageId: null, updated: false };
   }
 
-  const { defaultPipeline } = await ensureDefaultPipelineCore(supabase, input.userId, {
+  const { pipelines, defaultPipeline } = await ensureDefaultPipelineCore(supabase, input.userId, {
     skipLegacySync: true,
   });
+
+  const targetPipeline =
+    (input.pipelineId && isCrmUuid(input.pipelineId)
+      ? pipelines.find((p) => p.id === input.pipelineId)
+      : null) ?? defaultPipeline;
 
   const { contact } = await findOrCreateContactCore(supabase, input.userId, {
     name: input.name,
@@ -706,11 +720,29 @@ export async function ingestLeadToCrmCore(
     }
   }
 
-  const firstStage =
-    defaultPipeline.stages.find((s) => s.stageType === "active") ?? defaultPipeline.stages[0];
-  if (!firstStage) {
-    return { dealId: null, contactId: contact?.id ?? null, updated: false };
+  const targetStage =
+    (input.stageId && isCrmUuid(input.stageId)
+      ? targetPipeline.stages.find((s) => s.id === input.stageId)
+      : null) ??
+    targetPipeline.stages.find((s) => s.stageType === "active") ??
+    targetPipeline.stages[0];
+  if (!targetStage) {
+    return {
+      dealId: null,
+      contactId: contact?.id ?? null,
+      pipelineId: targetPipeline.id,
+      stageId: null,
+      updated: false,
+    };
   }
+
+  const customFields =
+    input.customFields && Object.keys(input.customFields).length > 0
+      ? validateAndCoerceCustomFields(
+          input.customFields,
+          await listFieldDefinitionsCore(supabase, input.userId, "deal"),
+        )
+      : {};
 
   const nowIso = new Date().toISOString();
   const rrOwner = await assignNextRoundRobinOwnerCore(supabase, input.userId);
@@ -718,8 +750,8 @@ export async function ingestLeadToCrmCore(
     .from("crm_deals")
     .insert({
       user_id: input.userId,
-      pipeline_id: defaultPipeline.id,
-      stage_id: firstStage.id,
+      pipeline_id: targetPipeline.id,
+      stage_id: targetStage.id,
       contact_id: contact?.id ?? null,
       legacy_lead_id: input.legacyLeadId && isCrmUuid(input.legacyLeadId) ? input.legacyLeadId : null,
       title: buildDealTitle({
@@ -740,6 +772,7 @@ export async function ingestLeadToCrmCore(
       tags: normalizeTags(input.tags),
       conversation_id:
         input.conversationId && isCrmUuid(input.conversationId) ? input.conversationId : null,
+      ...(Object.keys(customFields).length > 0 ? { custom_fields: customFields } : {}),
       ...(rrOwner ? { owner_id: rrOwner.ownerId, owner_name: rrOwner.ownerName } : {}),
       created_at: nowIso,
       updated_at: nowIso,
@@ -749,7 +782,13 @@ export async function ingestLeadToCrmCore(
 
   if (inserted.error) {
     if (inserted.error.code === "23505" && input.legacyLeadId) {
-      return { dealId: null, contactId: contact?.id ?? null, updated: true };
+      return {
+        dealId: null,
+        contactId: contact?.id ?? null,
+        pipelineId: targetPipeline.id,
+        stageId: targetStage.id,
+        updated: true,
+      };
     }
     throwDbError(inserted.error.message);
   }
@@ -764,7 +803,7 @@ export async function ingestLeadToCrmCore(
     metadata: {
       source: str(input.source) || "manual",
       sourceLabel: strOrNull(input.sourceLabel),
-      stageName: firstStage.name,
+      stageName: targetStage.name,
     },
     createdAt: nowIso,
   });
@@ -784,6 +823,8 @@ export async function ingestLeadToCrmCore(
   return {
     dealId: createdDealId,
     contactId: contact?.id ?? null,
+    pipelineId: targetPipeline.id,
+    stageId: targetStage.id,
     updated: false,
   };
 }

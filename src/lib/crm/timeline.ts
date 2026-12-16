@@ -430,7 +430,8 @@ export function mergeAndFilterTimeline(input: {
         (item.activityType === "stage_change" ||
           item.activityType === "deal_created" ||
           item.activityType === "task_created" ||
-          item.activityType === "task_done")
+          item.activityType === "task_done" ||
+          item.activityType === "automation_notice")
       );
     }
     return true;

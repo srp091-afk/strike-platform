@@ -8,6 +8,7 @@ export const CRM_ACTIVITY_TYPES = [
   "ai_summary",
   "task_created",
   "task_done",
+  "automation_notice",
 ] as const;
 
 export type CrmActivityType = (typeof CRM_ACTIVITY_TYPES)[number];

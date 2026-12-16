@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 
 import { normalizeAgentModel, readChannelDelays, readMessageLimit } from "@/lib/agent-models";
 import { pauseIfBotLoopDetected, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
+import { maybeCreateDealFromChannelMessage } from "@/lib/crm/automation-server";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
 import { withKnowledge } from "@/lib/knowledge";
 import { interpolatePrompt } from "@/lib/utils/prompt-parser";
@@ -86,6 +87,15 @@ async function handleUpdate(token: string, body: unknown) {
     contact: message.chatId,
   });
   await markClientReplied(supabase, conversation.id);
+  await maybeCreateDealFromChannelMessage({
+    userId: String(agent.user_id),
+    provider: "telegram",
+    agentId: String(agent.id),
+    conversationId: conversation.id,
+    contactName: message.contactName,
+    contactHandle: message.username || message.chatId,
+    messagePreview: message.text,
+  });
 
   const channelOn =
     !agent.active_channels ||

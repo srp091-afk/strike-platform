@@ -2,7 +2,7 @@ import "server-only";
 
 import { readActiveChannels } from "@/lib/agent-models";
 import type { NotificationSettings } from "@/lib/auth-user";
-import { collectCabinetNotices, type ChannelAlert } from "@/lib/cabinet-notices";
+import { collectCabinetNotices, type CabinetNotice, type ChannelAlert } from "@/lib/cabinet-notices";
 import { readTimeZone } from "@/lib/outreach-schedule";
 import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -19,24 +19,28 @@ export async function readCabinetNotices(userId: string) {
   if (!userId) return [];
   try {
     const admin = createSupabaseAdminClient();
-    const [prefs, credits, subscription, recent, channels] = await Promise.all([
+    const [prefs, credits, subscription, recent, channels, crmNotices] = await Promise.all([
       readPrefs(admin, userId),
       readCredits(admin, userId),
       readSubscription(admin, userId),
       readRecentSubscription(admin, userId),
       readChannelAlerts(admin, userId),
+      readCrmAutomationNotices(admin, userId),
     ]);
-    return collectCabinetNotices({
-      lowBalance: prefs.notifications.lowBalance,
-      subscription: prefs.notifications.subscription,
-      channelAlerts: prefs.notifications.channelAlerts,
-      timezone: prefs.timezone,
-      credits,
-      subscriptionStatus: subscription.status,
-      subscriptionEndsAt: subscription.endsAt,
-      recentSubscriptionAt: recent,
-      channels,
-    });
+    return [
+      ...crmNotices,
+      ...collectCabinetNotices({
+        lowBalance: prefs.notifications.lowBalance,
+        subscription: prefs.notifications.subscription,
+        channelAlerts: prefs.notifications.channelAlerts,
+        timezone: prefs.timezone,
+        credits,
+        subscriptionStatus: subscription.status,
+        subscriptionEndsAt: subscription.endsAt,
+        recentSubscriptionAt: recent,
+        channels,
+      }),
+    ];
   } catch (error) {
     console.error("[notices]", error instanceof Error ? error.message : error);
     return [];
@@ -189,4 +193,40 @@ async function readAgentsWithoutInstagram(
     return [];
   }
   return basic.data ?? [];
+}
+
+async function readCrmAutomationNotices(
+  admin: ReturnType<typeof createSupabaseAdminClient>,
+  userId: string,
+): Promise<CabinetNotice[]> {
+  try {
+    const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const res = await admin
+      .from("crm_activities")
+      .select("id, body, metadata, created_at")
+      .eq("user_id", userId)
+      .eq("type", "automation_notice")
+      .gte("created_at", since)
+      .order("created_at", { ascending: false })
+      .limit(5);
+    if (res.error || !res.data) return [];
+    return res.data.map((row) => {
+      const record = row as Record<string, unknown>;
+      const meta =
+        record.metadata && typeof record.metadata === "object" && !Array.isArray(record.metadata)
+          ? (record.metadata as Record<string, unknown>)
+          : {};
+      const stageName = typeof meta.stageName === "string" ? meta.stageName : "";
+      const body = typeof record.body === "string" ? record.body.trim() : "";
+      return {
+        id: `crm-auto-${String(record.id)}`,
+        tone: "info",
+        title: stageName ? `CRM: ${stageName}` : "Автоматизация CRM",
+        detail: body || "Сработал триггер этапа воронки.",
+        href: "/crm",
+      };
+    });
+  } catch {
+    return [];
+  }
 }

@@ -2,6 +2,7 @@ import { after, type NextRequest } from "next/server";
 
 import { normalizeAgentModel, readActiveChannels, readChannelDelays, readMessageLimit } from "@/lib/agent-models";
 import { pauseIfBotLoopDetected, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
+import { maybeCreateDealFromChannelMessage } from "@/lib/crm/automation-server";
 import { deliverChunk } from "@/lib/deliver";
 import { GRAPH, graphJson, verifySignature } from "@/lib/instagram";
 import { processMessengerWebhook } from "@/lib/messenger-inbound";
@@ -153,6 +154,17 @@ async function handleMessage(message: IncomingEvent) {
     userId: String(agent.user_id),
     conversationId: conversation.id,
     contact: message.senderId,
+  });
+  await maybeCreateDealFromChannelMessage({
+    userId: String(agent.user_id),
+    provider: "instagram",
+    agentId: String(agent.id),
+    conversationId: conversation.id,
+    contactName: conversation.contactName,
+    contactHandle: conversation.contactName?.startsWith("@")
+      ? conversation.contactName
+      : message.senderId,
+    messagePreview: message.text,
   });
 
   if (agent.is_active !== true || !readActiveChannels(agent.active_channels).instagram) return;

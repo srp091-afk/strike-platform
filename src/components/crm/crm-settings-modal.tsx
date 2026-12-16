@@ -4,6 +4,8 @@ import { ArrowDown, ArrowUp, Loader2, Plus, ShieldAlert, Trash2, X } from "lucid
 import { useEffect, useState } from "react";
 
 import { CrmApiError, crmFetch } from "@/components/crm/crm-api";
+import { IntegrationsTab } from "@/components/crm/settings/integrations-tab";
+import { TriggersTab } from "@/components/crm/settings/triggers-tab";
 import type {
   CrmFieldDefinition,
   CrmFieldEntityType,
@@ -18,7 +20,7 @@ import {
   type CrmStageType,
 } from "@/lib/crm/types";
 
-type SettingsTab = "pipelines" | "fields" | "team";
+export type CrmSettingsTab = "pipelines" | "fields" | "team" | "integrations" | "triggers";
 
 type EditableStage = {
   key: string;
@@ -35,7 +37,7 @@ type CrmSettingsModalProps = {
   teamMembers: CrmTeamMember[];
   teamSettings: CrmTeamSettings;
   canManageSettings: boolean;
-  initialTab?: SettingsTab;
+  initialTab?: CrmSettingsTab;
   onClose: () => void;
   onPipelinesChanged: (pipelines: CrmPipeline[], preferredPipelineId?: string) => void;
   onFieldsChanged: (fields: CrmFieldDefinition[]) => void;
@@ -75,7 +77,7 @@ export function CrmSettingsModal({
   onFieldsChanged,
   onTeamSettingsChanged,
 }: CrmSettingsModalProps) {
-  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [tab, setTab] = useState<CrmSettingsTab>(initialTab);
 
   // Pipelines tab state
   const [selectedId, setSelectedId] = useState(
@@ -311,18 +313,20 @@ export function CrmSettingsModal({
         onClick={onClose}
       />
 
-      <div className="studio-ink relative flex max-h-[90vh] w-full max-w-[800px] flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white text-zinc-950 shadow-2xl">
+      <div className="studio-ink relative flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white text-zinc-950 shadow-2xl">
         <header className="flex items-center justify-between border-b border-zinc-200/80 px-6 py-4">
           <div>
             <h2 className="text-[18px] font-semibold tracking-tight text-zinc-950">
               <span>Настройки CRM</span>
             </h2>
-            <div className="mt-2 flex gap-1 rounded-xl bg-zinc-100 p-1">
+            <div className="mt-2 flex flex-wrap gap-1 rounded-xl bg-zinc-100 p-1">
               {(
                 [
                   ["pipelines", "Воронки"],
                   ["fields", "Кастомные поля"],
                   ["team", "Команда и распределение"],
+                  ["integrations", "Интеграции"],
+                  ["triggers", "Автоматизация"],
                 ] as const
               ).map(([id, label]) => (
                 <button
@@ -809,6 +813,22 @@ export function CrmSettingsModal({
                 </div>
               </div>
             </div>
+          ) : null}
+
+          {tab === "integrations" ? (
+            <IntegrationsTab
+              pipelines={pipelines}
+              dealFields={fields.filter((f) => f.entityType === "deal")}
+              canManageSettings={canManageSettings}
+            />
+          ) : null}
+
+          {tab === "triggers" ? (
+            <TriggersTab
+              pipelines={pipelines}
+              activePipelineId={activePipelineId}
+              canManageSettings={canManageSettings}
+            />
           ) : null}
 
           {error ? <p className="mt-4 text-[12.5px] font-medium text-[#cf0234]">{error}</p> : null}

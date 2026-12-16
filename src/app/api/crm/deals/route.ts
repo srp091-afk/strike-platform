@@ -1,5 +1,6 @@
-import { connection } from "next/server";
+import { after, connection } from "next/server";
 
+import { dispatchCrmEvent, runStageTriggers } from "@/lib/crm/automation-server";
 import {
   DEFAULT_DEALS_LIMIT,
   MAX_DEALS_LIMIT,
@@ -85,6 +86,32 @@ export async function POST(request: Request) {
         body?.customFields && typeof body.customFields === "object" && !Array.isArray(body.customFields)
           ? (body.customFields as Record<string, unknown>)
           : undefined,
+    });
+
+    after(async () => {
+      await Promise.all([
+        dispatchCrmEvent(userId, "deal.created", {
+          dealId: deal.id,
+          title: deal.title,
+          amount: deal.amount,
+          currency: deal.currency,
+          pipelineId: deal.pipelineId,
+          stageId: deal.stageId,
+          contactId: deal.contactId,
+          source: deal.source,
+        }),
+        runStageTriggers({
+          userId,
+          dealId: deal.id,
+          pipelineId: deal.pipelineId,
+          stageId: deal.stageId,
+          dealTitle: deal.title,
+          contactId: deal.contactId,
+          contactName: deal.contact?.name ?? null,
+          ownerId: deal.ownerId,
+          ownerName: deal.ownerName,
+        }),
+      ]);
     });
 
     return Response.json({ deal }, { status: 201 });
