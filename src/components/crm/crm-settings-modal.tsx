@@ -42,6 +42,7 @@ type CrmSettingsModalProps = {
   onPipelinesChanged: (pipelines: CrmPipeline[], preferredPipelineId?: string) => void;
   onFieldsChanged: (fields: CrmFieldDefinition[]) => void;
   onTeamSettingsChanged: (settings: CrmTeamSettings) => void;
+  onTelephonyChanged?: () => void;
 };
 
 const FIELD_TYPE_LABELS: Array<{ id: CrmFieldType; label: string }> = [
@@ -76,6 +77,7 @@ export function CrmSettingsModal({
   onPipelinesChanged,
   onFieldsChanged,
   onTeamSettingsChanged,
+  onTelephonyChanged,
 }: CrmSettingsModalProps) {
   const [tab, setTab] = useState<CrmSettingsTab>(initialTab);
 
@@ -819,7 +821,9 @@ export function CrmSettingsModal({
             <IntegrationsTab
               pipelines={pipelines}
               dealFields={fields.filter((f) => f.entityType === "deal")}
+              teamMembers={teamMembers}
               canManageSettings={canManageSettings}
+              onTelephonyChanged={onTelephonyChanged}
             />
           ) : null}
 

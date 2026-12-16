@@ -1,14 +1,26 @@
 "use client";
 
-import { AlertTriangle, ChevronDown, Download, Loader2, Plug, Plus, Settings2, Upload } from "lucide-react";
+import {
+  AlertTriangle,
+  BarChart3,
+  ChevronDown,
+  Download,
+  Loader2,
+  Plug,
+  Plus,
+  Settings2,
+  Upload,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { AnalyticsView } from "@/components/crm/analytics-view";
 import { ContactsView } from "@/components/crm/contacts-view";
 import { CrmApiError, crmDownloadCsv, crmFetch } from "@/components/crm/crm-api";
 import { CrmSettingsModal, type CrmSettingsTab } from "@/components/crm/crm-settings-modal";
 import { CsvImportModal } from "@/components/crm/csv-import-modal";
 import { DealDrawer } from "@/components/crm/deal-drawer";
 import { DealsView, type DealsFilterSnapshot } from "@/components/crm/deals-view";
+import { IncomingCallBanner } from "@/components/crm/incoming-call-banner";
 import { NewDealModal } from "@/components/crm/new-deal-modal";
 import { TasksView } from "@/components/crm/tasks-view";
 import type {
@@ -21,7 +33,7 @@ import type {
 } from "@/lib/crm/phase3-types";
 import type { CrmDeal, CrmPipeline, CrmStage } from "@/lib/crm/types";
 
-type CrmTab = "deals" | "tasks" | "contacts";
+type CrmTab = "deals" | "tasks" | "contacts" | "analytics";
 
 export function CrmShell({ viewerId }: { viewerId: string }) {
   const [tab, setTab] = useState<CrmTab>("deals");
@@ -43,6 +55,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
   const [canManageSettings, setCanManageSettings] = useState(true);
   const [fields, setFields] = useState<CrmFieldDefinition[]>([]);
   const [overdueTasksCount, setOverdueTasksCount] = useState(0);
+  const [telephonyEnabled, setTelephonyEnabled] = useState(false);
 
   // Global deal drawer when jumping from Tasks or Contacts
   const [linkedOpenDeal, setLinkedOpenDeal] = useState<CrmDeal | null>(null);
@@ -68,6 +81,12 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
       .catch(() => {});
   }, []);
 
+  const refreshTelephonyStatus = useCallback(() => {
+    void crmFetch<{ telephonyEnabled: boolean }>("/api/crm/telephony/active")
+      .then((res) => setTelephonyEnabled(Boolean(res.telephonyEnabled)))
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     void Promise.all([
@@ -75,8 +94,9 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
       crmFetch<CrmTeamResponse>("/api/crm/team").catch(() => null),
       crmFetch<{ fields: CrmFieldDefinition[] }>("/api/crm/fields?entityType=all").catch(() => null),
       crmFetch<CrmTasksPageResult>("/api/crm/tasks?bucket=overdue&limit=1").catch(() => null),
+      crmFetch<{ telephonyEnabled: boolean }>("/api/crm/telephony/active").catch(() => null),
     ])
-      .then(([pipeRes, teamRes, fieldsRes, tasksRes]) => {
+      .then(([pipeRes, teamRes, fieldsRes, tasksRes, telRes]) => {
         if (cancelled) return;
         setPipelines(pipeRes.pipelines);
         setActivePipelineId((curr) =>
@@ -94,6 +114,9 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
         }
         if (tasksRes) {
           setOverdueTasksCount(tasksRes.counts.overdue);
+        }
+        if (telRes) {
+          setTelephonyEnabled(Boolean(telRes.telephonyEnabled));
         }
         setMigrationRequired(false);
         setError("");
@@ -250,6 +273,20 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             ) : null}
           </div>
 
+          <button
+            type="button"
+            disabled={!activePipelineId}
+            onClick={() => setTab((prev) => (prev === "analytics" ? "deals" : "analytics"))}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-[13px] font-medium transition-colors disabled:opacity-50 ${
+              tab === "analytics"
+                ? "border-zinc-900 bg-zinc-900 text-white"
+                : "border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50"
+            }`}
+          >
+            <BarChart3 className="h-3.5 w-3.5" />
+            <span>Аналитика</span>
+          </button>
+
           {canManageSettings ? (
             <button
               type="button"
@@ -318,6 +355,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             activePipelineId={activePipelineId}
             teamMembers={teamMembers}
             dealFieldDefinitions={dealFieldDefinitions}
+            telephonyEnabled={telephonyEnabled}
             refreshNonce={refreshNonce}
             onSelectPipeline={(id) => setActivePipelineId(id)}
             onQuickCreateDeal={(stageId) => setNewDealStageId(stageId ?? null)}
@@ -330,9 +368,17 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             onOpenDeal={(dealId) => void openDealById(dealId)}
             onCountsChanged={handleTasksCountsChanged}
           />
+        ) : tab === "analytics" ? (
+          <AnalyticsView
+            pipelines={pipelines}
+            initialPipelineId={activePipelineId}
+            teamMembers={teamMembers}
+            onBackToDeals={() => setTab("deals")}
+          />
         ) : (
           <ContactsView
             contactFieldDefinitions={contactFieldDefinitions}
+            telephonyEnabled={telephonyEnabled}
             onOpenDeal={(dealId) => void openDealById(dealId)}
           />
         )
@@ -345,6 +391,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           pipeline={linkedPipeline}
           teamMembers={teamMembers}
           dealFieldDefinitions={dealFieldDefinitions}
+          telephonyEnabled={telephonyEnabled}
           onClose={() => setLinkedOpenDeal(null)}
           onSaveDeal={async (dealId, patch, optimistic) => {
             if (optimistic) setLinkedOpenDeal((prev) => (prev ? optimistic(prev) : prev));
@@ -410,8 +457,14 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           }}
           onFieldsChanged={(nextFields) => setFields(nextFields)}
           onTeamSettingsChanged={(nextSettings) => setTeamSettings(nextSettings)}
+          onTelephonyChanged={refreshTelephonyStatus}
         />
       ) : null}
+
+      <IncomingCallBanner
+        enabled={telephonyEnabled}
+        onOpenDeal={(dealId) => void openDealById(dealId)}
+      />
 
       {importOpen && activePipelineId ? (
         <CsvImportModal

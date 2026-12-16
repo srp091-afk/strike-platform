@@ -501,14 +501,41 @@ function VoiceCallRow({
 }) {
   const [expanded, setExpanded] = useState(false);
 
+  const directionBadge =
+    item.status === "missed"
+      ? { label: "Пропущенный", tone: "bg-rose-50 text-[#cf0234]" }
+      : item.direction === "outbound"
+        ? { label: "Исходящий", tone: "bg-zinc-100 text-zinc-700" }
+        : item.direction === "inbound"
+          ? { label: "Входящий", tone: "bg-emerald-50 text-emerald-700" }
+          : null;
+
+  const sentimentLabel =
+    item.aiSummary?.sentiment === "positive"
+      ? "Позитивная"
+      : item.aiSummary?.sentiment === "negative"
+        ? "Негативная"
+        : "Нейтральная";
+
+  const hasStructuredTranscript = item.transcript.length > 0;
+  const hasPlainTranscript = Boolean(item.plainTranscript);
+
   return (
     <article className="rounded-2xl border border-zinc-200/80 bg-white px-4 py-3">
-      <div className="flex items-center justify-between gap-2 text-[12px]">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+        <div className="flex flex-wrap items-center gap-2">
           <PhoneCall className="h-3.5 w-3.5 text-[#cf0234]" />
           <span className="font-medium text-zinc-900">
-            {item.authorName || "Звонок голосового агента"}
+            {item.authorName || "Звонок"}
           </span>
+          {directionBadge ? (
+            <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${directionBadge.tone}`}>
+              <span>{directionBadge.label}</span>
+            </span>
+          ) : null}
+          {item.phone ? (
+            <span className="text-[11.5px] text-zinc-500">{item.phone}</span>
+          ) : null}
           {item.durationSec > 0 ? (
             <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] text-zinc-600">
               {item.durationSec} сек
@@ -524,14 +551,38 @@ function VoiceCallRow({
         </div>
       ) : null}
 
-      {item.transcript.length > 0 ? (
+      {item.aiSummary ? (
+        <div className="mt-2.5 space-y-1 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2.5 text-[12px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-zinc-900">ИИ-разбор звонка</span>
+            <span className="rounded-md bg-white px-1.5 py-0.5 text-[10.5px] text-zinc-600 ring-1 ring-zinc-200/80">
+              <span>{sentimentLabel}</span>
+            </span>
+          </div>
+          <p className="text-zinc-700">
+            <span>{item.aiSummary.summary}</span>
+          </p>
+          {item.aiSummary.nextStep ? (
+            <p className="text-[11.5px] text-zinc-500">
+              <strong className="font-medium text-zinc-700">Следующий шаг: </strong>
+              <span>{item.aiSummary.nextStep}</span>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {hasStructuredTranscript || hasPlainTranscript ? (
         <div className="mt-2.5">
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
             className="inline-flex items-center gap-1 text-[12px] font-medium text-zinc-600 hover:text-zinc-950"
           >
-            <span>Транскрипт звонка ({item.transcript.length})</span>
+            <span>
+              {hasStructuredTranscript
+                ? `Транскрипт звонка (${item.transcript.length})`
+                : "Расшифровка разговора"}
+            </span>
             {expanded ? (
               <ChevronUp className="h-3.5 w-3.5" />
             ) : (
@@ -541,14 +592,20 @@ function VoiceCallRow({
 
           {expanded ? (
             <div className="mt-2 space-y-1.5 rounded-xl border border-zinc-100 bg-zinc-50/70 p-3 text-[12.5px]">
-              {item.transcript.map((entry, idx) => (
-                <p key={idx} className="leading-snug text-zinc-800">
-                  <span className="font-semibold text-zinc-950">
-                    {entry.role === "user" ? "Клиент: " : "Агент: "}
-                  </span>
-                  <span>{entry.text}</span>
+              {hasStructuredTranscript ? (
+                item.transcript.map((entry, idx) => (
+                  <p key={idx} className="leading-snug text-zinc-800">
+                    <span className="font-semibold text-zinc-950">
+                      {entry.role === "user" ? "Клиент: " : "Агент: "}
+                    </span>
+                    <span>{entry.text}</span>
+                  </p>
+                ))
+              ) : (
+                <p className="whitespace-pre-wrap leading-snug text-zinc-800">
+                  <span>{item.plainTranscript}</span>
                 </p>
-              ))}
+              )}
             </div>
           ) : null}
         </div>

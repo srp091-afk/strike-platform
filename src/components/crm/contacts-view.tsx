@@ -33,11 +33,13 @@ import type {
 
 type ContactsViewProps = {
   contactFieldDefinitions?: CrmFieldDefinition[];
+  telephonyEnabled?: boolean;
   onOpenDeal?: (dealId: string) => void;
 };
 
 export function ContactsView({
   contactFieldDefinitions = [],
+  telephonyEnabled = false,
   onOpenDeal,
 }: ContactsViewProps) {
   const [query, setQuery] = useState("");
@@ -272,6 +274,7 @@ export function ContactsView({
           key={drawerContact === "new" ? "new" : drawerContact.id}
           contact={drawerContact === "new" ? null : drawerContact}
           contactFieldDefinitions={contactFieldDefinitions}
+          telephonyEnabled={telephonyEnabled}
           onClose={() => setDrawerContact(null)}
           onOpenDeal={(dealId) => {
             setDrawerContact(null);
@@ -306,6 +309,7 @@ type ContactDetailDeal = CrmDeal & {
 function ContactDrawer({
   contact,
   contactFieldDefinitions,
+  telephonyEnabled = false,
   onClose,
   onOpenDeal,
   onSaved,
@@ -313,6 +317,7 @@ function ContactDrawer({
 }: {
   contact: CrmContactWithStats | null;
   contactFieldDefinitions: CrmFieldDefinition[];
+  telephonyEnabled?: boolean;
   onClose: () => void;
   onOpenDeal: (dealId: string) => void;
   onSaved: (contact: CrmContact, isNew: boolean) => void;
@@ -333,6 +338,8 @@ function ContactDrawer({
   const [ltvTotal, setLtvTotal] = useState(0);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [calling, setCalling] = useState(false);
+  const [callNote, setCallNote] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -465,15 +472,58 @@ function ContactDrawer({
           </div>
           <div>
             <label className="block text-[12px] font-medium text-zinc-600">Телефон</label>
-            <div className="mt-1 flex items-center gap-2 rounded-xl border border-zinc-200 px-3">
-              <Phone className="h-3.5 w-3.5 text-zinc-400" />
-              <input
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+7..."
-                className="h-9 w-full border-0 bg-transparent text-[13.5px] outline-none"
-              />
+            <div className="mt-1 flex items-center gap-2">
+              <div className="flex flex-1 items-center gap-2 rounded-xl border border-zinc-200 px-3">
+                <Phone className="h-3.5 w-3.5 text-zinc-400" />
+                <input
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+7..."
+                  className="h-9 w-full border-0 bg-transparent text-[13.5px] outline-none"
+                />
+              </div>
+              {phone.trim() ? (
+                telephonyEnabled ? (
+                  <button
+                    type="button"
+                    disabled={calling}
+                    onClick={() => {
+                      setCallNote("");
+                      setCalling(true);
+                      void crmFetch("/api/crm/telephony/call", {
+                        method: "POST",
+                        body: JSON.stringify({
+                          phone: phone.trim(),
+                          contactId: contact?.id ?? null,
+                        }),
+                      })
+                        .then(() => setCallNote("Вызов отправлен на ваш телефон…"))
+                        .catch((err) =>
+                          setCallNote(err instanceof Error ? err.message : "Ошибка звонка."),
+                        )
+                        .finally(() => setCalling(false));
+                    }}
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[#cf0234] px-3 text-[12.5px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-50"
+                  >
+                    <Phone className="h-3.5 w-3.5" />
+                    <span>{calling ? "Набор…" : "Позвонить"}</span>
+                  </button>
+                ) : (
+                  <a
+                    href={`tel:${phone.trim().replace(/\s+/g, "")}`}
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-800 hover:bg-zinc-50"
+                  >
+                    <Phone className="h-3.5 w-3.5" />
+                    <span>Позвонить</span>
+                  </a>
+                )
+              ) : null}
             </div>
+            {callNote ? (
+              <p className="mt-1 text-[11.5px] text-zinc-600">
+                <span>{callNote}</span>
+              </p>
+            ) : null}
           </div>
           <div>
             <label className="block text-[12px] font-medium text-zinc-600">Email</label>

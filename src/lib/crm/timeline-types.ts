@@ -101,6 +101,16 @@ export type CrmTimelineItem =
       durationSec: number;
       recordingUrl: string | null;
       transcript: Array<{ role: "user" | "assistant"; text: string }>;
+      plainTranscript?: string | null;
+      direction?: "inbound" | "outbound" | null;
+      status?: string | null;
+      phone?: string | null;
+      provider?: string | null;
+      aiSummary?: {
+        summary: string;
+        sentiment: "positive" | "neutral" | "negative";
+        nextStep: string;
+      } | null;
       summary: string;
       createdAt: string;
       authorName: string | null;

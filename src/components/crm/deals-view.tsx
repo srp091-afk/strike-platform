@@ -24,6 +24,7 @@ const SOURCE_OPTIONS: Array<{ id: string; label: string }> = [
   { id: "quiz", label: "Квиз" },
   { id: "voice_agent", label: "Голосовой агент" },
   { id: "chat_agent", label: "Чат-агент" },
+  { id: "telephony", label: "Телефония" },
   { id: "import", label: "Импорт" },
   { id: "manual", label: "Вручную" },
   { id: "webhook", label: "Вебхук" },
@@ -42,6 +43,7 @@ type DealsViewProps = {
   activePipelineId: string;
   teamMembers?: CrmTeamMember[];
   dealFieldDefinitions?: CrmFieldDefinition[];
+  telephonyEnabled?: boolean;
   refreshNonce: number;
   onSelectPipeline: (pipelineId: string) => void;
   onQuickCreateDeal: (stageId?: string | null) => void;
@@ -65,6 +67,7 @@ export function DealsView({
   activePipelineId,
   teamMembers = [],
   dealFieldDefinitions = [],
+  telephonyEnabled = false,
   refreshNonce,
   onSelectPipeline,
   onQuickCreateDeal,
@@ -541,6 +544,7 @@ export function DealsView({
           pipeline={activePipeline}
           teamMembers={teamMembers}
           dealFieldDefinitions={dealFieldDefinitions}
+          telephonyEnabled={telephonyEnabled}
           onClose={() => setOpenDealId(null)}
           onSaveDeal={saveDeal}
           onMoveDeal={handleMoveDeal}

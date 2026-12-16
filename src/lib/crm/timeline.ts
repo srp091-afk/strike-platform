@@ -291,6 +291,26 @@ export type RawVoiceCallEntry = {
   agentName: string | null;
 };
 
+export type RawTelephonyCallEntry = {
+  id: string;
+  activityId: string | null;
+  externalCallId: string;
+  direction: "inbound" | "outbound";
+  status: string;
+  phone: string | null;
+  provider: string;
+  durationSec: number;
+  signedUrl: string | null;
+  transcript: string | null;
+  aiSummary: {
+    summary: string;
+    sentiment: "positive" | "neutral" | "negative";
+    nextStep: string;
+  } | null;
+  startedAt: string;
+  ownerName: string | null;
+};
+
 export function mergeAndFilterTimeline(input: {
   activities: CrmActivityRecord[];
   chatMessages: Array<{
@@ -302,6 +322,7 @@ export function mergeAndFilterTimeline(input: {
     createdAt: string;
   }>;
   voiceCalls: RawVoiceCallEntry[];
+  telephonyCalls?: RawTelephonyCallEntry[];
   filter: CrmTimelineFilter;
   limit: number;
 }): {
@@ -313,7 +334,14 @@ export function mergeAndFilterTimeline(input: {
   const callSessionMap = new Map<string, RawVoiceCallEntry>(
     input.voiceCalls.map((vc) => [vc.sessionId, vc]),
   );
+  const telByActivityId = new Map<string, RawTelephonyCallEntry>();
+  const telByExternalId = new Map<string, RawTelephonyCallEntry>();
+  for (const tc of input.telephonyCalls ?? []) {
+    if (tc.activityId) telByActivityId.set(tc.activityId, tc);
+    if (tc.externalCallId) telByExternalId.set(tc.externalCallId, tc);
+  }
   const seenCallSessionIds = new Set<string>();
+  const seenTelIds = new Set<string>();
   const allItems: CrmTimelineItem[] = [];
 
   for (const activity of input.activities) {
@@ -333,8 +361,14 @@ export function mergeAndFilterTimeline(input: {
 
     if (activity.type === "call") {
       const sessionId = strOrNull(activity.metadata.voiceSessionId);
+      const extCallId = strOrNull(activity.metadata.callId);
       const linkedCall = sessionId ? callSessionMap.get(sessionId) ?? null : null;
+      const telCall =
+        telByActivityId.get(activity.id) ??
+        (extCallId ? telByExternalId.get(extCallId) : undefined) ??
+        null;
       if (sessionId) seenCallSessionIds.add(sessionId);
+      if (telCall) seenTelIds.add(telCall.id);
 
       const rawTranscript = Array.isArray(activity.metadata.transcript)
         ? (activity.metadata.transcript as Array<Record<string, unknown>>)
@@ -346,9 +380,21 @@ export function mergeAndFilterTimeline(input: {
         : linkedCall?.transcript ?? [];
 
       const durationSec =
-        typeof activity.metadata.durationSec === "number"
+        typeof activity.metadata.durationSec === "number" && activity.metadata.durationSec > 0
           ? activity.metadata.durationSec
-          : linkedCall?.durationSec ?? 0;
+          : telCall?.durationSec ?? linkedCall?.durationSec ?? 0;
+
+      const metaSummaryRaw = asRecord(activity.metadata.aiSummary);
+      const metaAiSummary = str(metaSummaryRaw.summary)
+        ? {
+            summary: str(metaSummaryRaw.summary),
+            sentiment:
+              metaSummaryRaw.sentiment === "positive" || metaSummaryRaw.sentiment === "negative"
+                ? (metaSummaryRaw.sentiment as "positive" | "negative")
+                : ("neutral" as const),
+            nextStep: str(metaSummaryRaw.nextStep),
+          }
+        : null;
 
       allItems.push({
         id: activity.id,
@@ -356,11 +402,26 @@ export function mergeAndFilterTimeline(input: {
         sessionId,
         durationSec,
         recordingUrl:
-          linkedCall?.recordingUrl ?? strOrNull(activity.metadata.recordingUrl) ?? null,
+          telCall?.signedUrl ??
+          linkedCall?.recordingUrl ??
+          strOrNull(activity.metadata.recordingUrl) ??
+          null,
         transcript: rawTranscript,
+        plainTranscript: telCall?.transcript ?? strOrNull(activity.metadata.plainTranscript),
+        direction:
+          telCall?.direction ??
+          (activity.metadata.direction === "outbound"
+            ? "outbound"
+            : activity.metadata.direction === "inbound"
+              ? "inbound"
+              : null),
+        status: telCall?.status ?? strOrNull(activity.metadata.status),
+        phone: telCall?.phone ?? strOrNull(activity.metadata.phone),
+        provider: telCall?.provider ?? strOrNull(activity.metadata.provider),
+        aiSummary: telCall?.aiSummary ?? metaAiSummary,
         summary: activity.body,
         createdAt: activity.createdAt,
-        authorName: activity.authorName ?? linkedCall?.agentName ?? null,
+        authorName: activity.authorName ?? telCall?.ownerName ?? linkedCall?.agentName ?? null,
       });
       continue;
     }
@@ -390,6 +451,27 @@ export function mergeAndFilterTimeline(input: {
       summary: "",
       createdAt: vc.createdAt,
       authorName: vc.agentName,
+    });
+  }
+
+  for (const tc of input.telephonyCalls ?? []) {
+    if (seenTelIds.has(tc.id)) continue;
+    allItems.push({
+      id: `tel-call:${tc.id}`,
+      kind: "call",
+      sessionId: null,
+      durationSec: tc.durationSec,
+      recordingUrl: tc.signedUrl,
+      transcript: [],
+      plainTranscript: tc.transcript,
+      direction: tc.direction,
+      status: tc.status,
+      phone: tc.phone,
+      provider: tc.provider,
+      aiSummary: tc.aiSummary,
+      summary: tc.direction === "outbound" ? "Исходящий звонок" : "Входящий звонок",
+      createdAt: tc.startedAt,
+      authorName: tc.ownerName,
     });
   }
 
@@ -764,6 +846,77 @@ async function loadVoiceCallsForDeal(
   });
 }
 
+async function loadTelephonyCallsForDeal(
+  supabase: SupabaseClient,
+  userId: string,
+  dealId: string,
+): Promise<RawTelephonyCallEntry[]> {
+  try {
+    const res = await supabase
+      .from("crm_calls")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("deal_id", dealId)
+      .order("started_at", { ascending: true })
+      .limit(40);
+    if (res.error || !res.data || res.data.length === 0) return [];
+
+    const rows = res.data as Array<Record<string, unknown>>;
+    const paths = rows.map((r) => str(r.storage_path)).filter(Boolean);
+    const signedMap = new Map<string, string | null>();
+    if (paths.length > 0 && supabase.storage) {
+      await Promise.all(
+        paths.map(async (path) => {
+          try {
+            const signed = await supabase.storage
+              .from(CRM_ATTACHMENTS_BUCKET)
+              .createSignedUrl(path, 3600);
+            signedMap.set(path, signed.data?.signedUrl ?? null);
+          } catch {
+            signedMap.set(path, null);
+          }
+        }),
+      );
+    }
+
+    return rows.map((row) => {
+      const path = str(row.storage_path);
+      const direction = row.direction === "outbound" ? "outbound" : "inbound";
+      const clientPhone = direction === "outbound" ? strOrNull(row.callee_number) : strOrNull(row.caller_number);
+      const rawAi = row.ai_summary ? asRecord(row.ai_summary) : null;
+      const aiSummary =
+        rawAi && str(rawAi.summary)
+          ? {
+              summary: str(rawAi.summary),
+              sentiment:
+                rawAi.sentiment === "positive" || rawAi.sentiment === "negative"
+                  ? (rawAi.sentiment as "positive" | "negative")
+                  : ("neutral" as const),
+              nextStep: str(rawAi.nextStep),
+            }
+          : null;
+
+      return {
+        id: str(row.id),
+        activityId: strOrNull(row.activity_id),
+        externalCallId: str(row.external_call_id),
+        direction,
+        status: str(row.status) || "completed",
+        phone: clientPhone,
+        provider: str(row.provider),
+        durationSec: typeof row.duration_sec === "number" ? row.duration_sec : 0,
+        signedUrl: (path ? signedMap.get(path) : null) ?? strOrNull(row.recording_url),
+        transcript: strOrNull(row.transcript),
+        aiSummary,
+        startedAt: str(row.started_at),
+        ownerName: strOrNull(row.owner_name),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
 export async function loadDealTimelineCore(
   supabase: SupabaseClient,
   userId: string,
@@ -782,9 +935,10 @@ export async function loadDealTimelineCore(
   const conversationId = strOrNull(deal.conversation_id);
   const legacyLeadId = strOrNull(deal.legacy_lead_id);
 
-  const [activities, voiceCalls] = await Promise.all([
+  const [activities, voiceCalls, telephonyCalls] = await Promise.all([
     loadActivitiesWithSignedUrls(supabase, userId, dealId),
     loadVoiceCallsForDeal(supabase, userId, legacyLeadId),
+    loadTelephonyCallsForDeal(supabase, userId, dealId),
   ]);
 
   let linkedConversation: CrmLinkedConversation | null = null;
@@ -823,6 +977,7 @@ export async function loadDealTimelineCore(
     activities,
     chatMessages,
     voiceCalls,
+    telephonyCalls,
     filter,
     limit,
   });

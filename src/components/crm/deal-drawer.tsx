@@ -56,6 +56,7 @@ type DealDrawerProps = {
   onDeleteDeal: (dealId: string) => Promise<void>;
   onContactUpdated: (contact: CrmContact) => void;
   onTasksChanged?: () => void;
+  telephonyEnabled?: boolean;
 };
 
 const EMPTY_COUNTS: CrmTimelineCounts = {
@@ -78,6 +79,7 @@ export function DealDrawer({
   onDeleteDeal,
   onContactUpdated,
   onTasksChanged,
+  telephonyEnabled = false,
 }: DealDrawerProps) {
   const [title, setTitle] = useState(deal.title);
   const [amount, setAmount] = useState(deal.amount > 0 ? String(deal.amount) : "");
@@ -87,6 +89,8 @@ export function DealDrawer({
   const [answersOpen, setAnswersOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState(false);
+  const [callingPhone, setCallingPhone] = useState(false);
+  const [callStatusMsg, setCallStatusMsg] = useState("");
 
   const [contactName, setContactName] = useState(deal.contact?.name ?? "");
   const [contactPhone, setContactPhone] = useState(deal.contact?.phone ?? "");
@@ -701,43 +705,92 @@ export function DealDrawer({
               </div>
 
               {digits || telegramUrl || contactPhone ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {digits ? (
-                    <a
-                      href={`https://wa.me/${digits}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#25D366] px-2.5 text-[12px] font-medium text-white"
-                    >
-                      <MessageCircle className="h-3.5 w-3.5" />
-                      <span>WhatsApp</span>
-                    </a>
-                  ) : null}
-                  {telegramUrl ? (
-                    <a
-                      href={telegramUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#229ED9] px-2.5 text-[12px] font-medium text-white"
-                    >
-                      <MessageCircle className="h-3.5 w-3.5" />
-                      <span>Telegram</span>
-                    </a>
-                  ) : null}
-                  {contactPhone ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(contactPhone).then(() => {
-                          setCopiedPhone(true);
-                          window.setTimeout(() => setCopiedPhone(false), 1600);
-                        });
-                      }}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50"
-                    >
-                      {copiedPhone ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      <span>{copiedPhone ? "Скопировано" : "Копия"}</span>
-                    </button>
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {contactPhone ? (
+                      telephonyEnabled ? (
+                        <button
+                          type="button"
+                          disabled={callingPhone}
+                          onClick={() => {
+                            setCallStatusMsg("");
+                            setCallingPhone(true);
+                            void crmFetch("/api/crm/telephony/call", {
+                              method: "POST",
+                              body: JSON.stringify({
+                                phone: contactPhone,
+                                dealId: deal.id,
+                                contactId: deal.contactId,
+                              }),
+                            })
+                              .then(() => {
+                                setCallStatusMsg("Исходящий вызов инициирован…");
+                                bumpTimeline();
+                              })
+                              .catch((err) => {
+                                setCallStatusMsg(
+                                  err instanceof Error ? err.message : "Не удалось позвонить.",
+                                );
+                              })
+                              .finally(() => setCallingPhone(false));
+                          }}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#cf0234] px-2.5 text-[12px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-50"
+                        >
+                          <Phone className="h-3.5 w-3.5" />
+                          <span>{callingPhone ? "Набор…" : "Позвонить"}</span>
+                        </button>
+                      ) : (
+                        <a
+                          href={`tel:${contactPhone.replace(/\s+/g, "")}`}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-2.5 text-[12px] font-medium text-white hover:bg-zinc-800"
+                        >
+                          <Phone className="h-3.5 w-3.5" />
+                          <span>Позвонить</span>
+                        </a>
+                      )
+                    ) : null}
+                    {digits ? (
+                      <a
+                        href={`https://wa.me/${digits}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#25D366] px-2.5 text-[12px] font-medium text-white"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        <span>WhatsApp</span>
+                      </a>
+                    ) : null}
+                    {telegramUrl ? (
+                      <a
+                        href={telegramUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#229ED9] px-2.5 text-[12px] font-medium text-white"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        <span>Telegram</span>
+                      </a>
+                    ) : null}
+                    {contactPhone ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(contactPhone).then(() => {
+                            setCopiedPhone(true);
+                            window.setTimeout(() => setCopiedPhone(false), 1600);
+                          });
+                        }}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50"
+                      >
+                        {copiedPhone ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                        <span>{copiedPhone ? "Скопировано" : "Копия"}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                  {callStatusMsg ? (
+                    <p className="text-[11.5px] text-zinc-600">
+                      <span>{callStatusMsg}</span>
+                    </p>
                   ) : null}
                 </div>
               ) : null}

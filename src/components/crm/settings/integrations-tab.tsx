@@ -8,6 +8,7 @@ import {
   KeyRound,
   Loader2,
   MessageSquare,
+  Phone,
   Plus,
   RefreshCw,
   Send,
@@ -17,7 +18,8 @@ import {
 import { useEffect, useMemo, useState } from "react";
 
 import { crmFetch } from "@/components/crm/crm-api";
-import type { CrmFieldDefinition } from "@/lib/crm/phase3-types";
+import { TelephonyTab } from "@/components/crm/settings/telephony-tab";
+import type { CrmFieldDefinition, CrmTeamMember } from "@/lib/crm/phase3-types";
 import {
   CRM_WEBHOOK_EVENTS,
   type CrmAgentOption,
@@ -33,7 +35,7 @@ import {
 } from "@/lib/crm/phase4-types";
 import type { CrmPipeline } from "@/lib/crm/types";
 
-type SubSection = "sites" | "channels" | "api" | "webhooks";
+type SubSection = "sites" | "channels" | "api" | "webhooks" | "telephony";
 
 const SOURCE_KIND_OPTIONS: Array<{ id: CrmInboundSourceKind; label: string; hint: string }> = [
   { id: "js_snippet", label: "JS-сниппет на сайт", hint: "Универсальный перехватчик HTML-форм" },
@@ -67,7 +69,9 @@ const WEBHOOK_EVENT_LABELS: Record<CrmWebhookEventType, string> = {
 type Props = {
   pipelines: CrmPipeline[];
   dealFields: CrmFieldDefinition[];
+  teamMembers?: CrmTeamMember[];
   canManageSettings: boolean;
+  onTelephonyChanged?: () => void;
 };
 
 function CopyButton({ value, label = "Копировать" }: { value: string; label?: string }) {
@@ -93,7 +97,13 @@ function CopyButton({ value, label = "Копировать" }: { value: string; 
   );
 }
 
-export function IntegrationsTab({ pipelines, dealFields, canManageSettings }: Props) {
+export function IntegrationsTab({
+  pipelines,
+  dealFields,
+  teamMembers = [],
+  canManageSettings,
+  onTelephonyChanged,
+}: Props) {
   const [section, setSection] = useState<SubSection>("sites");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -465,6 +475,7 @@ export function IntegrationsTab({ pipelines, dealFields, canManageSettings }: Pr
           [
             ["sites", "Сайты и формы", Globe],
             ["channels", "Мессенджеры и соцсети", MessageSquare],
+            ["telephony", "Телефония (SIP / АТС)", Phone],
             ["api", "REST API", KeyRound],
             ["webhooks", "Исходящие Webhooks", Webhook],
           ] as const
@@ -1023,6 +1034,16 @@ export function IntegrationsTab({ pipelines, dealFields, canManageSettings }: Pr
             )}
           </div>
         </div>
+      ) : null}
+
+      {/* 5. Телефония (SIP / АТС) */}
+      {section === "telephony" ? (
+        <TelephonyTab
+          pipelines={pipelines}
+          teamMembers={teamMembers}
+          canManageSettings={canManageSettings}
+          onTelephonyChanged={onTelephonyChanged}
+        />
       ) : null}
 
       {error ? <p className="text-[12.5px] font-medium text-[#cf0234]">{error}</p> : null}

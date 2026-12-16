@@ -1,0 +1,454 @@
+"use client";
+
+import { ArrowLeft, Loader2, PhoneCall } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { crmFetch, formatMoney } from "@/components/crm/crm-api";
+import type { CrmTeamMember } from "@/lib/crm/phase3-types";
+import type { CrmAnalyticsPeriod, CrmAnalyticsResponse } from "@/lib/crm/phase5-types";
+import type { CrmPipeline } from "@/lib/crm/types";
+
+const PERIOD_OPTIONS: Array<{ id: CrmAnalyticsPeriod; label: string }> = [
+  { id: "7d", label: "7 дней" },
+  { id: "30d", label: "30 дней" },
+  { id: "90d", label: "90 дней" },
+  { id: "all", label: "Всё время" },
+];
+
+export function AnalyticsView({
+  pipelines,
+  initialPipelineId,
+  teamMembers,
+  onBackToDeals,
+}: {
+  pipelines: CrmPipeline[];
+  initialPipelineId: string;
+  teamMembers: CrmTeamMember[];
+  onBackToDeals: () => void;
+}) {
+  const [pipelineId, setPipelineId] = useState(initialPipelineId || pipelines[0]?.id || "");
+  const [period, setPeriod] = useState<CrmAnalyticsPeriod>("30d");
+  const [ownerId, setOwnerId] = useState("");
+  const [data, setData] = useState<CrmAnalyticsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const params = new URLSearchParams();
+    if (pipelineId) params.set("pipelineId", pipelineId);
+    params.set("period", period);
+    if (ownerId) params.set("ownerId", ownerId);
+
+    void crmFetch<CrmAnalyticsResponse>(`/api/crm/analytics?${params.toString()}`, {
+      signal: controller.signal,
+    })
+      .then((res) => {
+        setData(res);
+        setError("");
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setError(err instanceof Error ? err.message : "Не удалось загрузить аналитику.");
+        setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [pipelineId, period, ownerId]);
+
+  const maxReached = Math.max(
+    1,
+    ...(data?.funnelStages.map((s) => s.reachedCount) ?? [1]),
+  );
+  const maxLostCount = Math.max(
+    1,
+    ...(data?.lostReasons.map((r) => r.count) ?? [1]),
+  );
+
+  return (
+    <div className="mt-5 space-y-5">
+      {/* Панель фильтров */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onBackToDeals}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>К сделкам</span>
+          </button>
+
+          <select
+            value={pipelineId}
+            onChange={(e) => {
+              setLoading(true);
+              setPipelineId(e.target.value);
+            }}
+            className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] font-medium text-zinc-900 outline-none"
+          >
+            {pipelines.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+
+          <div className="flex rounded-xl border border-zinc-200 bg-white p-0.5">
+            {PERIOD_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setLoading(true);
+                  setPeriod(opt.id);
+                }}
+                className={`rounded-lg px-2.5 py-1 text-[12px] transition-colors ${
+                  period === opt.id
+                    ? "bg-zinc-900 font-medium text-white"
+                    : "text-zinc-600 hover:text-zinc-950"
+                }`}
+              >
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+
+          {teamMembers.length > 0 ? (
+            <select
+              value={ownerId}
+              onChange={(e) => {
+                setLoading(true);
+                setOwnerId(e.target.value);
+              }}
+              className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[12.5px] text-zinc-700 outline-none"
+            >
+              <option value="">Вся команда</option>
+              {teamMembers.map((m) => (
+                <option key={m.userId} value={m.userId}>
+                  {m.name}
+                </option>
+              ))}
+              <option value="unassigned">Не назначен</option>
+            </select>
+          ) : null}
+        </div>
+      </div>
+
+      {loading && !data ? (
+        <div className="flex items-center gap-2 py-8 text-sm text-zinc-500">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <span>Считаем показатели…</span>
+        </div>
+      ) : null}
+
+      {error ? <p className="text-sm text-[#cf0234]">{error}</p> : null}
+
+      {data ? (
+        <>
+          {/* Верхний ряд KPI (5 карточек) */}
+          <div className="grid grid-cols-2 gap-4 rounded-2xl border border-zinc-200/80 bg-white px-5 py-4 lg:grid-cols-5">
+            <KpiMetric
+              label="Сделок создано"
+              value={String(data.summary.totalDeals)}
+              sub={`В работе: ${data.summary.openDeals}`}
+            />
+            <KpiMetric
+              label="Выиграно"
+              value={String(data.summary.wonDeals)}
+              sub={formatMoney(data.summary.wonAmount)}
+              accent
+            />
+            <KpiMetric
+              label="Конверсия"
+              value={`${data.summary.conversionRate}%`}
+              sub={`Из закрытых: ${data.summary.wonVsClosedRate}%`}
+            />
+            <KpiMetric
+              label="Средний чек"
+              value={formatMoney(data.summary.avgCheck)}
+              sub={`В воронке: ${formatMoney(data.summary.openAmount)}`}
+            />
+            <KpiMetric
+              label="Средний цикл"
+              value={`${data.summary.avgCycleDays} дн.`}
+              sub={`Проиграно: ${data.summary.lostDeals}`}
+            />
+          </div>
+
+          {data.summary.callsTotal > 0 ? (
+            <div className="flex flex-wrap items-center gap-6 rounded-2xl border border-zinc-200/80 bg-white px-5 py-3 text-[13px]">
+              <div className="flex items-center gap-2 font-semibold text-zinc-900">
+                <PhoneCall className="h-4 w-4 text-[#cf0234]" />
+                <span>Телефония</span>
+              </div>
+              <span className="text-zinc-600">
+                Всего звонков: <strong className="text-zinc-950">{data.summary.callsTotal}</strong>
+              </span>
+              <span className="text-zinc-600">
+                Пропущено:{" "}
+                <strong className="text-[#cf0234]">{data.summary.callsMissed}</strong>
+              </span>
+              <span className="text-zinc-600">
+                Средняя длительность:{" "}
+                <strong className="text-zinc-950">{data.summary.callsAvgDurationSec} сек</strong>
+              </span>
+            </div>
+          ) : null}
+
+          <div className="grid gap-5 lg:grid-cols-2">
+            {/* Воронка по этапам */}
+            <section className="rounded-2xl border border-zinc-200/80 bg-white p-5">
+              <h3 className="text-[15px] font-semibold text-zinc-950">
+                <span>Воронка по этапам</span>
+              </h3>
+              <p className="mt-0.5 text-[12px] text-zinc-500">
+                <span>Доходимость сделок и распределение сумм по шагам</span>
+              </p>
+
+              <div className="mt-4 space-y-3">
+                {data.funnelStages.map((stage) => {
+                  const widthPct = Math.max(
+                    stage.reachedCount > 0 ? 6 : 0,
+                    Math.round((stage.reachedCount / maxReached) * 100),
+                  );
+                  return (
+                    <div key={stage.stageId} className="space-y-1">
+                      <div className="flex items-baseline justify-between gap-2 text-[12.5px]">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: stage.color }}
+                          />
+                          <span className="truncate font-medium text-zinc-900">{stage.name}</span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-3 text-[12px] text-zinc-500">
+                          <span>
+                            {stage.currentCount} ({formatMoney(stage.currentAmount)})
+                          </span>
+                          <span className="w-12 text-right font-semibold text-zinc-900">
+                            {stage.stepConversionPct}%
+                          </span>
+                        </div>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-100">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${widthPct}%`,
+                            backgroundColor:
+                              stage.stageType === "won" ? "#059669" : stage.color || "#111113",
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Причины отказов */}
+            <section className="rounded-2xl border border-zinc-200/80 bg-white p-5">
+              <div className="flex items-baseline justify-between gap-2">
+                <div>
+                  <h3 className="text-[15px] font-semibold text-zinc-950">
+                    <span>Причины отказов</span>
+                  </h3>
+                  <p className="mt-0.5 text-[12px] text-zinc-500">
+                    <span>Упущенная выручка и частота потерь</span>
+                  </p>
+                </div>
+                {data.summary.lostAmount > 0 ? (
+                  <span className="text-[13px] font-semibold text-[#cf0234]">
+                    {formatMoney(data.summary.lostAmount)}
+                  </span>
+                ) : null}
+              </div>
+
+              {data.lostReasons.length === 0 ? (
+                <p className="mt-6 text-center text-[13px] text-zinc-400">
+                  <span>Проигранных сделок за выбранный период нет.</span>
+                </p>
+              ) : (
+                <div className="mt-4 space-y-3">
+                  {data.lostReasons.map((item) => {
+                    const widthPct = Math.max(8, Math.round((item.count / maxLostCount) * 100));
+                    return (
+                      <div key={item.reason} className="space-y-1">
+                        <div className="flex items-baseline justify-between gap-2 text-[12.5px]">
+                          <span className="truncate font-medium text-zinc-900">{item.reason}</span>
+                          <span className="shrink-0 text-[12px] text-zinc-500">
+                            {item.count} ({item.sharePct}%) · {formatMoney(item.amount)}
+                          </span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-100">
+                          <div
+                            className="h-full rounded-full bg-[#cf0234]/85"
+                            style={{ width: `${widthPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+
+          <div className="grid gap-5 lg:grid-cols-2">
+            {/* Источники лидов */}
+            <section className="rounded-2xl border border-zinc-200/80 bg-white p-5">
+              <h3 className="text-[15px] font-semibold text-zinc-950">
+                <span>Источники лидов</span>
+              </h3>
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-left text-[12.5px]">
+                  <thead>
+                    <tr className="border-b border-zinc-100 text-[11px] uppercase tracking-wider text-zinc-400">
+                      <th className="py-2 font-medium">
+                        <span>Источник</span>
+                      </th>
+                      <th className="py-2 text-right font-medium">
+                        <span>Лиды</span>
+                      </th>
+                      <th className="py-2 text-right font-medium">
+                        <span>Продажи</span>
+                      </th>
+                      <th className="py-2 text-right font-medium">
+                        <span>CR</span>
+                      </th>
+                      <th className="py-2 text-right font-medium">
+                        <span>Выручка</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {data.bySource.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-zinc-400">
+                          <span>Данных пока нет</span>
+                        </td>
+                      </tr>
+                    ) : (
+                      data.bySource.map((row) => (
+                        <tr key={row.source}>
+                          <td className="py-2 font-medium text-zinc-900">
+                            <span>{row.label}</span>
+                          </td>
+                          <td className="py-2 text-right text-zinc-600">{row.total}</td>
+                          <td className="py-2 text-right text-zinc-600">{row.won}</td>
+                          <td className="py-2 text-right font-medium text-zinc-900">
+                            {row.conversionPct}%
+                          </td>
+                          <td className="py-2 text-right font-semibold text-emerald-700">
+                            {formatMoney(row.wonAmount)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {/* Команда */}
+            <section className="rounded-2xl border border-zinc-200/80 bg-white p-5">
+              <h3 className="text-[15px] font-semibold text-zinc-950">
+                <span>Эффективность команды</span>
+              </h3>
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-left text-[12.5px]">
+                  <thead>
+                    <tr className="border-b border-zinc-100 text-[11px] uppercase tracking-wider text-zinc-400">
+                      <th className="py-2 font-medium">
+                        <span>Менеджер</span>
+                      </th>
+                      <th className="py-2 text-right font-medium">
+                        <span>В работе</span>
+                      </th>
+                      <th className="py-2 text-right font-medium">
+                        <span>Выиграно</span>
+                      </th>
+                      <th className="py-2 text-right font-medium">
+                        <span>Выручка</span>
+                      </th>
+                      <th className="py-2 text-right font-medium">
+                        <span>Просроч. задач</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {data.byOwner.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-zinc-400">
+                          <span>Данных пока нет</span>
+                        </td>
+                      </tr>
+                    ) : (
+                      data.byOwner.map((row) => (
+                        <tr key={row.ownerId ?? "unassigned"}>
+                          <td className="py-2 font-medium text-zinc-900">
+                            <span>{row.ownerName}</span>
+                          </td>
+                          <td className="py-2 text-right text-zinc-600">{row.openCount}</td>
+                          <td className="py-2 text-right text-zinc-600">{row.wonCount}</td>
+                          <td className="py-2 text-right font-semibold text-emerald-700">
+                            {formatMoney(row.wonAmount)}
+                          </td>
+                          <td className="py-2 text-right">
+                            <span
+                              className={
+                                row.overdueTasksCount > 0
+                                  ? "font-semibold text-[#cf0234]"
+                                  : "text-zinc-500"
+                              }
+                            >
+                              {row.overdueTasksCount}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function KpiMetric({
+  label,
+  value,
+  sub,
+  accent,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  accent?: boolean;
+}) {
+  return (
+    <div>
+      <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+        <span>{label}</span>
+      </p>
+      <p
+        className={`mt-1 text-[22px] font-semibold tracking-tight ${
+          accent ? "text-[#cf0234]" : "text-zinc-950"
+        }`}
+      >
+        {value}
+      </p>
+      {sub ? (
+        <p className="mt-0.5 text-[12px] text-zinc-500">
+          <span>{sub}</span>
+        </p>
+      ) : null}
+    </div>
+  );
+}
