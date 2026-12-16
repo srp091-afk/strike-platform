@@ -14,7 +14,7 @@ export const swrConfig: SWRConfiguration = {
 const NAV_DATA: Record<string, readonly string[]> = {
   "/agents": ["/api/agents"],
   "/leads": ["/api/leads"],
-  "/chats": ["/api/agents?view=chat", "/api/chats?agentId=all"],
+  "/chats": ["/api/agents?view=chat", "/api/chats?agentId=all&includeFirstMessages=1"],
   "/ads": ["/api/ads"],
   "/funnels": ["/api/landings"],
   "/crm": ["/api/crm/leads", "/api/landings"],

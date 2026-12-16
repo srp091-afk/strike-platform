@@ -20,6 +20,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { activeAccountHeader } from "@/lib/active-account";
 import type { ChatAgentOption, ChatMessage, ChatProvider, ChatThread } from "@/lib/chat-types";
 import { channelLabel } from "@/lib/integration-catalog";
 import { cn } from "@/lib/utils";
@@ -55,10 +56,27 @@ export function ChatInbox({
   const botOverrideRef = useRef<Map<string, boolean>>(new Map());
   const toggleSeqRef = useRef(0);
   const agentIdRef = useRef(agentId);
-  agentIdRef.current = agentId;
+  const selectedIdRef = useRef(selectedId);
+  const lastServerCreatedAtRef = useRef<string | null>(
+    initialMessages[initialMessages.length - 1]?.createdAt ?? null,
+  );
+  const pollInFlightRef = useRef(false);
+  const pollAbortRef = useRef<AbortController | null>(null);
+  const threadAbortRef = useRef<AbortController | null>(null);
+  const agentAbortRef = useRef<AbortController | null>(null);
+  const threadSeqRef = useRef(0);
+  const agentSeqRef = useRef(0);
 
   const selected = threads.find((thread) => thread.id === selectedId) ?? null;
   const visibleThreads = threads.filter((thread) => chatMatchesQuery(thread, query));
+
+  useEffect(() => {
+    agentIdRef.current = agentId;
+  }, [agentId]);
+
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
 
   useEffect(() => {
     if (initialSelectedId) return;
@@ -69,28 +87,39 @@ export function ChatInbox({
   }, [initialSelectedId]);
 
   useEffect(() => {
-    let cancelled = false;
-    async function refresh() {
-      try {
-        const payload = await fetchInbox(agentId, selectedId);
-        if (cancelled) return;
-        applyInbox(payload, selectedId);
-        setError(null);
-      } catch (failure) {
-        if (!cancelled) {
-          setError(failure instanceof Error ? failure.message : "Не удалось обновить чат.");
-        }
-      }
-    }
-
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
-    }, 4000);
     return () => {
-      cancelled = true;
-      window.clearInterval(timer);
+      pollAbortRef.current?.abort();
+      threadAbortRef.current?.abort();
+      agentAbortRef.current?.abort();
     };
-  }, [agentId, selectedId]);
+  }, []);
+
+  useEffect(() => {
+    if (!initialSelectedId || initialMessages.length > 0) return;
+    const initialThread = initialThreads.find((thread) => thread.id === initialSelectedId);
+    if (!initialThread?.lastMessageAt) return;
+
+    const seq = ++threadSeqRef.current;
+    const controller = new AbortController();
+    threadAbortRef.current = controller;
+
+    void fetchThreadMessages(initialSelectedId, { signal: controller.signal })
+      .then((payload) => {
+        if (controller.signal.aborted || seq !== threadSeqRef.current) return;
+        setMessages(payload.messages);
+        lastServerCreatedAtRef.current = payload.messages[payload.messages.length - 1]?.createdAt ?? null;
+        setError(null);
+      })
+      .catch((failure) => {
+        if (controller.signal.aborted || isAbortError(failure)) return;
+        setError(failure instanceof Error ? failure.message : "Не удалось загрузить диалог.");
+      })
+      .finally(() => {
+        if (threadAbortRef.current === controller) threadAbortRef.current = null;
+      });
+    // Only on initial mount if initialSelectedId has no preloaded messages yet.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function withBotOverrides(list: ChatThread[]) {
     const overrides = botOverrideRef.current;
@@ -111,58 +140,169 @@ export function ChatInbox({
       ? withBotOverrides(payload.conversations.filter((thread) => !removedRef.current.has(thread.id)))
       : null;
     if (nextThreads) setThreads(nextThreads);
-    const visible = conversationId && nextThreads ? nextThreads.some((thread) => thread.id === conversationId) : Boolean(conversationId);
+    const visible =
+      conversationId && nextThreads
+        ? nextThreads.some((thread) => thread.id === conversationId)
+        : Boolean(conversationId);
     if (conversationId && !visible) {
+      selectedIdRef.current = null;
+      lastServerCreatedAtRef.current = null;
       setSelectedId(null);
       setMessages([]);
       writeChatUrl(agentIdRef.current, null);
       return;
     }
-    if (conversationId && payload.messages) setMessages(payload.messages);
+    if (conversationId && payload.messages) {
+      const incoming = payload.messages;
+      if (payload.incremental) {
+        if (incoming.length > 0) {
+          lastServerCreatedAtRef.current = incoming[incoming.length - 1]?.createdAt ?? lastServerCreatedAtRef.current;
+          setMessages((current) => mergeMessages(current, incoming));
+        }
+      } else {
+        lastServerCreatedAtRef.current = incoming[incoming.length - 1]?.createdAt ?? null;
+        setMessages(incoming);
+      }
+    }
   }
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function refresh() {
+      if (pollInFlightRef.current || document.visibilityState !== "visible") return;
+      pollInFlightRef.current = true;
+      const controller = new AbortController();
+      pollAbortRef.current = controller;
+
+      const reqAgentId = agentIdRef.current;
+      const reqSelectedId = selectedIdRef.current;
+      const reqAgentSeq = agentSeqRef.current;
+      const reqThreadSeq = threadSeqRef.current;
+      const messagesAfter = reqSelectedId ? lastServerCreatedAtRef.current : null;
+
+      try {
+        const payload = await fetchInbox(reqAgentId, reqSelectedId, {
+          messagesAfter,
+          signal: controller.signal,
+        });
+        if (
+          cancelled ||
+          controller.signal.aborted ||
+          reqAgentSeq !== agentSeqRef.current ||
+          reqThreadSeq !== threadSeqRef.current
+        ) {
+          return;
+        }
+        applyInbox(payload, reqSelectedId);
+        setError(null);
+      } catch (failure) {
+        if (cancelled || controller.signal.aborted || isAbortError(failure)) return;
+        setError(failure instanceof Error ? failure.message : "Не удалось обновить чат.");
+      } finally {
+        if (pollAbortRef.current === controller) pollAbortRef.current = null;
+        pollInFlightRef.current = false;
+      }
+    }
+
+    const timer = window.setInterval(() => {
+      void refresh();
+    }, 4000);
+
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible") void refresh();
+    }
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      pollAbortRef.current?.abort();
+      pollAbortRef.current = null;
+      pollInFlightRef.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function selectAgent(nextAgentId: string) {
     if (nextAgentId === agentId) return;
+
+    pollAbortRef.current?.abort();
+    threadAbortRef.current?.abort();
+    agentAbortRef.current?.abort();
+    const seq = ++agentSeqRef.current;
+    threadSeqRef.current += 1;
+
+    const controller = new AbortController();
+    agentAbortRef.current = controller;
+
     const current = threads.find((thread) => thread.id === selectedId) ?? null;
     const keep = Boolean(current && (nextAgentId === "all" || current.agentId === nextAgentId));
     const nextSelected = keep ? selectedId : null;
+    agentIdRef.current = nextAgentId;
+    selectedIdRef.current = nextSelected;
     setAgentId(nextAgentId);
     if (!keep) {
+      lastServerCreatedAtRef.current = null;
       setSelectedId(null);
       setMessages([]);
     }
     writeChatUrl(nextAgentId, nextSelected);
 
     try {
-      const payload = await fetchInbox(nextAgentId, nextSelected);
+      const payload = await fetchInbox(nextAgentId, nextSelected, { signal: controller.signal });
+      if (controller.signal.aborted || seq !== agentSeqRef.current) return;
+
       const nextThreads = withBotOverrides(
         (payload.conversations ?? []).filter((thread) => !removedRef.current.has(thread.id)),
       );
       setThreads(nextThreads);
       if (nextSelected && nextThreads.some((thread) => thread.id === nextSelected)) {
-        setMessages(payload.messages ?? []);
+        const nextMessages = payload.messages ?? [];
+        lastServerCreatedAtRef.current = nextMessages[nextMessages.length - 1]?.createdAt ?? null;
+        setMessages(nextMessages);
       } else if (nextSelected) {
+        selectedIdRef.current = null;
+        lastServerCreatedAtRef.current = null;
         setSelectedId(null);
         setMessages([]);
         writeChatUrl(nextAgentId, null);
       }
       setError(null);
     } catch (failure) {
+      if (controller.signal.aborted || isAbortError(failure)) return;
       setError(failure instanceof Error ? failure.message : "Не удалось загрузить диалоги.");
+    } finally {
+      if (agentAbortRef.current === controller) agentAbortRef.current = null;
     }
   }
 
   async function openThread(id: string) {
+    pollAbortRef.current?.abort();
+    threadAbortRef.current?.abort();
+    const seq = ++threadSeqRef.current;
+    const controller = new AbortController();
+    threadAbortRef.current = controller;
+
+    selectedIdRef.current = id;
+    lastServerCreatedAtRef.current = null;
     setSelectedId(id);
+    setMessages([]);
     setReply("");
-    writeChatUrl(agentId, id);
+    writeChatUrl(agentIdRef.current, id);
 
     try {
-      const payload = await fetchInbox(agentId, id);
-      applyInbox(payload, id);
+      const payload = await fetchThreadMessages(id, { signal: controller.signal });
+      if (controller.signal.aborted || seq !== threadSeqRef.current) return;
+      lastServerCreatedAtRef.current = payload.messages[payload.messages.length - 1]?.createdAt ?? null;
+      setMessages(payload.messages);
       setError(null);
     } catch (failure) {
+      if (controller.signal.aborted || isAbortError(failure)) return;
       setError(failure instanceof Error ? failure.message : "Не удалось открыть диалог.");
+    } finally {
+      if (threadAbortRef.current === controller) threadAbortRef.current = null;
     }
   }
 
@@ -270,6 +410,9 @@ export function ChatInbox({
     }
 
     removedRef.current.add(id);
+    selectedIdRef.current = null;
+    lastServerCreatedAtRef.current = null;
+    threadSeqRef.current += 1;
     setThreads((current) => current.filter((thread) => thread.id !== id));
     setMessages([]);
     setSelectedId(null);
@@ -309,7 +452,7 @@ export function ChatInbox({
                   <li key={thread.id}>
                     <button
                       type="button"
-                      onClick={() => openThread(thread.id)}
+                      onClick={() => void openThread(thread.id)}
                       className={cn(
                         "flex w-full gap-3 px-4 py-3 text-left transition-colors",
                         active ? "bg-white/10" : "hover:bg-white/5",
@@ -585,16 +728,72 @@ function AgentOptionLabel({ agent }: { agent: ChatAgentOption }) {
 type InboxPayload = {
   conversations?: ChatThread[];
   messages?: ChatMessage[];
+  activeConversationId?: string | null;
+  incremental?: boolean;
   error?: string;
 };
 
-async function fetchInbox(agentId: string, conversationId: string | null) {
+type MessagesPayload = {
+  messages?: ChatMessage[];
+  incremental?: boolean;
+  error?: string;
+};
+
+async function fetchInbox(
+  agentId: string,
+  conversationId: string | null,
+  options?: { messagesAfter?: string | null; signal?: AbortSignal },
+) {
   const params = new URLSearchParams({ agentId });
-  if (conversationId) params.set("conversation", conversationId);
-  const response = await fetch(`/api/chats?${params}`, { cache: "no-store" });
+  if (conversationId) {
+    params.set("conversation", conversationId);
+    if (options?.messagesAfter) params.set("messagesAfter", options.messagesAfter);
+  }
+  const accountId = activeAccountHeader();
+  const response = await fetch(`/api/chats?${params}`, {
+    cache: "no-store",
+    credentials: "same-origin",
+    headers: accountId ? { "x-account-id": accountId } : undefined,
+    signal: options?.signal,
+  });
   const payload = (await response.json()) as InboxPayload;
   if (!response.ok) throw new Error(payload.error || "Не удалось загрузить чаты.");
   return payload;
+}
+
+async function fetchThreadMessages(
+  conversationId: string,
+  options?: { after?: string | null; signal?: AbortSignal },
+) {
+  const params = new URLSearchParams();
+  if (options?.after) params.set("after", options.after);
+  const queryString = params.toString();
+  const url = `/api/chats/${encodeURIComponent(conversationId)}/messages${queryString ? `?${queryString}` : ""}`;
+  const accountId = activeAccountHeader();
+  const response = await fetch(url, {
+    cache: "no-store",
+    credentials: "same-origin",
+    headers: accountId ? { "x-account-id": accountId } : undefined,
+    signal: options?.signal,
+  });
+  const payload = (await response.json()) as MessagesPayload;
+  if (!response.ok) throw new Error(payload.error || "Не удалось открыть диалог.");
+  return {
+    messages: payload.messages ?? [],
+    incremental: Boolean(payload.incremental),
+  };
+}
+
+function mergeMessages(current: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
+  if (incoming.length === 0) return current;
+  const existingIds = new Set(current.map((item) => item.id));
+  const appended = incoming.filter((item) => !existingIds.has(item.id));
+  if (appended.length === 0) return current;
+  return [...current, ...appended];
+}
+
+function isAbortError(failure: unknown) {
+  return (failure instanceof DOMException || failure instanceof Error) && failure.name === "AbortError";
 }
 
 function stripSearchMarks(value: string) {

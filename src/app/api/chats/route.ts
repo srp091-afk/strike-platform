@@ -1,31 +1,27 @@
 import { connection, type NextRequest } from "next/server";
 
+import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
 import { listConversations, listMessages } from "@/lib/chats";
+import { handleChatsGet } from "@/lib/chats-core";
 
 export async function GET(request: NextRequest) {
   await connection();
-  const conversationId = request.nextUrl.searchParams.get("conversation") ?? "";
-  const agentId = readAgentFilter(request.nextUrl.searchParams.get("agentId"));
 
   try {
-    const [conversations, messages] = await Promise.all([
-      listConversations(agentId),
-      conversationId ? listMessages(conversationId) : Promise.resolve([]),
-    ]);
+    const result = await handleChatsGet(request.nextUrl.searchParams, {
+      getEffectiveUserId,
+      listConversations,
+      listMessages,
+    });
 
-    return Response.json(
-      { conversations, messages },
-      { headers: { "Cache-Control": "no-store" } },
-    );
+    return Response.json(result.body, {
+      status: result.status,
+      headers: { "Cache-Control": "no-store" },
+    });
   } catch (error) {
     return Response.json(
       { error: error instanceof Error ? error.message : "Не удалось загрузить чаты." },
-      { status: 500, headers: { "Cache-Control": "no-store" } },
+      { status: deniedStatus(error), headers: { "Cache-Control": "no-store" } },
     );
   }
-}
-
-function readAgentFilter(value: string | null) {
-  if (!value || value === "all") return null;
-  return value;
 }

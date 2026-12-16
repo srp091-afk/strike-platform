@@ -1,0 +1,413 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import { isBotPauseActive } from "@/lib/agent-models";
+import { readBotPauseReason, type BotPauseReason } from "@/lib/agents/anti-bot";
+import type { ChatMessage, ChatProvider, ChatThread } from "@/lib/chat-types";
+import { integrationProviders } from "@/lib/integration-catalog";
+
+const MARKER_ON = "strike:bot:on";
+const MARKER_OFF = "strike:bot:off";
+const MARKER_BOT_DETECTED = "strike:bot:off:bot_detected";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function isChatUuid(value: string): boolean {
+  return UUID_RE.test(value);
+}
+
+export function isValidIsoTimestamp(value: string): boolean {
+  return Number.isFinite(Date.parse(value));
+}
+
+export function isBotControlMarker(content: string): boolean {
+  return content === MARKER_ON || content === MARKER_OFF || content === MARKER_BOT_DETECTED;
+}
+
+export type BotStatesReader = (
+  supabase: SupabaseClient,
+  conversationIds: string[],
+) => Promise<Map<string, { active: boolean; pausedReason: BotPauseReason | null }>>;
+
+export type ConversationRow = {
+  id: string;
+  agent_id: string | null;
+  contact_name: string | null;
+  contact_handle: string | null;
+  external_chat_id: string | null;
+  last_message_preview: string | null;
+  last_message_at: string | null;
+  context_cleared_at?: string | null;
+  bot_paused_until?: string | null;
+  bot_paused_reason?: string | null;
+  integrations: unknown;
+};
+
+export async function listConversationsCore(
+  supabase: SupabaseClient,
+  userId: string,
+  agentId?: string | null,
+  deps?: { readBotStates?: BotStatesReader },
+): Promise<ChatThread[]> {
+  if (!userId) return [];
+
+  const { rows, hasBotStateColumns } = await loadConversationRows(supabase, userId, agentId);
+  if (rows.length === 0) return [];
+
+  const legacyStates =
+    !hasBotStateColumns && deps?.readBotStates
+      ? await deps.readBotStates(
+          supabase,
+          rows.map((row) => row.id as string),
+        )
+      : null;
+
+  const speakers = await loadWidgetOperators(supabase, rows);
+
+  return rows.map((row) => {
+    const handle = displayHandle(stringValue(row.external_chat_id), stringValue(row.contact_handle));
+    const name = stringValue(row.contact_name);
+    const id = row.id as string;
+    const provider = readProvider(row.integrations);
+    const resolvedAgentId = typeof row.agent_id === "string" ? row.agent_id : null;
+
+    let botActive = true;
+    let pausedReason: BotPauseReason | null = null;
+    if (hasBotStateColumns) {
+      botActive = !isBotPauseActive(row.bot_paused_until);
+      pausedReason = botActive ? null : readBotPauseReason(row.bot_paused_reason);
+    } else if (legacyStates) {
+      const state = legacyStates.get(id);
+      botActive = state?.active ?? true;
+      pausedReason = state?.pausedReason ?? null;
+    }
+
+    return {
+      id,
+      agentId: resolvedAgentId,
+      title: name || handle || "Без имени",
+      handle,
+      provider,
+      preview: stringValue(row.last_message_preview),
+      lastMessageAt: typeof row.last_message_at === "string" ? row.last_message_at : null,
+      botActive,
+      pausedReason,
+      operatorName: provider === "widget" && resolvedAgentId ? speakers.get(resolvedAgentId) ?? null : null,
+    } satisfies ChatThread;
+  });
+}
+
+export async function listMessagesCore(
+  supabase: SupabaseClient,
+  conversationId: string,
+  userId: string,
+  options?: { after?: string | null },
+): Promise<ChatMessage[]> {
+  if (!isChatUuid(conversationId) || !userId) return [];
+  const after = options?.after?.trim() || null;
+
+  let query = supabase
+    .from("messages")
+    .select("id, role, content, created_at")
+    .eq("conversation_id", conversationId)
+    .eq("user_id", userId);
+
+  query = after
+    ? query.gt("created_at", after).order("created_at", { ascending: true }).limit(200)
+    : query.order("created_at", { ascending: false }).limit(200);
+
+  const primary = await query;
+
+  let data = primary.data;
+  if (primary.error) {
+    if (!isMissingColumn(primary.error.message, "user_id")) {
+      throw new Error(primary.error.message);
+    }
+
+    const { data: conversation, error: conversationError } = await supabase
+      .from("conversations")
+      .select("id")
+      .eq("id", conversationId)
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (conversationError) throw new Error(conversationError.message);
+    if (!conversation) return [];
+
+    let fallbackQuery = supabase
+      .from("messages")
+      .select("id, role, content, created_at")
+      .eq("conversation_id", conversationId);
+
+    fallbackQuery = after
+      ? fallbackQuery.gt("created_at", after).order("created_at", { ascending: true }).limit(200)
+      : fallbackQuery.order("created_at", { ascending: false }).limit(200);
+
+    const fallback = await fallbackQuery;
+    if (fallback.error) throw new Error(fallback.error.message);
+    data = fallback.data;
+  }
+
+  const ordered = after ? (data ?? []) : [...(data ?? [])].reverse();
+
+  return ordered
+    .map((row) => ({
+      id: row.id as string,
+      role: (row.role === "assistant" || row.role === "system" ? row.role : "user") as ChatMessage["role"],
+      content: stringValue(row.content),
+      createdAt: typeof row.created_at === "string" ? row.created_at : "",
+    }))
+    .filter((message) => message.content && !isBotControlMarker(message.content));
+}
+
+export async function handleChatsGet(
+  searchParams: URLSearchParams,
+  deps: {
+    getEffectiveUserId: () => Promise<string>;
+    listConversations: (agentId: string | null, userId: string) => Promise<ChatThread[]>;
+    listMessages: (
+      conversationId: string,
+      userId: string,
+      options?: { after?: string | null },
+    ) => Promise<ChatMessage[]>;
+  },
+) {
+  const conversationId = searchParams.get("conversation") ?? "";
+  const agentId = readAgentFilter(searchParams.get("agentId"));
+  const includeFirstParam = searchParams.get("includeFirstMessages");
+  const includeFirstMessages = includeFirstParam === "1" || includeFirstParam === "true";
+  const messagesAfter = searchParams.get("messagesAfter")?.trim() || null;
+
+  if (messagesAfter && !isValidIsoTimestamp(messagesAfter)) {
+    return {
+      status: 400 as const,
+      body: { error: "Некорректный параметр messagesAfter." },
+    };
+  }
+
+  const effectiveUserId = await deps.getEffectiveUserId();
+  if (!effectiveUserId) {
+    return {
+      status: 200 as const,
+      body: { conversations: [], messages: [], activeConversationId: null, incremental: false },
+    };
+  }
+
+  if (conversationId) {
+    const [conversations, messages] = await Promise.all([
+      deps.listConversations(agentId, effectiveUserId),
+      deps.listMessages(conversationId, effectiveUserId, { after: messagesAfter }),
+    ]);
+
+    return {
+      status: 200 as const,
+      body: {
+        conversations,
+        messages,
+        activeConversationId: conversationId,
+        incremental: Boolean(messagesAfter),
+      },
+    };
+  }
+
+  const conversations = await deps.listConversations(agentId, effectiveUserId);
+  if (includeFirstMessages) {
+    const firstId = conversations[0]?.id ?? null;
+    const messages = firstId ? await deps.listMessages(firstId, effectiveUserId) : [];
+    return {
+      status: 200 as const,
+      body: {
+        conversations,
+        messages,
+        activeConversationId: firstId,
+        incremental: false,
+      },
+    };
+  }
+
+  return {
+    status: 200 as const,
+    body: {
+      conversations,
+      messages: [],
+      activeConversationId: null,
+      incremental: false,
+    },
+  };
+}
+
+export async function handleChatMessagesGet(
+  conversationId: string,
+  searchParams: URLSearchParams,
+  deps: {
+    getEffectiveUserId: () => Promise<string>;
+    listMessages: (
+      conversationId: string,
+      userId: string,
+      options?: { after?: string | null },
+    ) => Promise<ChatMessage[]>;
+  },
+) {
+  if (!isChatUuid(conversationId)) {
+    return {
+      status: 400 as const,
+      body: { error: "Диалог не найден." },
+    };
+  }
+
+  const after = searchParams.get("after")?.trim() || null;
+  if (after && !isValidIsoTimestamp(after)) {
+    return {
+      status: 400 as const,
+      body: { error: "Некорректный параметр after." },
+    };
+  }
+
+  const effectiveUserId = await deps.getEffectiveUserId();
+  if (!effectiveUserId) {
+    return {
+      status: 401 as const,
+      body: { error: "Требуется авторизация." },
+    };
+  }
+
+  const messages = await deps.listMessages(conversationId, effectiveUserId, { after });
+  return {
+    status: 200 as const,
+    body: {
+      messages,
+      incremental: Boolean(after),
+    },
+  };
+}
+
+function readAgentFilter(value: string | null) {
+  if (!value || value === "all") return null;
+  return value;
+}
+
+async function loadConversationRows(
+  supabase: SupabaseClient,
+  userId: string,
+  agentId?: string | null,
+): Promise<{ rows: ConversationRow[]; hasBotStateColumns: boolean }> {
+  const filter = await agentFilter(supabase, agentId);
+  let withReset = true;
+  let withBotState = true;
+  let result = await conversationQuery(supabase, userId, filter, { withReset, withBotState });
+
+  for (let attempt = 0; attempt < 2 && result.error; attempt += 1) {
+    const message = result.error.message;
+    const missingBotState =
+      withBotState && (isMissingColumn(message, "bot_paused_reason") || isMissingColumn(message, "bot_paused_until"));
+    const missingReset = withReset && (isMissingColumn(message, "context_cleared_at") || message.includes("context_cleared_at"));
+    if (!missingBotState && !missingReset) break;
+
+    if (missingBotState) withBotState = false;
+    if (missingReset) withReset = false;
+    result = await conversationQuery(supabase, userId, filter, { withReset, withBotState });
+  }
+
+  if (result.error) throw new Error(result.error.message);
+
+  const rows = ((result.data ?? []) as unknown as ConversationRow[]).filter(
+    (row) => !(row.context_cleared_at && !row.last_message_at),
+  );
+  return { rows, hasBotStateColumns: withBotState };
+}
+
+function conversationQuery(
+  supabase: SupabaseClient,
+  userId: string,
+  filter: string,
+  options: { withReset: boolean; withBotState: boolean },
+) {
+  const columns = [
+    "id",
+    "agent_id",
+    "contact_name",
+    "contact_handle",
+    "external_chat_id",
+    "last_message_preview",
+    "last_message_at",
+  ];
+  if (options.withReset) columns.push("context_cleared_at");
+  if (options.withBotState) columns.push("bot_paused_until", "bot_paused_reason");
+  columns.push("integrations(provider)");
+
+  let query = supabase.from("conversations").select(columns.join(", ")).eq("user_id", userId);
+  if (options.withReset) {
+    query = query.or("context_cleared_at.is.null,last_message_at.not.is.null");
+  }
+  if (filter) {
+    query = query.or(filter);
+  }
+  return query.order("last_message_at", { ascending: false, nullsFirst: false });
+}
+
+async function agentFilter(supabase: SupabaseClient, agentId?: string | null) {
+  if (!agentId || !isChatUuid(agentId)) return "";
+  const { data: links, error: linkError } = await supabase.from("integrations").select("id").eq("agent_id", agentId);
+  if (linkError) throw new Error(linkError.message);
+  const integrationIds = (links ?? []).map((row) => row.id as string).filter((id) => isChatUuid(id));
+  const clauses = [`agent_id.eq.${agentId}`];
+  if (integrationIds.length > 0) clauses.push(`integration_id.in.(${integrationIds.join(",")})`);
+  return clauses.join(",");
+}
+
+function readProvider(value: unknown): ChatProvider {
+  const record = Array.isArray(value) ? value[0] : value;
+  if (!record || typeof record !== "object") return "unknown";
+  const provider = "provider" in record ? record.provider : null;
+  if (typeof provider === "string" && integrationProviders.includes(provider as (typeof integrationProviders)[number])) {
+    return provider as ChatProvider;
+  }
+  return "unknown";
+}
+
+function displayHandle(externalChatId: string, contactHandle: string) {
+  const source = contactHandle || externalChatId;
+  if (!source) return "";
+  const local = source.replace(/@.*/, "");
+  const digits = local.replace(/\D/g, "");
+  const letters = local.replace(/[^a-z]/gi, "");
+  if (letters.length === 0 && digits.length >= 7) return digits;
+  return local;
+}
+
+/** Имя оператора виджета по агенту. Вызывается только если в выборке есть widget-диалоги. */
+async function loadWidgetOperators(supabase: SupabaseClient, rows: ConversationRow[]) {
+  const names = new Map<string, string>();
+  const widgetAgentIds = [
+    ...new Set(
+      rows
+        .filter((row) => readProvider(row.integrations) === "widget")
+        .map((row) => row.agent_id)
+        .filter((id): id is string => typeof id === "string" && isChatUuid(id)),
+    ),
+  ];
+  if (widgetAgentIds.length === 0) return names;
+
+  const { data, error } = await supabase
+    .from("agents")
+    .select("id, widget_operator_name, widget_agent_name")
+    .in("id", widgetAgentIds);
+  if (error) {
+    if (error.message.includes("widget_")) return names;
+    throw new Error(error.message);
+  }
+
+  for (const row of data ?? []) {
+    const operator = stringValue(row.widget_operator_name) || stringValue(row.widget_agent_name);
+    if (typeof row.id === "string" && operator) names.set(row.id, operator);
+  }
+  return names;
+}
+
+function stringValue(value: unknown) {
+  if (typeof value !== "string") return "";
+  return value.replaceAll("\\n", "\n").trim();
+}
+
+function isMissingColumn(message: string, column: string) {
+  return message.includes(column) && (message.includes("does not exist") || message.includes("schema cache"));
+}

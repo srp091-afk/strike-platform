@@ -11,7 +11,13 @@ import type { ChatAgentOption, ChatMessage, ChatThread } from "@/lib/chat-types"
 import { jsonFetcher, useClientReady } from "@/lib/swr";
 
 type AgentsResponse = { agents: ChatAgentOption[] };
-type InboxResponse = { conversations: ChatThread[]; messages: ChatMessage[] };
+type InboxResponse = {
+  conversations: ChatThread[];
+  messages: ChatMessage[];
+  activeConversationId?: string | null;
+};
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function InboxSkeleton() {
   return (
@@ -41,7 +47,9 @@ export function ChatsPageClient({
   const ready = useClientReady();
   const params = useSearchParams();
   const requestedChat = params.get("chat");
-  const requestedAgent = params.get("agentId") ?? "all";
+  const requestedAgentParam = params.get("agentId") ?? "all";
+  const validRequestedAgent =
+    requestedAgentParam === "all" || UUID_RE.test(requestedAgentParam) ? requestedAgentParam : "all";
 
   const agentsQuery = useSWR<AgentsResponse>("/api/agents?view=chat", jsonFetcher, {
     revalidateOnFocus: false,
@@ -49,26 +57,36 @@ export function ChatsPageClient({
   });
 
   const agents = ready ? (agentsQuery.data?.agents ?? []) : [];
-  const agentId = agents.some((agent) => agent.id === requestedAgent) ? requestedAgent : "all";
+  const agentsLoaded = Boolean(agentsQuery.data);
+  const agentId =
+    agentsLoaded && validRequestedAgent !== "all" && !agents.some((agent) => agent.id === validRequestedAgent)
+      ? "all"
+      : validRequestedAgent;
 
-  const inboxKey =
-    agentsQuery.data || agentsQuery.error
-      ? `/api/chats?agentId=${encodeURIComponent(agentId)}${requestedChat ? `&conversation=${encodeURIComponent(requestedChat)}` : ""}`
-      : null;
+  const inboxKey = requestedChat
+    ? `/api/chats?agentId=${encodeURIComponent(agentId)}&conversation=${encodeURIComponent(requestedChat)}`
+    : `/api/chats?agentId=${encodeURIComponent(agentId)}&includeFirstMessages=1`;
 
   const inboxQuery = useSWR<InboxResponse>(inboxKey, jsonFetcher, {
     revalidateOnFocus: false,
     keepPreviousData: true,
   });
 
-  const threads = ready ? (inboxQuery.data?.conversations ?? []) : [];
+  const hasInboxData = ready && Boolean(inboxQuery.data || inboxQuery.error);
+  const threads = hasInboxData ? (inboxQuery.data?.conversations ?? []) : [];
   const chatBelongs = Boolean(requestedChat && threads.some((thread) => thread.id === requestedChat));
   const selectedId = chatBelongs ? requestedChat : requestedChat ? null : (threads[0]?.id ?? null);
-  const messages = selectedId && chatBelongs ? (inboxQuery.data?.messages ?? []) : [];
 
-  const booting =
-    ready && ((agentsQuery.isLoading && !agentsQuery.data) || (Boolean(inboxKey) && inboxQuery.isLoading && !inboxQuery.data));
-  const loadError = agentsQuery.error?.message ?? inboxQuery.error?.message ?? null;
+  const messages = requestedChat
+    ? selectedId && chatBelongs
+      ? (inboxQuery.data?.messages ?? [])
+      : []
+    : selectedId && (!inboxQuery.data?.activeConversationId || inboxQuery.data.activeConversationId === selectedId)
+      ? (inboxQuery.data?.messages ?? [])
+      : [];
+
+  const booting = !ready || (!hasInboxData && inboxQuery.isLoading);
+  const loadError = inboxQuery.error?.message ?? agentsQuery.error?.message ?? null;
 
   return (
     <PageFrame

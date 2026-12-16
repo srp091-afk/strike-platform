@@ -1,6 +1,6 @@
 import "server-only";
 
-import { readHandoffDuration } from "@/lib/agent-models";
+import { handoffPauseUntil, readHandoffDuration } from "@/lib/agent-models";
 import { pauseBotForHandoff } from "@/lib/bot-state";
 import { deliverChunk } from "@/lib/deliver";
 import { sendEmailReply, type EmailConfig } from "@/lib/email-channel";
@@ -46,11 +46,13 @@ export async function sendOperatorReply(conversationId: string, text: string) {
   const evolutionWa = provider === "whatsapp" && isEvolutionInstance(agent.agent.wa_instance_id ?? "");
   let placeholderId: string | null = null;
   if (evolutionWa) {
-    const placeholder = await supabase
-      .from("messages")
-      .insert({ conversation_id: conversationId, role: "assistant", content: body, status: "sent" })
-      .select("id")
-      .single();
+    const placeholder = await insertOperatorMessage(supabase, {
+      user_id: userId,
+      conversation_id: conversationId,
+      role: "assistant",
+      content: body,
+      status: "sent",
+    });
     if (placeholder.error || !placeholder.data) {
       return { ok: false as const, error: "Не удалось сохранить ответ." };
     }
@@ -72,27 +74,46 @@ export async function sendOperatorReply(conversationId: string, text: string) {
           .select("id")
           .single()
       : { data: { id: placeholderId }, error: null }
-    : await supabase
-        .from("messages")
-        .insert({
-          conversation_id: conversationId,
-          role: "assistant",
-          content: body,
-          status: "sent",
-          ...(sent.externalId ? { external_message_id: sent.externalId } : {}),
-        })
-        .select("id")
-        .single();
+    : await insertOperatorMessage(supabase, {
+        user_id: userId,
+        conversation_id: conversationId,
+        role: "assistant",
+        content: body,
+        status: "sent",
+        ...(sent.externalId ? { external_message_id: sent.externalId } : {}),
+      });
   if (storedError || !stored) {
     return { ok: false as const, error: "Сообщение ушло клиенту, но не сохранилось в истории." };
   }
 
-  await supabase
+  const nowIso = new Date().toISOString();
+  const until = handoffPauseUntil(readHandoffDuration(agent.agent.human_handoff_duration));
+  const combined = await supabase
     .from("conversations")
-    .update({ last_message_preview: body.slice(0, 140), last_message_at: new Date().toISOString() })
+    .update({
+      last_message_preview: body.slice(0, 140),
+      last_message_at: nowIso,
+      bot_paused_until: until,
+      is_bot_active: false,
+      bot_paused_reason: null,
+      last_agent_message_at: nowIso,
+      push_count: 0,
+      is_waiting_for_user: true,
+    })
     .eq("id", conversationId);
-  await pauseBotForHandoff(supabase, conversationId, readHandoffDuration(agent.agent.human_handoff_duration));
-  await markAgentReplied(supabase, conversationId);
+
+  if (combined.error) {
+    if (isMissingSchemaColumnError(combined.error.message)) {
+      await supabase
+        .from("conversations")
+        .update({ last_message_preview: body.slice(0, 140), last_message_at: nowIso })
+        .eq("id", conversationId);
+      await pauseBotForHandoff(supabase, conversationId, readHandoffDuration(agent.agent.human_handoff_duration));
+      await markAgentReplied(supabase, conversationId);
+    } else {
+      console.error("[operator reply] conversation update", combined.error.message);
+    }
+  }
   const { retireTasksForConversation } = await import("@/lib/proactive/stale");
   await retireTasksForConversation(supabase, {
     userId,
@@ -328,4 +349,29 @@ function readProvider(value: unknown) {
 
 function textOrNull(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function isMissingSchemaColumnError(message: string) {
+  return message.includes("does not exist") || message.includes("schema cache");
+}
+
+async function insertOperatorMessage(
+  supabase: ReturnType<typeof createSupabaseAdminClient>,
+  payload: {
+    user_id: string;
+    conversation_id: string;
+    role: "assistant";
+    content: string;
+    status: "sent";
+    external_message_id?: string;
+  },
+) {
+  const primary = await supabase.from("messages").insert(payload).select("id").single();
+  if (!primary.error || !primary.error.message.includes("user_id") || !isMissingSchemaColumnError(primary.error.message)) {
+    return primary;
+  }
+
+  const { user_id: _omitted, ...legacyPayload } = payload;
+  void _omitted;
+  return supabase.from("messages").insert(legacyPayload).select("id").single();
 }
