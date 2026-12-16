@@ -17,7 +17,7 @@ const NAV_DATA: Record<string, readonly string[]> = {
   "/chats": ["/api/agents?view=chat", "/api/chats?agentId=all&includeFirstMessages=1"],
   "/ads": ["/api/ads"],
   "/funnels": ["/api/landings"],
-  "/crm": ["/api/crm/leads", "/api/landings"],
+  "/crm": ["/api/crm/pipelines"],
 };
 
 /** Сервер и первый кадр клиента совпадают. Кэш SWR читаем только после этого, иначе скелетон вспыхивает при каждом переходе. */

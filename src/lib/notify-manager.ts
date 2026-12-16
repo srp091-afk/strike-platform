@@ -5,6 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type OpenAI from "openai";
 
 import { pauseBotForHandoff } from "@/lib/bot-state";
+import { ingestLeadToCrm } from "@/lib/crm/ingest";
 import { sendLeadEmail } from "@/lib/email-notify";
 import { calendarSystemRule, calendarTimezone, runCalendarTool } from "@/lib/google-calendar";
 import { getOpenAI } from "@/lib/openai";
@@ -791,6 +792,40 @@ async function runNotifyManager(raw: string, chat: NotifyChat) {
 
   try {
     const settings = await readAgentNotifySettings(chat);
+    if (settings.userId) {
+      const extracted = parsed.extracted_data;
+      const pickedName = pickExtractedField(extracted, ["name", "имя", "клиент", "фио"]) || chat.clientName || "";
+      const pickedPhone = pickExtractedField(extracted, ["phone", "телефон", "тел", "номер", "whatsapp"]) || phoneFromHandle(chat.clientHandle) || "";
+      const pickedEmail = pickExtractedField(extracted, ["email", "e-mail", "почта", "mail"]) || "";
+      const telegramHandle =
+        chat.channel === "telegram" && !/^\d+$/.test(chat.clientHandle.replace(/^@/, ""))
+          ? chat.clientHandle
+          : undefined;
+      const detailLines = Object.entries(extracted).map(([k, v]) => `${k}: ${v}`);
+      const crmNotes = [`Причина: ${parsed.event_reason}`, `Канал: ${channelLabel(chat.channel)}`, ...detailLines]
+        .filter(Boolean)
+        .join("\n")
+        .slice(0, 4000);
+
+      await ingestLeadToCrm({
+        userId: settings.userId,
+        source: "chat_agent",
+        sourceLabel: `ИИ-агент: ${settings.agentName}`.slice(0, 160),
+        name: pickedName,
+        phone: pickedPhone,
+        email: pickedEmail,
+        messenger: chat.channel,
+        telegramHandle,
+        conversationId: chat.conversationId,
+        answers: {
+          eventReason: parsed.event_reason,
+          extractedData: extracted,
+          messenger: channelLabel(chat.channel),
+        },
+        notes: crmNotes,
+      });
+    }
+
     const telegramOn = Boolean(settings.telegramChatId);
     const emailOn = settings.notifyEmailEnabled && Boolean(settings.notifyEmailAddress);
     if (!telegramOn && !emailOn) {
@@ -862,44 +897,69 @@ async function runNotifyManager(raw: string, chat: NotifyChat) {
 }
 
 type AgentNotifySettings = {
+  userId: string;
   agentName: string;
   telegramChatId: string;
   notifyEmailEnabled: boolean;
   notifyEmailAddress: string;
 };
 
+function pickExtractedField(fields: Record<string, string>, candidates: string[]): string {
+  for (const [key, value] of Object.entries(fields)) {
+    const lower = key.toLowerCase();
+    if (candidates.some((candidate) => lower === candidate || lower.includes(candidate))) {
+      return value.trim();
+    }
+  }
+  return "";
+}
+
+async function readConversationUserId(chat: NotifyChat): Promise<string> {
+  const { data } = await chat.supabase
+    .from("conversations")
+    .select("user_id")
+    .eq("id", chat.conversationId)
+    .maybeSingle();
+  return typeof data?.user_id === "string" ? data.user_id : "";
+}
+
 async function readAgentNotifySettings(chat: NotifyChat): Promise<AgentNotifySettings> {
   const empty: AgentNotifySettings = {
+    userId: "",
     agentName: "Агент",
     telegramChatId: "",
     notifyEmailEnabled: false,
     notifyEmailAddress: "",
   };
   const agentId = chat.agentId || (await readConversationAgentId(chat));
-  if (!agentId) return empty;
+  if (!agentId) {
+    return { ...empty, userId: await readConversationUserId(chat) };
+  }
 
   const full = await chat.supabase
     .from("agents")
-    .select("name, telegram_chat_id, notify_email_enabled, notify_email_address")
+    .select("user_id, name, telegram_chat_id, notify_email_enabled, notify_email_address")
     .eq("id", agentId)
     .maybeSingle();
 
   const row =
     full.error && (full.error.message.includes("notify_email_enabled") || full.error.message.includes("notify_email_address"))
-      ? await chat.supabase.from("agents").select("name, telegram_chat_id").eq("id", agentId).maybeSingle()
+      ? await chat.supabase.from("agents").select("user_id, name, telegram_chat_id").eq("id", agentId).maybeSingle()
       : full;
 
   if (row.error) {
     if (row.error.message.includes("telegram_chat_id") || row.error.message.includes("notify_email")) {
       console.warn("[notify-manager] не удалось прочитать настройки уведомлений:", row.error.message);
-      return empty;
+      return { ...empty, userId: await readConversationUserId(chat) };
     }
     throw new Error(row.error.message);
   }
 
   const data = (row.data ?? {}) as Record<string, unknown>;
   const address = typeof data.notify_email_address === "string" ? data.notify_email_address.trim() : "";
+  const userId = (typeof data.user_id === "string" ? data.user_id.trim() : "") || (await readConversationUserId(chat));
   return {
+    userId,
     agentName: typeof data.name === "string" && data.name.trim() ? data.name.trim() : "Агент",
     telegramChatId: typeof data.telegram_chat_id === "string" ? data.telegram_chat_id.trim() : "",
     notifyEmailEnabled: data.notify_email_enabled === true,

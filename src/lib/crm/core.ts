@@ -1,0 +1,1816 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import {
+  buildContactsSearchOr,
+  buildDealTitle,
+  buildDealsSearchOr,
+  computeStageStatsAndKpi,
+  computeStageTransition,
+  isCrmUuid,
+  mapLegacySourceToCrmSource,
+  mapLegacyStatusToStage,
+  normalizeAmount,
+  normalizeCurrency,
+  normalizeDealAnswersPayload,
+  normalizeEmail,
+  normalizeHandle,
+  normalizeLostReasons,
+  normalizePhone,
+  normalizeStageType,
+  normalizeTags,
+} from "@/lib/crm/normalize";
+import type {
+  CrmContact,
+  CrmContactWithStats,
+  CrmContactsPageResult,
+  CrmDeal,
+  CrmDealAnswerItem,
+  CrmDealAnswersPayload,
+  CrmDealsPageResult,
+  CrmImportResult,
+  CrmImportRow,
+  CrmPipeline,
+  CrmStage,
+  CrmStageType,
+} from "@/lib/crm/types";
+import {
+  DEFAULT_LOST_REASONS,
+  DEFAULT_PIPELINE_NAME,
+  DEFAULT_PIPELINE_STAGES,
+} from "@/lib/crm/types";
+
+export const DEFAULT_DEALS_LIMIT = 50;
+export const MAX_DEALS_LIMIT = 100;
+export const DEFAULT_CONTACTS_LIMIT = 40;
+export const MAX_CONTACTS_LIMIT = 100;
+
+export class CrmValidationError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(message: string, status = 400, code?: string) {
+    super(message);
+    this.name = "CrmValidationError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export class CrmMigrationRequiredError extends Error {
+  readonly status = 503;
+  readonly code = "MIGRATION_REQUIRED";
+
+  constructor(
+    message = "Таблицы CRM ещё не созданы. Примените SQL-миграцию 20261220_crm_core_v1.sql в Supabase.",
+  ) {
+    super(message);
+    this.name = "CrmMigrationRequiredError";
+  }
+}
+
+export function isCrmTableMissingError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return (
+    /crm_(pipelines|stages|contacts|deals)/i.test(message) &&
+    /(does not exist|schema cache|Could not find the table)/i.test(message)
+  );
+}
+
+function throwDbError(message: string): never {
+  if (isCrmTableMissingError(message)) {
+    throw new CrmMigrationRequiredError();
+  }
+  throw new Error(message);
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function strOrNull(value: unknown): string | null {
+  const trimmed = str(value);
+  return trimmed || null;
+}
+
+function mapStageRow(row: Record<string, unknown>): CrmStage {
+  return {
+    id: str(row.id),
+    userId: str(row.user_id),
+    pipelineId: str(row.pipeline_id),
+    name: str(row.name) || "Этап",
+    color: str(row.color) || "#111113",
+    stageType: normalizeStageType(row.stage_type),
+    position: typeof row.position === "number" ? row.position : Number(row.position) || 0,
+    createdAt: str(row.created_at),
+  };
+}
+
+function mapPipelineRow(
+  row: Record<string, unknown>,
+  stages: CrmStage[],
+): CrmPipeline {
+  return {
+    id: str(row.id),
+    userId: str(row.user_id),
+    name: str(row.name) || DEFAULT_PIPELINE_NAME,
+    isDefault: row.is_default === true,
+    position: typeof row.position === "number" ? row.position : Number(row.position) || 0,
+    lostReasons: normalizeLostReasons(row.lost_reasons),
+    stages: [...stages].sort((a, b) => a.position - b.position),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at) || str(row.created_at),
+  };
+}
+
+export function mapContactRow(row: Record<string, unknown>): CrmContact {
+  return {
+    id: str(row.id),
+    userId: str(row.user_id),
+    name: str(row.name),
+    phone: strOrNull(row.phone),
+    phoneNormalized: strOrNull(row.phone_normalized),
+    email: strOrNull(row.email),
+    emailNormalized: strOrNull(row.email_normalized),
+    company: strOrNull(row.company),
+    telegramHandle: strOrNull(row.telegram_handle),
+    instagramHandle: strOrNull(row.instagram_handle),
+    tags: normalizeTags(row.tags),
+    customFields: asRecord(row.custom_fields),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at) || str(row.created_at),
+  };
+}
+
+export function mapDealRow(row: Record<string, unknown>): CrmDeal {
+  const rawContact = Array.isArray(row.contact) ? row.contact[0] : row.contact;
+  const contact =
+    rawContact && typeof rawContact === "object"
+      ? mapContactRow(rawContact as Record<string, unknown>)
+      : null;
+
+  const utmRaw = asRecord(row.utm);
+  const utm: Record<string, string> = {};
+  for (const [k, v] of Object.entries(utmRaw)) {
+    if (typeof v === "string" && v.trim()) utm[k] = v.trim();
+  }
+
+  return {
+    id: str(row.id),
+    userId: str(row.user_id),
+    pipelineId: str(row.pipeline_id),
+    stageId: str(row.stage_id),
+    contactId: strOrNull(row.contact_id),
+    legacyLeadId: strOrNull(row.legacy_lead_id),
+    title: str(row.title) || "Сделка",
+    amount: normalizeAmount(row.amount),
+    currency: normalizeCurrency(row.currency),
+    position: typeof row.position === "number" ? row.position : Number(row.position) || 0,
+    source: str(row.source) || "manual",
+    sourceLabel: strOrNull(row.source_label),
+    utm,
+    answers: normalizeDealAnswersPayload(row.answers),
+    notes: strOrNull(row.notes),
+    tags: normalizeTags(row.tags),
+    lostReason: strOrNull(row.lost_reason),
+    closedAt: strOrNull(row.closed_at),
+    nextTaskAt: strOrNull(row.next_task_at),
+    conversationId: strOrNull(row.conversation_id),
+    customFields: asRecord(row.custom_fields),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at) || str(row.created_at),
+    contact,
+  };
+}
+
+const CONTACT_SELECT =
+  "id, user_id, name, phone, phone_normalized, email, email_normalized, company, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at";
+
+const DEAL_SELECT = `id, user_id, pipeline_id, stage_id, contact_id, legacy_lead_id, title, amount, currency, position, source, source_label, utm, answers, notes, tags, lost_reason, closed_at, next_task_at, conversation_id, custom_fields, created_at, updated_at, contact:crm_contacts(${CONTACT_SELECT})`;
+
+export function parseLimit(raw: string | number | null | undefined, def: number, max: number): number {
+  const num = typeof raw === "number" ? raw : raw ? Number.parseInt(raw, 10) : Number.NaN;
+  if (!Number.isFinite(num) || num <= 0) return def;
+  return Math.min(max, Math.floor(num));
+}
+
+export function parseOffset(raw: string | number | null | undefined): number {
+  const num = typeof raw === "number" ? raw : raw ? Number.parseInt(raw, 10) : Number.NaN;
+  if (!Number.isFinite(num) || num < 0) return 0;
+  return Math.floor(num);
+}
+
+// ---------------------------------------------------------------------------
+// Pipelines & Stages
+// ---------------------------------------------------------------------------
+
+export async function listPipelinesWithStagesCore(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<CrmPipeline[]> {
+  const [pipelinesRes, stagesRes] = await Promise.all([
+    supabase
+      .from("crm_pipelines")
+      .select("id, user_id, name, is_default, position, lost_reasons, created_at, updated_at")
+      .eq("user_id", userId)
+      .order("position", { ascending: true })
+      .order("created_at", { ascending: true }),
+    supabase
+      .from("crm_stages")
+      .select("id, user_id, pipeline_id, name, color, stage_type, position, created_at")
+      .eq("user_id", userId)
+      .order("position", { ascending: true })
+      .order("created_at", { ascending: true }),
+  ]);
+
+  if (pipelinesRes.error) throwDbError(pipelinesRes.error.message);
+  if (stagesRes.error) throwDbError(stagesRes.error.message);
+
+  const stagesByPipeline = new Map<string, CrmStage[]>();
+  for (const raw of (stagesRes.data ?? []) as Array<Record<string, unknown>>) {
+    const stage = mapStageRow(raw);
+    const list = stagesByPipeline.get(stage.pipelineId) ?? [];
+    list.push(stage);
+    stagesByPipeline.set(stage.pipelineId, list);
+  }
+
+  return ((pipelinesRes.data ?? []) as Array<Record<string, unknown>>).map((row) =>
+    mapPipelineRow(row, stagesByPipeline.get(str(row.id)) ?? []),
+  );
+}
+
+export async function ensureDefaultPipelineCore(
+  supabase: SupabaseClient,
+  userId: string,
+  options?: { skipLegacySync?: boolean },
+): Promise<{
+  pipelines: CrmPipeline[];
+  defaultPipeline: CrmPipeline;
+  created: boolean;
+}> {
+  const existing = await listPipelinesWithStagesCore(supabase, userId);
+  if (existing.length > 0) {
+    const defaultPipeline = existing.find((p) => p.isDefault) ?? existing[0]!;
+    return { pipelines: existing, defaultPipeline, created: false };
+  }
+
+  const nowIso = new Date().toISOString();
+  const insertPipeline = await supabase
+    .from("crm_pipelines")
+    .insert({
+      user_id: userId,
+      name: DEFAULT_PIPELINE_NAME,
+      is_default: true,
+      position: 0,
+      lost_reasons: [...DEFAULT_LOST_REASONS],
+      created_at: nowIso,
+      updated_at: nowIso,
+    })
+    .select("id, user_id, name, is_default, position, lost_reasons, created_at, updated_at")
+    .single();
+
+  if (insertPipeline.error) {
+    // Handle concurrent first-load race on unique default index
+    if (insertPipeline.error.code === "23505" || /duplicate key/i.test(insertPipeline.error.message)) {
+      const refetched = await listPipelinesWithStagesCore(supabase, userId);
+      if (refetched.length > 0) {
+        const defaultPipeline = refetched.find((p) => p.isDefault) ?? refetched[0]!;
+        return { pipelines: refetched, defaultPipeline, created: false };
+      }
+    }
+    throwDbError(insertPipeline.error.message);
+  }
+
+  const createdPipelineRow = insertPipeline.data as Record<string, unknown>;
+  const pipelineId = str(createdPipelineRow.id);
+
+  const stagePayload = DEFAULT_PIPELINE_STAGES.map((stage) => ({
+    user_id: userId,
+    pipeline_id: pipelineId,
+    name: stage.name,
+    color: stage.color,
+    stage_type: stage.stageType,
+    position: stage.position,
+  }));
+
+  const insertStages = await supabase
+    .from("crm_stages")
+    .insert(stagePayload)
+    .select("id, user_id, pipeline_id, name, color, stage_type, position, created_at");
+
+  if (insertStages.error) throwDbError(insertStages.error.message);
+
+  const stages = ((insertStages.data ?? []) as Array<Record<string, unknown>>).map(mapStageRow);
+  const defaultPipeline = mapPipelineRow(createdPipelineRow, stages);
+
+  if (!options?.skipLegacySync) {
+    await syncLegacyLeadsToDealsCore(supabase, userId, defaultPipeline).catch((err) => {
+      console.error("[crm] legacy sync failed:", err instanceof Error ? err.message : err);
+    });
+  }
+
+  return {
+    pipelines: [defaultPipeline],
+    defaultPipeline,
+    created: true,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Contacts deduplication & CRUD
+// ---------------------------------------------------------------------------
+
+export type ContactInput = {
+  name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  company?: string | null;
+  telegramHandle?: string | null;
+  instagramHandle?: string | null;
+  tags?: string[];
+};
+
+export async function findOrCreateContactCore(
+  supabase: SupabaseClient,
+  userId: string,
+  input: ContactInput,
+): Promise<{ contact: CrmContact | null; created: boolean }> {
+  const cleanName = str(input.name).slice(0, 120);
+  const cleanPhone = strOrNull(input.phone)?.slice(0, 40) ?? null;
+  const phoneNormalized = normalizePhone(cleanPhone);
+  const cleanEmail = strOrNull(input.email)?.slice(0, 160) ?? null;
+  const emailNormalized = normalizeEmail(cleanEmail);
+  const cleanCompany = strOrNull(input.company)?.slice(0, 160) ?? null;
+  const cleanTelegram = normalizeHandle(input.telegramHandle);
+  const cleanInstagram = normalizeHandle(input.instagramHandle);
+
+  if (!cleanName && !cleanPhone && !cleanEmail && !cleanCompany && !cleanTelegram && !cleanInstagram) {
+    return { contact: null, created: false };
+  }
+
+  let existing: CrmContact | null = null;
+
+  if (phoneNormalized) {
+    const byPhone = await supabase
+      .from("crm_contacts")
+      .select(CONTACT_SELECT)
+      .eq("user_id", userId)
+      .eq("phone_normalized", phoneNormalized)
+      .limit(1)
+      .maybeSingle();
+    if (byPhone.error) throwDbError(byPhone.error.message);
+    if (byPhone.data) existing = mapContactRow(byPhone.data as Record<string, unknown>);
+  }
+
+  if (!existing && emailNormalized) {
+    const byEmail = await supabase
+      .from("crm_contacts")
+      .select(CONTACT_SELECT)
+      .eq("user_id", userId)
+      .eq("email_normalized", emailNormalized)
+      .limit(1)
+      .maybeSingle();
+    if (byEmail.error) throwDbError(byEmail.error.message);
+    if (byEmail.data) existing = mapContactRow(byEmail.data as Record<string, unknown>);
+  }
+
+  if (existing) {
+    const patch: Record<string, unknown> = {};
+    if (!existing.name && cleanName) patch.name = cleanName;
+    if (!existing.phone && cleanPhone) {
+      patch.phone = cleanPhone;
+      if (phoneNormalized) patch.phone_normalized = phoneNormalized;
+    }
+    if (!existing.email && cleanEmail) {
+      patch.email = cleanEmail;
+      if (emailNormalized) patch.email_normalized = emailNormalized;
+    }
+    if (!existing.company && cleanCompany) patch.company = cleanCompany;
+    if (!existing.telegramHandle && cleanTelegram) patch.telegram_handle = cleanTelegram;
+    if (!existing.instagramHandle && cleanInstagram) patch.instagram_handle = cleanInstagram;
+
+    if (Object.keys(patch).length > 0) {
+      patch.updated_at = new Date().toISOString();
+      const updated = await supabase
+        .from("crm_contacts")
+        .update(patch)
+        .eq("id", existing.id)
+        .eq("user_id", userId)
+        .select(CONTACT_SELECT)
+        .maybeSingle();
+      if (!updated.error && updated.data) {
+        existing = mapContactRow(updated.data as Record<string, unknown>);
+      }
+    }
+    return { contact: existing, created: false };
+  }
+
+  const nowIso = new Date().toISOString();
+  const inserted = await supabase
+    .from("crm_contacts")
+    .insert({
+      user_id: userId,
+      name: cleanName || cleanPhone || cleanEmail || cleanCompany || "Без имени",
+      phone: cleanPhone,
+      phone_normalized: phoneNormalized,
+      email: cleanEmail,
+      email_normalized: emailNormalized,
+      company: cleanCompany,
+      telegram_handle: cleanTelegram,
+      instagram_handle: cleanInstagram,
+      tags: normalizeTags(input.tags),
+      custom_fields: {},
+      created_at: nowIso,
+      updated_at: nowIso,
+    })
+    .select(CONTACT_SELECT)
+    .single();
+
+  if (inserted.error) throwDbError(inserted.error.message);
+  return {
+    contact: mapContactRow(inserted.data as Record<string, unknown>),
+    created: true,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Legacy site_submissions -> crm_deals idempotent sync & live ingestion
+// ---------------------------------------------------------------------------
+
+function normalizeLegacyAnswersList(value: unknown): CrmDealAnswerItem[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .slice(0, 40)
+    .map((item) => {
+      const row = asRecord(item);
+      const questionId = str(row.questionId || row.stepId).slice(0, 80);
+      const questionTitle = str(row.questionTitle || row.question).slice(0, 240);
+      const answerText = str(row.answerText || row.answer).slice(0, 2000);
+      const fileUrl = str(row.fileUrl).slice(0, 500);
+      const fileName = str(row.fileName).slice(0, 180);
+      const fileSize = typeof row.fileSize === "number" ? row.fileSize : undefined;
+      const rawValue = row.answerValue ?? row.value;
+      const answerValue =
+        typeof rawValue === "number" || typeof rawValue === "string" ? rawValue : undefined;
+
+      return {
+        questionId,
+        questionTitle,
+        answerText,
+        ...(answerValue !== undefined && answerValue !== "" ? { answerValue } : {}),
+        ...(fileUrl ? { fileUrl, fileName, ...(fileSize !== undefined ? { fileSize } : {}) } : {}),
+      };
+    })
+    .filter((item) => item.questionTitle || item.answerText || item.fileUrl);
+}
+
+export async function syncLegacyLeadsToDealsCore(
+  supabase: SupabaseClient,
+  userId: string,
+  pipeline: CrmPipeline,
+): Promise<{ synced: number; skipped: number }> {
+  const legacyRes = await supabase
+    .from("site_submissions")
+    .select(
+      "id, site_id, site_type, source_type, source_title, contact_name, contact_phone, contact_email, preferred_messenger, answers, calculated_result, utm_params, bonus_title, page_url, status, deal_amount, notes, created_at, updated_at",
+    )
+    .eq("user_id", userId)
+    .order("created_at", { ascending: true })
+    .limit(1000);
+
+  if (legacyRes.error) {
+    if (/site_submissions/i.test(legacyRes.error.message)) {
+      return { synced: 0, skipped: 0 };
+    }
+    throwDbError(legacyRes.error.message);
+  }
+
+  const rows = (legacyRes.data ?? []) as Array<Record<string, unknown>>;
+  if (rows.length === 0) return { synced: 0, skipped: 0 };
+
+  const existingDealsRes = await supabase
+    .from("crm_deals")
+    .select("legacy_lead_id")
+    .eq("user_id", userId)
+    .not("legacy_lead_id", "is", null);
+
+  if (existingDealsRes.error) throwDbError(existingDealsRes.error.message);
+
+  const syncedIds = new Set(
+    ((existingDealsRes.data ?? []) as Array<Record<string, unknown>>)
+      .map((row) => str(row.legacy_lead_id))
+      .filter(Boolean),
+  );
+
+  let synced = 0;
+  let skipped = 0;
+
+  for (const row of rows) {
+    const legacyId = str(row.id);
+    if (!legacyId || syncedIds.has(legacyId)) {
+      skipped += 1;
+      continue;
+    }
+
+    const contactName = str(row.contact_name);
+    const contactPhone = str(row.contact_phone);
+    const contactEmail = str(row.contact_email);
+    const messenger = str(row.preferred_messenger);
+
+    const { contact } = await findOrCreateContactCore(supabase, userId, {
+      name: contactName,
+      phone: contactPhone,
+      email: contactEmail,
+      telegramHandle: messenger.toLowerCase() === "telegram" ? undefined : undefined,
+    });
+
+    const stage = mapLegacyStatusToStage(str(row.status) || "new", pipeline.stages);
+    if (!stage) {
+      skipped += 1;
+      continue;
+    }
+
+    const createdAt = str(row.created_at) || new Date().toISOString();
+    const updatedAt = str(row.updated_at) || createdAt;
+    const transition = computeStageTransition(stage.stageType, {
+      currentClosedAt: stage.stageType === "active" ? null : updatedAt,
+      nowIso: updatedAt,
+    });
+
+    const sourceLabel = strOrNull(row.source_title) || "Сайт";
+    const source = mapLegacySourceToCrmSource(str(row.source_type), strOrNull(row.site_type));
+    const calc = asRecord(row.calculated_result);
+    const resultText = str(calc.plainTextSummary || calc.headline).slice(0, 1200);
+    const answersPayload: CrmDealAnswersPayload = {
+      items: normalizeLegacyAnswersList(row.answers),
+      ...(str(row.bonus_title) ? { bonusTitle: str(row.bonus_title) } : {}),
+      ...(resultText ? { resultText } : {}),
+      ...(str(row.page_url) ? { pageUrl: str(row.page_url) } : {}),
+      ...(messenger ? { messenger } : {}),
+      ...(str(row.site_id) ? { siteId: str(row.site_id) } : {}),
+    };
+
+    const insertDeal = await supabase.from("crm_deals").insert({
+      user_id: userId,
+      pipeline_id: pipeline.id,
+      stage_id: stage.id,
+      contact_id: contact?.id ?? null,
+      legacy_lead_id: legacyId,
+      title: buildDealTitle({
+        name: contactName,
+        phone: contactPhone,
+        email: contactEmail,
+        sourceLabel,
+      }),
+      amount: normalizeAmount(row.deal_amount),
+      currency: "RUB",
+      position: synced,
+      source,
+      source_label: sourceLabel,
+      utm: asRecord(row.utm_params),
+      answers: answersPayload,
+      notes: strOrNull(row.notes),
+      tags: [],
+      lost_reason: transition.lost_reason,
+      closed_at: transition.closed_at,
+      created_at: createdAt,
+      updated_at: updatedAt,
+    });
+
+    if (insertDeal.error) {
+      if (insertDeal.error.code === "23505" || /duplicate key/i.test(insertDeal.error.message)) {
+        skipped += 1;
+        continue;
+      }
+      throwDbError(insertDeal.error.message);
+    }
+
+    syncedIds.add(legacyId);
+    synced += 1;
+  }
+
+  return { synced, skipped };
+}
+
+export type IngestLeadInput = {
+  userId: string;
+  legacyLeadId?: string | null;
+  title?: string | null;
+  source: string;
+  sourceLabel?: string | null;
+  name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  company?: string | null;
+  messenger?: string | null;
+  telegramHandle?: string | null;
+  instagramHandle?: string | null;
+  amount?: number | null;
+  currency?: string | null;
+  utm?: Record<string, unknown>;
+  answers?: CrmDealAnswersPayload | CrmDealAnswerItem[];
+  notes?: string | null;
+  tags?: string[];
+  conversationId?: string | null;
+};
+
+export async function ingestLeadToCrmCore(
+  supabase: SupabaseClient,
+  input: IngestLeadInput,
+): Promise<{ dealId: string | null; contactId: string | null; updated: boolean }> {
+  if (!isCrmUuid(input.userId)) {
+    return { dealId: null, contactId: null, updated: false };
+  }
+
+  const { defaultPipeline } = await ensureDefaultPipelineCore(supabase, input.userId, {
+    skipLegacySync: true,
+  });
+
+  const { contact } = await findOrCreateContactCore(supabase, input.userId, {
+    name: input.name,
+    phone: input.phone,
+    email: input.email,
+    company: input.company,
+    telegramHandle: input.telegramHandle,
+    instagramHandle: input.instagramHandle,
+  });
+
+  const normalizedAnswers: CrmDealAnswersPayload = Array.isArray(input.answers)
+    ? {
+        items: normalizeLegacyAnswersList(input.answers),
+        ...(str(input.messenger) ? { messenger: str(input.messenger) } : {}),
+      }
+    : {
+        ...normalizeDealAnswersPayload(input.answers),
+        ...(str(input.messenger) ? { messenger: str(input.messenger) } : {}),
+      };
+
+  if (input.legacyLeadId && isCrmUuid(input.legacyLeadId)) {
+    const existing = await supabase
+      .from("crm_deals")
+      .select("id, contact_id")
+      .eq("user_id", input.userId)
+      .eq("legacy_lead_id", input.legacyLeadId)
+      .maybeSingle();
+
+    if (existing.error) throwDbError(existing.error.message);
+    if (existing.data) {
+      const dealId = str((existing.data as Record<string, unknown>).id);
+      const patch: Record<string, unknown> = {
+        updated_at: new Date().toISOString(),
+        answers: normalizedAnswers,
+      };
+      if (contact?.id) patch.contact_id = contact.id;
+      if (input.notes !== undefined) patch.notes = strOrNull(input.notes);
+      const title = buildDealTitle({
+        title: input.title,
+        name: input.name,
+        phone: input.phone,
+        email: input.email,
+        sourceLabel: input.sourceLabel,
+      });
+      if (title) patch.title = title;
+
+      await supabase.from("crm_deals").update(patch).eq("id", dealId).eq("user_id", input.userId);
+      return { dealId, contactId: contact?.id ?? null, updated: true };
+    }
+  }
+
+  const firstStage =
+    defaultPipeline.stages.find((s) => s.stageType === "active") ?? defaultPipeline.stages[0];
+  if (!firstStage) {
+    return { dealId: null, contactId: contact?.id ?? null, updated: false };
+  }
+
+  const nowIso = new Date().toISOString();
+  const inserted = await supabase
+    .from("crm_deals")
+    .insert({
+      user_id: input.userId,
+      pipeline_id: defaultPipeline.id,
+      stage_id: firstStage.id,
+      contact_id: contact?.id ?? null,
+      legacy_lead_id: input.legacyLeadId && isCrmUuid(input.legacyLeadId) ? input.legacyLeadId : null,
+      title: buildDealTitle({
+        title: input.title,
+        name: input.name,
+        phone: input.phone,
+        email: input.email,
+        sourceLabel: input.sourceLabel,
+      }),
+      amount: normalizeAmount(input.amount),
+      currency: normalizeCurrency(input.currency, "RUB"),
+      position: 0,
+      source: str(input.source) || "manual",
+      source_label: strOrNull(input.sourceLabel),
+      utm: asRecord(input.utm),
+      answers: normalizedAnswers,
+      notes: strOrNull(input.notes),
+      tags: normalizeTags(input.tags),
+      conversation_id:
+        input.conversationId && isCrmUuid(input.conversationId) ? input.conversationId : null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    })
+    .select("id")
+    .single();
+
+  if (inserted.error) {
+    if (inserted.error.code === "23505" && input.legacyLeadId) {
+      return { dealId: null, contactId: contact?.id ?? null, updated: true };
+    }
+    throwDbError(inserted.error.message);
+  }
+
+  return {
+    dealId: str((inserted.data as Record<string, unknown>).id),
+    contactId: contact?.id ?? null,
+    updated: false,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Pipelines CRUD
+// ---------------------------------------------------------------------------
+
+export async function createPipelineCore(
+  supabase: SupabaseClient,
+  userId: string,
+  input: {
+    name: string;
+    lostReasons?: string[];
+    stages?: Array<{ name: string; color?: string; stageType?: CrmStageType }>;
+  },
+): Promise<CrmPipeline> {
+  const name = str(input.name).slice(0, 120);
+  if (!name) throw new CrmValidationError("Укажите название воронки.");
+
+  const existing = await listPipelinesWithStagesCore(supabase, userId);
+  const isDefault = existing.length === 0;
+  const position = existing.reduce((max, item) => Math.max(max, item.position + 1), 0);
+  const lostReasons = normalizeLostReasons(input.lostReasons);
+
+  const stagesInput =
+    Array.isArray(input.stages) && input.stages.length > 0
+      ? input.stages
+      : DEFAULT_PIPELINE_STAGES;
+
+  const normalizedStages = stagesInput
+    .map((stage, idx) => ({
+      name: str(stage.name).slice(0, 80) || `Этап ${idx + 1}`,
+      color: str(stage.color).slice(0, 24) || "#111113",
+      stage_type: normalizeStageType(stage.stageType),
+      position: idx,
+    }))
+    .slice(0, 20);
+
+  if (!normalizedStages.some((s) => s.stage_type === "active")) {
+    throw new CrmValidationError("В воронке должен быть хотя бы один активный этап.");
+  }
+  if (!normalizedStages.some((s) => s.stage_type === "won")) {
+    normalizedStages.push({
+      name: "Сделка (Успешно)",
+      color: "#059669",
+      stage_type: "won",
+      position: normalizedStages.length,
+    });
+  }
+  if (!normalizedStages.some((s) => s.stage_type === "lost")) {
+    normalizedStages.push({
+      name: "Отказ",
+      color: "#71717a",
+      stage_type: "lost",
+      position: normalizedStages.length,
+    });
+  }
+
+  const nowIso = new Date().toISOString();
+  const inserted = await supabase
+    .from("crm_pipelines")
+    .insert({
+      user_id: userId,
+      name,
+      is_default: isDefault,
+      position,
+      lost_reasons: lostReasons,
+      created_at: nowIso,
+      updated_at: nowIso,
+    })
+    .select("id, user_id, name, is_default, position, lost_reasons, created_at, updated_at")
+    .single();
+
+  if (inserted.error) throwDbError(inserted.error.message);
+  const pipelineRow = inserted.data as Record<string, unknown>;
+  const pipelineId = str(pipelineRow.id);
+
+  const stagesRes = await supabase
+    .from("crm_stages")
+    .insert(
+      normalizedStages.map((stage, idx) => ({
+        user_id: userId,
+        pipeline_id: pipelineId,
+        name: stage.name,
+        color: stage.color,
+        stage_type: stage.stage_type,
+        position: idx,
+      })),
+    )
+    .select("id, user_id, pipeline_id, name, color, stage_type, position, created_at");
+
+  if (stagesRes.error) throwDbError(stagesRes.error.message);
+  const stages = ((stagesRes.data ?? []) as Array<Record<string, unknown>>).map(mapStageRow);
+  return mapPipelineRow(pipelineRow, stages);
+}
+
+export async function updatePipelineCore(
+  supabase: SupabaseClient,
+  userId: string,
+  pipelineId: string,
+  input: {
+    name?: string;
+    lostReasons?: string[];
+    stages?: Array<{ id?: string; name: string; color?: string; stageType?: CrmStageType }>;
+    moveDealsToStageId?: string | null;
+    stageMigrations?: Record<string, string>;
+  },
+): Promise<CrmPipeline | null> {
+  if (!isCrmUuid(pipelineId)) return null;
+
+  const pipelines = await listPipelinesWithStagesCore(supabase, userId);
+  const current = pipelines.find((p) => p.id === pipelineId);
+  if (!current) return null;
+
+  const pipelinePatch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (input.name !== undefined) {
+    const cleanName = str(input.name).slice(0, 120);
+    if (!cleanName) throw new CrmValidationError("Название воронки не может быть пустым.");
+    pipelinePatch.name = cleanName;
+  }
+  if (input.lostReasons !== undefined) {
+    pipelinePatch.lost_reasons = normalizeLostReasons(input.lostReasons);
+  }
+
+  const updateRes = await supabase
+    .from("crm_pipelines")
+    .update(pipelinePatch)
+    .eq("id", pipelineId)
+    .eq("user_id", userId);
+  if (updateRes.error) throwDbError(updateRes.error.message);
+
+  if (Array.isArray(input.stages)) {
+    const incoming = input.stages
+      .map((s, idx) => ({
+        id: s.id && isCrmUuid(s.id) ? s.id : null,
+        name: str(s.name).slice(0, 80) || `Этап ${idx + 1}`,
+        color: str(s.color).slice(0, 24) || "#111113",
+        stageType: normalizeStageType(s.stageType),
+        position: idx,
+      }))
+      .slice(0, 25);
+
+    if (!incoming.some((s) => s.stageType === "active")) {
+      throw new CrmValidationError("В воронке должен остаться хотя бы один активный этап.");
+    }
+    if (!incoming.some((s) => s.stageType === "won")) {
+      throw new CrmValidationError("В воронке должен быть этап успешного завершения (won).");
+    }
+    if (!incoming.some((s) => s.stageType === "lost")) {
+      throw new CrmValidationError("В воронке должен быть этап отказа (lost).");
+    }
+
+    const existingIds = new Set(current.stages.map((s) => s.id));
+    const keptIds = new Set(incoming.map((s) => s.id).filter((id): id is string => Boolean(id)));
+    const removedStages = current.stages.filter((s) => !keptIds.has(s.id));
+
+    // Create new stages first so moveDealsToStageId can also reference existing or kept stages
+    for (const stage of incoming) {
+      if (stage.id && existingIds.has(stage.id)) {
+        const res = await supabase
+          .from("crm_stages")
+          .update({
+            name: stage.name,
+            color: stage.color,
+            stage_type: stage.stageType,
+            position: stage.position,
+          })
+          .eq("id", stage.id)
+          .eq("pipeline_id", pipelineId)
+          .eq("user_id", userId);
+        if (res.error) throwDbError(res.error.message);
+      } else {
+        const res = await supabase.from("crm_stages").insert({
+          user_id: userId,
+          pipeline_id: pipelineId,
+          name: stage.name,
+          color: stage.color,
+          stage_type: stage.stageType,
+          position: stage.position,
+        });
+        if (res.error) throwDbError(res.error.message);
+      }
+    }
+
+    if (removedStages.length > 0) {
+      const removedIds = removedStages.map((s) => s.id);
+      const dealsOnRemoved = await supabase
+        .from("crm_deals")
+        .select("id, stage_id")
+        .eq("user_id", userId)
+        .eq("pipeline_id", pipelineId)
+        .in("stage_id", removedIds);
+      if (dealsOnRemoved.error) throwDbError(dealsOnRemoved.error.message);
+
+      const affectedRows = (dealsOnRemoved.data ?? []) as Array<Record<string, unknown>>;
+      if (affectedRows.length > 0) {
+        const updatedList = await listPipelinesWithStagesCore(supabase, userId);
+        const updatedPipeline = updatedList.find((p) => p.id === pipelineId);
+        const validTargetIds = new Set((updatedPipeline?.stages ?? []).map((s) => s.id));
+
+        for (const removedId of removedIds) {
+          const hasDeals = affectedRows.some((row) => str(row.stage_id) === removedId);
+          if (!hasDeals) continue;
+
+          const specificTarget = input.stageMigrations?.[removedId];
+          const targetId =
+            specificTarget && validTargetIds.has(specificTarget)
+              ? specificTarget
+              : input.moveDealsToStageId && validTargetIds.has(input.moveDealsToStageId)
+                ? input.moveDealsToStageId
+                : null;
+
+          if (!targetId) {
+            throw new CrmValidationError(
+              "Перед удалением этапа со сделками выберите этап для их переноса (moveDealsToStageId).",
+              400,
+              "MOVE_TARGET_REQUIRED",
+            );
+          }
+
+          const targetStage = updatedPipeline?.stages.find((s) => s.id === targetId);
+          const transition = computeStageTransition(targetStage?.stageType ?? "active");
+          const moveRes = await supabase
+            .from("crm_deals")
+            .update({
+              stage_id: targetId,
+              closed_at: transition.closed_at,
+              lost_reason: transition.lost_reason,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("user_id", userId)
+            .eq("pipeline_id", pipelineId)
+            .eq("stage_id", removedId);
+          if (moveRes.error) throwDbError(moveRes.error.message);
+        }
+      }
+
+      const delRes = await supabase
+        .from("crm_stages")
+        .delete()
+        .eq("user_id", userId)
+        .eq("pipeline_id", pipelineId)
+        .in("id", removedIds);
+      if (delRes.error) throwDbError(delRes.error.message);
+    }
+  }
+
+  const refreshed = await listPipelinesWithStagesCore(supabase, userId);
+  return refreshed.find((p) => p.id === pipelineId) ?? null;
+}
+
+export async function deletePipelineCore(
+  supabase: SupabaseClient,
+  userId: string,
+  pipelineId: string,
+  moveDealsToPipelineId?: string | null,
+): Promise<{ ok: boolean }> {
+  if (!isCrmUuid(pipelineId)) {
+    throw new CrmValidationError("Воронка не найдена.", 404);
+  }
+
+  const pipelines = await listPipelinesWithStagesCore(supabase, userId);
+  const target = pipelines.find((p) => p.id === pipelineId);
+  if (!target) {
+    throw new CrmValidationError("Воронка не найдена.", 404);
+  }
+  if (target.isDefault) {
+    throw new CrmValidationError("Нельзя удалить основную воронку по умолчанию.", 400);
+  }
+
+  const countRes = await supabase
+    .from("crm_deals")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("pipeline_id", pipelineId);
+  if (countRes.error) throwDbError(countRes.error.message);
+
+  const dealsCount = countRes.count ?? 0;
+  if (dealsCount > 0) {
+    const dest =
+      moveDealsToPipelineId && isCrmUuid(moveDealsToPipelineId)
+        ? pipelines.find((p) => p.id === moveDealsToPipelineId && p.id !== pipelineId)
+        : null;
+    const destStage = dest?.stages.find((s) => s.stageType === "active") ?? dest?.stages[0];
+    if (!dest || !destStage) {
+      throw new CrmValidationError(
+        "В воронке есть сделки. Укажите другую воронку для их переноса.",
+        400,
+        "PIPELINE_HAS_DEALS",
+      );
+    }
+
+    const moveRes = await supabase
+      .from("crm_deals")
+      .update({
+        pipeline_id: dest.id,
+        stage_id: destStage.id,
+        closed_at: null,
+        lost_reason: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("user_id", userId)
+      .eq("pipeline_id", pipelineId);
+    if (moveRes.error) throwDbError(moveRes.error.message);
+  }
+
+  const delRes = await supabase
+    .from("crm_pipelines")
+    .delete()
+    .eq("id", pipelineId)
+    .eq("user_id", userId);
+  if (delRes.error) throwDbError(delRes.error.message);
+
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Deals query, CRUD & CSV import/export
+// ---------------------------------------------------------------------------
+
+export type ListDealsOptions = {
+  pipelineId?: string | null;
+  view?: "kanban" | "list";
+  q?: string | null;
+  stageId?: string | null;
+  source?: string | null;
+  tag?: string | null;
+  dateFrom?: string | null;
+  dateTo?: string | null;
+  limit?: number;
+  offset?: number;
+};
+
+async function findMatchingContactIdsForDealsSearch(
+  supabase: SupabaseClient,
+  userId: string,
+  query: string,
+): Promise<string[]> {
+  const contactOr = buildContactsSearchOr(query);
+  if (!contactOr) return [];
+  const res = await supabase
+    .from("crm_contacts")
+    .select("id")
+    .eq("user_id", userId)
+    .or(contactOr)
+    .limit(200);
+  if (res.error) throwDbError(res.error.message);
+  return ((res.data ?? []) as Array<Record<string, unknown>>)
+    .map((r) => str(r.id))
+    .filter((id) => isCrmUuid(id));
+}
+
+export async function listDealsCore(
+  supabase: SupabaseClient,
+  userId: string,
+  options?: ListDealsOptions,
+): Promise<CrmDealsPageResult> {
+  const { pipelines, defaultPipeline } = await ensureDefaultPipelineCore(supabase, userId);
+  const pipeline =
+    (options?.pipelineId && isCrmUuid(options.pipelineId)
+      ? pipelines.find((p) => p.id === options.pipelineId)
+      : null) ?? defaultPipeline;
+
+  const view = options?.view === "list" ? "list" : "kanban";
+  const q = options?.q?.trim() ?? "";
+  const stageId = options?.stageId && isCrmUuid(options.stageId) ? options.stageId : null;
+  const source = options?.source?.trim() || null;
+  const tag = options?.tag?.trim() || null;
+  const dateFrom = options?.dateFrom && Number.isFinite(Date.parse(options.dateFrom))
+    ? new Date(options.dateFrom).toISOString()
+    : null;
+  const dateTo = options?.dateTo && Number.isFinite(Date.parse(options.dateTo))
+    ? new Date(options.dateTo).toISOString()
+    : null;
+
+  const matchingContactIds = q
+    ? await findMatchingContactIdsForDealsSearch(supabase, userId, q)
+    : [];
+  const searchOr = buildDealsSearchOr(q, matchingContactIds);
+
+  // Stats query (filtered by search/source/tag/date, across all stages of the pipeline)
+  let statsQuery = supabase
+    .from("crm_deals")
+    .select("stage_id, amount")
+    .eq("user_id", userId)
+    .eq("pipeline_id", pipeline.id);
+
+  if (source) statsQuery = statsQuery.eq("source", source);
+  if (tag) statsQuery = statsQuery.contains("tags", [tag]);
+  if (dateFrom) statsQuery = statsQuery.gte("created_at", dateFrom);
+  if (dateTo) statsQuery = statsQuery.lte("created_at", dateTo);
+  if (searchOr) statsQuery = statsQuery.or(searchOr);
+
+  const statsRes = await statsQuery.limit(5000);
+  if (statsRes.error) throwDbError(statsRes.error.message);
+
+  const { stageStats, kpi } = computeStageStatsAndKpi(
+    (statsRes.data ?? []) as Array<{ stage_id: string; amount: number | string | null }>,
+    pipeline.stages,
+  );
+
+  // Deals query
+  const limit = parseLimit(options?.limit, DEFAULT_DEALS_LIMIT, MAX_DEALS_LIMIT);
+  const offset = parseOffset(options?.offset);
+
+  let dealsQuery = supabase
+    .from("crm_deals")
+    .select(DEAL_SELECT)
+    .eq("user_id", userId)
+    .eq("pipeline_id", pipeline.id);
+
+  if (stageId) {
+    dealsQuery = dealsQuery.eq("stage_id", stageId);
+  } else if (view === "kanban") {
+    const activeIds = pipeline.stages
+      .filter((stage) => stage.stageType === "active")
+      .map((stage) => stage.id);
+    if (activeIds.length > 0) {
+      dealsQuery = dealsQuery.in("stage_id", activeIds);
+    }
+  }
+
+  if (source) dealsQuery = dealsQuery.eq("source", source);
+  if (tag) dealsQuery = dealsQuery.contains("tags", [tag]);
+  if (dateFrom) dealsQuery = dealsQuery.gte("created_at", dateFrom);
+  if (dateTo) dealsQuery = dealsQuery.lte("created_at", dateTo);
+  if (searchOr) dealsQuery = dealsQuery.or(searchOr);
+
+  if (view === "kanban") {
+    const kanbanLimit = Math.min(200, Math.max(limit, 200));
+    const res = await dealsQuery
+      .order("position", { ascending: true })
+      .order("created_at", { ascending: false })
+      .limit(kanbanLimit);
+    if (res.error) throwDbError(res.error.message);
+
+    return {
+      pipeline,
+      deals: ((res.data ?? []) as Array<Record<string, unknown>>).map(mapDealRow),
+      stageStats,
+      kpi,
+      hasMore: false,
+      nextOffset: null,
+    };
+  }
+
+  const res = await dealsQuery
+    .order("created_at", { ascending: false })
+    .range(offset, offset + limit);
+  if (res.error) throwDbError(res.error.message);
+
+  const rows = (res.data ?? []) as Array<Record<string, unknown>>;
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const nextOffset = hasMore ? offset + limit : null;
+
+  return {
+    pipeline,
+    deals: pageRows.map(mapDealRow),
+    stageStats,
+    kpi,
+    hasMore,
+    nextOffset,
+  };
+}
+
+export async function createDealCore(
+  supabase: SupabaseClient,
+  userId: string,
+  input: {
+    pipelineId?: string | null;
+    stageId?: string | null;
+    contactId?: string | null;
+    contact?: ContactInput | null;
+    title?: string | null;
+    amount?: number | string | null;
+    currency?: string | null;
+    source?: string | null;
+    sourceLabel?: string | null;
+    notes?: string | null;
+    tags?: string[];
+  },
+): Promise<CrmDeal> {
+  const { pipelines, defaultPipeline } = await ensureDefaultPipelineCore(supabase, userId);
+  const pipeline =
+    (input.pipelineId && isCrmUuid(input.pipelineId)
+      ? pipelines.find((p) => p.id === input.pipelineId)
+      : null) ?? defaultPipeline;
+
+  const stage =
+    (input.stageId && isCrmUuid(input.stageId)
+      ? pipeline.stages.find((s) => s.id === input.stageId)
+      : null) ??
+    pipeline.stages.find((s) => s.stageType === "active") ??
+    pipeline.stages[0];
+
+  if (!stage) throw new CrmValidationError("В воронке нет этапов.");
+
+  let contactId: string | null = null;
+  let contactForTitle: ContactInput | null = input.contact ?? null;
+
+  if (input.contactId && isCrmUuid(input.contactId)) {
+    const existingContact = await supabase
+      .from("crm_contacts")
+      .select(CONTACT_SELECT)
+      .eq("id", input.contactId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (existingContact.error) throwDbError(existingContact.error.message);
+    if (!existingContact.data) {
+      throw new CrmValidationError("Выбранный контакт не найден.", 404);
+    }
+    const mapped = mapContactRow(existingContact.data as Record<string, unknown>);
+    contactId = mapped.id;
+    contactForTitle = {
+      name: mapped.name,
+      phone: mapped.phone,
+      email: mapped.email,
+      company: mapped.company,
+    };
+  } else if (input.contact) {
+    const { contact } = await findOrCreateContactCore(supabase, userId, input.contact);
+    contactId = contact?.id ?? null;
+  }
+
+  const transition = computeStageTransition(stage.stageType);
+  const nowIso = new Date().toISOString();
+  const title = buildDealTitle({
+    title: input.title,
+    name: contactForTitle?.name,
+    phone: contactForTitle?.phone,
+    email: contactForTitle?.email,
+    sourceLabel: input.sourceLabel,
+  });
+
+  const inserted = await supabase
+    .from("crm_deals")
+    .insert({
+      user_id: userId,
+      pipeline_id: pipeline.id,
+      stage_id: stage.id,
+      contact_id: contactId,
+      title,
+      amount: normalizeAmount(input.amount),
+      currency: normalizeCurrency(input.currency, "USD"),
+      position: 0,
+      source: str(input.source) || "manual",
+      source_label: strOrNull(input.sourceLabel),
+      notes: strOrNull(input.notes),
+      tags: normalizeTags(input.tags),
+      closed_at: transition.closed_at,
+      lost_reason: transition.lost_reason,
+      created_at: nowIso,
+      updated_at: nowIso,
+    })
+    .select(DEAL_SELECT)
+    .single();
+
+  if (inserted.error) throwDbError(inserted.error.message);
+  return mapDealRow(inserted.data as Record<string, unknown>);
+}
+
+export async function getDealByIdCore(
+  supabase: SupabaseClient,
+  userId: string,
+  dealId: string,
+): Promise<CrmDeal | null> {
+  if (!isCrmUuid(dealId)) return null;
+  const res = await supabase
+    .from("crm_deals")
+    .select(DEAL_SELECT)
+    .eq("id", dealId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (res.error) throwDbError(res.error.message);
+  return res.data ? mapDealRow(res.data as Record<string, unknown>) : null;
+}
+
+export async function updateDealCore(
+  supabase: SupabaseClient,
+  userId: string,
+  dealId: string,
+  patch: {
+    title?: string;
+    amount?: number | string;
+    currency?: string;
+    pipelineId?: string;
+    stageId?: string;
+    position?: number;
+    contactId?: string | null;
+    notes?: string | null;
+    tags?: string[];
+    lostReason?: string | null;
+    sourceLabel?: string | null;
+  },
+): Promise<CrmDeal | null> {
+  const current = await getDealByIdCore(supabase, userId, dealId);
+  if (!current) return null;
+
+  const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
+
+  if (patch.title !== undefined) {
+    const clean = str(patch.title).slice(0, 180);
+    if (!clean) throw new CrmValidationError("Название сделки не может быть пустым.");
+    row.title = clean;
+  }
+  if (patch.amount !== undefined) row.amount = normalizeAmount(patch.amount);
+  if (patch.currency !== undefined) row.currency = normalizeCurrency(patch.currency, current.currency);
+  if (patch.position !== undefined && Number.isFinite(patch.position)) {
+    row.position = Math.max(0, Math.floor(patch.position));
+  }
+  if (patch.notes !== undefined) row.notes = strOrNull(patch.notes)?.slice(0, 8000) ?? null;
+  if (patch.tags !== undefined) row.tags = normalizeTags(patch.tags);
+  if (patch.sourceLabel !== undefined) row.source_label = strOrNull(patch.sourceLabel)?.slice(0, 160) ?? null;
+  if (patch.contactId !== undefined) {
+    if (patch.contactId === null) {
+      row.contact_id = null;
+    } else if (isCrmUuid(patch.contactId)) {
+      row.contact_id = patch.contactId;
+    }
+  }
+
+  let nextStage: CrmStage | null = null;
+  const targetPipelineId =
+    patch.pipelineId && isCrmUuid(patch.pipelineId) ? patch.pipelineId : current.pipelineId;
+
+  if (patch.stageId && isCrmUuid(patch.stageId)) {
+    const stageRes = await supabase
+      .from("crm_stages")
+      .select("id, user_id, pipeline_id, name, color, stage_type, position, created_at")
+      .eq("id", patch.stageId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (stageRes.error) throwDbError(stageRes.error.message);
+    if (!stageRes.data) throw new CrmValidationError("Этап воронки не найден.", 404);
+    nextStage = mapStageRow(stageRes.data as Record<string, unknown>);
+    row.pipeline_id = nextStage.pipelineId;
+    row.stage_id = nextStage.id;
+
+    const transition = computeStageTransition(nextStage.stageType, {
+      currentClosedAt: nextStage.id === current.stageId ? current.closedAt : null,
+      requestedLostReason: patch.lostReason,
+      currentLostReason: current.lostReason,
+    });
+    row.closed_at = transition.closed_at;
+    row.lost_reason = transition.lost_reason;
+  } else {
+    if (targetPipelineId !== current.pipelineId) {
+      row.pipeline_id = targetPipelineId;
+    }
+    if (patch.lostReason !== undefined) {
+      row.lost_reason = strOrNull(patch.lostReason)?.slice(0, 200) ?? null;
+    }
+  }
+
+  const updatedRes = await supabase
+    .from("crm_deals")
+    .update(row)
+    .eq("id", dealId)
+    .eq("user_id", userId)
+    .select(DEAL_SELECT)
+    .maybeSingle();
+
+  if (updatedRes.error) throwDbError(updatedRes.error.message);
+  if (!updatedRes.data) return null;
+
+  const updated = mapDealRow(updatedRes.data as Record<string, unknown>);
+
+  // Best-effort backwards sync with legacy site_submissions if linked
+  if (updated.legacyLeadId) {
+    const legacyPatch: Record<string, unknown> = { updated_at: updated.updatedAt };
+    if (patch.notes !== undefined) legacyPatch.notes = updated.notes;
+    if (patch.amount !== undefined) legacyPatch.deal_amount = updated.amount;
+    if (nextStage) {
+      legacyPatch.status =
+        nextStage.stageType === "won"
+          ? "won"
+          : nextStage.stageType === "lost"
+            ? "lost"
+            : nextStage.position === 0
+              ? "new"
+              : "in_progress";
+    }
+    if (Object.keys(legacyPatch).length > 1) {
+      await supabase
+        .from("site_submissions")
+        .update(legacyPatch)
+        .eq("id", updated.legacyLeadId)
+        .eq("user_id", userId);
+    }
+  }
+
+  return updated;
+}
+
+export async function deleteDealCore(
+  supabase: SupabaseClient,
+  userId: string,
+  dealId: string,
+): Promise<boolean> {
+  if (!isCrmUuid(dealId)) return false;
+  const res = await supabase
+    .from("crm_deals")
+    .delete()
+    .eq("id", dealId)
+    .eq("user_id", userId)
+    .select("id")
+    .maybeSingle();
+  if (res.error) throwDbError(res.error.message);
+  return Boolean(res.data);
+}
+
+export async function importDealsBatchCore(
+  supabase: SupabaseClient,
+  userId: string,
+  input: {
+    pipelineId?: string | null;
+    stageId?: string | null;
+    currency?: string | null;
+    rows: CrmImportRow[];
+  },
+): Promise<CrmImportResult> {
+  const { pipelines, defaultPipeline } = await ensureDefaultPipelineCore(supabase, userId);
+  const pipeline =
+    (input.pipelineId && isCrmUuid(input.pipelineId)
+      ? pipelines.find((p) => p.id === input.pipelineId)
+      : null) ?? defaultPipeline;
+
+  const stage =
+    (input.stageId && isCrmUuid(input.stageId)
+      ? pipeline.stages.find((s) => s.id === input.stageId)
+      : null) ??
+    pipeline.stages.find((s) => s.stageType === "active") ??
+    pipeline.stages[0];
+
+  if (!stage) throw new CrmValidationError("В целевой воронке нет этапов.");
+
+  const currency = normalizeCurrency(input.currency, "USD");
+  const transition = computeStageTransition(stage.stageType);
+
+  const rawRows = input.rows.slice(0, 1000);
+  const normalizedPhones = [
+    ...new Set(rawRows.map((r) => normalizePhone(r.phone)).filter((v): v is string => Boolean(v))),
+  ];
+  const normalizedEmails = [
+    ...new Set(rawRows.map((r) => normalizeEmail(r.email)).filter((v): v is string => Boolean(v))),
+  ];
+
+  const byPhone = new Map<string, CrmContact>();
+  const byEmail = new Map<string, CrmContact>();
+
+  if (normalizedPhones.length > 0) {
+    const res = await supabase
+      .from("crm_contacts")
+      .select(CONTACT_SELECT)
+      .eq("user_id", userId)
+      .in("phone_normalized", normalizedPhones);
+    if (res.error) throwDbError(res.error.message);
+    for (const row of (res.data ?? []) as Array<Record<string, unknown>>) {
+      const contact = mapContactRow(row);
+      if (contact.phoneNormalized) byPhone.set(contact.phoneNormalized, contact);
+      if (contact.emailNormalized) byEmail.set(contact.emailNormalized, contact);
+    }
+  }
+
+  if (normalizedEmails.length > 0) {
+    const res = await supabase
+      .from("crm_contacts")
+      .select(CONTACT_SELECT)
+      .eq("user_id", userId)
+      .in("email_normalized", normalizedEmails);
+    if (res.error) throwDbError(res.error.message);
+    for (const row of (res.data ?? []) as Array<Record<string, unknown>>) {
+      const contact = mapContactRow(row);
+      if (contact.phoneNormalized) byPhone.set(contact.phoneNormalized, contact);
+      if (contact.emailNormalized) byEmail.set(contact.emailNormalized, contact);
+    }
+  }
+
+  let skipped = 0;
+  let contactsCreated = 0;
+  let contactsLinked = 0;
+  const errors: string[] = [];
+  const dealsToInsert: Array<Record<string, unknown>> = [];
+  const nowIso = new Date().toISOString();
+
+  for (let index = 0; index < rawRows.length; index += 1) {
+    const item = rawRows[index]!;
+    const name = str(item.name).slice(0, 120);
+    const phone = strOrNull(item.phone)?.slice(0, 40) ?? null;
+    const email = strOrNull(item.email)?.slice(0, 160) ?? null;
+    const company = strOrNull(item.company)?.slice(0, 160) ?? null;
+    const titleInput = str(item.title).slice(0, 180);
+
+    if (!name && !phone && !email && !titleInput) {
+      skipped += 1;
+      continue;
+    }
+
+    const phoneNorm = normalizePhone(phone);
+    const emailNorm = normalizeEmail(email);
+
+    let contact: CrmContact | null =
+      (phoneNorm ? byPhone.get(phoneNorm) : undefined) ??
+      (emailNorm ? byEmail.get(emailNorm) : undefined) ??
+      null;
+
+    if (contact) {
+      contactsLinked += 1;
+    } else if (name || phone || email || company) {
+      const insertedContact = await supabase
+        .from("crm_contacts")
+        .insert({
+          user_id: userId,
+          name: name || phone || email || company || "Без имени",
+          phone,
+          phone_normalized: phoneNorm,
+          email,
+          email_normalized: emailNorm,
+          company,
+          tags: [],
+          custom_fields: {},
+          created_at: nowIso,
+          updated_at: nowIso,
+        })
+        .select(CONTACT_SELECT)
+        .single();
+
+      if (insertedContact.error) {
+        errors.push(`Строка ${index + 1}: ${insertedContact.error.message}`);
+        skipped += 1;
+        continue;
+      }
+
+      contact = mapContactRow(insertedContact.data as Record<string, unknown>);
+      if (contact.phoneNormalized) byPhone.set(contact.phoneNormalized, contact);
+      if (contact.emailNormalized) byEmail.set(contact.emailNormalized, contact);
+      contactsCreated += 1;
+    }
+
+    dealsToInsert.push({
+      user_id: userId,
+      pipeline_id: pipeline.id,
+      stage_id: stage.id,
+      contact_id: contact?.id ?? null,
+      title: buildDealTitle({
+        title: titleInput,
+        name,
+        phone,
+        email,
+        sourceLabel: item.source || "Импорт CSV",
+      }),
+      amount: normalizeAmount(item.amount),
+      currency,
+      position: index,
+      source: "import",
+      source_label: strOrNull(item.source)?.slice(0, 120) || "Импорт CSV",
+      notes: strOrNull(item.notes)?.slice(0, 4000) ?? null,
+      tags: [],
+      closed_at: transition.closed_at,
+      lost_reason: transition.lost_reason,
+      created_at: nowIso,
+      updated_at: nowIso,
+    });
+  }
+
+  let created = 0;
+  for (let i = 0; i < dealsToInsert.length; i += 50) {
+    const chunk = dealsToInsert.slice(i, i + 50);
+    const res = await supabase.from("crm_deals").insert(chunk);
+    if (res.error) {
+      errors.push(`Пакет ${Math.floor(i / 50) + 1}: ${res.error.message}`);
+    } else {
+      created += chunk.length;
+    }
+  }
+
+  return {
+    created,
+    contactsCreated,
+    contactsLinked,
+    skipped,
+    errors: errors.slice(0, 20),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Contacts list & CRUD
+// ---------------------------------------------------------------------------
+
+export async function listContactsCore(
+  supabase: SupabaseClient,
+  userId: string,
+  options?: { q?: string | null; limit?: number; offset?: number },
+): Promise<CrmContactsPageResult> {
+  const limit = parseLimit(options?.limit, DEFAULT_CONTACTS_LIMIT, MAX_CONTACTS_LIMIT);
+  const offset = parseOffset(options?.offset);
+  const searchOr = buildContactsSearchOr(options?.q);
+
+  let query = supabase
+    .from("crm_contacts")
+    .select(CONTACT_SELECT)
+    .eq("user_id", userId);
+
+  if (searchOr) {
+    query = query.or(searchOr);
+  }
+
+  const res = await query
+    .order("created_at", { ascending: false })
+    .range(offset, offset + limit);
+
+  if (res.error) throwDbError(res.error.message);
+
+  const rawRows = (res.data ?? []) as Array<Record<string, unknown>>;
+  const hasMore = rawRows.length > limit;
+  const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
+  const nextOffset = hasMore ? offset + limit : null;
+
+  const contacts = pageRows.map(mapContactRow);
+  if (contacts.length === 0) {
+    return { contacts: [], hasMore: false, nextOffset: null };
+  }
+
+  const contactIds = contacts.map((c) => c.id);
+  const dealsRes = await supabase
+    .from("crm_deals")
+    .select("contact_id, amount")
+    .eq("user_id", userId)
+    .in("contact_id", contactIds);
+
+  if (dealsRes.error) throwDbError(dealsRes.error.message);
+
+  const statsMap = new Map<string, { count: number; total: number }>();
+  for (const row of (dealsRes.data ?? []) as Array<Record<string, unknown>>) {
+    const cid = str(row.contact_id);
+    if (!cid) continue;
+    const prev = statsMap.get(cid) ?? { count: 0, total: 0 };
+    prev.count += 1;
+    prev.total = Math.round((prev.total + normalizeAmount(row.amount)) * 100) / 100;
+    statsMap.set(cid, prev);
+  }
+
+  const enriched: CrmContactWithStats[] = contacts.map((contact) => {
+    const stat = statsMap.get(contact.id) ?? { count: 0, total: 0 };
+    return {
+      ...contact,
+      dealsCount: stat.count,
+      totalAmount: stat.total,
+    };
+  });
+
+  return { contacts: enriched, hasMore, nextOffset };
+}
+
+export async function getContactByIdCore(
+  supabase: SupabaseClient,
+  userId: string,
+  contactId: string,
+): Promise<{ contact: CrmContact; deals: CrmDeal[] } | null> {
+  if (!isCrmUuid(contactId)) return null;
+  const [contactRes, dealsRes] = await Promise.all([
+    supabase
+      .from("crm_contacts")
+      .select(CONTACT_SELECT)
+      .eq("id", contactId)
+      .eq("user_id", userId)
+      .maybeSingle(),
+    supabase
+      .from("crm_deals")
+      .select(DEAL_SELECT)
+      .eq("user_id", userId)
+      .eq("contact_id", contactId)
+      .order("created_at", { ascending: false })
+      .limit(50),
+  ]);
+
+  if (contactRes.error) throwDbError(contactRes.error.message);
+  if (dealsRes.error) throwDbError(dealsRes.error.message);
+  if (!contactRes.data) return null;
+
+  return {
+    contact: mapContactRow(contactRes.data as Record<string, unknown>),
+    deals: ((dealsRes.data ?? []) as Array<Record<string, unknown>>).map(mapDealRow),
+  };
+}
+
+export async function createContactCore(
+  supabase: SupabaseClient,
+  userId: string,
+  input: ContactInput,
+): Promise<CrmContact> {
+  const name = str(input.name).slice(0, 120);
+  const phone = strOrNull(input.phone)?.slice(0, 40) ?? null;
+  const email = strOrNull(input.email)?.slice(0, 160) ?? null;
+  const company = strOrNull(input.company)?.slice(0, 160) ?? null;
+
+  if (!name && !phone && !email && !company) {
+    throw new CrmValidationError("Укажите имя, телефон, email или компанию контакта.");
+  }
+
+  const nowIso = new Date().toISOString();
+  const res = await supabase
+    .from("crm_contacts")
+    .insert({
+      user_id: userId,
+      name: name || phone || email || company || "Без имени",
+      phone,
+      phone_normalized: normalizePhone(phone),
+      email,
+      email_normalized: normalizeEmail(email),
+      company,
+      telegram_handle: normalizeHandle(input.telegramHandle),
+      instagram_handle: normalizeHandle(input.instagramHandle),
+      tags: normalizeTags(input.tags),
+      custom_fields: {},
+      created_at: nowIso,
+      updated_at: nowIso,
+    })
+    .select(CONTACT_SELECT)
+    .single();
+
+  if (res.error) throwDbError(res.error.message);
+  return mapContactRow(res.data as Record<string, unknown>);
+}
+
+export async function updateContactCore(
+  supabase: SupabaseClient,
+  userId: string,
+  contactId: string,
+  patch: ContactInput,
+): Promise<CrmContact | null> {
+  if (!isCrmUuid(contactId)) return null;
+
+  const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (patch.name !== undefined) row.name = str(patch.name).slice(0, 120);
+  if (patch.phone !== undefined) {
+    const phone = strOrNull(patch.phone)?.slice(0, 40) ?? null;
+    row.phone = phone;
+    row.phone_normalized = normalizePhone(phone);
+  }
+  if (patch.email !== undefined) {
+    const email = strOrNull(patch.email)?.slice(0, 160) ?? null;
+    row.email = email;
+    row.email_normalized = normalizeEmail(email);
+  }
+  if (patch.company !== undefined) row.company = strOrNull(patch.company)?.slice(0, 160) ?? null;
+  if (patch.telegramHandle !== undefined) {
+    row.telegram_handle = normalizeHandle(patch.telegramHandle);
+  }
+  if (patch.instagramHandle !== undefined) {
+    row.instagram_handle = normalizeHandle(patch.instagramHandle);
+  }
+  if (patch.tags !== undefined) row.tags = normalizeTags(patch.tags);
+
+  const res = await supabase
+    .from("crm_contacts")
+    .update(row)
+    .eq("id", contactId)
+    .eq("user_id", userId)
+    .select(CONTACT_SELECT)
+    .maybeSingle();
+
+  if (res.error) throwDbError(res.error.message);
+  return res.data ? mapContactRow(res.data as Record<string, unknown>) : null;
+}
+
+export async function deleteContactCore(
+  supabase: SupabaseClient,
+  userId: string,
+  contactId: string,
+): Promise<boolean> {
+  if (!isCrmUuid(contactId)) return false;
+  const res = await supabase
+    .from("crm_contacts")
+    .delete()
+    .eq("id", contactId)
+    .eq("user_id", userId)
+    .select("id")
+    .maybeSingle();
+  if (res.error) throwDbError(res.error.message);
+  return Boolean(res.data);
+}

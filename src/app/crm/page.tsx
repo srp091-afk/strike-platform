@@ -2,14 +2,14 @@ import type { Metadata } from "next";
 import { io } from "next/cache";
 import { Suspense } from "react";
 
-import { CrmView } from "@/components/crm/crm-view";
+import { CrmShell } from "@/components/crm/crm-shell";
 import { getEffectiveUserId } from "@/lib/account-context";
 
 export const metadata: Metadata = { title: "CRM" };
 
 export default function CrmPage() {
   return (
-    <Suspense fallback={<p className="px-6 py-10 text-sm text-zinc-500">Загружаем заявки…</p>}>
+    <Suspense fallback={<p className="px-6 py-10 text-sm text-zinc-500">Загружаем CRM…</p>}>
       <CrmPageBody />
     </Suspense>
   );
@@ -23,5 +23,5 @@ async function CrmPageBody() {
   } catch {
     viewerId = "";
   }
-  return <CrmView viewerId={viewerId} />;
+  return <CrmShell viewerId={viewerId} />;
 }

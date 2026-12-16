@@ -1,0 +1,204 @@
+export const CRM_STAGE_TYPES = ["active", "won", "lost"] as const;
+export type CrmStageType = (typeof CRM_STAGE_TYPES)[number];
+
+export const CRM_CURRENCIES = ["USD", "EUR", "RUB", "KZT", "BYN", "GEL"] as const;
+export type CrmCurrency = (typeof CRM_CURRENCIES)[number] | (string & {});
+
+export const CRM_SOURCES = [
+  "site",
+  "quiz",
+  "voice_agent",
+  "chat_agent",
+  "import",
+  "manual",
+  "webhook",
+] as const;
+export type CrmDealSource = (typeof CRM_SOURCES)[number] | (string & {});
+
+export const DEFAULT_PIPELINE_NAME = "Основные продажи";
+
+export const DEFAULT_LOST_REASONS = [
+  "Дорого",
+  "Выбрали конкурента",
+  "Не отвечает",
+  "Нецелевой лид",
+  "Отложили покупку",
+] as const;
+
+export const DEFAULT_PIPELINE_STAGES: ReadonlyArray<{
+  name: string;
+  color: string;
+  stageType: CrmStageType;
+  position: number;
+}> = [
+  { name: "Новая", color: "#2563eb", stageType: "active", position: 0 },
+  { name: "В работе", color: "#d97706", stageType: "active", position: 1 },
+  { name: "Квалифицирован", color: "#7c3aed", stageType: "active", position: 2 },
+  { name: "Предложение / КП", color: "#0891b2", stageType: "active", position: 3 },
+  { name: "Сделка (Успешно)", color: "#059669", stageType: "won", position: 4 },
+  { name: "Отказ", color: "#71717a", stageType: "lost", position: 5 },
+];
+
+export const CRM_STAGE_COLOR_PRESETS = [
+  "#2563eb",
+  "#d97706",
+  "#7c3aed",
+  "#0891b2",
+  "#cf0234",
+  "#059669",
+  "#71717a",
+  "#111113",
+] as const;
+
+export type CrmStage = {
+  id: string;
+  userId: string;
+  pipelineId: string;
+  name: string;
+  color: string;
+  stageType: CrmStageType;
+  position: number;
+  createdAt: string;
+};
+
+export type CrmPipeline = {
+  id: string;
+  userId: string;
+  name: string;
+  isDefault: boolean;
+  position: number;
+  lostReasons: string[];
+  stages: CrmStage[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CrmContact = {
+  id: string;
+  userId: string;
+  name: string;
+  phone: string | null;
+  phoneNormalized: string | null;
+  email: string | null;
+  emailNormalized: string | null;
+  company: string | null;
+  telegramHandle: string | null;
+  instagramHandle: string | null;
+  tags: string[];
+  customFields: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CrmContactWithStats = CrmContact & {
+  dealsCount: number;
+  totalAmount: number;
+};
+
+export type CrmDealAnswerItem = {
+  questionId: string;
+  questionTitle: string;
+  answerText: string;
+  answerValue?: string | number | null;
+  fileUrl?: string;
+  fileName?: string;
+  fileSize?: number;
+};
+
+export type CrmDealAnswersPayload = {
+  items?: CrmDealAnswerItem[];
+  bonusTitle?: string;
+  resultText?: string;
+  pageUrl?: string;
+  messenger?: string;
+  siteId?: string;
+  extractedData?: Record<string, string>;
+  eventReason?: string;
+};
+
+export type CrmDeal = {
+  id: string;
+  userId: string;
+  pipelineId: string;
+  stageId: string;
+  contactId: string | null;
+  legacyLeadId: string | null;
+  title: string;
+  amount: number;
+  currency: string;
+  position: number;
+  source: string;
+  sourceLabel: string | null;
+  utm: Record<string, string>;
+  answers: CrmDealAnswersPayload;
+  notes: string | null;
+  tags: string[];
+  lostReason: string | null;
+  closedAt: string | null;
+  nextTaskAt: string | null;
+  conversationId: string | null;
+  customFields: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+  contact: CrmContact | null;
+};
+
+export type CrmStageStats = {
+  count: number;
+  totalAmount: number;
+};
+
+export type CrmDealsKpi = {
+  totalActiveCount: number;
+  totalActiveAmount: number;
+  newCount: number;
+  inProgressCount: number;
+  wonCount: number;
+  wonAmount: number;
+  lostCount: number;
+};
+
+export type CrmDealsPageResult = {
+  pipeline: CrmPipeline;
+  deals: CrmDeal[];
+  stageStats: Record<string, CrmStageStats>;
+  kpi: CrmDealsKpi;
+  hasMore: boolean;
+  nextOffset: number | null;
+};
+
+export type CrmContactsPageResult = {
+  contacts: CrmContactWithStats[];
+  hasMore: boolean;
+  nextOffset: number | null;
+};
+
+export type CrmImportColumnField =
+  | "skip"
+  | "name"
+  | "phone"
+  | "email"
+  | "company"
+  | "title"
+  | "amount"
+  | "source"
+  | "notes";
+
+export type CrmImportRow = {
+  name?: string;
+  phone?: string;
+  email?: string;
+  company?: string;
+  title?: string;
+  amount?: number;
+  source?: string;
+  notes?: string;
+};
+
+export type CrmImportResult = {
+  created: number;
+  contactsCreated: number;
+  contactsLinked: number;
+  skipped: number;
+  errors: string[];
+};

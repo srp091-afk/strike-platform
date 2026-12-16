@@ -1,0 +1,491 @@
+"use client";
+
+import { ArrowDown, ArrowUp, Loader2, Plus, Trash2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { CrmApiError, crmFetch } from "@/components/crm/crm-api";
+import {
+  CRM_STAGE_COLOR_PRESETS,
+  type CrmPipeline,
+  type CrmStageType,
+} from "@/lib/crm/types";
+
+type EditableStage = {
+  key: string;
+  id?: string;
+  name: string;
+  color: string;
+  stageType: CrmStageType;
+};
+
+type PipelineSettingsModalProps = {
+  pipelines: CrmPipeline[];
+  activePipelineId: string;
+  onClose: () => void;
+  onPipelinesChanged: (pipelines: CrmPipeline[], preferredPipelineId?: string) => void;
+};
+
+function toEditableStages(pipeline: CrmPipeline): EditableStage[] {
+  return [...pipeline.stages]
+    .sort((a, b) => a.position - b.position)
+    .map((stage) => ({
+      key: stage.id,
+      id: stage.id,
+      name: stage.name,
+      color: stage.color,
+      stageType: stage.stageType,
+    }));
+}
+
+export function PipelineSettingsModal({
+  pipelines,
+  activePipelineId,
+  onClose,
+  onPipelinesChanged,
+}: PipelineSettingsModalProps) {
+  const [selectedId, setSelectedId] = useState(
+    pipelines.find((p) => p.id === activePipelineId)?.id ?? pipelines[0]?.id ?? "",
+  );
+  const current = pipelines.find((p) => p.id === selectedId) ?? pipelines[0] ?? null;
+
+  const [name, setName] = useState(current?.name ?? "");
+  const [stages, setStages] = useState<EditableStage[]>(
+    current ? toEditableStages(current) : [],
+  );
+  const [lostReasons, setLostReasons] = useState<string[]>(current?.lostReasons ?? []);
+  const [reasonDraft, setReasonDraft] = useState("");
+  const [moveDealsToStageId, setMoveDealsToStageId] = useState("");
+  const [needsMoveTarget, setNeedsMoveTarget] = useState(false);
+
+  const [creatingNew, setCreatingNew] = useState(false);
+  const [newPipelineName, setNewPipelineName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState("");
+
+  function selectPipeline(pipeline: CrmPipeline) {
+    setSelectedId(pipeline.id);
+    setName(pipeline.name);
+    setStages(toEditableStages(pipeline));
+    setLostReasons([...pipeline.lostReasons]);
+    setMoveDealsToStageId("");
+    setNeedsMoveTarget(false);
+    setError("");
+  }
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  async function handleSave() {
+    if (!current || saving) return;
+    setError("");
+    setSaving(true);
+    try {
+      const res = await crmFetch<{ pipeline: CrmPipeline }>(
+        `/api/crm/pipelines/${current.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: name.trim(),
+            lostReasons,
+            stages: stages.map((stage) => ({
+              ...(stage.id ? { id: stage.id } : {}),
+              name: stage.name.trim(),
+              color: stage.color,
+              stageType: stage.stageType,
+            })),
+            ...(moveDealsToStageId ? { moveDealsToStageId } : {}),
+          }),
+        },
+      );
+      const nextList = pipelines.map((p) => (p.id === res.pipeline.id ? res.pipeline : p));
+      setNeedsMoveTarget(false);
+      onPipelinesChanged(nextList, res.pipeline.id);
+    } catch (err) {
+      if (err instanceof CrmApiError && err.code === "MOVE_TARGET_REQUIRED") {
+        setNeedsMoveTarget(true);
+      }
+      setError(err instanceof Error ? err.message : "Не удалось сохранить воронку.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCreatePipeline() {
+    const clean = newPipelineName.trim();
+    if (!clean || saving) return;
+    setError("");
+    setSaving(true);
+    try {
+      const res = await crmFetch<{ pipeline: CrmPipeline }>("/api/crm/pipelines", {
+        method: "POST",
+        body: JSON.stringify({ name: clean }),
+      });
+      const nextList = [...pipelines, res.pipeline];
+      setCreatingNew(false);
+      setNewPipelineName("");
+      onPipelinesChanged(nextList, res.pipeline.id);
+      selectPipeline(res.pipeline);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось создать воронку.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeletePipeline() {
+    if (!current || current.isDefault || deleting) return;
+    setError("");
+    setDeleting(true);
+    try {
+      const fallback = pipelines.find((p) => p.id !== current.id);
+      const query = fallback ? `?moveDealsToPipelineId=${encodeURIComponent(fallback.id)}` : "";
+      await crmFetch(`/api/crm/pipelines/${current.id}${query}`, { method: "DELETE" });
+      const nextList = pipelines.filter((p) => p.id !== current.id);
+      onPipelinesChanged(nextList, nextList[0]?.id);
+      if (nextList[0]) selectPipeline(nextList[0]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось удалить воронку.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  function moveStage(index: number, delta: -1 | 1) {
+    const target = index + delta;
+    if (target < 0 || target >= stages.length) return;
+    const copy = [...stages];
+    const [item] = copy.splice(index, 1);
+    copy.splice(target, 0, item!);
+    setStages(copy);
+  }
+
+  function addStage() {
+    const lastActiveIndex = stages.reduce(
+      (acc, s, idx) => (s.stageType === "active" ? idx : acc),
+      -1,
+    );
+    const insertAt = lastActiveIndex >= 0 ? lastActiveIndex + 1 : stages.length;
+    const nextStage: EditableStage = {
+      key: `new-${Date.now()}-${Math.random()}`,
+      name: "Новый этап",
+      color: CRM_STAGE_COLOR_PRESETS[stages.length % CRM_STAGE_COLOR_PRESETS.length] ?? "#2563eb",
+      stageType: "active",
+    };
+    const copy = [...stages];
+    copy.splice(insertAt, 0, nextStage);
+    setStages(copy);
+  }
+
+  const keptExistingStages = stages.filter((s) => Boolean(s.id));
+
+  return (
+    <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
+      <button
+        type="button"
+        aria-label="Закрыть"
+        className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
+        onClick={onClose}
+      />
+
+      <div className="studio-ink relative flex max-h-[90vh] w-full max-w-[760px] flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white text-zinc-950 shadow-2xl">
+        <header className="flex items-center justify-between border-b border-zinc-200/80 px-6 py-4">
+          <div>
+            <h2 className="text-[18px] font-semibold tracking-tight text-zinc-950">
+              <span>Настройка воронок</span>
+            </h2>
+            <p className="mt-0.5 text-[12.5px] text-zinc-500">
+              <span>Управляйте этапами сделок и причинами отказа</span>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="grid h-8 w-8 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </header>
+
+        <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200/80 bg-zinc-50/70 px-6 py-3">
+          {pipelines.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => selectPipeline(p)}
+              className={`rounded-xl border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
+                current?.id === p.id
+                  ? "border-zinc-900 bg-zinc-900 text-white"
+                  : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
+              }`}
+            >
+              <span>{p.name}</span>
+            </button>
+          ))}
+
+          {creatingNew ? (
+            <div className="flex items-center gap-1.5">
+              <input
+                value={newPipelineName}
+                onChange={(e) => setNewPipelineName(e.target.value)}
+                placeholder="Название новой воронки"
+                className="h-8 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12.5px] outline-none"
+                autoFocus
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleCreatePipeline();
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => void handleCreatePipeline()}
+                className="h-8 rounded-lg bg-[#cf0234] px-3 text-[12px] font-medium text-white"
+              >
+                <span>Создать</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreatingNew(false)}
+                className="h-8 px-2 text-[12px] text-zinc-500"
+              >
+                <span>Отмена</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setCreatingNew(true)}
+              className="inline-flex h-8 items-center gap-1 rounded-xl border border-dashed border-zinc-300 bg-white px-3 text-[12.5px] font-medium text-zinc-600 hover:border-zinc-400 hover:text-zinc-900"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Новая воронка</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex-1 space-y-6 overflow-y-auto p-6">
+          {current ? (
+            <>
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div className="min-w-[240px] flex-1">
+                  <label className="block text-[12px] font-medium text-zinc-600">
+                    <span>Название воронки</span>
+                  </label>
+                  <input
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-xl border border-zinc-200 px-3 text-[14px] font-medium text-zinc-950 outline-none"
+                  />
+                </div>
+                {!current.isDefault ? (
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => void handleDeletePipeline()}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-[12.5px] font-medium text-[#cf0234] hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Удалить воронку</span>
+                  </button>
+                ) : null}
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
+                    <span>Этапы воронки</span>
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={addStage}
+                    className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#cf0234] hover:underline"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Добавить этап</span>
+                  </button>
+                </div>
+
+                <div className="mt-3 space-y-2">
+                  {stages.map((stage, index) => (
+                    <div
+                      key={stage.key}
+                      className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-2"
+                    >
+                      <input
+                        type="color"
+                        value={stage.color}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setStages((prev) =>
+                            prev.map((item, idx) => (idx === index ? { ...item, color: val } : item)),
+                          );
+                        }}
+                        className="h-7 w-7 cursor-pointer rounded-md border border-zinc-200 bg-white p-0.5"
+                      />
+                      <input
+                        value={stage.name}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setStages((prev) =>
+                            prev.map((item, idx) => (idx === index ? { ...item, name: val } : item)),
+                          );
+                        }}
+                        className="h-8 min-w-[160px] flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
+                      />
+                      <select
+                        value={stage.stageType}
+                        onChange={(e) => {
+                          const val = e.target.value as CrmStageType;
+                          setStages((prev) =>
+                            prev.map((item, idx) =>
+                              idx === index ? { ...item, stageType: val } : item,
+                            ),
+                          );
+                        }}
+                        className="h-8 rounded-lg border border-zinc-200 bg-white px-2 text-[12px] outline-none"
+                      >
+                        <option value="active">Активный</option>
+                        <option value="won">Успех (Won)</option>
+                        <option value="lost">Отказ (Lost)</option>
+                      </select>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={index === 0}
+                          onClick={() => moveStage(index, -1)}
+                          className="grid h-7 w-7 place-items-center rounded-lg border border-zinc-200 bg-white text-zinc-600 disabled:opacity-35"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={index === stages.length - 1}
+                          onClick={() => moveStage(index, 1)}
+                          className="grid h-7 w-7 place-items-center rounded-lg border border-zinc-200 bg-white text-zinc-600 disabled:opacity-35"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStages((prev) => prev.filter((_, idx) => idx !== index));
+                            if (stage.id) setNeedsMoveTarget(true);
+                          }}
+                          className="grid h-7 w-7 place-items-center rounded-lg border border-zinc-200 bg-white text-zinc-400 hover:text-[#cf0234]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {needsMoveTarget && keptExistingStages.length > 0 ? (
+                  <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+                    <label className="block text-[12px] font-medium text-amber-900">
+                      <span>Куда перенести сделки с удалённых этапов?</span>
+                    </label>
+                    <select
+                      value={moveDealsToStageId}
+                      onChange={(e) => setMoveDealsToStageId(e.target.value)}
+                      className="mt-1.5 h-9 w-full rounded-lg border border-amber-300 bg-white px-2.5 text-[13px] outline-none"
+                    >
+                      <option value="">Выберите этап для переноса…</option>
+                      {keptExistingStages.map((s) => (
+                        <option key={s.key} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+              </div>
+
+              <div>
+                <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
+                  <span>Причины отказа</span>
+                </h3>
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {lostReasons.map((reason) => (
+                    <span
+                      key={reason}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-[12.5px] text-zinc-800"
+                    >
+                      <span>{reason}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLostReasons((prev) => prev.filter((item) => item !== reason))
+                        }
+                        className="text-zinc-400 hover:text-[#cf0234]"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="mt-2.5 flex gap-2">
+                  <input
+                    value={reasonDraft}
+                    onChange={(e) => setReasonDraft(e.target.value)}
+                    placeholder="Добавить причину отказа…"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        const clean = reasonDraft.trim();
+                        if (clean && !lostReasons.includes(clean)) {
+                          setLostReasons((prev) => [...prev, clean]);
+                        }
+                        setReasonDraft("");
+                      }
+                    }}
+                    className="h-9 flex-1 rounded-xl border border-zinc-200 px-3 text-[13px] outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const clean = reasonDraft.trim();
+                      if (clean && !lostReasons.includes(clean)) {
+                        setLostReasons((prev) => [...prev, clean]);
+                      }
+                      setReasonDraft("");
+                    }}
+                    className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50"
+                  >
+                    <span>Добавить</span>
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : null}
+
+          {error ? <p className="text-[12.5px] font-medium text-[#cf0234]">{error}</p> : null}
+        </div>
+
+        <footer className="flex items-center justify-end gap-2 border-t border-zinc-200/80 px-6 py-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-9 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-700 hover:bg-zinc-50"
+          >
+            <span>Закрыть</span>
+          </button>
+          <button
+            type="button"
+            disabled={saving || !current}
+            onClick={() => void handleSave()}
+            className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
+          >
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            <span>Сохранить изменения</span>
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}

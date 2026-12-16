@@ -1,0 +1,335 @@
+"use client";
+
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import { CSS } from "@dnd-kit/utilities";
+import { CheckCircle2, Globe, MessageSquare, Mic, Plus, Upload, User, Webhook, XCircle } from "lucide-react";
+import { useState, type ReactNode } from "react";
+
+import { formatMoney, formatWhen, sourceAppearance } from "@/components/crm/crm-api";
+import type { CrmDeal, CrmPipeline, CrmStage, CrmStageStats } from "@/lib/crm/types";
+
+type DealsKanbanProps = {
+  pipeline: CrmPipeline;
+  deals: CrmDeal[];
+  stageStats: Record<string, CrmStageStats>;
+  nowMs: number | null;
+  onOpenDeal: (dealId: string) => void;
+  onMoveDeal: (deal: CrmDeal, targetStage: CrmStage) => void;
+  onQuickCreateInStage: (stageId: string) => void;
+};
+
+export function DealsKanban({
+  pipeline,
+  deals,
+  stageStats,
+  nowMs,
+  onOpenDeal,
+  onMoveDeal,
+  onQuickCreateInStage,
+}: DealsKanbanProps) {
+  const [activeDealId, setActiveDealId] = useState<string | null>(null);
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 6 },
+    }),
+  );
+
+  const activeStages = pipeline.stages.filter((stage) => stage.stageType === "active");
+  const wonStage = pipeline.stages.find((stage) => stage.stageType === "won") ?? null;
+  const lostStage = pipeline.stages.find((stage) => stage.stageType === "lost") ?? null;
+  const activeDeal = activeDealId ? deals.find((d) => d.id === activeDealId) ?? null : null;
+
+  function handleDragStart(event: DragStartEvent) {
+    setActiveDealId(String(event.active.id));
+  }
+
+  function handleDragEnd(event: DragEndEvent) {
+    const draggedId = String(event.active.id);
+    const overId = event.over ? String(event.over.id) : null;
+    setActiveDealId(null);
+    if (!overId) return;
+
+    const deal = deals.find((d) => d.id === draggedId);
+    if (!deal) return;
+
+    if (overId === "outcome:won" && wonStage) {
+      if (deal.stageId !== wonStage.id) onMoveDeal(deal, wonStage);
+      return;
+    }
+    if (overId === "outcome:lost" && lostStage) {
+      if (deal.stageId !== lostStage.id) onMoveDeal(deal, lostStage);
+      return;
+    }
+
+    if (overId.startsWith("stage:")) {
+      const targetStageId = overId.slice("stage:".length);
+      const targetStage = pipeline.stages.find((s) => s.id === targetStageId);
+      if (targetStage && deal.stageId !== targetStage.id) {
+        onMoveDeal(deal, targetStage);
+      }
+    }
+  }
+
+  return (
+    <DndContext
+      sensors={sensors}
+      onDragStart={handleDragStart}
+      onDragEnd={handleDragEnd}
+      onDragCancel={() => setActiveDealId(null)}
+    >
+      <div className="mt-4 flex gap-3 overflow-x-auto pb-4">
+        {activeStages.map((stage) => {
+          const cards = deals.filter((deal) => deal.stageId === stage.id);
+          const stat = stageStats[stage.id] ?? { count: cards.length, totalAmount: 0 };
+          const dominantCurrency = cards[0]?.currency ?? "USD";
+
+          return (
+            <KanbanColumn
+              key={stage.id}
+              stage={stage}
+              count={stat.count}
+              totalAmount={stat.totalAmount}
+              currency={dominantCurrency}
+              onQuickCreate={() => onQuickCreateInStage(stage.id)}
+            >
+              {cards.map((deal) => (
+                <DraggableDealCard
+                  key={deal.id}
+                  deal={deal}
+                  nowMs={nowMs}
+                  onOpen={() => onOpenDeal(deal.id)}
+                />
+              ))}
+            </KanbanColumn>
+          );
+        })}
+      </div>
+
+      {/* Нижняя панель быстрых исходов при перетаскивании */}
+      <div
+        className={`fixed inset-x-0 bottom-5 z-[70] mx-auto flex max-w-[680px] items-center justify-center gap-3 px-4 transition-all duration-200 ${
+          activeDeal
+            ? "pointer-events-auto translate-y-0 opacity-100"
+            : "pointer-events-none translate-y-8 opacity-0"
+        }`}
+      >
+        {wonStage ? (
+          <OutcomeDropZone
+            id="outcome:won"
+            tone="won"
+            label="Успешно реализовано"
+            icon={<CheckCircle2 className="h-4 w-4" />}
+          />
+        ) : null}
+        {lostStage ? (
+          <OutcomeDropZone
+            id="outcome:lost"
+            tone="lost"
+            label="Закрыто и не реализовано"
+            icon={<XCircle className="h-4 w-4" />}
+          />
+        ) : null}
+      </div>
+
+      <DragOverlay dropAnimation={null}>
+        {activeDeal ? (
+          <div className="w-[272px] rotate-[1deg] cursor-grabbing rounded-xl border border-zinc-300 bg-white p-3 shadow-xl">
+            <DealCardBody deal={activeDeal} nowMs={nowMs} />
+          </div>
+        ) : null}
+      </DragOverlay>
+    </DndContext>
+  );
+}
+
+function KanbanColumn({
+  stage,
+  count,
+  totalAmount,
+  currency,
+  onQuickCreate,
+  children,
+}: {
+  stage: CrmStage;
+  count: number;
+  totalAmount: number;
+  currency: string;
+  onQuickCreate: () => void;
+  children: ReactNode;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: `stage:${stage.id}` });
+
+  return (
+    <section
+      ref={setNodeRef}
+      className={`flex min-h-[420px] w-[280px] shrink-0 flex-col rounded-2xl border bg-zinc-50/70 transition-colors ${
+        isOver ? "border-[#cf0234] bg-rose-50/30" : "border-zinc-200/80"
+      }`}
+    >
+      <div
+        className="h-[3px] w-full rounded-t-2xl"
+        style={{ backgroundColor: stage.color || "#111113" }}
+      />
+      <header className="flex items-start justify-between gap-2 px-3 py-2.5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <h3 className="truncate text-[13px] font-semibold text-zinc-900">
+              <span>{stage.name}</span>
+            </h3>
+            <span className="rounded-full bg-zinc-200/70 px-1.5 py-0.5 text-[11px] font-medium text-zinc-700">
+              {count}
+            </span>
+          </div>
+          <p className="mt-0.5 text-[11.5px] font-medium text-zinc-500">
+            <span>{totalAmount > 0 ? formatMoney(totalAmount, currency) : "0"}</span>
+          </p>
+        </div>
+        <button
+          type="button"
+          title="Быстро добавить сделку на этот этап"
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900"
+          onClick={onQuickCreate}
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+      </header>
+      <div className="flex flex-1 flex-col gap-2 px-2 pb-2">{children}</div>
+    </section>
+  );
+}
+
+function DraggableDealCard({
+  deal,
+  nowMs,
+  onOpen,
+}: {
+  deal: CrmDeal;
+  nowMs: number | null;
+  onOpen: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: deal.id,
+  });
+
+  const style = transform
+    ? { transform: CSS.Translate.toString(transform) }
+    : undefined;
+
+  return (
+    <article
+      ref={setNodeRef}
+      style={style}
+      {...listeners}
+      {...attributes}
+      onClick={onOpen}
+      className={`cursor-pointer select-none rounded-xl border border-zinc-200/80 bg-white p-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-shadow hover:border-zinc-300 hover:shadow-[0_2px_8px_rgba(0,0,0,0.05)] ${
+        isDragging ? "opacity-35" : "opacity-100"
+      }`}
+    >
+      <DealCardBody deal={deal} nowMs={nowMs} />
+    </article>
+  );
+}
+
+function DealCardBody({ deal, nowMs }: { deal: CrmDeal; nowMs: number | null }) {
+  const src = sourceAppearance(deal.source);
+  const contactLine = [deal.contact?.name, deal.contact?.company].filter(Boolean).join(" · ");
+
+  return (
+    <>
+      <div className="flex items-start justify-between gap-2">
+        <p className="line-clamp-2 text-[13.5px] font-medium leading-snug text-zinc-950">
+          <span>{deal.title}</span>
+        </p>
+        <span
+          title={deal.nextTaskAt ? "Запланирована задача" : "Без активной задачи"}
+          className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
+            deal.nextTaskAt ? "bg-emerald-500" : "bg-zinc-300"
+          }`}
+        />
+      </div>
+
+      {contactLine ? (
+        <p className="mt-1 truncate text-[12px] text-zinc-500">
+          <span>{contactLine}</span>
+        </p>
+      ) : null}
+
+      <div className="mt-2.5 flex items-center justify-between gap-2">
+        <span className="text-[13px] font-semibold tracking-tight text-zinc-950">
+          {deal.amount > 0 ? formatMoney(deal.amount, deal.currency) : "—"}
+        </span>
+        <span
+          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${src.tone}`}
+        >
+          <SourceIcon source={deal.source} />
+          <span>{src.label}</span>
+        </span>
+      </div>
+
+      <div className="mt-2 flex items-center justify-between text-[11px] text-zinc-400">
+        <span className="truncate">{deal.sourceLabel || ""}</span>
+        <span className="shrink-0">{formatWhen(deal.createdAt, nowMs)}</span>
+      </div>
+    </>
+  );
+}
+
+function SourceIcon({ source }: { source: string }) {
+  switch (source) {
+    case "voice_agent":
+      return <Mic className="h-2.5 w-2.5" />;
+    case "chat_agent":
+      return <MessageSquare className="h-2.5 w-2.5" />;
+    case "import":
+      return <Upload className="h-2.5 w-2.5" />;
+    case "manual":
+      return <User className="h-2.5 w-2.5" />;
+    case "webhook":
+      return <Webhook className="h-2.5 w-2.5" />;
+    default:
+      return <Globe className="h-2.5 w-2.5" />;
+  }
+}
+
+function OutcomeDropZone({
+  id,
+  tone,
+  label,
+  icon,
+}: {
+  id: string;
+  tone: "won" | "lost";
+  label: string;
+  icon: ReactNode;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id });
+  const classes =
+    tone === "won"
+      ? isOver
+        ? "border-emerald-600 bg-emerald-600 text-white shadow-xl scale-[1.02]"
+        : "border-emerald-300 bg-emerald-50/95 text-emerald-800 shadow-lg"
+      : isOver
+        ? "border-[#cf0234] bg-[#cf0234] text-white shadow-xl scale-[1.02]"
+        : "border-rose-300 bg-rose-50/95 text-[#cf0234] shadow-lg";
+
+  return (
+    <div
+      ref={setNodeRef}
+      className={`flex flex-1 items-center justify-center gap-2 rounded-2xl border px-5 py-3.5 text-[13px] font-semibold backdrop-blur transition-all ${classes}`}
+    >
+      {icon}
+      <span>{label}</span>
+    </div>
+  );
+}

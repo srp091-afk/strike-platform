@@ -2,6 +2,7 @@ import "server-only";
 
 import type OpenAI from "openai";
 
+import { ingestLeadToCrm } from "@/lib/crm/ingest";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { dispatchVoiceLeadCaptured } from "@/lib/voice/integrations-dispatch";
 import { sendVoiceEmail, sendVoiceSheet, sendVoiceTelegram } from "@/lib/voice/lead-delivery";
@@ -217,6 +218,26 @@ export async function captureVoiceLead(input: {
         .eq("id", existingLeadId)
         .eq("user_id", agent.userId);
       crmSaved = !updated.error;
+      if (crmSaved) {
+        await ingestLeadToCrm({
+          userId: agent.userId,
+          legacyLeadId: existingLeadId,
+          source: "voice_agent",
+          sourceLabel: `Голосовой агент: ${agent.name}`.slice(0, 160),
+          name: contactName,
+          phone: contactPhone,
+          email: contactEmail,
+          messenger,
+          answers: {
+            items: answers,
+            ...(session.pageUrl ? { pageUrl: session.pageUrl } : {}),
+            ...(messenger ? { messenger } : {}),
+            eventReason: parsed.event_reason,
+            extractedData: parsed.extracted_data,
+          },
+          notes,
+        });
+      }
       return;
     }
 
@@ -249,13 +270,32 @@ export async function captureVoiceLead(input: {
 
     if (!inserted.error && inserted.data?.id) {
       crmSaved = true;
+      const newLeadId = String(inserted.data.id);
       await admin
         .from("voice_sessions")
         .update({
           lead_captured: true,
-          lead_submission_id: String(inserted.data.id),
+          lead_submission_id: newLeadId,
         })
         .eq("id", session.id);
+      await ingestLeadToCrm({
+        userId: agent.userId,
+        legacyLeadId: newLeadId,
+        source: "voice_agent",
+        sourceLabel: `Голосовой агент: ${agent.name}`.slice(0, 160),
+        name: contactName,
+        phone: contactPhone,
+        email: contactEmail,
+        messenger,
+        answers: {
+          items: answers,
+          ...(session.pageUrl ? { pageUrl: session.pageUrl } : {}),
+          ...(messenger ? { messenger } : {}),
+          eventReason: parsed.event_reason,
+          extractedData: parsed.extracted_data,
+        },
+        notes,
+      });
     } else if (inserted.error) {
       console.error("[voice lead] site_submissions insert", inserted.error.message);
     }

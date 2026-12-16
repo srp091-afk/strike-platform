@@ -1,0 +1,510 @@
+import assert from "node:assert/strict";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import {
+  ensureDefaultPipelineCore,
+  findOrCreateContactCore,
+  syncLegacyLeadsToDealsCore,
+  updateDealCore,
+} from "@/lib/crm/core";
+import {
+  detectCsvDelimiter,
+  mapCsvRowsToImportPayload,
+  parseCsvText,
+  serializeDealsToCsv,
+  suggestCsvMapping,
+} from "@/lib/crm/csv";
+import {
+  buildContactsSearchOr,
+  buildDealsSearchOr,
+  computeStageStatsAndKpi,
+  computeStageTransition,
+  escapeCrmIlikeTerm,
+  normalizeEmail,
+  normalizePhone,
+} from "@/lib/crm/normalize";
+import { DEFAULT_PIPELINE_STAGES } from "@/lib/crm/types";
+
+type Row = Record<string, unknown>;
+
+function createStatefulMockSupabase(initial?: Partial<Record<string, Row[]>>) {
+  const db: Record<string, Row[]> = {
+    crm_pipelines: [...(initial?.crm_pipelines ?? [])],
+    crm_stages: [...(initial?.crm_stages ?? [])],
+    crm_contacts: [...(initial?.crm_contacts ?? [])],
+    crm_deals: [...(initial?.crm_deals ?? [])],
+    site_submissions: [...(initial?.site_submissions ?? [])],
+  };
+  let seq = 1;
+  const nextUuid = () => {
+    const hex = String(seq++).padStart(12, "0");
+    return `00000000-0000-4000-8000-${hex}`;
+  };
+
+  const client = {
+    from(table: string) {
+      let mode: "select" | "insert" | "update" | "delete" = "select";
+      let payload: Row | Row[] | null = null;
+      let selectCols = "*";
+      const filters: Array<(row: Row) => boolean> = [];
+      const orders: Array<{ col: string; asc: boolean }> = [];
+      let limitVal: number | null = null;
+      let singleMode: "single" | "maybeSingle" | null = null;
+
+      const applyFilters = (rows: Row[]) =>
+        rows.filter((row) => filters.every((fn) => fn(row)));
+
+      const hydrateRow = (row: Row) => {
+        const copy: Row = { ...row };
+        if (table === "crm_deals" && selectCols.includes("contact:crm_contacts")) {
+          const contactId = typeof copy.contact_id === "string" ? copy.contact_id : null;
+          copy.contact = contactId
+            ? db.crm_contacts.find((c) => c.id === contactId) ?? null
+            : null;
+        }
+        return copy;
+      };
+
+      const execute = async (): Promise<{ data: unknown; error: { message: string; code?: string } | null }> => {
+        const tableRows = db[table] ?? (db[table] = []);
+
+        if (mode === "insert") {
+          const items = Array.isArray(payload) ? payload : payload ? [payload] : [];
+          const inserted: Row[] = [];
+          for (const item of items) {
+            if (
+              table === "crm_deals" &&
+              typeof item.legacy_lead_id === "string" &&
+              tableRows.some(
+                (r) => r.user_id === item.user_id && r.legacy_lead_id === item.legacy_lead_id,
+              )
+            ) {
+              return {
+                data: null,
+                error: { message: "duplicate key value violates unique constraint", code: "23505" },
+              };
+            }
+            const row: Row = {
+              id: typeof item.id === "string" ? item.id : nextUuid(),
+              created_at: typeof item.created_at === "string" ? item.created_at : new Date().toISOString(),
+              updated_at: typeof item.updated_at === "string" ? item.updated_at : new Date().toISOString(),
+              ...item,
+            };
+            tableRows.push(row);
+            inserted.push(hydrateRow(row));
+          }
+          if (singleMode === "single") return { data: inserted[0] ?? null, error: null };
+          if (singleMode === "maybeSingle") return { data: inserted[0] ?? null, error: null };
+          return { data: inserted, error: null };
+        }
+
+        if (mode === "update") {
+          const matched = applyFilters(tableRows);
+          const updated: Row[] = [];
+          for (const row of matched) {
+            Object.assign(row, payload ?? {});
+            updated.push(hydrateRow(row));
+          }
+          if (singleMode === "maybeSingle" || singleMode === "single") {
+            return { data: updated[0] ?? null, error: null };
+          }
+          return { data: updated, error: null };
+        }
+
+        if (mode === "delete") {
+          const matched = new Set(applyFilters(tableRows));
+          const removed = tableRows.filter((row) => matched.has(row)).map(hydrateRow);
+          db[table] = tableRows.filter((row) => !matched.has(row));
+          if (singleMode === "maybeSingle" || singleMode === "single") {
+            return { data: removed[0] ?? null, error: null };
+          }
+          return { data: removed, error: null };
+        }
+
+        let rows = applyFilters(tableRows).map(hydrateRow);
+        for (const ord of [...orders].reverse()) {
+          rows = [...rows].sort((a, b) => {
+            const av = a[ord.col];
+            const bv = b[ord.col];
+            const cmp =
+              typeof av === "number" && typeof bv === "number"
+                ? av - bv
+                : String(av ?? "").localeCompare(String(bv ?? ""));
+            return ord.asc ? cmp : -cmp;
+          });
+        }
+        if (limitVal !== null) rows = rows.slice(0, limitVal);
+        if (singleMode === "single") return { data: rows[0] ?? null, error: null };
+        if (singleMode === "maybeSingle") return { data: rows[0] ?? null, error: null };
+        return { data: rows, error: null };
+      };
+
+      const builder: Record<string, unknown> = {
+        select(cols = "*") {
+          selectCols = cols;
+          return builder;
+        },
+        insert(data: Row | Row[]) {
+          mode = "insert";
+          payload = data;
+          return builder;
+        },
+        update(data: Row) {
+          mode = "update";
+          payload = data;
+          return builder;
+        },
+        delete() {
+          mode = "delete";
+          return builder;
+        },
+        eq(col: string, val: unknown) {
+          filters.push((row) => row[col] === val);
+          return builder;
+        },
+        in(col: string, vals: unknown[]) {
+          filters.push((row) => vals.includes(row[col]));
+          return builder;
+        },
+        not(col: string, op: string, val: unknown) {
+          if (op === "is" && val === null) {
+            filters.push((row) => row[col] !== null && row[col] !== undefined);
+          }
+          return builder;
+        },
+        order(col: string, opts?: { ascending?: boolean }) {
+          orders.push({ col, asc: opts?.ascending !== false });
+          return builder;
+        },
+        limit(val: number) {
+          limitVal = val;
+          return builder;
+        },
+        single() {
+          singleMode = "single";
+          return execute();
+        },
+        maybeSingle() {
+          singleMode = "maybeSingle";
+          return execute();
+        },
+        then(onFulfilled: (val: unknown) => unknown, onRejected?: (err: unknown) => unknown) {
+          return execute().then(onFulfilled, onRejected);
+        },
+      };
+
+      return builder;
+    },
+  };
+
+  return {
+    supabase: client as unknown as SupabaseClient,
+    db,
+  };
+}
+
+const USER_ID = "11111111-1111-4111-8111-111111111111";
+const LEGACY_1 = "22222222-2222-4222-8222-222222222222";
+const LEGACY_2 = "33333333-3333-4333-8333-333333333333";
+
+async function runTests() {
+  let passed = 0;
+  const pass = (name: string) => {
+    passed += 1;
+    console.log(`PASS: ${name}`);
+  };
+
+  // 1. Phone/email normalization & contact deduplication
+  {
+    assert.equal(normalizePhone("+7 (999) 123-45-67"), "79991234567");
+    assert.equal(normalizePhone("123"), null);
+    assert.equal(normalizeEmail("  Ivan@Example.COM "), "ivan@example.com");
+    assert.equal(normalizeEmail("invalid-email"), null);
+
+    const { supabase, db } = createStatefulMockSupabase();
+    const first = await findOrCreateContactCore(supabase, USER_ID, {
+      name: "",
+      phone: "+7 (999) 111-22-33",
+    });
+    assert.equal(first.created, true);
+    assert.ok(first.contact);
+    assert.equal(first.contact.phoneNormalized, "79991112233");
+
+    // Second call with same phone (different formatting) + email + name -> deduplicates & backfills
+    const second = await findOrCreateContactCore(supabase, USER_ID, {
+      name: "Иван Петров",
+      phone: "79991112233",
+      email: "IVAN@company.ru",
+      company: "Acme",
+    });
+    assert.equal(second.created, false);
+    assert.equal(second.contact?.id, first.contact.id);
+    assert.equal(second.contact?.emailNormalized, "ivan@company.ru");
+    assert.equal(second.contact?.company, "Acme");
+    assert.equal(db.crm_contacts.length, 1);
+
+    // Match by email when phone is missing
+    const third = await findOrCreateContactCore(supabase, USER_ID, {
+      email: "  ivan@company.ru ",
+    });
+    assert.equal(third.created, false);
+    assert.equal(third.contact?.id, first.contact.id);
+    assert.equal(db.crm_contacts.length, 1);
+    pass("normalizes phone/email and deduplicates contacts with missing-field backfill");
+  }
+
+  // 2. Default pipeline creation & idempotent legacy site_submissions migration
+  {
+    const { supabase, db } = createStatefulMockSupabase({
+      site_submissions: [
+        {
+          id: LEGACY_1,
+          user_id: USER_ID,
+          site_id: "44444444-4444-4444-8444-444444444444",
+          site_type: "quiz",
+          source_type: "site",
+          source_title: "Квиз Ремонт",
+          contact_name: "Анна",
+          contact_phone: "+7 900 555-00-11",
+          contact_email: "anna@test.ru",
+          preferred_messenger: "whatsapp",
+          answers: [{ questionTitle: "Бюджет", answerText: "500к" }],
+          calculated_result: null,
+          utm_params: { utm_source: "google" },
+          bonus_title: "Скидка 10%",
+          page_url: "https://example.com",
+          status: "new",
+          deal_amount: 500000,
+          notes: "Срочно",
+          created_at: "2026-12-01T10:00:00.000Z",
+          updated_at: "2026-12-01T10:00:00.000Z",
+        },
+        {
+          id: LEGACY_2,
+          user_id: USER_ID,
+          site_id: null,
+          site_type: "voice",
+          source_type: "voice",
+          source_title: "Голосовой агент: Demo",
+          contact_name: "Анна",
+          contact_phone: "79005550011",
+          contact_email: null,
+          preferred_messenger: null,
+          answers: [],
+          calculated_result: null,
+          utm_params: {},
+          bonus_title: null,
+          page_url: null,
+          status: "won",
+          deal_amount: 120000,
+          notes: null,
+          created_at: "2026-12-02T12:00:00.000Z",
+          updated_at: "2026-12-03T12:00:00.000Z",
+        },
+      ],
+    });
+
+    const firstInit = await ensureDefaultPipelineCore(supabase, USER_ID);
+    assert.equal(firstInit.created, true);
+    assert.equal(firstInit.defaultPipeline.name, "Основные продажи");
+    assert.equal(firstInit.defaultPipeline.stages.length, DEFAULT_PIPELINE_STAGES.length);
+    assert.equal(db.crm_deals.length, 2);
+    assert.equal(db.crm_contacts.length, 1);
+
+    const wonStage = firstInit.defaultPipeline.stages.find((s) => s.stageType === "won")!;
+    const deal2 = db.crm_deals.find((d) => d.legacy_lead_id === LEGACY_2)!;
+    assert.equal(deal2.stage_id, wonStage.id);
+    assert.equal(deal2.source, "voice_agent");
+    assert.ok(deal2.closed_at);
+
+    // Re-running legacy sync must be completely idempotent
+    const secondSync = await syncLegacyLeadsToDealsCore(
+      supabase,
+      USER_ID,
+      firstInit.defaultPipeline,
+    );
+    assert.equal(secondSync.synced, 0);
+    assert.equal(secondSync.skipped, 2);
+    assert.equal(db.crm_deals.length, 2);
+    pass("creates default pipeline and migrates legacy site_submissions idempotently without duplicates");
+  }
+
+  // 3. Stage transitions: won / lost set closed_at & lost_reason, returning to active clears both
+  {
+    const tLost = computeStageTransition("lost", {
+      requestedLostReason: "Дорого",
+      nowIso: "2026-12-10T10:00:00.000Z",
+    });
+    assert.equal(tLost.closed_at, "2026-12-10T10:00:00.000Z");
+    assert.equal(tLost.lost_reason, "Дорого");
+
+    const tWon = computeStageTransition("won", {
+      requestedLostReason: "ignored",
+      nowIso: "2026-12-11T10:00:00.000Z",
+    });
+    assert.equal(tWon.closed_at, "2026-12-11T10:00:00.000Z");
+    assert.equal(tWon.lost_reason, null);
+
+    const tActive = computeStageTransition("active", {
+      currentClosedAt: "2026-12-11T10:00:00.000Z",
+      currentLostReason: "Дорого",
+    });
+    assert.equal(tActive.closed_at, null);
+    assert.equal(tActive.lost_reason, null);
+
+    const { supabase } = createStatefulMockSupabase();
+    const { defaultPipeline } = await ensureDefaultPipelineCore(supabase, USER_ID, {
+      skipLegacySync: true,
+    });
+    const activeStage = defaultPipeline.stages.find((s) => s.stageType === "active")!;
+    const lostStage = defaultPipeline.stages.find((s) => s.stageType === "lost")!;
+    const dealId = "55555555-5555-4555-8555-555555555555";
+    await supabase.from("crm_deals").insert({
+      id: dealId,
+      user_id: USER_ID,
+      pipeline_id: defaultPipeline.id,
+      stage_id: activeStage.id,
+      title: "Тестовая сделка",
+      amount: 1000,
+      currency: "USD",
+    });
+
+    const movedToLost = await updateDealCore(supabase, USER_ID, dealId, {
+      stageId: lostStage.id,
+      lostReason: "Не отвечает",
+    });
+    assert.ok(movedToLost?.closedAt);
+    assert.equal(movedToLost?.lostReason, "Не отвечает");
+
+    const movedBackToActive = await updateDealCore(supabase, USER_ID, dealId, {
+      stageId: activeStage.id,
+    });
+    assert.equal(movedBackToActive?.closedAt, null);
+    assert.equal(movedBackToActive?.lostReason, null);
+    pass("computes closed_at and lost_reason across active/won/lost transitions");
+  }
+
+  // 4. CSV parsing, delimiter detection, mapping & serialization
+  {
+    const semiCsv = '\uFEFFИмя;Телефон;Сумма;Заметка\r\n"Иван; Иванов";+7 999 000-11-22;"12 500,50";"Перезвонить ""завтра"""\r\n;;;\r\nМария;+79001112233;3000;Ок';
+    assert.equal(detectCsvDelimiter(semiCsv), ";");
+    const parsedSemi = parseCsvText(semiCsv);
+    assert.deepEqual(parsedSemi.headers, ["Имя", "Телефон", "Сумма", "Заметка"]);
+    assert.equal(parsedSemi.rows.length, 2);
+    assert.equal(parsedSemi.rows[0]![0], "Иван; Иванов");
+    assert.equal(parsedSemi.rows[0]![3], 'Перезвонить "завтра"');
+
+    const commaCsv = 'Name,Phone,Email,Deal Title,Budget\nAlice,+15550001122,alice@acme.io,"Enterprise, Plan",4500';
+    assert.equal(detectCsvDelimiter(commaCsv), ",");
+    const parsedComma = parseCsvText(commaCsv);
+    const mapping = suggestCsvMapping(parsedComma.headers);
+    assert.equal(mapping[0], "name");
+    assert.equal(mapping[1], "phone");
+    assert.equal(mapping[2], "email");
+    assert.equal(mapping[3], "title");
+    assert.equal(mapping[4], "amount");
+
+    const rows = mapCsvRowsToImportPayload(parsedComma.rows, mapping);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.amount, 4500);
+    assert.equal(rows[0]!.title, "Enterprise, Plan");
+
+    const stageNames = new Map([["s1", "Новая"]]);
+    const csvOut = serializeDealsToCsv(
+      [
+        {
+          id: "d1",
+          userId: USER_ID,
+          pipelineId: "p1",
+          stageId: "s1",
+          contactId: "c1",
+          legacyLeadId: null,
+          title: 'Сделка "VIP"',
+          amount: 1500,
+          currency: "USD",
+          position: 0,
+          source: "manual",
+          sourceLabel: null,
+          utm: {},
+          answers: {},
+          notes: "Заметка",
+          tags: ["VIP"],
+          lostReason: null,
+          closedAt: null,
+          nextTaskAt: null,
+          conversationId: null,
+          customFields: {},
+          createdAt: "2026-12-16T10:00:00.000Z",
+          updatedAt: "2026-12-16T10:00:00.000Z",
+          contact: {
+            id: "c1",
+            userId: USER_ID,
+            name: "Алиса",
+            phone: "+15550001122",
+            phoneNormalized: "15550001122",
+            email: "a@b.c",
+            emailNormalized: "a@b.c",
+            company: "Acme",
+            telegramHandle: null,
+            instagramHandle: null,
+            tags: [],
+            customFields: {},
+            createdAt: "2026-12-16T10:00:00.000Z",
+            updatedAt: "2026-12-16T10:00:00.000Z",
+          },
+        },
+      ],
+      stageNames,
+    );
+    assert.ok(csvOut.startsWith("\uFEFF"));
+    assert.ok(csvOut.includes('"Сделка ""VIP"""'));
+    pass("parses , and ; CSV files with quotes, skips blank rows, maps fields, and exports BOM CSV");
+  }
+
+  // 5. Server search escaping & stageStats / KPI calculation
+  {
+    assert.equal(escapeCrmIlikeTerm('100%_test, (VIP)"'), "100\\%\\_test VIP");
+    const contactOr = buildContactsSearchOr("+7 (999) 123-45-67");
+    assert.ok(contactOr.includes("phone_normalized.ilike.%79991234567%"));
+    const dealsOr = buildDealsSearchOr("50%_off, (test)", [LEGACY_1]);
+    assert.ok(dealsOr.includes("title.ilike.%50\\%\\_off test%"));
+    assert.ok(dealsOr.includes(`contact_id.in.(${LEGACY_1})`));
+
+    const stages = DEFAULT_PIPELINE_STAGES.map((s, idx) => ({
+      id: `stage-${idx}`,
+      userId: USER_ID,
+      pipelineId: "p1",
+      name: s.name,
+      color: s.color,
+      stageType: s.stageType,
+      position: s.position,
+      createdAt: "",
+    }));
+
+    const { stageStats, kpi } = computeStageStatsAndKpi(
+      [
+        { stage_id: "stage-0", amount: 100.5 },
+        { stage_id: "stage-0", amount: "200.25" },
+        { stage_id: "stage-1", amount: 500 },
+        { stage_id: "stage-4", amount: 1200 },
+        { stage_id: "stage-5", amount: 300 },
+      ],
+      stages,
+    );
+
+    assert.deepEqual(stageStats["stage-0"], { count: 2, totalAmount: 300.75 });
+    assert.deepEqual(stageStats["stage-1"], { count: 1, totalAmount: 500 });
+    assert.equal(kpi.totalActiveCount, 3);
+    assert.equal(kpi.totalActiveAmount, 800.75);
+    assert.equal(kpi.newCount, 2);
+    assert.equal(kpi.inProgressCount, 1);
+    assert.equal(kpi.wonCount, 1);
+    assert.equal(kpi.wonAmount, 1200);
+    assert.equal(kpi.lostCount, 1);
+    pass("escapes special characters in search builders and aggregates stageStats and KPI accurately");
+  }
+
+  console.log(`\nALL ${passed} CRM CORE TESTS PASSED`);
+}
+
+void runTests();

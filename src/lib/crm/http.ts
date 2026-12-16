@@ -1,0 +1,31 @@
+import "server-only";
+
+import { deniedStatus } from "@/lib/account-context";
+import { CrmMigrationRequiredError, CrmValidationError } from "@/lib/crm/core";
+
+export function crmErrorResponse(
+  error: unknown,
+  fallbackMessage: string,
+  fallbackStatus = 500,
+): Response {
+  if (error instanceof CrmMigrationRequiredError) {
+    return Response.json(
+      { error: error.message, code: error.code },
+      { status: error.status },
+    );
+  }
+  if (error instanceof CrmValidationError) {
+    return Response.json(
+      { error: error.message, ...(error.code ? { code: error.code } : {}) },
+      { status: error.status },
+    );
+  }
+  const status = deniedStatus(error, fallbackStatus);
+  const message =
+    status === 401 || status === 403
+      ? error instanceof Error && error.message
+        ? error.message
+        : fallbackMessage
+      : fallbackMessage;
+  return Response.json({ error: message }, { status });
+}

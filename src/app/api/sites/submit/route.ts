@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { after, connection } from "next/server";
 
+import { ingestLeadToCrm } from "@/lib/crm/ingest";
 import { normalizeAnswers } from "@/lib/crm/leads";
 import { deliverSiteLead } from "@/lib/sites/lead-delivery";
 import { computeQuizResult, type QuizAnswerInput } from "@/lib/sites/quiz-calculator";
@@ -51,12 +52,17 @@ export async function POST(request: Request) {
       ipHash: hashIp(request.headers.get("x-forwarded-for") ?? ""),
     },
   };
-  let inserted = await admin.from("site_submissions").insert({ ...payload, calculated_result: calculated });
+  let inserted = await admin
+    .from("site_submissions")
+    .insert({ ...payload, calculated_result: calculated })
+    .select("id")
+    .maybeSingle();
   if (inserted.error && /calculated_result|source_type|source_title|bonus_title|page_url|updated_at|status/i.test(inserted.error.message)) {
     const { source_type: _source, source_title: _title, status: _status, bonus_title: _bonus, page_url: _page, updated_at: _updated, ...legacy } = payload;
-    inserted = await admin.from("site_submissions").insert(legacy);
+    inserted = await admin.from("site_submissions").insert(legacy).select("id").maybeSingle();
   }
   if (inserted.error) return Response.json({ error: "Не удалось сохранить заявку." }, { status: 500 });
+  const submissionId = typeof inserted.data?.id === "string" ? inserted.data.id : null;
 
   await admin.from("landings").update({ leads_count: Number(await countLeads(admin, siteId)) }).eq("id", siteId);
   await admin.from("site_events").insert({ site_id: siteId, event_type: "lead_submit", session_id: text(body?.sessionId).slice(0, 80) });
@@ -80,7 +86,37 @@ export async function POST(request: Request) {
       utm_term: text(utm.utm_term),
     },
   };
-  after(() => deliverSiteLead(integrations, notice).catch((error) => console.error("[site-lead]", error instanceof Error ? error.message : error)));
+  const resultSummary =
+    calculated && typeof calculated === "object"
+      ? String((calculated as Record<string, unknown>).plainTextSummary || (calculated as Record<string, unknown>).headline || "").slice(0, 1200)
+      : "";
+  const siteTitle = String(site.data.title ?? "Сайт").slice(0, 160);
+  const crmSource = String(site.data.site_type ?? "quiz") === "quiz" ? "quiz" : "site";
+
+  after(async () => {
+    await Promise.allSettled([
+      deliverSiteLead(integrations, notice).catch((error) => console.error("[site-lead]", error instanceof Error ? error.message : error)),
+      ingestLeadToCrm({
+        userId: ownerId,
+        legacyLeadId: submissionId,
+        source: crmSource,
+        sourceLabel: siteTitle,
+        name,
+        phone,
+        email,
+        messenger,
+        utm: notice.utm,
+        answers: {
+          items: answers,
+          ...(notice.bonus ? { bonusTitle: notice.bonus } : {}),
+          ...(resultSummary ? { resultText: resultSummary } : {}),
+          ...(payload.page_url ? { pageUrl: payload.page_url } : {}),
+          ...(messenger ? { messenger } : {}),
+          siteId,
+        },
+      }),
+    ]);
+  });
 
   return Response.json({ ok: true });
 }

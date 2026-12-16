@@ -1,0 +1,369 @@
+"use client";
+
+import { Loader2, Search, X } from "lucide-react";
+import { useEffect, useState } from "react";
+
+import { crmFetch } from "@/components/crm/crm-api";
+import {
+  CRM_CURRENCIES,
+  type CrmContactWithStats,
+  type CrmDeal,
+  type CrmPipeline,
+} from "@/lib/crm/types";
+
+type NewDealModalProps = {
+  pipelines: CrmPipeline[];
+  initialPipelineId: string;
+  initialStageId?: string | null;
+  onClose: () => void;
+  onCreated: (deal: CrmDeal) => void;
+};
+
+export function NewDealModal({
+  pipelines,
+  initialPipelineId,
+  initialStageId,
+  onClose,
+  onCreated,
+}: NewDealModalProps) {
+  const [pipelineId, setPipelineId] = useState(initialPipelineId);
+  const activePipeline =
+    pipelines.find((p) => p.id === pipelineId) ?? pipelines[0] ?? null;
+
+  const defaultStageId =
+    (initialStageId && activePipeline?.stages.some((s) => s.id === initialStageId)
+      ? initialStageId
+      : activePipeline?.stages.find((s) => s.stageType === "active")?.id) ??
+    activePipeline?.stages[0]?.id ??
+    "";
+
+  const [stageId, setStageId] = useState(defaultStageId);
+  const [title, setTitle] = useState("");
+  const [amount, setAmount] = useState("");
+  const [currency, setCurrency] = useState("USD");
+  const [notes, setNotes] = useState("");
+
+  const [contactMode, setContactMode] = useState<"new" | "existing">("new");
+  const [contactSearch, setContactSearch] = useState("");
+  const [contactOptions, setContactOptions] = useState<CrmContactWithStats[]>([]);
+  const [selectedContactId, setSelectedContactId] = useState("");
+  const [contactName, setContactName] = useState("");
+  const [contactPhone, setContactPhone] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [contactCompany, setContactCompany] = useState("");
+
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (contactMode !== "existing") return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void crmFetch<{ contacts: CrmContactWithStats[] }>(
+        `/api/crm/contacts?q=${encodeURIComponent(contactSearch.trim())}&limit=20`,
+        { signal: controller.signal },
+      )
+        .then((res) => setContactOptions(res.contacts))
+        .catch(() => {});
+    }, 240);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [contactMode, contactSearch]);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (saving) return;
+    setError("");
+
+    const parsedAmount = amount.trim()
+      ? Number(amount.replace(/\s+/g, "").replace(",", "."))
+      : 0;
+
+    if (contactMode === "existing" && !selectedContactId) {
+      setError("Выберите контакт из списка или переключитесь на создание нового.");
+      return;
+    }
+
+    if (
+      contactMode === "new" &&
+      !title.trim() &&
+      !contactName.trim() &&
+      !contactPhone.trim() &&
+      !contactEmail.trim()
+    ) {
+      setError("Укажите название сделки или хотя бы один контакт клиента.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const payload: Record<string, unknown> = {
+        pipelineId,
+        stageId,
+        title: title.trim() || undefined,
+        amount: Number.isFinite(parsedAmount) && parsedAmount >= 0 ? parsedAmount : 0,
+        currency,
+        source: "manual",
+        notes: notes.trim() || undefined,
+      };
+
+      if (contactMode === "existing") {
+        payload.contactId = selectedContactId;
+      } else if (contactName.trim() || contactPhone.trim() || contactEmail.trim() || contactCompany.trim()) {
+        payload.contact = {
+          name: contactName.trim(),
+          phone: contactPhone.trim(),
+          email: contactEmail.trim(),
+          company: contactCompany.trim(),
+        };
+      }
+
+      const res = await crmFetch<{ deal: CrmDeal }>("/api/crm/deals", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      onCreated(res.deal);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось создать сделку.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
+      <button
+        type="button"
+        aria-label="Закрыть"
+        className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
+        onClick={onClose}
+      />
+
+      <div className="studio-ink relative w-full max-w-[540px] rounded-2xl border border-zinc-200 bg-white p-6 text-zinc-950 shadow-2xl">
+        <div className="flex items-center justify-between">
+          <h2 className="text-[18px] font-semibold tracking-tight text-zinc-950">
+            <span>Новая сделка</span>
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="grid h-8 w-8 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-4">
+          <div>
+            <label className="block text-[12px] font-medium text-zinc-600">
+              <span>Название сделки</span>
+            </label>
+            <input
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              placeholder="Например: Внедрение ИИ-ассистента"
+              className="mt-1 h-10 w-full rounded-xl border border-zinc-200 px-3 text-[14px] text-zinc-950 outline-none"
+              autoFocus
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-[12px] font-medium text-zinc-600">
+                <span>Воронка</span>
+              </label>
+              <select
+                value={pipelineId}
+                onChange={(event) => {
+                  const nextId = event.target.value;
+                  setPipelineId(nextId);
+                  const nextPipe = pipelines.find((p) => p.id === nextId);
+                  const nextStage =
+                    nextPipe?.stages.find((s) => s.stageType === "active") ?? nextPipe?.stages[0];
+                  setStageId(nextStage?.id ?? "");
+                }}
+                className="mt-1 h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-[13.5px] text-zinc-950 outline-none"
+              >
+                {pipelines.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium text-zinc-600">
+                <span>Этап</span>
+              </label>
+              <select
+                value={stageId}
+                onChange={(event) => setStageId(event.target.value)}
+                className="mt-1 h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-[13.5px] text-zinc-950 outline-none"
+              >
+                {(activePipeline?.stages ?? []).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-[1fr_110px] gap-3">
+            <div>
+              <label className="block text-[12px] font-medium text-zinc-600">
+                <span>Бюджет</span>
+              </label>
+              <input
+                value={amount}
+                inputMode="decimal"
+                onChange={(event) => setAmount(event.target.value)}
+                placeholder="0"
+                className="mt-1 h-10 w-full rounded-xl border border-zinc-200 px-3 text-[14px] text-zinc-950 outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium text-zinc-600">
+                <span>Валюта</span>
+              </label>
+              <select
+                value={currency}
+                onChange={(event) => setCurrency(event.target.value)}
+                className="mt-1 h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-[13.5px] text-zinc-950 outline-none"
+              >
+                {CRM_CURRENCIES.map((code) => (
+                  <option key={code} value={code}>
+                    {code}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/60 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] font-semibold text-zinc-700">Контакт</span>
+              <div className="inline-flex rounded-lg bg-zinc-200/70 p-0.5 text-[11.5px]">
+                <button
+                  type="button"
+                  onClick={() => setContactMode("new")}
+                  className={`rounded-md px-2.5 py-1 font-medium ${
+                    contactMode === "new" ? "bg-white text-zinc-950 shadow-xs" : "text-zinc-600"
+                  }`}
+                >
+                  <span>Новый</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setContactMode("existing")}
+                  className={`rounded-md px-2.5 py-1 font-medium ${
+                    contactMode === "existing" ? "bg-white text-zinc-950 shadow-xs" : "text-zinc-600"
+                  }`}
+                >
+                  <span>Выбрать</span>
+                </button>
+              </div>
+            </div>
+
+            {contactMode === "new" ? (
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  value={contactName}
+                  onChange={(e) => setContactName(e.target.value)}
+                  placeholder="Имя клиента"
+                  className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
+                />
+                <input
+                  value={contactPhone}
+                  onChange={(e) => setContactPhone(e.target.value)}
+                  placeholder="Телефон"
+                  className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
+                />
+                <input
+                  value={contactEmail}
+                  onChange={(e) => setContactEmail(e.target.value)}
+                  placeholder="Email"
+                  className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
+                />
+                <input
+                  value={contactCompany}
+                  onChange={(e) => setContactCompany(e.target.value)}
+                  placeholder="Компания"
+                  className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
+                />
+              </div>
+            ) : (
+              <div className="mt-3 space-y-2">
+                <label className="relative block">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+                  <input
+                    value={contactSearch}
+                    onChange={(e) => setContactSearch(e.target.value)}
+                    placeholder="Поиск контакта…"
+                    className="h-9 w-full rounded-lg border border-zinc-200 bg-white pl-8 pr-2.5 text-[13px] outline-none"
+                  />
+                </label>
+                <select
+                  value={selectedContactId}
+                  onChange={(e) => setSelectedContactId(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
+                >
+                  <option value="">Выберите контакт…</option>
+                  {contactOptions.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {[c.name, c.phone || c.email, c.company].filter(Boolean).join(" · ")}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-[12px] font-medium text-zinc-600">
+              <span>Заметка</span>
+            </label>
+            <textarea
+              value={notes}
+              rows={2}
+              onChange={(event) => setNotes(event.target.value)}
+              placeholder="Краткий комментарий…"
+              className="mt-1 w-full resize-none rounded-xl border border-zinc-200 px-3 py-2 text-[13px] text-zinc-950 outline-none"
+            />
+          </div>
+
+          {error ? <p className="text-[12.5px] font-medium text-[#cf0234]">{error}</p> : null}
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-9 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-700 hover:bg-zinc-50"
+            >
+              <span>Отмена</span>
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              <span>Создать сделку</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

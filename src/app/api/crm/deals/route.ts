@@ -1,0 +1,81 @@
+import { connection } from "next/server";
+
+import {
+  DEFAULT_DEALS_LIMIT,
+  MAX_DEALS_LIMIT,
+  createDealCore,
+  listDealsCore,
+  parseLimit,
+  parseOffset,
+} from "@/lib/crm/core";
+import { requireCrmUser } from "@/lib/crm/guard";
+import { crmErrorResponse } from "@/lib/crm/http";
+import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+
+export async function GET(request: Request) {
+  await connection();
+  try {
+    const userId = await requireCrmUser();
+    const url = new URL(request.url);
+    const viewParam = url.searchParams.get("view");
+    const view = viewParam === "list" ? "list" : "kanban";
+
+    const admin = createSupabaseAdminClient();
+    const result = await listDealsCore(admin, userId, {
+      pipelineId: url.searchParams.get("pipelineId"),
+      view,
+      q: url.searchParams.get("q"),
+      stageId: url.searchParams.get("stageId"),
+      source: url.searchParams.get("source"),
+      tag: url.searchParams.get("tag"),
+      dateFrom: url.searchParams.get("dateFrom"),
+      dateTo: url.searchParams.get("dateTo"),
+      limit: parseLimit(url.searchParams.get("limit"), DEFAULT_DEALS_LIMIT, MAX_DEALS_LIMIT),
+      offset: parseOffset(url.searchParams.get("offset")),
+    });
+
+    return Response.json(result);
+  } catch (error) {
+    return crmErrorResponse(error, "Не удалось загрузить сделки CRM.", 401);
+  }
+}
+
+export async function POST(request: Request) {
+  await connection();
+  try {
+    const userId = await requireCrmUser();
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const rawContact =
+      body?.contact && typeof body.contact === "object" && !Array.isArray(body.contact)
+        ? (body.contact as Record<string, unknown>)
+        : null;
+
+    const admin = createSupabaseAdminClient();
+    const deal = await createDealCore(admin, userId, {
+      pipelineId: typeof body?.pipelineId === "string" ? body.pipelineId : undefined,
+      stageId: typeof body?.stageId === "string" ? body.stageId : undefined,
+      contactId: typeof body?.contactId === "string" ? body.contactId : undefined,
+      contact: rawContact
+        ? {
+            name: typeof rawContact.name === "string" ? rawContact.name : undefined,
+            phone: typeof rawContact.phone === "string" ? rawContact.phone : undefined,
+            email: typeof rawContact.email === "string" ? rawContact.email : undefined,
+            company: typeof rawContact.company === "string" ? rawContact.company : undefined,
+          }
+        : undefined,
+      title: typeof body?.title === "string" ? body.title : undefined,
+      amount: typeof body?.amount === "number" || typeof body?.amount === "string" ? body.amount : undefined,
+      currency: typeof body?.currency === "string" ? body.currency : undefined,
+      source: typeof body?.source === "string" ? body.source : "manual",
+      sourceLabel: typeof body?.sourceLabel === "string" ? body.sourceLabel : undefined,
+      notes: typeof body?.notes === "string" ? body.notes : undefined,
+      tags: Array.isArray(body?.tags)
+        ? body.tags.filter((t): t is string => typeof t === "string")
+        : undefined,
+    });
+
+    return Response.json({ deal }, { status: 201 });
+  } catch (error) {
+    return crmErrorResponse(error, "Не удалось создать сделку.");
+  }
+}

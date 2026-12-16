@@ -37,18 +37,93 @@ export type CrmLead = {
 
 const SELECT = "id, site_id, source_type, source_title, contact_name, contact_phone, contact_email, preferred_messenger, answers, calculated_result, utm_params, bonus_title, page_url, status, deal_amount, notes, created_at, updated_at";
 
-/** Время создания заявок со статусом «Новая». Сайдбар сам отсекает уже просмотренные. */
+/** Время создания новых заявок/сделок. Сайдбар сам отсекает уже просмотренные. */
 export async function listNewCrmCreatedAt(userId: string) {
   const admin = createSupabaseAdminClient();
-  const { data, error } = await admin
-    .from("site_submissions")
-    .select("created_at")
+  const [legacyRes, defaultPipelineRes] = await Promise.all([
+    admin
+      .from("site_submissions")
+      .select("id, created_at")
+      .eq("user_id", userId)
+      .eq("status", "new")
+      .order("created_at", { ascending: false })
+      .limit(500),
+    admin
+      .from("crm_pipelines")
+      .select("id")
+      .eq("user_id", userId)
+      .order("is_default", { ascending: false })
+      .order("position", { ascending: true })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  const legacyRows = (legacyRes.error ? [] : (legacyRes.data ?? [])) as Array<{
+    id?: unknown;
+    created_at?: unknown;
+  }>;
+
+  if (defaultPipelineRes.error || !defaultPipelineRes.data?.id) {
+    return legacyRows
+      .map((row) => (typeof row.created_at === "string" ? row.created_at : ""))
+      .filter(Boolean);
+  }
+
+  const pipelineId = String(defaultPipelineRes.data.id);
+  const firstStageRes = await admin
+    .from("crm_stages")
+    .select("id")
     .eq("user_id", userId)
-    .eq("status", "new")
-    .order("created_at", { ascending: false })
-    .limit(500);
-  if (error) return [];
-  return (data ?? []).map((row) => (typeof row.created_at === "string" ? row.created_at : "")).filter(Boolean);
+    .eq("pipeline_id", pipelineId)
+    .eq("stage_type", "active")
+    .order("position", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+
+  if (firstStageRes.error || !firstStageRes.data?.id) {
+    return legacyRows
+      .map((row) => (typeof row.created_at === "string" ? row.created_at : ""))
+      .filter(Boolean);
+  }
+
+  const [dealsRes, linkedRes] = await Promise.all([
+    admin
+      .from("crm_deals")
+      .select("created_at, legacy_lead_id")
+      .eq("user_id", userId)
+      .eq("stage_id", String(firstStageRes.data.id))
+      .order("created_at", { ascending: false })
+      .limit(500),
+    admin
+      .from("crm_deals")
+      .select("legacy_lead_id")
+      .eq("user_id", userId)
+      .not("legacy_lead_id", "is", null)
+      .limit(1000),
+  ]);
+
+  if (dealsRes.error) {
+    return legacyRows
+      .map((row) => (typeof row.created_at === "string" ? row.created_at : ""))
+      .filter(Boolean);
+  }
+
+  const linkedIds = new Set(
+    ((linkedRes.data ?? []) as Array<{ legacy_lead_id?: unknown }>)
+      .map((row) => (typeof row.legacy_lead_id === "string" ? row.legacy_lead_id : ""))
+      .filter(Boolean),
+  );
+
+  const times: string[] = [];
+  for (const row of (dealsRes.data ?? []) as Array<{ created_at?: unknown }>) {
+    if (typeof row.created_at === "string" && row.created_at) times.push(row.created_at);
+  }
+  for (const row of legacyRows) {
+    const id = typeof row.id === "string" ? row.id : "";
+    if (id && linkedIds.has(id)) continue;
+    if (typeof row.created_at === "string" && row.created_at) times.push(row.created_at);
+  }
+  return times;
 }
 
 export async function listCrmLeads(userId: string, filters: { siteId?: string; from?: string }) {
