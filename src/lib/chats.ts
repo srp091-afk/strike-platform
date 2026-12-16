@@ -3,8 +3,26 @@ import "server-only";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { readBotStates, writeBotFlag } from "@/lib/bot-state";
 import type { ChatMessage, ChatThread } from "@/lib/chat-types";
-import { isChatUuid, listConversationsCore, listMessagesCore } from "@/lib/chats-core";
+import {
+  isChatUuid,
+  listConversationsCore,
+  listConversationsPageCore,
+  listMessagesCore,
+  type ConversationsPageResult,
+  type ConversationsQueryOptions,
+} from "@/lib/chats-core";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+
+export async function listConversationsPage(
+  options: ConversationsQueryOptions,
+  effectiveUserId?: string,
+): Promise<ConversationsPageResult> {
+  const userId = effectiveUserId ?? (await getEffectiveUserId());
+  if (!userId) return { conversations: [], hasMore: false, nextOffset: null };
+
+  const supabase = createSupabaseAdminClient();
+  return listConversationsPageCore(supabase, userId, options, { readBotStates });
+}
 
 export async function listConversations(agentId?: string | null, effectiveUserId?: string): Promise<ChatThread[]> {
   const userId = effectiveUserId ?? (await getEffectiveUserId());

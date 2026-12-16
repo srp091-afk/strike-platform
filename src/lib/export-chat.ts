@@ -155,17 +155,19 @@ function formatDuration(firstAt: string | null, lastAt: string | null): string {
   return `${minutes} мин`;
 }
 
+const RU_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("ru-RU", {
+  day: "2-digit",
+  month: "long",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 function formatDateTime(value: string | null): string {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat("ru-RU", {
-    day: "2-digit",
-    month: "long",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+  return RU_DATE_TIME_FORMATTER.format(date);
 }
 
 function escapeHtml(value: string): string {

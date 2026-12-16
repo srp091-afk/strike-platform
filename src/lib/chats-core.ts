@@ -11,6 +11,22 @@ const MARKER_BOT_DETECTED = "strike:bot:off:bot_detected";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+export const DEFAULT_CONVERSATIONS_LIMIT = 40;
+export const MAX_CONVERSATIONS_LIMIT = 100;
+
+export type ConversationsPageResult = {
+  conversations: ChatThread[];
+  hasMore: boolean;
+  nextOffset: number | null;
+};
+
+export type ConversationsQueryOptions = {
+  agentId?: string | null;
+  limit?: number;
+  offset?: number;
+  query?: string | null;
+};
+
 export function isChatUuid(value: string): boolean {
   return UUID_RE.test(value);
 }
@@ -21,6 +37,70 @@ export function isValidIsoTimestamp(value: string): boolean {
 
 export function isBotControlMarker(content: string): boolean {
   return content === MARKER_ON || content === MARKER_OFF || content === MARKER_BOT_DETECTED;
+}
+
+export function parseConversationsLimit(raw: string | number | null | undefined): number {
+  const num = typeof raw === "number" ? raw : raw ? Number.parseInt(raw, 10) : Number.NaN;
+  if (!Number.isFinite(num) || num <= 0) return DEFAULT_CONVERSATIONS_LIMIT;
+  return Math.min(MAX_CONVERSATIONS_LIMIT, Math.floor(num));
+}
+
+export function parseConversationsOffset(raw: string | number | null | undefined): number {
+  const num = typeof raw === "number" ? raw : raw ? Number.parseInt(raw, 10) : Number.NaN;
+  if (!Number.isFinite(num) || num < 0) return 0;
+  return Math.floor(num);
+}
+
+export function escapeIlikeSearchTerm(value: string): string {
+  const cleaned = value.replace(/[,()"]/g, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+  return cleaned.replace(/[\\%_*]/g, (char) => `\\${char}`);
+}
+
+export function buildConversationsSearchOr(rawQuery: string | null | undefined): string {
+  const trimmed = typeof rawQuery === "string" ? rawQuery.trim().slice(0, 120) : "";
+  if (!trimmed) return "";
+
+  const terms: string[] = [];
+  const primary = escapeIlikeSearchTerm(trimmed);
+  if (primary) terms.push(primary);
+
+  const compact = escapeIlikeSearchTerm(trimmed.replace(/[+\s()\-]/g, ""));
+  if (compact && !terms.includes(compact)) terms.push(compact);
+
+  if (terms.length === 0) return "";
+
+  const clauses: string[] = [];
+  for (const term of terms) {
+    clauses.push(
+      `contact_name.ilike.%${term}%`,
+      `contact_handle.ilike.%${term}%`,
+      `external_chat_id.ilike.%${term}%`,
+    );
+  }
+  return clauses.join(",");
+}
+
+export function mergeConversationPages(
+  existing: ChatThread[],
+  incoming: ChatThread[],
+  mode: "poll" | "append",
+  keepTailBeyondFirstPage = false,
+): ChatThread[] {
+  if (mode === "append") {
+    if (incoming.length === 0) return existing;
+    const seen = new Set(existing.map((thread) => thread.id));
+    const extra = incoming.filter((thread) => !seen.has(thread.id));
+    return extra.length > 0 ? [...existing, ...extra] : existing;
+  }
+
+  if (!keepTailBeyondFirstPage) {
+    return incoming;
+  }
+
+  const incomingIds = new Set(incoming.map((thread) => thread.id));
+  const tail = existing.filter((thread) => !incomingIds.has(thread.id));
+  return [...incoming, ...tail];
 }
 
 export type BotStatesReader = (
@@ -42,28 +122,44 @@ export type ConversationRow = {
   integrations: unknown;
 };
 
-export async function listConversationsCore(
+export async function listConversationsPageCore(
   supabase: SupabaseClient,
   userId: string,
-  agentId?: string | null,
+  options?: ConversationsQueryOptions,
   deps?: { readBotStates?: BotStatesReader },
-): Promise<ChatThread[]> {
-  if (!userId) return [];
+): Promise<ConversationsPageResult> {
+  if (!userId) return { conversations: [], hasMore: false, nextOffset: null };
 
-  const { rows, hasBotStateColumns } = await loadConversationRows(supabase, userId, agentId);
-  if (rows.length === 0) return [];
+  const limit = parseConversationsLimit(options?.limit);
+  const offset = parseConversationsOffset(options?.offset);
+  const searchOr = buildConversationsSearchOr(options?.query);
+
+  const { rows: rawRows, hasBotStateColumns } = await loadConversationRows(
+    supabase,
+    userId,
+    options?.agentId,
+    { limit, offset, searchOr },
+  );
+
+  const hasMore = rawRows.length > limit;
+  const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
+  const nextOffset = hasMore ? offset + limit : null;
+
+  if (pageRows.length === 0) {
+    return { conversations: [], hasMore: false, nextOffset: null };
+  }
 
   const legacyStates =
     !hasBotStateColumns && deps?.readBotStates
       ? await deps.readBotStates(
           supabase,
-          rows.map((row) => row.id as string),
+          pageRows.map((row) => row.id as string),
         )
       : null;
 
-  const speakers = await loadWidgetOperators(supabase, rows);
+  const speakers = await loadWidgetOperators(supabase, pageRows);
 
-  return rows.map((row) => {
+  const conversations = pageRows.map((row) => {
     const handle = displayHandle(stringValue(row.external_chat_id), stringValue(row.contact_handle));
     const name = stringValue(row.contact_name);
     const id = row.id as string;
@@ -94,6 +190,18 @@ export async function listConversationsCore(
       operatorName: provider === "widget" && resolvedAgentId ? speakers.get(resolvedAgentId) ?? null : null,
     } satisfies ChatThread;
   });
+
+  return { conversations, hasMore, nextOffset };
+}
+
+export async function listConversationsCore(
+  supabase: SupabaseClient,
+  userId: string,
+  agentId?: string | null,
+  deps?: { readBotStates?: BotStatesReader },
+): Promise<ChatThread[]> {
+  const result = await listConversationsPageCore(supabase, userId, { agentId }, deps);
+  return result.conversations;
 }
 
 export async function listMessagesCore(
@@ -163,7 +271,8 @@ export async function handleChatsGet(
   searchParams: URLSearchParams,
   deps: {
     getEffectiveUserId: () => Promise<string>;
-    listConversations: (agentId: string | null, userId: string) => Promise<ChatThread[]>;
+    listConversationsPage?: (options: ConversationsQueryOptions, userId: string) => Promise<ConversationsPageResult>;
+    listConversations?: (agentId: string | null, userId: string) => Promise<ChatThread[]>;
     listMessages: (
       conversationId: string,
       userId: string,
@@ -176,6 +285,9 @@ export async function handleChatsGet(
   const includeFirstParam = searchParams.get("includeFirstMessages");
   const includeFirstMessages = includeFirstParam === "1" || includeFirstParam === "true";
   const messagesAfter = searchParams.get("messagesAfter")?.trim() || null;
+  const limit = parseConversationsLimit(searchParams.get("limit"));
+  const offset = parseConversationsOffset(searchParams.get("offset"));
+  const query = searchParams.get("q")?.trim() || null;
 
   if (messagesAfter && !isValidIsoTimestamp(messagesAfter)) {
     return {
@@ -188,20 +300,40 @@ export async function handleChatsGet(
   if (!effectiveUserId) {
     return {
       status: 200 as const,
-      body: { conversations: [], messages: [], activeConversationId: null, incremental: false },
+      body: {
+        conversations: [],
+        hasMore: false,
+        nextOffset: null,
+        messages: [],
+        activeConversationId: null,
+        incremental: false,
+      },
     };
   }
 
+  const loadPage = async (): Promise<ConversationsPageResult> => {
+    if (deps.listConversationsPage) {
+      return deps.listConversationsPage({ agentId, limit, offset, query }, effectiveUserId);
+    }
+    if (deps.listConversations) {
+      const conversations = await deps.listConversations(agentId, effectiveUserId);
+      return { conversations, hasMore: false, nextOffset: null };
+    }
+    return { conversations: [], hasMore: false, nextOffset: null };
+  };
+
   if (conversationId) {
-    const [conversations, messages] = await Promise.all([
-      deps.listConversations(agentId, effectiveUserId),
+    const [page, messages] = await Promise.all([
+      loadPage(),
       deps.listMessages(conversationId, effectiveUserId, { after: messagesAfter }),
     ]);
 
     return {
       status: 200 as const,
       body: {
-        conversations,
+        conversations: page.conversations,
+        hasMore: page.hasMore,
+        nextOffset: page.nextOffset,
         messages,
         activeConversationId: conversationId,
         incremental: Boolean(messagesAfter),
@@ -209,14 +341,16 @@ export async function handleChatsGet(
     };
   }
 
-  const conversations = await deps.listConversations(agentId, effectiveUserId);
-  if (includeFirstMessages) {
-    const firstId = conversations[0]?.id ?? null;
+  const page = await loadPage();
+  if (includeFirstMessages && offset === 0) {
+    const firstId = page.conversations[0]?.id ?? null;
     const messages = firstId ? await deps.listMessages(firstId, effectiveUserId) : [];
     return {
       status: 200 as const,
       body: {
-        conversations,
+        conversations: page.conversations,
+        hasMore: page.hasMore,
+        nextOffset: page.nextOffset,
         messages,
         activeConversationId: firstId,
         incremental: false,
@@ -227,7 +361,9 @@ export async function handleChatsGet(
   return {
     status: 200 as const,
     body: {
-      conversations,
+      conversations: page.conversations,
+      hasMore: page.hasMore,
+      nextOffset: page.nextOffset,
       messages: [],
       activeConversationId: null,
       incremental: false,
@@ -288,12 +424,17 @@ function readAgentFilter(value: string | null) {
 async function loadConversationRows(
   supabase: SupabaseClient,
   userId: string,
-  agentId?: string | null,
+  agentId: string | null | undefined,
+  paging: { limit: number; offset: number; searchOr: string },
 ): Promise<{ rows: ConversationRow[]; hasBotStateColumns: boolean }> {
   const filter = await agentFilter(supabase, agentId);
   let withReset = true;
   let withBotState = true;
-  let result = await conversationQuery(supabase, userId, filter, { withReset, withBotState });
+  let result = await conversationQuery(supabase, userId, filter, {
+    withReset,
+    withBotState,
+    ...paging,
+  });
 
   for (let attempt = 0; attempt < 2 && result.error; attempt += 1) {
     const message = result.error.message;
@@ -304,7 +445,11 @@ async function loadConversationRows(
 
     if (missingBotState) withBotState = false;
     if (missingReset) withReset = false;
-    result = await conversationQuery(supabase, userId, filter, { withReset, withBotState });
+    result = await conversationQuery(supabase, userId, filter, {
+      withReset,
+      withBotState,
+      ...paging,
+    });
   }
 
   if (result.error) throw new Error(result.error.message);
@@ -319,7 +464,7 @@ function conversationQuery(
   supabase: SupabaseClient,
   userId: string,
   filter: string,
-  options: { withReset: boolean; withBotState: boolean },
+  options: { withReset: boolean; withBotState: boolean; limit: number; offset: number; searchOr: string },
 ) {
   const columns = [
     "id",
@@ -341,7 +486,12 @@ function conversationQuery(
   if (filter) {
     query = query.or(filter);
   }
-  return query.order("last_message_at", { ascending: false, nullsFirst: false });
+  if (options.searchOr) {
+    query = query.or(options.searchOr);
+  }
+  return query
+    .order("last_message_at", { ascending: false, nullsFirst: false })
+    .range(options.offset, options.offset + options.limit);
 }
 
 async function agentFilter(supabase: SupabaseClient, agentId?: string | null) {

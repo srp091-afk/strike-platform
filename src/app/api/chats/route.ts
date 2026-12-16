@@ -1,7 +1,7 @@
 import { connection, type NextRequest } from "next/server";
 
 import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
-import { listConversations, listMessages } from "@/lib/chats";
+import { listConversationsPage, listMessages } from "@/lib/chats";
 import { handleChatsGet } from "@/lib/chats-core";
 
 export async function GET(request: NextRequest) {
@@ -10,7 +10,7 @@ export async function GET(request: NextRequest) {
   try {
     const result = await handleChatsGet(request.nextUrl.searchParams, {
       getEffectiveUserId,
-      listConversations,
+      listConversationsPage,
       listMessages,
     });
 

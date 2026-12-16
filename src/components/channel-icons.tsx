@@ -1,5 +1,5 @@
 import { Globe, Mail, MessageSquareText } from "lucide-react";
-import { useId, type SVGProps } from "react";
+import type { SVGProps } from "react";
 
 import type { IntegrationProvider } from "@/lib/integration-catalog";
 
@@ -73,19 +73,11 @@ function WhatsAppIcon(props: SVGProps<SVGSVGElement>) {
 }
 
 function InstagramIcon(props: SVGProps<SVGSVGElement>) {
-  const id = `ig-${useId().replace(/:/g, "")}`;
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
-      <defs>
-        <linearGradient id={id} x1="3" y1="21" x2="21" y2="3" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#F58529" />
-          <stop offset="0.45" stopColor="#E1306C" />
-          <stop offset="1" stopColor="#833AB4" />
-        </linearGradient>
-      </defs>
-      <rect x="3.25" y="3.25" width="17.5" height="17.5" rx="5" stroke={`url(#${id})`} strokeWidth="1.8" />
-      <circle cx="12" cy="12" r="4" stroke={`url(#${id})`} strokeWidth="1.8" />
-      <circle cx="17.4" cy="6.6" r="1" fill={`url(#${id})`} />
+      <rect x="3.25" y="3.25" width="17.5" height="17.5" rx="5" stroke="#E1306C" strokeWidth="1.8" />
+      <circle cx="12" cy="12" r="4" stroke="#E1306C" strokeWidth="1.8" />
+      <circle cx="17.4" cy="6.6" r="1" fill="#E1306C" />
     </svg>
   );
 }

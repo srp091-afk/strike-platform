@@ -3,11 +3,19 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { ChatMessage, ChatThread } from "@/lib/chat-types";
 import {
+  MAX_CONVERSATIONS_LIMIT,
+  buildConversationsSearchOr,
+  escapeIlikeSearchTerm,
   handleChatMessagesGet,
   handleChatsGet,
   listConversationsCore,
+  listConversationsPageCore,
   listMessagesCore,
+  mergeConversationPages,
+  parseConversationsLimit,
+  parseConversationsOffset,
 } from "@/lib/chats-core";
+import { generateChatHtml } from "@/lib/export-chat";
 
 type QueryCall = {
   table: string;
@@ -15,6 +23,7 @@ type QueryCall = {
   filters: Array<{ op: string; args: unknown[] }>;
   order: { col: string; opts?: Record<string, unknown> } | null;
   limitVal: number | null;
+  rangeVal: { from: number; to: number } | null;
   singleMode: "maybeSingle" | null;
 };
 
@@ -31,6 +40,7 @@ function createMockSupabase(resolver: (call: QueryCall) => QueryResult | Promise
         filters: [],
         order: null,
         limitVal: null,
+        rangeVal: null,
         singleMode: null,
       };
 
@@ -71,6 +81,10 @@ function createMockSupabase(resolver: (call: QueryCall) => QueryResult | Promise
           call.limitVal = val;
           return builder;
         },
+        range(from: number, to: number) {
+          call.rangeVal = { from, to };
+          return builder;
+        },
         maybeSingle() {
           call.singleMode = "maybeSingle";
           return execute();
@@ -93,6 +107,7 @@ function createMockSupabase(resolver: (call: QueryCall) => QueryResult | Promise
 const USER_ID = "11111111-1111-4111-8111-111111111111";
 const CONV_1 = "22222222-2222-4222-8222-222222222222";
 const CONV_2 = "33333333-3333-4333-8333-333333333333";
+const CONV_3 = "66666666-6666-4666-8666-666666666666";
 const AGENT_WA = "44444444-4444-4444-8444-444444444444";
 const AGENT_WIDGET = "55555555-5555-4555-8555-555555555555";
 
@@ -287,7 +302,6 @@ async function runTests() {
           error: null,
         };
       }
-      // Descending order from DB
       return {
         data: [
           { id: "m2", role: "assistant", content: "Ответ\\nстрока 2", created_at: "2026-12-16T10:01:00.000Z" },
@@ -355,9 +369,9 @@ async function runTests() {
           authCalls += 1;
           return USER_ID;
         },
-        listConversations: async (_agentId, uid) => {
+        listConversationsPage: async (_opts, uid) => {
           passedUserIds.push(uid);
-          return mockThreads;
+          return { conversations: mockThreads, hasMore: false, nextOffset: null };
         },
         listMessages: async (convId, uid, options) => {
           assert.equal(convId, CONV_1);
@@ -373,6 +387,8 @@ async function runTests() {
     assert.equal(firstLoad.status, 200);
     assert.deepEqual(firstLoad.body, {
       conversations: mockThreads,
+      hasMore: false,
+      nextOffset: null,
       messages: mockMessages,
       activeConversationId: CONV_1,
       incremental: false,
@@ -386,7 +402,7 @@ async function runTests() {
           authCalls += 1;
           return USER_ID;
         },
-        listConversations: async () => mockThreads,
+        listConversationsPage: async () => ({ conversations: mockThreads, hasMore: false, nextOffset: null }),
         listMessages: async (_convId, _uid, options) => {
           passedAfter.push(options?.after);
           return [];
@@ -398,6 +414,8 @@ async function runTests() {
     assert.equal(passedAfter[1], "2026-12-16T10:00:00.000Z");
     assert.deepEqual(deltaPoll.body, {
       conversations: mockThreads,
+      hasMore: false,
+      nextOffset: null,
       messages: [],
       activeConversationId: CONV_1,
       incremental: true,
@@ -407,7 +425,7 @@ async function runTests() {
       new URLSearchParams(`conversation=${CONV_1}&messagesAfter=not-a-date`),
       {
         getEffectiveUserId: async () => USER_ID,
-        listConversations: async () => [],
+        listConversationsPage: async () => ({ conversations: [], hasMore: false, nextOffset: null }),
         listMessages: async () => [],
       },
     );
@@ -453,7 +471,6 @@ async function runTests() {
       incremental: true,
     });
 
-    // Ownership isolation when messages belong to another user
     const { supabase } = createMockSupabase((call) => {
       const uidFilter = call.filters.find((f) => f.op === "eq" && f.args[0] === "user_id");
       assert.equal(uidFilter?.args[1], USER_ID);
@@ -462,6 +479,157 @@ async function runTests() {
     const foreign = await listMessagesCore(supabase, CONV_1, USER_ID);
     assert.deepEqual(foreign, []);
     pass("handleChatMessagesGet validates inputs, calls auth once, and enforces user_id ownership");
+  }
+
+  // 7. Pagination in listConversationsPageCore & handleChatsGet (limit + 1 probe, hasMore, nextOffset, clamping)
+  {
+    assert.equal(parseConversationsLimit(null), 40);
+    assert.equal(parseConversationsLimit("999"), MAX_CONVERSATIONS_LIMIT);
+    assert.equal(parseConversationsLimit("-5"), 40);
+    assert.equal(parseConversationsOffset("-10"), 0);
+    assert.equal(parseConversationsOffset("80"), 80);
+
+    const makeRow = (id: string, title: string, ts: string) => ({
+      id,
+      agent_id: AGENT_WA,
+      contact_name: title,
+      contact_handle: "79990000000",
+      external_chat_id: "79990000000@c.us",
+      last_message_preview: "msg",
+      last_message_at: ts,
+      context_cleared_at: null,
+      bot_paused_until: null,
+      bot_paused_reason: null,
+      integrations: { provider: "whatsapp" },
+    });
+
+    const { supabase, calls } = createMockSupabase(() => ({
+      data: [
+        makeRow(CONV_1, "First", "2026-12-16T10:03:00.000Z"),
+        makeRow(CONV_2, "Second", "2026-12-16T10:02:00.000Z"),
+        makeRow(CONV_3, "Third (probe)", "2026-12-16T10:01:00.000Z"),
+      ],
+      error: null,
+    }));
+
+    const page = await listConversationsPageCore(supabase, USER_ID, { limit: 2, offset: 4 });
+    assert.deepEqual(calls[0]!.rangeVal, { from: 4, to: 6 });
+    assert.equal(page.conversations.length, 2);
+    assert.equal(page.hasMore, true);
+    assert.equal(page.nextOffset, 6);
+
+    const lastPageMock = createMockSupabase(() => ({
+      data: [makeRow(CONV_3, "Only One", "2026-12-16T10:01:00.000Z")],
+      error: null,
+    }));
+    const lastPage = await listConversationsPageCore(lastPageMock.supabase, USER_ID, { limit: 2, offset: 6 });
+    assert.equal(lastPage.conversations.length, 1);
+    assert.equal(lastPage.hasMore, false);
+    assert.equal(lastPage.nextOffset, null);
+
+    // offset > 0 skips loading messages even if includeFirstMessages=1
+    let msgCalls = 0;
+    const pagedRes = await handleChatsGet(
+      new URLSearchParams("limit=20&offset=20&includeFirstMessages=1&q=Анна"),
+      {
+        getEffectiveUserId: async () => USER_ID,
+        listConversationsPage: async (opts) => {
+          assert.equal(opts.limit, 20);
+          assert.equal(opts.offset, 20);
+          assert.equal(opts.query, "Анна");
+          return { conversations: [], hasMore: false, nextOffset: null };
+        },
+        listMessages: async () => {
+          msgCalls += 1;
+          return [];
+        },
+      },
+    );
+    assert.equal(msgCalls, 0);
+    assert.equal(pagedRes.status, 200);
+    pass("listConversationsPageCore and handleChatsGet paginate with limit+1 probe, clamping, and offset");
+  }
+
+  // 8. Server search filter builder: PostgREST delimiter escaping, LIKE escaping, and phone normalization
+  {
+    assert.equal(escapeIlikeSearchTerm("100%_test, (VIP)"), "100\\%\\_test VIP");
+    assert.equal(buildConversationsSearchOr("   ,,, () "), "");
+
+    const phoneOr = buildConversationsSearchOr("+7 (999) 123-45-67");
+    assert.ok(phoneOr.includes("contact_handle.ilike.%79991234567%"));
+    assert.ok(phoneOr.includes("external_chat_id.ilike.%79991234567%"));
+    assert.ok(phoneOr.includes("contact_name.ilike.%+7 999 123-45-67%"));
+
+    const { supabase, calls } = createMockSupabase(() => ({ data: [], error: null }));
+    await listConversationsPageCore(supabase, USER_ID, { query: "Анна, (VIP) 50%" });
+    const orFilters = calls[0]!.filters.filter((f) => f.op === "or").map((f) => String(f.args[0]));
+    assert.equal(orFilters.length, 2);
+    assert.ok(orFilters[1]!.includes("contact_name.ilike.%Анна VIP 50\\%%"));
+    pass("buildConversationsSearchOr escapes PostgREST/LIKE special chars and normalizes phone numbers");
+  }
+
+  // 9. mergeConversationPages preserves loaded tail during polling and deduplicates appended pages
+  {
+    const mk = (id: string, preview: string): ChatThread => ({
+      id,
+      agentId: AGENT_WA,
+      title: id,
+      handle: id,
+      provider: "whatsapp",
+      preview,
+      lastMessageAt: "2026-12-16T10:00:00.000Z",
+      botActive: true,
+      pausedReason: null,
+      operatorName: null,
+    });
+
+    const page1 = [mk(CONV_1, "v1"), mk(CONV_2, "v1")];
+    const appended = mergeConversationPages(page1, [mk(CONV_2, "dup"), mk(CONV_3, "tail")], "append");
+    assert.deepEqual(
+      appended.map((t) => t.id),
+      [CONV_1, CONV_2, CONV_3],
+    );
+
+    const polledWithTail = mergeConversationPages(appended, [mk(CONV_2, "updated"), mk(CONV_1, "v2")], "poll", true);
+    assert.deepEqual(
+      polledWithTail.map((t) => `${t.id}:${t.preview}`),
+      [`${CONV_2}:updated`, `${CONV_1}:v2`, `${CONV_3}:tail`],
+    );
+
+    const polledWithoutTail = mergeConversationPages(appended, [mk(CONV_1, "only")], "poll", false);
+    assert.deepEqual(
+      polledWithoutTail.map((t) => t.id),
+      [CONV_1],
+    );
+    pass("mergeConversationPages deduplicates appended pages and preserves tail during polling");
+  }
+
+  // 10. generateChatHtml exports metadata, formatted RU dates, and escaped content with hoisted Intl.DateTimeFormat
+  {
+    const dialog: ChatThread = {
+      id: CONV_1,
+      agentId: AGENT_WA,
+      title: "Иван",
+      handle: "79991112233",
+      provider: "whatsapp",
+      preview: "Ок",
+      lastMessageAt: "2026-12-16T10:05:00.000Z",
+      botActive: true,
+      pausedReason: null,
+      operatorName: null,
+    };
+    const msgs: ChatMessage[] = [
+      { id: "m1", role: "user", content: "Привет <script>alert(1)</script>\nстрока 2", createdAt: "2026-12-16T10:00:00.000Z" },
+      { id: "m2", role: "assistant", content: "Здравствуйте!", createdAt: "2026-12-16T10:05:00.000Z" },
+    ];
+    const html = generateChatHtml(dialog, msgs, { name: "Менеджер Аня" });
+    assert.ok(html.includes(`Диалог ${CONV_1} — STRIKE`));
+    assert.ok(html.includes("Менеджер Аня"));
+    assert.ok(html.includes("5 мин"));
+    assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;<br>строка 2"));
+    assert.ok(!html.includes("<script>alert(1)</script>"));
+    assert.ok(html.includes("2026"));
+    pass("generateChatHtml renders escaped HTML, duration, and formatted timestamps cleanly");
   }
 
   console.log(`\nALL ${passed} CHATS PERFORMANCE TESTS PASSED`);

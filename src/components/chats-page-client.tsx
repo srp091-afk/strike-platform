@@ -13,6 +13,8 @@ import { jsonFetcher, useClientReady } from "@/lib/swr";
 type AgentsResponse = { agents: ChatAgentOption[] };
 type InboxResponse = {
   conversations: ChatThread[];
+  hasMore?: boolean;
+  nextOffset?: number | null;
   messages: ChatMessage[];
   activeConversationId?: string | null;
 };
@@ -102,6 +104,8 @@ export function ChatsPageClient({
           agents={agents}
           initialAgentId={agentId}
           initialThreads={threads}
+          initialHasMore={Boolean(inboxQuery.data?.hasMore)}
+          initialNextOffset={inboxQuery.data?.nextOffset ?? null}
           initialMessages={messages}
           initialSelectedId={selectedId}
           loadError={loadError}

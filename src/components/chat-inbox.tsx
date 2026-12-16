@@ -1,11 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Download, MessagesSquare, Trash } from "lucide-react";
 
 import { deleteChat, replyToChat, setChatBotActive } from "@/app/chats/actions";
 import { ChannelIcon } from "@/components/channel-icons";
-import { generateChatHtml } from "@/lib/export-chat";
+import {
+  ChatMessageList,
+  ChatReplyComposer,
+  ChatThreadRow,
+  ProviderMark,
+} from "@/components/chat-inbox-parts";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,14 +26,20 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { activeAccountHeader } from "@/lib/active-account";
-import type { ChatAgentOption, ChatMessage, ChatProvider, ChatThread } from "@/lib/chat-types";
+import type { ChatAgentOption, ChatMessage, ChatThread } from "@/lib/chat-types";
+import { DEFAULT_CONVERSATIONS_LIMIT, mergeConversationPages } from "@/lib/chats-core";
+import { generateChatHtml } from "@/lib/export-chat";
 import { channelLabel } from "@/lib/integration-catalog";
 import { cn } from "@/lib/utils";
+
+const SEARCH_DEBOUNCE_MS = 280;
 
 export function ChatInbox({
   agents,
   initialAgentId,
   initialThreads,
+  initialHasMore = false,
+  initialNextOffset = null,
   initialMessages,
   initialSelectedId,
   loadError,
@@ -36,27 +47,44 @@ export function ChatInbox({
   agents: ChatAgentOption[];
   initialAgentId: string;
   initialThreads: ChatThread[];
+  initialHasMore?: boolean;
+  initialNextOffset?: number | null;
   initialMessages: ChatMessage[];
   initialSelectedId: string | null;
   loadError: string | null;
 }) {
   const [agentId, setAgentId] = useState(initialAgentId);
   const [threads, setThreads] = useState(initialThreads);
+  const [hasMore, setHasMore] = useState(initialHasMore);
+  const [nextOffset, setNextOffset] = useState<number | null>(initialNextOffset);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [messages, setMessages] = useState(initialMessages);
   const [selectedId, setSelectedId] = useState(initialSelectedId);
+  const [pinnedSelected, setPinnedSelected] = useState<ChatThread | null>(
+    () => initialThreads.find((thread) => thread.id === initialSelectedId) ?? null,
+  );
   const [error, setError] = useState(loadError);
   const [botSaving, setBotSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [reply, setReply] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [searching, setSearching] = useState(false);
   const [sending, setSending] = useState(false);
+
   const removedRef = useRef(new Set<string>());
   /** Optimistic botActive overrides that polls must not clobber until the server catches up. */
   const botOverrideRef = useRef<Map<string, boolean>>(new Map());
   const toggleSeqRef = useRef(0);
   const agentIdRef = useRef(agentId);
   const selectedIdRef = useRef(selectedId);
+  const threadsRef = useRef(threads);
+  const debouncedQueryRef = useRef(debouncedQuery);
+  const hasMoreRef = useRef(hasMore);
+  const nextOffsetRef = useRef(nextOffset);
+  const loadingMoreRef = useRef(loadingMore);
+  const loadedExtraPagesRef = useRef(false);
+  const searchInitializedRef = useRef(false);
   const lastServerCreatedAtRef = useRef<string | null>(
     initialMessages[initialMessages.length - 1]?.createdAt ?? null,
   );
@@ -64,11 +92,18 @@ export function ChatInbox({
   const pollAbortRef = useRef<AbortController | null>(null);
   const threadAbortRef = useRef<AbortController | null>(null);
   const agentAbortRef = useRef<AbortController | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
   const threadSeqRef = useRef(0);
   const agentSeqRef = useRef(0);
+  const listSeqRef = useRef(0);
+  const listContainerRef = useRef<HTMLUListElement | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLLIElement | null>(null);
 
-  const selected = threads.find((thread) => thread.id === selectedId) ?? null;
-  const visibleThreads = threads.filter((thread) => chatMatchesQuery(thread, query));
+  const selected = useMemo(() => {
+    if (!selectedId) return null;
+    return threads.find((thread) => thread.id === selectedId) ?? (pinnedSelected?.id === selectedId ? pinnedSelected : null);
+  }, [threads, selectedId, pinnedSelected]);
 
   useEffect(() => {
     agentIdRef.current = agentId;
@@ -77,6 +112,26 @@ export function ChatInbox({
   useEffect(() => {
     selectedIdRef.current = selectedId;
   }, [selectedId]);
+
+  useEffect(() => {
+    threadsRef.current = threads;
+  }, [threads]);
+
+  useEffect(() => {
+    debouncedQueryRef.current = debouncedQuery;
+  }, [debouncedQuery]);
+
+  useEffect(() => {
+    hasMoreRef.current = hasMore;
+  }, [hasMore]);
+
+  useEffect(() => {
+    nextOffsetRef.current = nextOffset;
+  }, [nextOffset]);
+
+  useEffect(() => {
+    loadingMoreRef.current = loadingMore;
+  }, [loadingMore]);
 
   useEffect(() => {
     if (initialSelectedId) return;
@@ -91,6 +146,8 @@ export function ChatInbox({
       pollAbortRef.current?.abort();
       threadAbortRef.current?.abort();
       agentAbortRef.current?.abort();
+      searchAbortRef.current?.abort();
+      loadMoreAbortRef.current?.abort();
     };
   }, []);
 
@@ -121,6 +178,14 @@ export function ChatInbox({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    const trimmed = query.trim();
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(trimmed);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
   function withBotOverrides(list: ChatThread[]) {
     const overrides = botOverrideRef.current;
     if (overrides.size === 0) return list;
@@ -136,22 +201,45 @@ export function ChatInbox({
   }
 
   function applyInbox(payload: InboxPayload, conversationId: string | null) {
-    const nextThreads = payload.conversations
+    const incomingThreads = payload.conversations
       ? withBotOverrides(payload.conversations.filter((thread) => !removedRef.current.has(thread.id)))
       : null;
-    if (nextThreads) setThreads(nextThreads);
-    const visible =
-      conversationId && nextThreads
-        ? nextThreads.some((thread) => thread.id === conversationId)
+
+    let mergedThreads: ChatThread[] | null = null;
+    if (incomingThreads) {
+      const keepTail = loadedExtraPagesRef.current;
+      mergedThreads = mergeConversationPages(threadsRef.current, incomingThreads, "poll", keepTail);
+      threadsRef.current = mergedThreads;
+      setThreads(mergedThreads);
+      if (!keepTail) {
+        const nextMore = Boolean(payload.hasMore);
+        const nextOff = payload.nextOffset ?? null;
+        hasMoreRef.current = nextMore;
+        nextOffsetRef.current = nextOff;
+        setHasMore(nextMore);
+        setNextOffset(nextOff);
+      }
+    }
+
+    const visibleInIncoming =
+      conversationId && incomingThreads
+        ? incomingThreads.some((thread) => thread.id === conversationId)
         : Boolean(conversationId);
-    if (conversationId && !visible) {
+    const visible =
+      Boolean(debouncedQueryRef.current) ||
+      visibleInIncoming ||
+      Boolean(conversationId && mergedThreads?.some((thread) => thread.id === conversationId));
+
+    if (conversationId && !visible && !loadedExtraPagesRef.current) {
       selectedIdRef.current = null;
       lastServerCreatedAtRef.current = null;
       setSelectedId(null);
+      setPinnedSelected(null);
       setMessages([]);
       writeChatUrl(agentIdRef.current, null);
       return;
     }
+
     if (conversationId && payload.messages) {
       const incoming = payload.messages;
       if (payload.incremental) {
@@ -167,6 +255,121 @@ export function ChatInbox({
   }
 
   useEffect(() => {
+    if (!searchInitializedRef.current) {
+      searchInitializedRef.current = true;
+      if (debouncedQuery === "") return;
+    }
+
+    pollAbortRef.current?.abort();
+    searchAbortRef.current?.abort();
+    loadMoreAbortRef.current?.abort();
+
+    const seq = ++listSeqRef.current;
+    const reqAgentSeq = agentSeqRef.current;
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+
+    loadedExtraPagesRef.current = false;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
+    setSearching(true);
+
+    void fetchInbox(agentIdRef.current, null, {
+      query: debouncedQuery,
+      limit: DEFAULT_CONVERSATIONS_LIMIT,
+      offset: 0,
+      signal: controller.signal,
+    })
+      .then((payload) => {
+        if (controller.signal.aborted || seq !== listSeqRef.current || reqAgentSeq !== agentSeqRef.current) return;
+        const nextThreads = withBotOverrides(
+          (payload.conversations ?? []).filter((thread) => !removedRef.current.has(thread.id)),
+        );
+        const nextMore = Boolean(payload.hasMore);
+        const nextOff = payload.nextOffset ?? null;
+        hasMoreRef.current = nextMore;
+        nextOffsetRef.current = nextOff;
+        setThreads(nextThreads);
+        setHasMore(nextMore);
+        setNextOffset(nextOff);
+        setError(null);
+      })
+      .catch((failure) => {
+        if (controller.signal.aborted || isAbortError(failure)) return;
+        setError(failure instanceof Error ? failure.message : "Не удалось выполнить поиск.");
+      })
+      .finally(() => {
+        if (searchAbortRef.current === controller) {
+          searchAbortRef.current = null;
+          setSearching(false);
+        }
+      });
+  }, [debouncedQuery]);
+
+  const loadMore = useCallback(async () => {
+    if (loadingMoreRef.current || !hasMoreRef.current || nextOffsetRef.current === null) return;
+
+    loadMoreAbortRef.current?.abort();
+    const seq = listSeqRef.current;
+    const reqAgentSeq = agentSeqRef.current;
+    const controller = new AbortController();
+    loadMoreAbortRef.current = controller;
+
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+
+    try {
+      const payload = await fetchInbox(agentIdRef.current, null, {
+        query: debouncedQueryRef.current,
+        limit: DEFAULT_CONVERSATIONS_LIMIT,
+        offset: nextOffsetRef.current,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || seq !== listSeqRef.current || reqAgentSeq !== agentSeqRef.current) return;
+
+      const incoming = withBotOverrides(
+        (payload.conversations ?? []).filter((thread) => !removedRef.current.has(thread.id)),
+      );
+      loadedExtraPagesRef.current = true;
+      const nextMore = Boolean(payload.hasMore);
+      const nextOff = payload.nextOffset ?? null;
+      hasMoreRef.current = nextMore;
+      nextOffsetRef.current = nextOff;
+      setThreads((current) => mergeConversationPages(current, incoming, "append"));
+      setHasMore(nextMore);
+      setNextOffset(nextOff);
+      setError(null);
+    } catch (failure) {
+      if (controller.signal.aborted || isAbortError(failure)) return;
+      setError(failure instanceof Error ? failure.message : "Не удалось загрузить ещё диалоги.");
+    } finally {
+      if (loadMoreAbortRef.current === controller) {
+        loadMoreAbortRef.current = null;
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hasMore || loadingMore || searching) return;
+    const sentinel = loadMoreSentinelRef.current;
+    const root = listContainerRef.current;
+    if (!sentinel || !root || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void loadMore();
+        }
+      },
+      { root, rootMargin: "120px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, loadingMore, searching, loadMore]);
+
+  useEffect(() => {
     let cancelled = false;
 
     async function refresh() {
@@ -179,10 +382,14 @@ export function ChatInbox({
       const reqSelectedId = selectedIdRef.current;
       const reqAgentSeq = agentSeqRef.current;
       const reqThreadSeq = threadSeqRef.current;
+      const reqListSeq = listSeqRef.current;
       const messagesAfter = reqSelectedId ? lastServerCreatedAtRef.current : null;
 
       try {
         const payload = await fetchInbox(reqAgentId, reqSelectedId, {
+          query: debouncedQueryRef.current,
+          limit: DEFAULT_CONVERSATIONS_LIMIT,
+          offset: 0,
           messagesAfter,
           signal: controller.signal,
         });
@@ -190,7 +397,8 @@ export function ChatInbox({
           cancelled ||
           controller.signal.aborted ||
           reqAgentSeq !== agentSeqRef.current ||
-          reqThreadSeq !== threadSeqRef.current
+          reqThreadSeq !== threadSeqRef.current ||
+          reqListSeq !== listSeqRef.current
         ) {
           return;
         }
@@ -225,86 +433,118 @@ export function ChatInbox({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function selectAgent(nextAgentId: string) {
-    if (nextAgentId === agentId) return;
+  const selectAgent = useCallback(
+    async (nextAgentId: string) => {
+      if (nextAgentId === agentIdRef.current) return;
 
-    pollAbortRef.current?.abort();
-    threadAbortRef.current?.abort();
-    agentAbortRef.current?.abort();
-    const seq = ++agentSeqRef.current;
-    threadSeqRef.current += 1;
+      pollAbortRef.current?.abort();
+      threadAbortRef.current?.abort();
+      agentAbortRef.current?.abort();
+      searchAbortRef.current?.abort();
+      loadMoreAbortRef.current?.abort();
 
-    const controller = new AbortController();
-    agentAbortRef.current = controller;
+      const seq = ++agentSeqRef.current;
+      threadSeqRef.current += 1;
+      listSeqRef.current += 1;
 
-    const current = threads.find((thread) => thread.id === selectedId) ?? null;
-    const keep = Boolean(current && (nextAgentId === "all" || current.agentId === nextAgentId));
-    const nextSelected = keep ? selectedId : null;
-    agentIdRef.current = nextAgentId;
-    selectedIdRef.current = nextSelected;
-    setAgentId(nextAgentId);
-    if (!keep) {
-      lastServerCreatedAtRef.current = null;
-      setSelectedId(null);
-      setMessages([]);
-    }
-    writeChatUrl(nextAgentId, nextSelected);
+      const controller = new AbortController();
+      agentAbortRef.current = controller;
 
-    try {
-      const payload = await fetchInbox(nextAgentId, nextSelected, { signal: controller.signal });
-      if (controller.signal.aborted || seq !== agentSeqRef.current) return;
+      const current =
+        threads.find((thread) => thread.id === selectedIdRef.current) ??
+        (pinnedSelected?.id === selectedIdRef.current ? pinnedSelected : null);
+      const keep = Boolean(current && (nextAgentId === "all" || current.agentId === nextAgentId));
+      const nextSelected = keep ? selectedIdRef.current : null;
 
-      const nextThreads = withBotOverrides(
-        (payload.conversations ?? []).filter((thread) => !removedRef.current.has(thread.id)),
-      );
-      setThreads(nextThreads);
-      if (nextSelected && nextThreads.some((thread) => thread.id === nextSelected)) {
-        const nextMessages = payload.messages ?? [];
-        lastServerCreatedAtRef.current = nextMessages[nextMessages.length - 1]?.createdAt ?? null;
-        setMessages(nextMessages);
-      } else if (nextSelected) {
-        selectedIdRef.current = null;
+      agentIdRef.current = nextAgentId;
+      selectedIdRef.current = nextSelected;
+      loadedExtraPagesRef.current = false;
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+      setAgentId(nextAgentId);
+
+      if (!keep) {
         lastServerCreatedAtRef.current = null;
         setSelectedId(null);
+        setPinnedSelected(null);
         setMessages([]);
-        writeChatUrl(nextAgentId, null);
       }
-      setError(null);
-    } catch (failure) {
-      if (controller.signal.aborted || isAbortError(failure)) return;
-      setError(failure instanceof Error ? failure.message : "Не удалось загрузить диалоги.");
-    } finally {
-      if (agentAbortRef.current === controller) agentAbortRef.current = null;
-    }
-  }
+      writeChatUrl(nextAgentId, nextSelected);
 
-  async function openThread(id: string) {
-    pollAbortRef.current?.abort();
-    threadAbortRef.current?.abort();
-    const seq = ++threadSeqRef.current;
-    const controller = new AbortController();
-    threadAbortRef.current = controller;
+      try {
+        const payload = await fetchInbox(nextAgentId, nextSelected, {
+          query: debouncedQueryRef.current,
+          limit: DEFAULT_CONVERSATIONS_LIMIT,
+          offset: 0,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || seq !== agentSeqRef.current) return;
 
-    selectedIdRef.current = id;
-    lastServerCreatedAtRef.current = null;
-    setSelectedId(id);
-    setMessages([]);
-    setReply("");
-    writeChatUrl(agentIdRef.current, id);
+        const nextThreads = withBotOverrides(
+          (payload.conversations ?? []).filter((thread) => !removedRef.current.has(thread.id)),
+        );
+        const nextMore = Boolean(payload.hasMore);
+        const nextOff = payload.nextOffset ?? null;
+        hasMoreRef.current = nextMore;
+        nextOffsetRef.current = nextOff;
+        setThreads(nextThreads);
+        setHasMore(nextMore);
+        setNextOffset(nextOff);
 
-    try {
-      const payload = await fetchThreadMessages(id, { signal: controller.signal });
-      if (controller.signal.aborted || seq !== threadSeqRef.current) return;
-      lastServerCreatedAtRef.current = payload.messages[payload.messages.length - 1]?.createdAt ?? null;
-      setMessages(payload.messages);
-      setError(null);
-    } catch (failure) {
-      if (controller.signal.aborted || isAbortError(failure)) return;
-      setError(failure instanceof Error ? failure.message : "Не удалось открыть диалог.");
-    } finally {
-      if (threadAbortRef.current === controller) threadAbortRef.current = null;
-    }
-  }
+        if (nextSelected && (nextThreads.some((thread) => thread.id === nextSelected) || debouncedQueryRef.current)) {
+          const nextMessages = payload.messages ?? [];
+          lastServerCreatedAtRef.current = nextMessages[nextMessages.length - 1]?.createdAt ?? null;
+          setMessages(nextMessages);
+        } else if (nextSelected) {
+          selectedIdRef.current = null;
+          lastServerCreatedAtRef.current = null;
+          setSelectedId(null);
+          setPinnedSelected(null);
+          setMessages([]);
+          writeChatUrl(nextAgentId, null);
+        }
+        setError(null);
+      } catch (failure) {
+        if (controller.signal.aborted || isAbortError(failure)) return;
+        setError(failure instanceof Error ? failure.message : "Не удалось загрузить диалоги.");
+      } finally {
+        if (agentAbortRef.current === controller) agentAbortRef.current = null;
+      }
+    },
+    [threads, pinnedSelected],
+  );
+
+  const openThread = useCallback(
+    async (id: string) => {
+      pollAbortRef.current?.abort();
+      threadAbortRef.current?.abort();
+      const seq = ++threadSeqRef.current;
+      const controller = new AbortController();
+      threadAbortRef.current = controller;
+
+      selectedIdRef.current = id;
+      lastServerCreatedAtRef.current = null;
+      setSelectedId(id);
+      const found = threads.find((thread) => thread.id === id) ?? null;
+      if (found) setPinnedSelected(found);
+      setMessages([]);
+      writeChatUrl(agentIdRef.current, id);
+
+      try {
+        const payload = await fetchThreadMessages(id, { signal: controller.signal });
+        if (controller.signal.aborted || seq !== threadSeqRef.current) return;
+        lastServerCreatedAtRef.current = payload.messages[payload.messages.length - 1]?.createdAt ?? null;
+        setMessages(payload.messages);
+        setError(null);
+      } catch (failure) {
+        if (controller.signal.aborted || isAbortError(failure)) return;
+        setError(failure instanceof Error ? failure.message : "Не удалось открыть диалог.");
+      } finally {
+        if (threadAbortRef.current === controller) threadAbortRef.current = null;
+      }
+    },
+    [threads],
+  );
 
   async function toggleBot(active: boolean) {
     if (!selected || deleting) return;
@@ -322,6 +562,11 @@ export function ChatInbox({
           : thread,
       ),
     );
+    setPinnedSelected((current) =>
+      current?.id === conversationId
+        ? { ...current, botActive: active, pausedReason: active ? null : current.pausedReason }
+        : current,
+    );
     setBotSaving(true);
     setError(null);
 
@@ -335,6 +580,11 @@ export function ChatInbox({
             thread.id === conversationId ? { ...thread, botActive: previous, pausedReason: previousReason } : thread,
           ),
         );
+        setPinnedSelected((current) =>
+          current?.id === conversationId
+            ? { ...current, botActive: previous, pausedReason: previousReason }
+            : current,
+        );
         setError(result.error);
       }
     } catch (failure) {
@@ -345,43 +595,51 @@ export function ChatInbox({
           thread.id === conversationId ? { ...thread, botActive: previous, pausedReason: previousReason } : thread,
         ),
       );
+      setPinnedSelected((current) =>
+        current?.id === conversationId
+          ? { ...current, botActive: previous, pausedReason: previousReason }
+          : current,
+      );
       setError(failure instanceof Error ? failure.message : "Не удалось переключить агента.");
     } finally {
       if (seq === toggleSeqRef.current) setBotSaving(false);
     }
   }
 
-  async function sendReply(event: FormEvent) {
-    event.preventDefault();
-    if (!selected || sending || deleting) return;
-    const text = reply.trim();
-    if (!text) return;
-    const conversationId = selected.id;
-    setSending(true);
-    setError(null);
-    try {
-      const result = await replyToChat(conversationId, text);
-      if (!result.ok) {
-        setError(result.error);
-        return;
+  const handleSendReply = useCallback(
+    async (conversationId: string, text: string): Promise<boolean> => {
+      if (deleting) return false;
+      setSending(true);
+      setError(null);
+      try {
+        const result = await replyToChat(conversationId, text);
+        if (!result.ok) {
+          setError(result.error);
+          return false;
+        }
+        setMessages((current) => [
+          ...current,
+          { id: result.messageId, role: "assistant", content: text, createdAt: new Date().toISOString() },
+        ]);
+        botOverrideRef.current.set(conversationId, false);
+        setThreads((current) =>
+          current.map((thread) =>
+            thread.id === conversationId ? { ...thread, botActive: false, preview: text } : thread,
+          ),
+        );
+        setPinnedSelected((current) =>
+          current?.id === conversationId ? { ...current, botActive: false, preview: text } : current,
+        );
+        return true;
+      } catch (failure) {
+        setError(failure instanceof Error ? failure.message : "Не удалось отправить ответ.");
+        return false;
+      } finally {
+        setSending(false);
       }
-      setReply("");
-      setMessages((current) => [
-        ...current,
-        { id: result.messageId, role: "assistant", content: text, createdAt: new Date().toISOString() },
-      ]);
-      botOverrideRef.current.set(conversationId, false);
-      setThreads((current) =>
-        current.map((thread) =>
-          thread.id === conversationId ? { ...thread, botActive: false, preview: text } : thread,
-        ),
-      );
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Не удалось отправить ответ.");
-    } finally {
-      setSending(false);
-    }
-  }
+    },
+    [deleting],
+  );
 
   function exportSelectedChat() {
     if (!selected) return;
@@ -414,6 +672,7 @@ export function ChatInbox({
     lastServerCreatedAtRef.current = null;
     threadSeqRef.current += 1;
     setThreads((current) => current.filter((thread) => thread.id !== id));
+    setPinnedSelected(null);
     setMessages([]);
     setSelectedId(null);
     setConfirmOpen(false);
@@ -426,7 +685,7 @@ export function ChatInbox({
         <p className="mb-4 rounded-xl border border-red-900/60 bg-red-950/50 px-4 py-3 text-sm text-red-200">{error}</p>
       ) : null}
 
-      <div className="grid overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-sm backdrop-blur-md lg:h-[min(42rem,calc(100dvh-16rem))] lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
+      <div className="grid overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-sm lg:h-[min(42rem,calc(100dvh-16rem))] lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
         <aside className="flex min-h-80 min-w-0 flex-col border-b border-zinc-800 lg:border-r lg:border-b-0">
           <AgentFilter agents={agents} value={agentId} onChange={(next) => void selectAgent(next)} />
           <div className="px-4 pt-3">
@@ -437,42 +696,39 @@ export function ChatInbox({
               aria-label="Поиск по номеру или имени"
             />
           </div>
-          <p className="px-5 py-3 text-[10px] font-semibold uppercase tracking-widest text-zinc-400">Входящие</p>
+          <p className="px-5 py-3 text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
+            {searching ? "Поиск..." : "Входящие"}
+          </p>
           {threads.length === 0 ? (
             <p className="px-5 pb-6 text-sm leading-6 text-zinc-400">
-              Диалогов пока нет. Они появятся, когда клиент напишет в подключённый канал.
+              {debouncedQuery
+                ? "Ничего не найдено."
+                : "Диалогов пока нет. Они появятся, когда клиент напишет в подключённый канал."}
             </p>
-          ) : visibleThreads.length === 0 ? (
-            <p className="px-5 pb-6 text-sm leading-6 text-zinc-400">Ничего не найдено.</p>
           ) : (
-            <ul className="min-h-0 flex-1 overflow-y-auto">
-              {visibleThreads.map((thread) => {
-                const active = thread.id === selected?.id;
-                return (
-                  <li key={thread.id}>
-                    <button
-                      type="button"
-                      onClick={() => void openThread(thread.id)}
-                      className={cn(
-                        "flex w-full gap-3 px-4 py-3 text-left transition-colors",
-                        active ? "bg-white/10" : "hover:bg-white/5",
-                      )}
-                    >
-                      <ProviderMark provider={thread.provider} />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-baseline justify-between gap-2">
-                          <span className="truncate font-heading text-sm font-semibold text-white">{thread.title}</span>
-                          <span className="shrink-0 text-[10px] text-zinc-400">{formatStamp(thread.lastMessageAt)}</span>
-                        </span>
-                        <span className="mt-0.5 block text-[11px] text-zinc-400">{channelLabel(thread.provider)}</span>
-                        <span className="mt-1 block truncate text-sm text-zinc-400">
-                          {thread.preview || "Нет сообщений"}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
+            <ul ref={listContainerRef} className="min-h-0 flex-1 overflow-y-auto">
+              {threads.map((thread) => (
+                <ChatThreadRow
+                  key={thread.id}
+                  thread={thread}
+                  active={thread.id === selected?.id}
+                  onOpen={openThread}
+                />
+              ))}
+              {hasMore ? (
+                <li ref={loadMoreSentinelRef} className="px-4 py-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void loadMore()}
+                    disabled={loadingMore || searching}
+                    className="w-full"
+                  >
+                    {loadingMore ? "Загрузка..." : "Загрузить ещё"}
+                  </Button>
+                </li>
+              ) : null}
             </ul>
           )}
         </aside>
@@ -547,48 +803,21 @@ export function ChatInbox({
                 )
               ) : null}
               <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-black/40 px-5 py-5">
-                {messages.length === 0 ? (
-                  <p className="text-sm text-zinc-400">В этом диалоге пока нет сообщений.</p>
-                ) : (
-                  messages.map((message) => {
-                    const outbound = message.role === "assistant";
-                    return (
-                      <article
-                        key={message.id}
-                        className={cn(
-                          "max-w-[78%] rounded-2xl px-4 py-3 text-sm leading-6 shadow-sm",
-                          outbound
-                            ? "ml-auto rounded-br-md bg-white text-black"
-                            : "mr-auto rounded-bl-md bg-zinc-800 text-zinc-100",
-                        )}
-                      >
-                        {selected.provider === "widget" ? (
-                          <p className={cn("mb-1 text-[10px] font-semibold uppercase tracking-widest", outbound ? "text-zinc-500" : "text-zinc-400")}>
-                            {outbound ? selected.operatorName || "Оператор" : selected.title}
-                          </p>
-                        ) : null}
-                        <p className="whitespace-pre-wrap">{message.content}</p>
-                        <p className={cn("mt-1 text-[10px]", outbound ? "text-zinc-500" : "text-zinc-400")}>
-                          {formatStamp(message.createdAt)}
-                        </p>
-                      </article>
-                    );
-                  })
-                )}
+                <ChatMessageList
+                  messages={messages}
+                  provider={selected.provider}
+                  operatorName={selected.operatorName}
+                  contactTitle={selected.title}
+                />
               </div>
               {selected.provider !== "widget" && selected.provider !== "unknown" ? (
-                <form onSubmit={(event) => void sendReply(event)} className="flex items-center gap-2 border-t border-zinc-800 px-5 py-3">
-                  <Input
-                    value={reply}
-                    onChange={(event) => setReply(event.target.value)}
-                    placeholder="Ответ клиенту"
-                    disabled={sending || deleting}
-                    aria-label="Ответ клиенту"
-                  />
-                  <Button type="submit" disabled={sending || deleting || !reply.trim()}>
-                    {sending ? "Отправка" : "Отправить"}
-                  </Button>
-                </form>
+                <ChatReplyComposer
+                  key={selected.id}
+                  conversationId={selected.id}
+                  disabled={deleting}
+                  sending={sending}
+                  onSend={handleSendReply}
+                />
               ) : null}
             </>
           ) : (
@@ -727,6 +956,8 @@ function AgentOptionLabel({ agent }: { agent: ChatAgentOption }) {
 
 type InboxPayload = {
   conversations?: ChatThread[];
+  hasMore?: boolean;
+  nextOffset?: number | null;
   messages?: ChatMessage[];
   activeConversationId?: string | null;
   incremental?: boolean;
@@ -742,9 +973,18 @@ type MessagesPayload = {
 async function fetchInbox(
   agentId: string,
   conversationId: string | null,
-  options?: { messagesAfter?: string | null; signal?: AbortSignal },
+  options?: {
+    query?: string;
+    limit?: number;
+    offset?: number;
+    messagesAfter?: string | null;
+    signal?: AbortSignal;
+  },
 ) {
   const params = new URLSearchParams({ agentId });
+  if (options?.limit) params.set("limit", String(options.limit));
+  if (typeof options?.offset === "number" && options.offset > 0) params.set("offset", String(options.offset));
+  if (options?.query) params.set("q", options.query);
   if (conversationId) {
     params.set("conversation", conversationId);
     if (options?.messagesAfter) params.set("messagesAfter", options.messagesAfter);
@@ -796,58 +1036,10 @@ function isAbortError(failure: unknown) {
   return (failure instanceof DOMException || failure instanceof Error) && failure.name === "AbortError";
 }
 
-function stripSearchMarks(value: string) {
-  return value.replace(/[+\s()\-]/g, "");
-}
-
-function chatMatchesQuery(thread: ChatThread, query: string) {
-  const trimmed = query.trim();
-  if (!trimmed) return true;
-
-  const needle = trimmed.toLowerCase();
-  const name = thread.title.toLowerCase();
-  if (name.includes(needle)) return true;
-
-  const compactNeedle = stripSearchMarks(needle);
-  if (!compactNeedle) return false;
-
-  const compactName = stripSearchMarks(name);
-  const compactPhone = stripSearchMarks(thread.handle).toLowerCase();
-  return compactName.includes(compactNeedle) || compactPhone.includes(compactNeedle);
-}
-
 function writeChatUrl(agentId: string, conversationId: string | null) {
   const url = new URL(window.location.href);
   url.searchParams.set("agentId", agentId);
   if (conversationId) url.searchParams.set("chat", conversationId);
   else url.searchParams.delete("chat");
   window.history.replaceState(null, "", `${url.pathname}${url.search}`);
-}
-
-function ProviderMark({ provider }: { provider: ChatProvider }) {
-  if (provider === "unknown") {
-    return (
-      <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-zinc-800 bg-black text-zinc-300">
-        <MessagesSquare className="size-4" strokeWidth={2} />
-      </span>
-    );
-  }
-
-  return (
-    <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-zinc-700 bg-zinc-900 text-white">
-      <ChannelIcon provider={provider} className="size-5" />
-    </span>
-  );
-}
-
-const MONTHS = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
-
-function formatStamp(value: string | null) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  const dubai = new Date(date.getTime() + 4 * 60 * 60 * 1000);
-  const hours = String(dubai.getUTCHours()).padStart(2, "0");
-  const minutes = String(dubai.getUTCMinutes()).padStart(2, "0");
-  return `${dubai.getUTCDate()} ${MONTHS[dubai.getUTCMonth()]}, ${hours}:${minutes}`;
 }
