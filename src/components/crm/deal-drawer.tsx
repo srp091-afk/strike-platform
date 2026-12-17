@@ -93,6 +93,35 @@ function appendTimelineItems(
   return [...prev, ...additions];
 }
 
+async function copyTextWithFallback(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  if (typeof document === "undefined") return false;
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.top = "-9999px";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch {
+    copied = false;
+  } finally {
+    document.body.removeChild(textarea);
+  }
+  return copied;
+}
+
 export function DealDrawer({
   deal,
   pipeline,
@@ -119,6 +148,7 @@ export function DealDrawer({
   const [answersOpen, setAnswersOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
   const [callingPhone, setCallingPhone] = useState(false);
   const [callStatusMsg, setCallStatusMsg] = useState("");
 
@@ -151,6 +181,29 @@ export function DealDrawer({
   const [completingTask, setCompletingTask] = useState<CrmTask | null>(null);
   const [nowMs, setNowMs] = useState<number | null>(null);
   const composerRef = useRef<DealComposerHandle | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopyPhone() {
+    const clean = contactPhone.trim();
+    if (!clean) return;
+    const ok = await copyTextWithFallback(clean);
+    if (!ok) return;
+    setCopiedPhone(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedPhone(false);
+      copyTimerRef.current = null;
+    }, 1600);
+  }
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -848,7 +901,7 @@ export function DealDrawer({
                   }}
                   className="h-8 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] font-medium text-zinc-950 outline-none"
                 />
-                <label className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5">
+                <div className="group flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 focus-within:border-zinc-300">
                   <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                   <input
                     value={contactPhone}
@@ -859,9 +912,32 @@ export function DealDrawer({
                         void commitContactField({ phone: contactPhone.trim() || null });
                       }
                     }}
-                    className="h-8 w-full border-0 bg-transparent text-[13px] text-zinc-900 outline-none"
+                    className="h-8 min-w-0 flex-1 border-0 bg-transparent text-[13px] text-zinc-900 outline-none"
                   />
-                </label>
+                  {contactPhone.trim() ? (
+                    <button
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => void handleCopyPhone()}
+                      aria-label={copiedPhone ? "Номер скопирован" : "Скопировать номер"}
+                      title={copiedPhone ? "Скопировано" : "Скопировать номер"}
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] transition-all ${
+                        copiedPhone
+                          ? "bg-emerald-50 font-medium text-emerald-700 opacity-100"
+                          : "text-zinc-400 opacity-0 hover:bg-zinc-100 hover:text-zinc-800 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                      }`}
+                    >
+                      {copiedPhone ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          <span>Скопировано</span>
+                        </>
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  ) : null}
+                </div>
                 <label className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5">
                   <Mail className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                   <input
@@ -958,21 +1034,6 @@ export function DealDrawer({
                         <MessageCircle className="h-3.5 w-3.5" />
                         <span>Telegram</span>
                       </a>
-                    ) : null}
-                    {contactPhone ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard.writeText(contactPhone).then(() => {
-                            setCopiedPhone(true);
-                            window.setTimeout(() => setCopiedPhone(false), 1600);
-                          });
-                        }}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50"
-                      >
-                        {copiedPhone ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                        <span>{copiedPhone ? "Скопировано" : "Копия"}</span>
-                      </button>
                     ) : null}
                   </div>
                   {callStatusMsg ? (
