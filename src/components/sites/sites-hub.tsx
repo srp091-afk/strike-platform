@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, ArrowUpRight, Check, ChevronDown, Copy, CopyPlus, FilePlus2, Globe, Inbox, Loader2, Trash2 } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, ChevronDown, Copy, CopyPlus, FilePlus2, Globe, Inbox, Loader2, Send, Trash2 } from "lucide-react";
 
 import { createManualLanding, createManualQuiz, deleteSite, duplicateSite } from "@/app/funnels/site-actions";
+import { TransferSiteModal } from "@/components/sites/transfer-site";
 import { toast } from "@/components/ui/toaster";
 import type { LandingListItem } from "@/lib/landing-types";
 import { detectPromptLanguage, getSiteDictionary, getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
@@ -76,6 +77,7 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
   const [openingKind, setOpeningKind] = useState<"editor" | "leads" | null>(null);
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [target, setTarget] = useState<LandingListItem | null>(null);
+  const [transferTarget, setTransferTarget] = useState<LandingListItem | null>(null);
   const [deleting, setDeleting] = useState(false);
   if (incoming !== seen) {
     setSeen(incoming);
@@ -339,6 +341,9 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
                             {duplicatingId === site.id ? <Loader2 className="h-[15px] w-[15px] animate-spin" /> : <CopyPlus className="h-[15px] w-[15px]" />}
                           </button>
                         ) : null}
+                        <button type="button" title="Передать копию по email" aria-label="Передать копию по email" className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-zinc-500 transition-all hover:bg-zinc-100 hover:text-zinc-900 active:scale-95" onClick={() => setTransferTarget(site)}>
+                          <Send className="h-[15px] w-[15px]" />
+                        </button>
                         <button type="button" title="Удалить сайт" aria-label="Удалить сайт" className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-zinc-400 transition-all hover:bg-red-50 hover:text-red-600 active:scale-95" onClick={() => setTarget(site)}>
                           <Trash2 className="h-[15px] w-[15px]" />
                         </button>
@@ -352,6 +357,7 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
         )}
       </section>
       {target ? <DeleteSiteDialog site={target} busy={deleting} onCancel={() => { if (!deleting) setTarget(null); }} onConfirm={() => void confirmDelete()} /> : null}
+      {transferTarget ? <TransferSiteModal site={transferTarget} onClose={() => setTransferTarget(null)} /> : null}
     </div>
   );
 }

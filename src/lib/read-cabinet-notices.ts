@@ -4,6 +4,7 @@ import { readActiveChannels } from "@/lib/agent-models";
 import type { NotificationSettings } from "@/lib/auth-user";
 import { collectCabinetNotices, type CabinetNotice, type ChannelAlert } from "@/lib/cabinet-notices";
 import { readTimeZone } from "@/lib/outreach-schedule";
+import { isMissingSiteTransfersTableError } from "@/lib/sites/transfer-site";
 import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -19,15 +20,17 @@ export async function readCabinetNotices(userId: string) {
   if (!userId) return [];
   try {
     const admin = createSupabaseAdminClient();
-    const [prefs, credits, subscription, recent, channels, crmNotices] = await Promise.all([
+    const [prefs, credits, subscription, recent, channels, crmNotices, transferNotices] = await Promise.all([
       readPrefs(admin, userId),
       readCredits(admin, userId),
       readSubscription(admin, userId),
       readRecentSubscription(admin, userId),
       readChannelAlerts(admin, userId),
       readCrmAutomationNotices(admin, userId),
+      readSiteTransferNotices(admin, userId),
     ]);
     return [
+      ...transferNotices,
       ...crmNotices,
       ...collectCabinetNotices({
         lowBalance: prefs.notifications.lowBalance,
@@ -224,6 +227,54 @@ async function readCrmAutomationNotices(
         title: stageName ? `CRM: ${stageName}` : "Автоматизация CRM",
         detail: body || "Сработал триггер этапа воронки.",
         href: "/crm",
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function readSiteTransferNotices(
+  admin: ReturnType<typeof createSupabaseAdminClient>,
+  userId: string,
+): Promise<CabinetNotice[]> {
+  try {
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    const res = await admin
+      .from("site_transfers")
+      .select("id, cloned_site_id, from_name, from_email, site_title, site_type, created_at")
+      .eq("to_user_id", userId)
+      .not("cloned_site_id", "is", null)
+      .gte("created_at", since)
+      .order("created_at", { ascending: false })
+      .limit(10);
+
+    if (res.error) {
+      if (!isMissingSiteTransfersTableError(res.error)) {
+        console.error("[notices] site_transfers", res.error.message);
+      }
+      return [];
+    }
+
+    return (res.data ?? []).map((row) => {
+      const record = row as Record<string, unknown>;
+      const fromName = typeof record.from_name === "string" ? record.from_name.trim() : "";
+      const fromEmail = typeof record.from_email === "string" ? record.from_email.trim() : "";
+      const sender = fromName || fromEmail || "Пользователь STRIKE";
+      const siteTitle =
+        typeof record.site_title === "string" && record.site_title.trim()
+          ? record.site_title.trim()
+          : "Без названия";
+      const clonedSiteId = typeof record.cloned_site_id === "string" ? record.cloned_site_id : "";
+      const siteType = typeof record.site_type === "string" ? record.site_type : "quiz";
+      const href = siteType === "quiz" ? `/funnels/${clonedSiteId}` : `/funnels/builder?id=${clonedSiteId}`;
+
+      return {
+        id: `site-transfer-${String(record.id)}`,
+        tone: "info",
+        title: "Получена копия сайта",
+        detail: `${sender} передал вам копию сайта «${siteTitle}»`,
+        href,
       };
     });
   } catch {

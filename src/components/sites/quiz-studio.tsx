@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowLeft, ArrowUp, BarChart3, Bot, Check, CheckCircle2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, BarChart3, Bot, Check, CheckCircle2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Send, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
 import {
   DndContext,
   DragOverlay,
@@ -34,6 +34,7 @@ import { QuizRunner } from "@/components/sites/quiz-runner";
 import { DeliveryFields, StartInspector } from "@/components/sites/start-inspector";
 import { ResultInspector } from "@/components/sites/result-inspector";
 import { ConsultantSettings, HelperInspector } from "@/components/sites/consultant-inspector";
+import { TransferSiteForm } from "@/components/sites/transfer-site";
 import { saveQuiz } from "@/app/funnels/site-actions";
 import { toast as appToast } from "@/components/ui/toaster";
 import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
@@ -312,6 +313,7 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
   const settings = (
     <Settings
       siteId={site.id}
+      title={title}
       subdomain={subdomain}
       customDomain={customDomain}
       language={currentLanguage}
@@ -781,6 +783,7 @@ function Design({ theme, consultant, siteId, onChange, onConsultant }: { theme: 
 
 function Settings(props: {
   siteId: string;
+  title: string;
   subdomain: string;
   customDomain: string;
   language: SiteLanguage;
@@ -1123,6 +1126,22 @@ function Settings(props: {
         </SettingsAccordionRow>
 
         <FooterSettings footer={props.footer} onChange={props.onFooter} />
+      </SettingsSection>
+
+      <SettingsSection title="Передача сайта">
+        <SettingsAccordionRow
+          icon={
+            <SettingsIcon tone="bg-sky-50 text-sky-600">
+              <Send className="h-4 w-4" aria-hidden />
+            </SettingsIcon>
+          }
+          title="Передать копию другому пользователю"
+          description="Независимая копия сайта по email в статусе черновика"
+          open={Boolean(openRows.transfer)}
+          onToggleOpen={() => toggleRow("transfer")}
+        >
+          <TransferSiteForm siteId={props.siteId} siteTitle={props.title} showHistory />
+        </SettingsAccordionRow>
       </SettingsSection>
     </div>
   );
