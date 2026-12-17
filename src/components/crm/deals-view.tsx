@@ -246,6 +246,14 @@ export function DealsView({
     return () => controller.abort();
   }, [activePipelineId, buildDealsUrl, viewerId, refreshNonce]);
 
+  const patchDealLocal = useCallback(
+    (dealId: string, updater: (deal: CrmDeal) => CrmDeal) => {
+      setDeals((curr) => curr.map((d) => (d.id === dealId ? updater(d) : d)));
+      setOpenDealOverride((prev) => (prev?.id === dealId ? updater(prev) : prev));
+    },
+    [],
+  );
+
   const saveDeal = useCallback(
     async (
       dealId: string,
@@ -827,6 +835,7 @@ export function DealsView({
             setOpenDealOverride(null);
           }}
           onSaveDeal={saveDeal}
+          onPatchDealLocal={patchDealLocal}
           onMoveDeal={handleMoveDeal}
           onReopenDeal={handleReopenDeal}
           onDeleteDeal={handleDeleteDeal}

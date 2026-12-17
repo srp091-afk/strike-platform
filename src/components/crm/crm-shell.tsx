@@ -402,6 +402,10 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           crmScope={permissions.crmScope}
           canDeleteDeals={permissions.canDeleteDeals}
           onClose={() => setLinkedOpenDeal(null)}
+          onPatchDealLocal={(dealId, updater) => {
+            setLinkedOpenDeal((prev) => (prev?.id === dealId ? updater(prev) : prev));
+            setRefreshNonce((n) => n + 1);
+          }}
           onSaveDeal={async (dealId, patch, optimistic) => {
             if (optimistic) setLinkedOpenDeal((prev) => (prev ? optimistic(prev) : prev));
             const res = await crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${dealId}`, {

@@ -34,6 +34,7 @@ type ComposerMode = "note" | "task" | "voice" | "file" | "reply";
 
 export type DealComposerHandle = {
   syncWithTimelineTab: (tab: CrmTimelineTab) => void;
+  openTaskComposer: () => void;
 };
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -112,6 +113,7 @@ export function DealComposer({
   const [convOptions, setConvOptions] = useState<CrmLinkedConversation[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const taskInputRef = useRef<HTMLInputElement | null>(null);
 
   useImperativeHandle(
     composerRef,
@@ -129,6 +131,13 @@ export function DealComposer({
             setMode("note");
           }
         }
+      },
+      openTaskComposer() {
+        if (recording) return;
+        setMode("task");
+        window.requestAnimationFrame(() => {
+          taskInputRef.current?.focus();
+        });
       },
     }),
     [linkedConversation, noteText, recording, replyText, taskTitle],
@@ -268,7 +277,7 @@ export function DealComposer({
   const ss = String(recordSeconds % 60).padStart(2, "0");
 
   return (
-    <div className="border-t border-zinc-200/80 bg-zinc-50/60 px-5 py-3.5">
+    <div className="shrink-0 border-t border-zinc-200/80 bg-zinc-50/60 px-5 py-3.5">
       {/* Переключатель режимов композера */}
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1 rounded-xl bg-zinc-200/60 p-0.5 text-[12px]">
@@ -356,6 +365,7 @@ export function DealComposer({
               ))}
             </select>
             <input
+              ref={taskInputRef}
               value={taskTitle}
               onChange={(e) => setTaskTitle(e.target.value)}
               placeholder="Что сделать по сделке?"

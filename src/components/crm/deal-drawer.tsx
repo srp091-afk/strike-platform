@@ -24,6 +24,7 @@ import { crmFetch, formatTaskDueShort, formatWhen, sourceAppearance, taskTypeLab
 import { CustomFieldsEditor } from "@/components/crm/custom-fields-editor";
 import { TaskCompleteModal } from "@/components/crm/task-complete-modal";
 import { DealComposer, type DealComposerHandle } from "@/components/crm/timeline/deal-composer";
+import { DealTaskStickyBar } from "@/components/crm/timeline/deal-task-sticky-bar";
 import { DealTimeline } from "@/components/crm/timeline/deal-timeline";
 import type {
   CrmFieldDefinition,
@@ -32,6 +33,13 @@ import type {
   CrmTasksPageResult,
   CrmTeamMember,
 } from "@/lib/crm/phase3-types";
+import {
+  buildTaskPreset,
+  computeNextOpenTaskAt,
+  rescheduleTomorrow,
+  resolveDealTaskBarState,
+  type DealTaskPresetKey,
+} from "@/lib/crm/task-presets";
 import {
   computeTimelineCounts,
   filterTimelineItems,
@@ -61,6 +69,7 @@ type DealDrawerProps = {
     patch: Record<string, unknown>,
     optimistic?: (deal: CrmDeal) => CrmDeal,
   ) => Promise<CrmDeal | null>;
+  onPatchDealLocal?: (dealId: string, updater: (deal: CrmDeal) => CrmDeal) => void;
   onMoveDeal: (deal: CrmDeal, targetStage: CrmStage) => void;
   onReopenDeal?: (deal: CrmDeal) => void;
   onDeleteDeal: (dealId: string) => Promise<void>;
@@ -71,6 +80,7 @@ type DealDrawerProps = {
 
 const TIMELINE_CACHE_MAX = 30;
 const timelineCache = new Map<string, CrmTimelineResponse>();
+const dealTasksCache = new Map<string, { tasks: CrmTask[]; loadedAt: number }>();
 
 function setCachedTimeline(dealId: string, payload: CrmTimelineResponse) {
   if (timelineCache.has(dealId)) {
@@ -80,6 +90,16 @@ function setCachedTimeline(dealId: string, payload: CrmTimelineResponse) {
     if (oldestKey) timelineCache.delete(oldestKey);
   }
   timelineCache.set(dealId, payload);
+}
+
+function setCachedDealTasks(dealId: string, tasks: CrmTask[], loadedAt: number) {
+  if (dealTasksCache.has(dealId)) {
+    dealTasksCache.delete(dealId);
+  } else if (dealTasksCache.size >= TIMELINE_CACHE_MAX) {
+    const oldestKey = dealTasksCache.keys().next().value;
+    if (oldestKey) dealTasksCache.delete(oldestKey);
+  }
+  dealTasksCache.set(dealId, { tasks, loadedAt });
 }
 
 function appendTimelineItems(
@@ -132,6 +152,7 @@ export function DealDrawer({
   canDeleteDeals = true,
   onClose,
   onSaveDeal,
+  onPatchDealLocal,
   onMoveDeal,
   onReopenDeal,
   onDeleteDeal,
@@ -140,6 +161,7 @@ export function DealDrawer({
   telephonyEnabled = false,
 }: DealDrawerProps) {
   const cached = timelineCache.get(deal.id);
+  const cachedTasks = dealTasksCache.get(deal.id);
   const [title, setTitle] = useState(deal.title);
   const [amount, setAmount] = useState(deal.amount > 0 ? String(deal.amount) : "");
   const [currency, setCurrency] = useState(deal.currency || "USD");
@@ -177,9 +199,11 @@ export function DealDrawer({
   const [generatingSummary, setGeneratingSummary] = useState(false);
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const [retranscribingId, setRetranscribingId] = useState<string | null>(null);
-  const [openTasks, setOpenTasks] = useState<CrmTask[]>([]);
+  const [openTasks, setOpenTasks] = useState<CrmTask[]>(() => cachedTasks?.tasks ?? []);
+  const [tasksLoaded, setTasksLoaded] = useState(() => Boolean(cachedTasks));
+  const [taskBarBusy, setTaskBarBusy] = useState<string | null>(null);
   const [completingTask, setCompletingTask] = useState<CrmTask | null>(null);
-  const [nowMs, setNowMs] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState<number | null>(() => cachedTasks?.loadedAt ?? null);
   const composerRef = useRef<DealComposerHandle | null>(null);
 
   useEffect(() => {
@@ -216,12 +240,15 @@ export function DealDrawer({
   useEffect(() => {
     const controller = new AbortController();
     void crmFetch<CrmTasksPageResult>(
-      `/api/crm/tasks?dealId=${encodeURIComponent(deal.id)}&bucket=all&limit=10`,
+      `/api/crm/tasks?dealId=${encodeURIComponent(deal.id)}&bucket=all&limit=25`,
       { signal: controller.signal },
     )
       .then((res) => {
+        const fetchedAt = Date.now();
         setOpenTasks(res.tasks);
-        setNowMs(Date.now());
+        setTasksLoaded(true);
+        setNowMs(fetchedAt);
+        setCachedDealTasks(deal.id, res.tasks, fetchedAt);
       })
       .catch(() => {});
     return () => controller.abort();
@@ -272,6 +299,20 @@ export function DealDrawer({
   const wonStage = pipeline.stages.find((s) => s.stageType === "won") ?? null;
   const lostStage = pipeline.stages.find((s) => s.stageType === "lost") ?? null;
   const currentStage = pipeline.stages.find((s) => s.id === deal.stageId) ?? null;
+
+  const taskBarState = useMemo(() => {
+    if (!tasksLoaded || nowMs === null) {
+      return { kind: "hidden" } as const;
+    }
+    return resolveDealTaskBarState(
+      {
+        stageType: currentStage?.stageType ?? "active",
+        closedAt: deal.closedAt,
+      },
+      openTasks,
+      new Date(nowMs),
+    );
+  }, [tasksLoaded, nowMs, currentStage?.stageType, deal.closedAt, openTasks]);
 
   const digits = (contactPhone || "").replace(/\D/g, "");
   const tgHandle = deal.contact?.telegramHandle?.replace(/^@/, "");
@@ -392,12 +433,17 @@ export function DealDrawer({
           ...input,
         }),
       });
-      await onSaveDeal(deal.id, {}, (item) => ({
+      const updatedTasks = [...openTasks, res.task].sort(
+        (a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt),
+      );
+      const nextDueAt = computeNextOpenTaskAt(updatedTasks);
+      const now = Date.now();
+      setOpenTasks(updatedTasks);
+      setNowMs(now);
+      setCachedDealTasks(deal.id, updatedTasks, now);
+      onPatchDealLocal?.(deal.id, (item) => ({
         ...item,
-        nextTaskAt:
-          !item.nextTaskAt || Date.parse(res.task.dueAt) < Date.parse(item.nextTaskAt)
-            ? res.task.dueAt
-            : item.nextTaskAt,
+        nextTaskAt: nextDueAt,
       }));
       bumpTimeline();
       onTasksChanged?.();
@@ -405,6 +451,194 @@ export function DealDrawer({
     } catch (err) {
       setTimelineError(err instanceof Error ? err.message : "Не удалось создать задачу.");
       return false;
+    }
+  }
+
+  async function handleQuickPresetTask(presetKey: DealTaskPresetKey) {
+    if (taskBarBusy) return;
+    setTimelineError("");
+    const now = Date.now();
+    const preset = buildTaskPreset(presetKey, new Date(now));
+    const assigneeId = deal.ownerId ?? actorId ?? null;
+    const assigneeMember = assigneeId
+      ? teamMembers.find((m) => m.userId === assigneeId) ?? null
+      : null;
+    const assigneeName = assigneeMember?.name ?? deal.ownerName ?? null;
+
+    const prevTasks = openTasks;
+    const prevNextTaskAt = deal.nextTaskAt;
+    const tempId = `optimistic-${now}`;
+    const optimisticTask: CrmTask = {
+      id: tempId,
+      userId: deal.userId,
+      dealId: deal.id,
+      contactId: deal.contactId,
+      assigneeId,
+      assigneeName,
+      type: preset.type,
+      title: preset.title,
+      description: null,
+      dueAt: preset.dueAt,
+      completedAt: null,
+      resultNote: null,
+      createdBy: actorId ?? null,
+      createdAt: new Date(now).toISOString(),
+      updatedAt: new Date(now).toISOString(),
+      dealTitle: deal.title,
+      stageName: currentStage?.name ?? null,
+      stageColor: currentStage?.color ?? null,
+      dealAmount: deal.amount,
+      dealCurrency: deal.currency,
+      contactName: deal.contact?.name ?? null,
+      contactPhone: deal.contact?.phone ?? null,
+    };
+
+    const optimisticList = [...prevTasks, optimisticTask].sort(
+      (a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt),
+    );
+    setTaskBarBusy(`preset:${presetKey}`);
+    setNowMs(now);
+    setOpenTasks(optimisticList);
+    setCachedDealTasks(deal.id, optimisticList, now);
+    onPatchDealLocal?.(deal.id, (item) => ({
+      ...item,
+      nextTaskAt: computeNextOpenTaskAt(optimisticList),
+    }));
+
+    try {
+      const res = await crmFetch<{ task: CrmTask }>("/api/crm/tasks", {
+        method: "POST",
+        body: JSON.stringify({
+          dealId: deal.id,
+          contactId: deal.contactId,
+          type: preset.type,
+          title: preset.title,
+          dueAt: preset.dueAt,
+          assigneeId,
+          assigneeName,
+        }),
+      });
+      const committed = optimisticList
+        .map((t) => (t.id === tempId ? res.task : t))
+        .sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt));
+      const committedAt = Date.now();
+      setNowMs(committedAt);
+      setOpenTasks(committed);
+      setCachedDealTasks(deal.id, committed, committedAt);
+      onPatchDealLocal?.(deal.id, (item) => ({
+        ...item,
+        nextTaskAt: computeNextOpenTaskAt(committed),
+      }));
+      bumpTimeline();
+      onTasksChanged?.();
+    } catch (err) {
+      setOpenTasks(prevTasks);
+      setCachedDealTasks(deal.id, prevTasks, now);
+      onPatchDealLocal?.(deal.id, (item) => ({
+        ...item,
+        nextTaskAt: prevNextTaskAt,
+      }));
+      setTimelineError(err instanceof Error ? err.message : "Не удалось создать задачу.");
+    } finally {
+      setTaskBarBusy(null);
+    }
+  }
+
+  async function handleCompleteOverdueTask(task: CrmTask) {
+    if (taskBarBusy) return;
+    setTimelineError("");
+    const prevTasks = openTasks;
+    const prevNextTaskAt = deal.nextTaskAt;
+    const remaining = prevTasks.filter((t) => t.id !== task.id);
+    const now = Date.now();
+
+    setTaskBarBusy("complete");
+    setNowMs(now);
+    setOpenTasks(remaining);
+    setCachedDealTasks(deal.id, remaining, now);
+    onPatchDealLocal?.(deal.id, (item) => ({
+      ...item,
+      nextTaskAt: computeNextOpenTaskAt(remaining),
+    }));
+
+    try {
+      const res = await crmFetch<{ task: CrmTask; nextTaskAt: string | null }>(
+        `/api/crm/tasks/${task.id}/complete`,
+        {
+          method: "POST",
+          body: JSON.stringify({}),
+        },
+      );
+      const committedAt = Date.now();
+      setNowMs(committedAt);
+      setCachedDealTasks(deal.id, remaining, committedAt);
+      onPatchDealLocal?.(deal.id, (item) => ({
+        ...item,
+        nextTaskAt: res.nextTaskAt,
+      }));
+      bumpTimeline();
+      onTasksChanged?.();
+    } catch (err) {
+      setOpenTasks(prevTasks);
+      setCachedDealTasks(deal.id, prevTasks, now);
+      onPatchDealLocal?.(deal.id, (item) => ({
+        ...item,
+        nextTaskAt: prevNextTaskAt,
+      }));
+      setTimelineError(err instanceof Error ? err.message : "Не удалось завершить задачу.");
+    } finally {
+      setTaskBarBusy(null);
+    }
+  }
+
+  async function handleRescheduleTomorrow(task: CrmTask) {
+    if (taskBarBusy) return;
+    setTimelineError("");
+    const prevTasks = openTasks;
+    const prevNextTaskAt = deal.nextTaskAt;
+    const now = Date.now();
+    const nextDueAt = rescheduleTomorrow(new Date(now)).toISOString();
+    const optimisticList = prevTasks
+      .map((t) => (t.id === task.id ? { ...t, dueAt: nextDueAt } : t))
+      .sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt));
+
+    setTaskBarBusy("reschedule");
+    setNowMs(now);
+    setOpenTasks(optimisticList);
+    setCachedDealTasks(deal.id, optimisticList, now);
+    onPatchDealLocal?.(deal.id, (item) => ({
+      ...item,
+      nextTaskAt: computeNextOpenTaskAt(optimisticList),
+    }));
+
+    try {
+      const res = await crmFetch<{ task: CrmTask }>(`/api/crm/tasks/${task.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ dueAt: nextDueAt }),
+      });
+      const committed = optimisticList
+        .map((t) => (t.id === task.id ? res.task : t))
+        .sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt));
+      const committedAt = Date.now();
+      setNowMs(committedAt);
+      setOpenTasks(committed);
+      setCachedDealTasks(deal.id, committed, committedAt);
+      onPatchDealLocal?.(deal.id, (item) => ({
+        ...item,
+        nextTaskAt: computeNextOpenTaskAt(committed),
+      }));
+      bumpTimeline();
+      onTasksChanged?.();
+    } catch (err) {
+      setOpenTasks(prevTasks);
+      setCachedDealTasks(deal.id, prevTasks, now);
+      onPatchDealLocal?.(deal.id, (item) => ({
+        ...item,
+        nextTaskAt: prevNextTaskAt,
+      }));
+      setTimelineError(err instanceof Error ? err.message : "Не удалось перенести задачу.");
+    } finally {
+      setTaskBarBusy(null);
     }
   }
 
@@ -1234,10 +1468,10 @@ export function DealDrawer({
             ) : null}
           </div>
 
-          {/* Правая колонка: единый таймлайн событий + мультимодальный композер */}
+          {/* Правая колонка: единый таймлайн событий + док-бар задач + мультимодальный композер */}
           <div className="flex min-h-[460px] flex-col overflow-hidden bg-white">
-            {openTasks[0] ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/80 bg-zinc-50/70 px-5 py-2.5">
+            {openTasks[0] && taskBarState.kind !== "overdue" ? (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-zinc-200/80 bg-zinc-50/70 px-5 py-2.5">
                 <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
                   <span
                     className={`h-2.5 w-2.5 shrink-0 rounded-full ${
@@ -1282,6 +1516,16 @@ export function DealDrawer({
               onDropFiles={(dropped) => void handleUploadFiles(dropped)}
             />
 
+            <DealTaskStickyBar
+              state={taskBarState}
+              nowMs={nowMs}
+              busyAction={taskBarBusy}
+              onSelectPreset={(preset) => void handleQuickPresetTask(preset)}
+              onOpenCustomTask={() => composerRef.current?.openTaskComposer()}
+              onCompleteTask={(task) => void handleCompleteOverdueTask(task)}
+              onRescheduleTomorrow={(task) => void handleRescheduleTomorrow(task)}
+            />
+
             <DealComposer
               composerRef={composerRef}
               dealId={deal.id}
@@ -1306,8 +1550,14 @@ export function DealDrawer({
           teamMembers={teamMembers}
           onClose={() => setCompletingTask(null)}
           onCompleted={(res) => {
+            const completedId = completingTask.id;
+            const remaining = openTasks.filter((t) => t.id !== completedId);
+            const updatedAt = Date.now();
             setCompletingTask(null);
-            void onSaveDeal(deal.id, {}, (item) => ({
+            setOpenTasks(remaining);
+            setNowMs(updatedAt);
+            setCachedDealTasks(deal.id, remaining, updatedAt);
+            onPatchDealLocal?.(deal.id, (item) => ({
               ...item,
               nextTaskAt: res.nextTaskAt,
             }));
