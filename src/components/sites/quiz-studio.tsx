@@ -88,8 +88,6 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
   const [copied, setCopied] = useState(false);
   const [errorText, setErrorText] = useState("");
   const [toast, setToast] = useState<{ href: string } | null>(null);
-  const [testOpen, setTestOpen] = useState(false);
-  const [testVars, setTestVars] = useState<Record<string, number>>({});
   const [calcPreview, setCalcPreview] = useState(0);
   const [translating, setTranslating] = useState(false);
   const [translateNotice, setTranslateNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
@@ -311,7 +309,6 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
 
   const showLeft = leftOpen && panel !== "settings";
   const showRight = rightOpen && panel !== "settings";
-  const showTest = screen === "lead" && draft.resultPreview.enabled && !walk;
   const settings = (
     <Settings
       siteId={site.id}
@@ -355,25 +352,26 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
 
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-[#fafafa] text-[#09090b]">
-      <header className="studio-ink flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-neutral-200 bg-white px-3 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-        <div className="flex min-w-0 items-center gap-2">
+      <header className="studio-ink flex h-[52px] shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-neutral-200 bg-white px-3 xl:gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 xl:gap-2">
           <Link
             href="/funnels"
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-neutral-200/80 bg-white px-2.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-50 hover:text-neutral-900"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-neutral-200/80 bg-white px-2.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-50 hover:text-neutral-900"
           >
             <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden />
             <span>Сайты</span>
           </Link>
           <span className="h-4 w-px shrink-0 bg-neutral-200" aria-hidden />
-          <div className="inline-grid max-w-[140px] items-center sm:max-w-[200px] xl:max-w-[260px]">
-            <span aria-hidden className="invisible col-start-1 row-start-1 truncate whitespace-pre px-1.5 text-sm font-semibold tracking-normal">
+          <div className="inline-grid min-w-0 max-w-[140px] shrink items-center overflow-hidden sm:max-w-[180px] xl:max-w-[240px] 2xl:max-w-[280px]">
+            <span aria-hidden className="invisible col-start-1 row-start-1 min-w-0 truncate whitespace-pre px-1.5 text-sm font-semibold tracking-normal">
               {title || "Без названия"}
             </span>
             <input
               aria-label="Название сайта"
+              title={title || "Без названия"}
               value={title}
               onChange={(event) => setTitle(event.target.value)}
-              className="studio-plain col-start-1 row-start-1 h-8 w-full min-w-[64px] truncate rounded-md bg-transparent px-1.5 text-sm font-semibold tracking-normal text-neutral-900 outline-none transition-colors hover:bg-neutral-100/70 focus:bg-neutral-100"
+              className="studio-plain col-start-1 row-start-1 h-8 w-full min-w-0 truncate rounded-md bg-transparent px-1.5 text-sm font-semibold tracking-normal text-neutral-900 outline-none transition-colors hover:bg-neutral-100/70 focus:bg-neutral-100"
             />
           </div>
           <span className="shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-500">
@@ -409,7 +407,7 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
           </div>
         </div>
 
-        <div className="flex min-w-0 items-center justify-end gap-1.5 xl:gap-2">
+        <div className="flex flex-[1_0_0%] items-center justify-end gap-1.5 2xl:gap-2">
           {panel !== "settings" ? (
             <>
               <div className="inline-flex shrink-0 items-center rounded-lg bg-neutral-100 p-0.5">
@@ -430,34 +428,25 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
                   <Smartphone className="h-3.5 w-3.5" />
                 </button>
               </div>
-              {showTest ? (
-                <div className="relative shrink-0">
-                  <button
-                    type="button"
-                    className="inline-flex h-8 cursor-pointer items-center whitespace-nowrap rounded-lg px-2 text-xs text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
-                    onClick={() => setTestOpen((value) => !value)}
-                  >
-                    <span>Тест цифр</span>
-                  </button>
-                  {testOpen ? <TestDigits draft={draft} values={testVars} onChange={setTestVars} /> : null}
-                </div>
-              ) : null}
               <button
                 type="button"
                 title={walk ? "Редактирование" : "Пройти как клиент"}
+                aria-label={walk ? "Редактирование" : "Пройти как клиент"}
                 className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
                 onClick={() => setWalk((value) => !value)}
               >
                 <Play className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden 2xl:inline">{walk ? "Редактирование" : "Пройти как клиент"}</span>
+                <span className="hidden min-[1360px]:inline">{walk ? "Редактирование" : "Пройти как клиент"}</span>
               </button>
               <span className="hidden h-4 w-px shrink-0 bg-neutral-200 xl:block" aria-hidden />
             </>
           ) : null}
 
           <div
-            className={`h-8 min-w-0 max-w-[168px] items-center rounded-full border border-neutral-200 bg-white pl-2.5 ${
-              panel === "settings" ? "hidden md:flex" : "hidden 2xl:flex"
+            className={`h-8 shrink-0 items-center overflow-hidden rounded-full border border-neutral-200 bg-white pl-2.5 ${
+              panel === "settings"
+                ? "hidden min-w-[148px] max-w-[200px] md:flex"
+                : "hidden w-[156px] xl:flex min-[1440px]:w-[168px] 2xl:w-[196px]"
             }`}
           >
             {liveHost.ok ? (
@@ -466,18 +455,18 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
                 target="_blank"
                 rel="noopener noreferrer"
                 title={status === "draft" ? "Сначала нажмите «Опубликовать»" : hostLabel}
-                className="inline-flex min-w-0 flex-1 items-center gap-1 text-[11px] text-neutral-900"
+                className="inline-flex min-w-0 flex-1 items-center gap-1 whitespace-nowrap text-[11px] text-neutral-900"
               >
-                <span className="truncate">{hostLabel}</span>
+                <span className="min-w-0 truncate">{hostLabel}</span>
                 <ExternalLink className="h-3 w-3 shrink-0" />
               </a>
             ) : (
               <button
                 type="button"
-                className="min-w-0 cursor-pointer truncate text-left text-[11px] text-neutral-500"
+                className="inline-flex min-w-0 flex-1 cursor-pointer items-center text-left text-[11px] text-neutral-500"
                 onClick={() => setPanel("settings")}
               >
-                <span className="truncate">{hostLabel}</span>
+                <span className="min-w-0 truncate">{hostLabel}</span>
               </button>
             )}
             <span className="mx-1 h-3.5 w-px shrink-0 bg-neutral-200" aria-hidden />
@@ -498,7 +487,7 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
               title="Скопировать ссылку"
               aria-label="Скопировать ссылку"
               disabled={!liveHost.ok}
-              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-neutral-200 bg-white text-neutral-600 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300 2xl:hidden"
+              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-neutral-200 bg-white text-neutral-600 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300 xl:hidden"
               onClick={() => { if (liveHost.ok) void copyLink(liveHost.slug); }}
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
@@ -513,7 +502,7 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
           </Link>
           <span
             className={`shrink-0 whitespace-nowrap text-[11px] text-neutral-400 ${
-              panel === "settings" ? "hidden sm:inline" : "hidden 2xl:inline"
+              panel === "settings" ? "hidden sm:inline" : "hidden min-[1440px]:inline"
             }`}
           >
             <span>{saved ? "Сохранено" : "Сохраняем…"}</span>
@@ -649,7 +638,7 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
             <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4">
               <div className={`mx-auto flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl border border-[#e4e4e7]/80 bg-[#fff] shadow-sm ${device === "mobile" ? "max-w-[390px]" : ""}`}>
                 <div className="min-h-0 flex-1">
-                  <QuizRunner schema={draft} theme={theme} siteId={site.id} siteTitle={title} live={false} screen={walk ? undefined : screen} compact={device === "mobile"} embedded previewOverrides={testVars} calcPreview={screen === "lead" && !walk ? calcPreview : 0} />
+                  <QuizRunner schema={draft} theme={theme} siteId={site.id} siteTitle={title} live={false} screen={walk ? undefined : screen} compact={device === "mobile"} embedded calcPreview={screen === "lead" && !walk ? calcPreview : 0} />
                 </div>
               </div>
             </main>
@@ -1751,28 +1740,6 @@ function Text({ label, value, placeholder, onChange }: { label: string; value: s
       <span>{label}</span>
       <input className={field} placeholder={placeholder} value={value} onChange={(event) => onChange(event.target.value)} />
     </label>
-  );
-}
-
-function TestDigits({ draft, values, onChange }: { draft: QuizSchema; values: Record<string, number>; onChange: (values: Record<string, number>) => void }) {
-  const keys = [...new Set([...draft.steps.map((step) => step.variableKey).filter((item): item is string => Boolean(item)), ...Object.keys(draft.resultPreview.sampleDefaults ?? {})])];
-  return (
-    <div className="absolute right-0 z-20 mt-2 w-64 rounded-xl border border-[#e4e4e7] bg-[#fff] p-3 text-left shadow-lg">
-      <p className="mb-2 text-xs font-medium text-[#09090b]"><span>Тестовые значения</span></p>
-      {keys.length === 0 ? <p className="text-[11px] text-[#71717a]"><span>Добавьте ключ переменной в вопросе.</span></p> : null}
-      {keys.map((key) => (
-        <label key={key} className="mt-2 grid gap-1 text-[11px] text-[#52525b]">
-          <span>{key}</span>
-          <input className={field} inputMode="decimal" value={values[key] ?? draft.resultPreview.sampleDefaults?.[key] ?? ""} onChange={(event) => {
-            const parsed = Number(event.target.value.replace(/\s/g, "").replace(",", "."));
-            const next = { ...values };
-            if (!Number.isFinite(parsed)) delete next[key];
-            else next[key] = parsed;
-            onChange(next);
-          }} />
-        </label>
-      ))}
-    </div>
   );
 }
 

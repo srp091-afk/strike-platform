@@ -38,7 +38,6 @@ export function QuizRunner({
   screen,
   compact = false,
   embedded = false,
-  previewOverrides,
   calcPreview = 0,
 }: {
   schema: QuizSchema;
@@ -49,7 +48,6 @@ export function QuizRunner({
   screen?: string;
   compact?: boolean;
   embedded?: boolean;
-  previewOverrides?: Record<string, number>;
   calcPreview?: number;
 }) {
   const language = normalizeSiteLanguage(schema.language);
@@ -76,8 +74,8 @@ export function QuizRunner({
   const estimate = useMemo(() => priceOf(schema, answers), [schema, answers]);
   const hasAnswers = Object.keys(answers).length > 0;
   const computed = useMemo(
-    () => computeQuizResult(schema, answers, { useSampleFallback: !live && !hasAnswers, overrides: !live && !hasAnswers ? previewOverrides : undefined }),
-    [schema, answers, live, hasAnswers, previewOverrides],
+    () => computeQuizResult(schema, answers, { useSampleFallback: !live && !hasAnswers }),
+    [schema, answers, live, hasAnswers],
   );
 
   useEffect(() => {
