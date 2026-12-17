@@ -93,7 +93,16 @@ export function QuizSiteFooter({
 }) {
   const footer = schema.footer ?? emptyFooter();
   const badgePreset = framePreset(theme, schema, phase);
-  if (!footer.enabled) return <PoweredByStrikeBadge preset={badgePreset} floating embedded={embedded} />;
+  if (!footer.enabled) {
+    if (phase === "start") {
+      return <PoweredByStrikeBadge preset={badgePreset} floating embedded={embedded} />;
+    }
+    return (
+      <div className="mt-auto flex w-full shrink-0 justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-6">
+        <PoweredByStrikeBadge preset={badgePreset} />
+      </div>
+    );
+  }
   return <ClientFooter footer={footer} theme={theme} embedded={embedded} language={normalizeSiteLanguage(schema.language)} />;
 }
 

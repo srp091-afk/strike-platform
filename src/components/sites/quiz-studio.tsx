@@ -63,7 +63,7 @@ type StudioSite = {
 type Panel = "flow" | "design" | "settings";
 type Screen = "start" | "lead" | "thanks" | string;
 
-const field = "h-11 w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-sm text-[#09090b] outline-none";
+const field = "h-11 w-full min-w-0 max-w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-sm text-[#09090b] outline-none";
 const LEFT_KEY = "strike_studio_left_panel";
 const RIGHT_KEY = "strike_studio_right_panel";
 
@@ -644,7 +644,7 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
             </main>
           )}
           {showRight ? (
-            <aside className="studio-ink scrollbar-studio w-[320px] shrink-0 overflow-y-auto border-l border-[#e4e4e7] bg-[#fff] p-4">
+            <aside className="studio-ink scrollbar-studio w-[320px] shrink-0 overflow-x-hidden overflow-y-auto border-l border-[#e4e4e7] bg-[#fff] p-4">
               {screen === "start" ? <StartInspector siteId={site.id} title={title} preset={theme.preset} draft={draft} onChange={setDraft} /> : null}
               {step ? <StepInspector siteId={site.id} title={title} language={currentLanguage} preset={theme.preset} nicheHint={stripMarkers(draft.startScreen.headline)} accentColor={theme.accentColor} step={step} steps={draft.steps} consultant={draft.consultant} calculatorOpen={draft.resultPreview.enabled} onChange={updateStep} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} onDuplicate={() => handleDuplicateStep(step.id)} onDelete={() => handleDeleteStep(step.id)} /> : null}
               {screen === "lead" ? <LeadInspector siteId={site.id} title={title} draft={draft} onChange={setDraft} onPreview={() => setCalcPreview((value) => value + 1)} /> : null}
@@ -1579,13 +1579,13 @@ function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: 
     onChange({ ...draft, calculatingScreen: next });
   }
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 min-w-0 gap-3">
       <p className="text-sm font-semibold"><span>Контакт</span></p>
       <Text label="Заголовок" value={lead.headline} onChange={(headline) => patch({ headline })} />
       <Area label="Подзаголовок" value={lead.subheadline} placeholder="Например: Менеджер напишет с конкретным следующим шагом." onChange={(subheadline) => patch({ subheadline })} />
       <Text label="Кнопка" value={lead.ctaText} onChange={(ctaText) => patch({ ctaText })} />
       <Area label="Текст согласия (под кнопкой)" value={lead.privacyText} placeholder="Нажимая кнопку, вы соглашаетесь на обработку контакта." hint="Оставьте пустым, чтобы скрыть" onChange={(privacyText) => patch({ privacyText })} />
-      <div className="grid gap-2 rounded-xl border border-[#e4e4e7] p-3">
+      <div className="grid grid-cols-1 min-w-0 gap-2 rounded-xl border border-[#e4e4e7] p-3">
         <p className="text-xs font-medium text-[#52525b]"><span>Поля формы контакта</span></p>
         <StudioToggle label="Имя" checked={lead.askName} onChange={(askName) => patch({ askName })} />
         {lead.askName ? <StudioToggle label="Имя обязательно" checked={lead.nameRequired} onChange={(nameRequired) => patch({ nameRequired })} /> : null}
@@ -1596,7 +1596,7 @@ function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: 
         <StudioToggle label="Выбор способа связи" checked={lead.askMessenger} onChange={(askMessenger) => patch({ askMessenger })} />
         {lead.askMessenger ? <ChannelOptions lead={lead} language={language} focusId={channelFocus} onFocus={setChannelFocus} onChange={(messengerOptions) => patch(messengerPatch(lead, messengerOptions, language))} /> : null}
       </div>
-      <div className="grid gap-3 rounded-xl border border-[#e4e4e7] p-3">
+      <div className="grid grid-cols-1 min-w-0 gap-3 rounded-xl border border-[#e4e4e7] p-3">
         <StudioToggle label="Предзагрузка (расчёт)" checked={calc?.enabled === true} onChange={(enabled) => setCalc({
           enabled,
           title: calc?.title?.trim() ? calc.title : resolvedCalc.title,
@@ -1606,16 +1606,16 @@ function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: 
         {calcOpen ? (
           <>
             <Text label="Заголовок" value={calcOpen.title ?? resolvedCalc.title} onChange={(nextTitle) => setCalc({ enabled: true, title: nextTitle, steps: calcSteps, durationMs: calcOpen.durationMs ?? 2500 })} />
-            <div className="grid gap-2">
+            <div className="grid grid-cols-1 min-w-0 gap-2">
               <p className="text-xs text-[#52525b]"><span>Этапы расчёта</span></p>
               {calcSteps.map((step, index) => (
-                <div key={index} className="flex items-center gap-2">
+                <div key={index} className="flex min-w-0 items-center gap-2">
                   <input className={field} value={step} aria-label={`Этап ${index + 1}`} onChange={(event) => {
                     const steps = calcSteps.map((item, itemIndex) => itemIndex === index ? event.target.value : item);
                     setCalc({ enabled: true, title: calcOpen.title, steps, durationMs: calcOpen.durationMs ?? 2500 });
                   }} />
                   {calcSteps.length > 2 ? (
-                    <button type="button" aria-label="Удалить этап" className="text-[#71717a]" onClick={() => setCalc({ enabled: true, title: calcOpen.title, steps: calcSteps.filter((_, itemIndex) => itemIndex !== index), durationMs: calcOpen.durationMs ?? 2500 })}>
+                    <button type="button" aria-label="Удалить этап" className="shrink-0 text-[#71717a]" onClick={() => setCalc({ enabled: true, title: calcOpen.title, steps: calcSteps.filter((_, itemIndex) => itemIndex !== index), durationMs: calcOpen.durationMs ?? 2500 })}>
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   ) : null}
@@ -1627,9 +1627,9 @@ function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: 
                 </button>
               ) : null}
             </div>
-            <div className="grid gap-1.5">
+            <div className="grid grid-cols-1 min-w-0 gap-1.5">
               <p className="text-[11px] font-medium text-[#52525b]"><span>Длительность</span></p>
-              <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
+              <div className="grid grid-cols-3 min-w-0 gap-1 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
                 {([[1500, "1.5 сек"], [2500, "2.5 сек"], [4000, "4 сек"]] as const).map(([ms, label]) => (
                   <button key={ms} type="button" className={`rounded-md px-1 py-1.5 ${(calcOpen.durationMs ?? 2500) === ms ? "bg-[#fff] font-medium text-[#09090b] shadow-[0_1px_2px_rgba(0,0,0,0.04)]" : "text-[#71717a]"}`} onClick={() => setCalc({ enabled: true, title: calcOpen.title, steps: calcSteps, durationMs: ms })}>
                     <span>{label}</span>

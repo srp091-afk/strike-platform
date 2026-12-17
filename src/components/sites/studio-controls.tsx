@@ -46,8 +46,8 @@ export function IconSwitch({
 
 export function StudioToggle({ checked, onChange, label }: { checked: boolean; onChange: (value: boolean) => void; label: string }) {
   return (
-    <label className="flex items-center justify-between gap-3 text-xs text-[#52525b]">
-      <span>{label}</span>
+    <label className="flex w-full min-w-0 items-center justify-between gap-3 text-xs text-[#52525b]">
+      <span className="min-w-0 flex-1 break-words">{label}</span>
       <button
         type="button"
         role="switch"
@@ -100,16 +100,16 @@ export function StudioSelect({
   }, [open]);
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative w-full min-w-0 max-w-full">
       <button
         type="button"
         aria-label={ariaLabel}
         aria-expanded={open}
         disabled={disabled}
-        className="flex h-10 w-full cursor-pointer items-center justify-between rounded-xl border border-[#e4e4e7] bg-[#ffffff] px-3 text-left text-[13.5px] text-[#09090b] outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5 disabled:cursor-not-allowed disabled:opacity-60"
+        className="flex h-10 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-xl border border-[#e4e4e7] bg-[#ffffff] px-3 text-left text-[13.5px] text-[#09090b] outline-none transition focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5 disabled:cursor-not-allowed disabled:opacity-60"
         onClick={() => { if (!disabled) setOpen((item) => !item); }}
       >
-        <span className="truncate">{current?.label ?? ""}</span>
+        <span className="min-w-0 flex-1 truncate">{current?.label ?? ""}</span>
         <ChevronDown className="h-4 w-4 shrink-0 text-[#71717a]" />
       </button>
       {open && !disabled ? (

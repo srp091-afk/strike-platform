@@ -1,7 +1,15 @@
 import { getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
-import { disabledResult, type ResultPreview } from "@/lib/sites/quiz-schema";
+import { disabledResult, type ResultPreview, type ResultTemplate } from "@/lib/sites/quiz-schema";
 
 export type ResultPresetId = "real_estate_yield" | "marketing_forecast" | "renovation_estimate" | "property_match" | "business_audit";
+
+export const RESULT_PRESET_TEMPLATE: Record<ResultPresetId, ResultTemplate> = {
+  real_estate_yield: "financial_forecast",
+  marketing_forecast: "financial_forecast",
+  renovation_estimate: "estimate_breakdown",
+  property_match: "curated_match",
+  business_audit: "diagnostic_audit",
+};
 
 export const RESULT_PRESETS: Array<{ id: ResultPresetId; label: string; hint: string }> = [
   { id: "real_estate_yield", label: "Доходность недвижимости", hint: "Вход, % годовых и три сценария суммы" },
@@ -16,11 +24,11 @@ function base(partial: Partial<ResultPreview> & Pick<ResultPreview, "template">,
 }
 
 export function resultPreset(id: ResultPresetId, symbol = "$"): ResultPreview {
-  if (id === "marketing_forecast") return marketing(symbol);
-  if (id === "renovation_estimate") return renovation(symbol);
-  if (id === "property_match") return property(symbol);
-  if (id === "business_audit") return audit();
-  return realEstate(symbol);
+  if (id === "marketing_forecast") return { ...marketing(symbol), presetId: id };
+  if (id === "renovation_estimate") return { ...renovation(symbol), presetId: id };
+  if (id === "property_match") return { ...property(symbol), presetId: id };
+  if (id === "business_audit") return { ...audit(), presetId: id };
+  return { ...realEstate(symbol), presetId: id };
 }
 
 export function templateFromHint(hint: string): ResultPreview["template"] {
@@ -176,6 +184,7 @@ function money(symbol: string): ResultPreview["currency"] {
 function realEstate(symbol: string): ResultPreview {
   return base({
     template: "financial_forecast",
+    presetId: "real_estate_yield",
     currency: money(symbol),
     eyebrow: "Ваш результат",
     defaultHeadline: "Доходность по бюджету {{budget}}",
@@ -220,6 +229,7 @@ function realEstate(symbol: string): ResultPreview {
 function marketing(symbol: string): ResultPreview {
   return base({
     template: "financial_forecast",
+    presetId: "marketing_forecast",
     currency: money(symbol),
     defaultHeadline: "Прогноз заявок при бюджете {{ad_spend}}",
     defaultDescription: "Базовый сценарий открыт. Оптимум и масштаб отправим вместе с медиапланом.",
@@ -262,6 +272,7 @@ function marketing(symbol: string): ResultPreview {
 function renovation(symbol: string): ResultPreview {
   return base({
     template: "estimate_breakdown",
+    presetId: "renovation_estimate",
     currency: money(symbol),
     defaultHeadline: "Ориентир сметы для {{area}} м²",
     defaultDescription: "Черновые работы уже видны. Остальные этапы и персональная скидка — в PDF.",
@@ -303,6 +314,7 @@ function renovation(symbol: string): ResultPreview {
 function property(symbol: string): ResultPreview {
   return base({
     template: "curated_match",
+    presetId: "property_match",
     currency: money(symbol),
     defaultHeadline: "Подборка под ваш бюджет",
     defaultDescription: "Первый объект уже совпал с ответами. Остальные откроем в переписке.",
@@ -325,6 +337,7 @@ function property(symbol: string): ResultPreview {
 function audit(): ResultPreview {
   return base({
     template: "diagnostic_audit",
+    presetId: "business_audit",
     currency: { symbol: "%", position: "after", decimals: 0 },
     defaultHeadline: "Индекс потенциала уже посчитан",
     defaultDescription: "Один вывод уже открыт. Полный план действий отправим после заявки.",

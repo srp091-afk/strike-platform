@@ -219,12 +219,12 @@ export function QuizRunner({
   const canvas = canvasStyle(theme, palette);
   const runningTotal = schema.calculator.enabled && estimate > 0 ? `${schema.calculator.label}: ${formatAmount(schema, estimate, language)}` : null;
   const foot = <QuizSiteFooter schema={schema} theme={theme} phase={shownPhase} embedded={embedded} />;
-  const clearBadge = !(schema.footer?.enabled);
+  const hasCustomFooter = schema.footer?.enabled === true;
   function stage(screen: ReactNode) {
-    if (!embedded) return <div lang={language} dir={dir} className="@container/quiz overflow-x-clip">{screen}{foot}</div>;
+    if (!embedded) return <div lang={language} dir={dir} className="@container/quiz overflow-x-clip">{screen}{hasCustomFooter || shownPhase === "start" ? foot : null}</div>;
     return (
       <div lang={language} dir={dir} className="@container/quiz relative h-full min-h-0 overflow-x-clip overflow-y-auto">
-        <div className="flex min-h-full flex-col">{screen}{foot}</div>
+        <div className="flex min-h-full flex-col">{screen}{hasCustomFooter || shownPhase === "start" ? foot : null}</div>
       </div>
     );
   }
@@ -241,7 +241,7 @@ export function QuizRunner({
       <div className="h-1 w-full" style={{ background: palette.line }}>
         <div className="h-full" style={{ width: `${Math.round(progress * 100)}%`, background: palette.accent }} />
       </div>
-      <div className={`mx-auto flex w-full flex-1 flex-col px-5 pt-8 @min-[640px]/quiz:pt-14 ${clearBadge ? "pb-[calc(3.5rem+env(safe-area-inset-bottom))] @min-[640px]/quiz:pb-[calc(3rem+env(safe-area-inset-bottom))]" : "pb-8 @min-[640px]/quiz:pb-14"} ${resolved ? "max-w-xl lg:max-w-4xl" : "max-w-xl"}`}>
+      <div className={`mx-auto flex w-full flex-1 flex-col px-5 pt-8 @min-[640px]/quiz:pt-14 ${hasCustomFooter ? "pb-8 @min-[640px]/quiz:pb-14" : "pb-2 @min-[640px]/quiz:pb-4"} ${resolved ? "max-w-xl lg:max-w-4xl" : "max-w-xl"}`}>
         {theme.logoUrl ? <img src={theme.logoUrl} alt="" className="mb-8 max-h-8 w-auto max-w-full object-contain sm:max-h-9" /> : null}
         {shownPhase === "step" && step ? (
           <Question
@@ -306,6 +306,7 @@ export function QuizRunner({
         ) : null}
         {shownPhase === "thanks" ? <Thanks schema={schema} language={language} theme={theme} palette={palette} result={computed} compact={compact} estimateText={runningTotal} /> : null}
       </div>
+      {!hasCustomFooter ? foot : null}
     </div>
   );
   return stage(shell);

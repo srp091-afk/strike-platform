@@ -194,6 +194,7 @@ export type ResultRule = {
 export type ResultPreview = {
   enabled: boolean;
   template: ResultTemplate;
+  presetId?: string | null;
   loader: { enabled: boolean; durationMs: number; steps: string[] };
   currency: { symbol: string; position: "before" | "after"; decimals: number };
   eyebrow: string;
@@ -1009,9 +1010,11 @@ function readResult(value: unknown, language: SiteLanguage = "ru"): ResultPrevie
   const loader = asRecord(record.loader);
   const currency = asRecord(record.currency);
   const steps = Array.isArray(loader.steps) ? loader.steps.map((item) => text(item, "")).filter(Boolean).slice(0, 3) : [];
+  const presetId = text(record.presetId, "").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 40);
   return {
     enabled: record.enabled === true,
     template,
+    ...(presetId ? { presetId } : {}),
     loader: {
       enabled: loader.enabled !== false,
       durationMs: Math.min(2500, Math.max(800, Math.round(number(loader.durationMs, 1300)))),

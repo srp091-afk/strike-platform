@@ -227,20 +227,29 @@ export function extractQuizVariables(
 ) {
   const variables: Record<string, number> = {};
   const labels: Record<string, string> = {};
+  const stepKeys = new Set<string>();
   for (const step of schema.steps) {
     const key = step.variableKey;
     if (!key) continue;
+    stepKeys.add(key);
     const answer = answers[step.id];
     const chosen = step.options.filter((item) => answer?.optionIds?.includes(item.id));
     if (step.type === "file" || step.type === "date") {
       variables[key] = step.defaultNumericValue ?? 0;
     } else if (step.type === "range_slider" || step.type === "text_input") {
-      const direct = answer ? Number(step.type === "range_slider" ? answer.value : firstNumber(answer.text ?? "")) : NaN;
-      variables[key] = Number.isFinite(direct) ? direct : options?.useSampleFallback ? (step.defaultNumericValue ?? midpoint(step)) : 0;
+      const rawDirect = answer ? (step.type === "range_slider" ? Number(answer.value) : firstNumber(answer.text ?? "")) : null;
+      const direct = typeof rawDirect === "number" && Number.isFinite(rawDirect) ? rawDirect : NaN;
+      variables[key] = Number.isFinite(direct)
+        ? direct
+        : options?.useSampleFallback
+          ? (step.defaultNumericValue ?? midpoint(step))
+          : (step.defaultNumericValue ?? (step.type === "range_slider" ? midpoint(step) : 0));
       if (answer?.text) labels[key] = answer.text;
     } else if (step.type === "multi_choice" || step.allowMultiple === true) {
       const selected = chosen.length > 0 ? chosen : options?.useSampleFallback ? step.options.slice(0, 1) : [];
-      variables[key] = selected.reduce((sum, item) => sum + optionNumber(item, step.defaultNumericValue), 0);
+      variables[key] = selected.length > 0
+        ? selected.reduce((sum, item) => sum + optionNumber(item, step.defaultNumericValue), 0)
+        : (step.defaultNumericValue ?? 0);
       labels[key] = (chosen.length > 0 ? chosen : selected).map((item) => item.label).join(", ");
     } else {
       const option = chosen[0] ?? (options?.useSampleFallback ? step.options[Math.floor(Math.max(0, step.options.length - 1) / 2)] : undefined);
@@ -248,13 +257,16 @@ export function extractQuizVariables(
       if (option) labels[key] = option.label;
     }
   }
-  if (options?.useSampleFallback && schema.resultPreview.sampleDefaults) {
+  if (schema.resultPreview.sampleDefaults) {
     for (const [key, value] of Object.entries(schema.resultPreview.sampleDefaults)) {
-      if (variables[key] === undefined) variables[key] = value;
+      if (options?.useSampleFallback) {
+        if (variables[key] === undefined) variables[key] = value;
+      } else if (!stepKeys.has(key) && variables[key] === undefined) {
+        variables[key] = value;
+      }
     }
   }
-  const owned = new Set(schema.steps.map((step) => step.variableKey).filter((item): item is string => Boolean(item)));
-  if (!owned.has("match_count")) {
+  if (!stepKeys.has("match_count") && variables.match_count === undefined) {
     variables.match_count = Math.max((schema.resultPreview.matches?.items.length ?? 0) + 3, 6);
   }
   for (const [key, value] of Object.entries(labels)) labels[`${key}_label`] = value;
@@ -342,9 +354,16 @@ export function renderPiece(
     });
     return { text, raw: null, ok };
   }
+  if (format === "text") {
+    if (raw.startsWith("=")) {
+      const result = evaluateExpr(raw, vars);
+      return { text: result.value.toString(), raw: result.value, ok: result.ok };
+    }
+    return { text: raw, raw: null, ok: true };
+  }
   if (isMath(raw)) {
     const result = evaluateExpr(raw, vars);
-    return { text: format === "text" ? result.value.toString() : formatValue(result.value, format, currency, language), raw: result.value, ok: result.ok };
+    return { text: formatValue(result.value, format, currency, language), raw: result.value, ok: result.ok };
   }
   return { text: raw, raw: null, ok: true };
 }
@@ -476,9 +495,18 @@ export function previewFormulasOk(schema: QuizSchema) {
   const sample = computeQuizResult(schema, {}, { useSampleFallback: true });
   const preview = schema.resultPreview;
   if (!preview?.enabled) return true;
+  const tableCells = preview.table
+    ? preview.table.rows.flatMap((row) =>
+        preview.table!.columns.flatMap((column) => {
+          const val = row.cells[column.key] ?? "";
+          if (column.format === "text" && !val.trim().startsWith("=")) return [];
+          return [val];
+        }),
+      )
+    : [];
   const pieces = [
     ...preview.kpis.map((item) => item.valueExpr),
-    ...(preview.table?.rows.flatMap((row) => Object.values(row.cells)) ?? []),
+    ...tableCells,
     ...(preview.matches?.items.map((item) => item.priceExpr) ?? []),
     preview.audit?.scoreExpr ?? "",
     preview.audit?.impactExpr ?? "",
