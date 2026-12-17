@@ -5,7 +5,15 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
 
-export function GoogleSignInButton({ canProceed = true, onBlocked }: { canProceed?: boolean; onBlocked?: () => void }) {
+export function GoogleSignInButton({
+  canProceed = true,
+  nextPath = "/",
+  onBlocked,
+}: {
+  canProceed?: boolean;
+  nextPath?: string;
+  onBlocked?: () => void;
+}) {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -18,11 +26,12 @@ export function GoogleSignInButton({ canProceed = true, onBlocked }: { canProcee
     setError(null);
     setPending(true);
     try {
+      const safeNext = nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//") ? nextPath : "/";
       const supabase = createSupabaseBrowserClient();
       const { error: signInError } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: `${window.location.origin}/auth/callback`,
+          redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext)}`,
         },
       });
       if (signInError) {

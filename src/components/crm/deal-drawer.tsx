@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Copy,
   FileText,
+  Lock,
   Mail,
   MessageCircle,
   Phone,
@@ -1123,160 +1124,184 @@ export function DealDrawer({
                 ) : null}
               </div>
 
-              <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3">
-                <input
-                  value={contactName}
-                  placeholder="Имя клиента"
-                  onChange={(event) => setContactName(event.target.value)}
-                  onBlur={() => {
-                    if (contactName.trim() !== (deal.contact?.name ?? "")) {
-                      void commitContactField({ name: contactName.trim() });
-                    }
-                  }}
-                  className="h-8 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] font-medium text-zinc-950 outline-none"
-                />
-                <div className="group flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 focus-within:border-zinc-300">
-                  <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                  <input
-                    value={contactPhone}
-                    placeholder="Телефон"
-                    onChange={(event) => setContactPhone(event.target.value)}
-                    onBlur={() => {
-                      if (contactPhone.trim() !== (deal.contact?.phone ?? "")) {
-                        void commitContactField({ phone: contactPhone.trim() || null });
-                      }
-                    }}
-                    className="h-8 min-w-0 flex-1 border-0 bg-transparent text-[13px] text-zinc-900 outline-none"
-                  />
-                  {contactPhone.trim() ? (
-                    <button
-                      type="button"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => void handleCopyPhone()}
-                      aria-label={copiedPhone ? "Номер скопирован" : "Скопировать номер"}
-                      title={copiedPhone ? "Скопировано" : "Скопировать номер"}
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] transition-all ${
-                        copiedPhone
-                          ? "bg-emerald-50 font-medium text-emerald-700 opacity-100"
-                          : "text-zinc-400 opacity-0 hover:bg-zinc-100 hover:text-zinc-800 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                      }`}
-                    >
-                      {copiedPhone ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-emerald-600" />
-                          <span>Скопировано</span>
-                        </>
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  ) : null}
+              {deal.isLockedByPlan ? (
+                <div className="space-y-2.5 rounded-xl border border-rose-200/90 bg-rose-50/50 p-3.5">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-semibold text-[#cf0234]">
+                    <Lock className="h-3 w-3" />
+                    <span>Лимит 10 бесплатных заявок исчерпан</span>
+                  </span>
+                  <div className="space-y-1 select-none text-[13px] text-zinc-500 blur-[3.5px]" aria-hidden="true">
+                    <p>+7 (999) 555-35-35</p>
+                    <p>client@example.com</p>
+                  </div>
+                  <p className="text-[12px] leading-5 text-zinc-600">
+                    <span>Заявка сохранена. Подключите тариф Starter или выше, чтобы мгновенно открыть контакты этого клиента.</span>
+                  </p>
+                  <Link
+                    href="/dashboard/billing?tab=sites"
+                    className="inline-flex h-9 w-full items-center justify-center rounded-xl bg-[#cf0234] px-3 text-[12.5px] font-semibold text-white transition hover:bg-[#b8022e]"
+                  >
+                    <span>Открыть контакты — от $15/мес</span>
+                  </Link>
                 </div>
-                <label className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5">
-                  <Mail className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                  <input
-                    value={contactEmail}
-                    placeholder="Email"
-                    onChange={(event) => setContactEmail(event.target.value)}
-                    onBlur={() => {
-                      if (contactEmail.trim() !== (deal.contact?.email ?? "")) {
-                        void commitContactField({ email: contactEmail.trim() || null });
-                      }
-                    }}
-                    className="h-8 w-full border-0 bg-transparent text-[13px] text-zinc-900 outline-none"
-                  />
-                </label>
-                <label className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5">
-                  <Building2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                  <input
-                    value={contactCompany}
-                    placeholder="Компания"
-                    onChange={(event) => setContactCompany(event.target.value)}
-                    onBlur={() => {
-                      if (contactCompany.trim() !== (deal.contact?.company ?? "")) {
-                        void commitContactField({ company: contactCompany.trim() || null });
-                      }
-                    }}
-                    className="h-8 w-full border-0 bg-transparent text-[13px] text-zinc-900 outline-none"
-                  />
-                </label>
-              </div>
-
-              {digits || telegramUrl || contactPhone ? (
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap gap-1.5">
-                    {contactPhone ? (
-                      telephonyEnabled ? (
+              ) : (
+                <>
+                  <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3">
+                    <input
+                      value={contactName}
+                      placeholder="Имя клиента"
+                      onChange={(event) => setContactName(event.target.value)}
+                      onBlur={() => {
+                        if (contactName.trim() !== (deal.contact?.name ?? "")) {
+                          void commitContactField({ name: contactName.trim() });
+                        }
+                      }}
+                      className="h-8 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] font-medium text-zinc-950 outline-none"
+                    />
+                    <div className="group flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 focus-within:border-zinc-300">
+                      <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      <input
+                        value={contactPhone}
+                        placeholder="Телефон"
+                        onChange={(event) => setContactPhone(event.target.value)}
+                        onBlur={() => {
+                          if (contactPhone.trim() !== (deal.contact?.phone ?? "")) {
+                            void commitContactField({ phone: contactPhone.trim() || null });
+                          }
+                        }}
+                        className="h-8 min-w-0 flex-1 border-0 bg-transparent text-[13px] text-zinc-900 outline-none"
+                      />
+                      {contactPhone.trim() ? (
                         <button
                           type="button"
-                          disabled={callingPhone}
-                          onClick={() => {
-                            setCallStatusMsg("");
-                            setCallingPhone(true);
-                            void crmFetch("/api/crm/telephony/call", {
-                              method: "POST",
-                              body: JSON.stringify({
-                                phone: contactPhone,
-                                dealId: deal.id,
-                                contactId: deal.contactId,
-                              }),
-                            })
-                              .then(() => {
-                                setCallStatusMsg("Исходящий вызов инициирован…");
-                                bumpTimeline();
-                              })
-                              .catch((err) => {
-                                setCallStatusMsg(
-                                  err instanceof Error ? err.message : "Не удалось позвонить.",
-                                );
-                              })
-                              .finally(() => setCallingPhone(false));
-                          }}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#cf0234] px-2.5 text-[12px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-50"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => void handleCopyPhone()}
+                          aria-label={copiedPhone ? "Номер скопирован" : "Скопировать номер"}
+                          title={copiedPhone ? "Скопировано" : "Скопировать номер"}
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] transition-all ${
+                            copiedPhone
+                              ? "bg-emerald-50 font-medium text-emerald-700 opacity-100"
+                              : "text-zinc-400 opacity-0 hover:bg-zinc-100 hover:text-zinc-800 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                          }`}
                         >
-                          <Phone className="h-3.5 w-3.5" />
-                          <span>{callingPhone ? "Набор…" : "Позвонить"}</span>
+                          {copiedPhone ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-emerald-600" />
+                              <span>Скопировано</span>
+                            </>
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
                         </button>
-                      ) : (
-                        <a
-                          href={`tel:${contactPhone.replace(/\s+/g, "")}`}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-2.5 text-[12px] font-medium text-white hover:bg-zinc-800"
-                        >
-                          <Phone className="h-3.5 w-3.5" />
-                          <span>Позвонить</span>
-                        </a>
-                      )
-                    ) : null}
-                    {digits ? (
-                      <a
-                        href={`https://wa.me/${digits}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#25D366] px-2.5 text-[12px] font-medium text-white"
-                      >
-                        <MessageCircle className="h-3.5 w-3.5" />
-                        <span>WhatsApp</span>
-                      </a>
-                    ) : null}
-                    {telegramUrl ? (
-                      <a
-                        href={telegramUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#229ED9] px-2.5 text-[12px] font-medium text-white"
-                      >
-                        <MessageCircle className="h-3.5 w-3.5" />
-                        <span>Telegram</span>
-                      </a>
-                    ) : null}
+                      ) : null}
+                    </div>
+                    <label className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5">
+                      <Mail className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      <input
+                        value={contactEmail}
+                        placeholder="Email"
+                        onChange={(event) => setContactEmail(event.target.value)}
+                        onBlur={() => {
+                          if (contactEmail.trim() !== (deal.contact?.email ?? "")) {
+                            void commitContactField({ email: contactEmail.trim() || null });
+                          }
+                        }}
+                        className="h-8 w-full border-0 bg-transparent text-[13px] text-zinc-900 outline-none"
+                      />
+                    </label>
+                    <label className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5">
+                      <Building2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      <input
+                        value={contactCompany}
+                        placeholder="Компания"
+                        onChange={(event) => setContactCompany(event.target.value)}
+                        onBlur={() => {
+                          if (contactCompany.trim() !== (deal.contact?.company ?? "")) {
+                            void commitContactField({ company: contactCompany.trim() || null });
+                          }
+                        }}
+                        className="h-8 w-full border-0 bg-transparent text-[13px] text-zinc-900 outline-none"
+                      />
+                    </label>
                   </div>
-                  {callStatusMsg ? (
-                    <p className="text-[11.5px] text-zinc-600">
-                      <span>{callStatusMsg}</span>
-                    </p>
+
+                  {digits || telegramUrl || contactPhone ? (
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap gap-1.5">
+                        {contactPhone ? (
+                          telephonyEnabled ? (
+                            <button
+                              type="button"
+                              disabled={callingPhone}
+                              onClick={() => {
+                                setCallStatusMsg("");
+                                setCallingPhone(true);
+                                void crmFetch("/api/crm/telephony/call", {
+                                  method: "POST",
+                                  body: JSON.stringify({
+                                    phone: contactPhone,
+                                    dealId: deal.id,
+                                    contactId: deal.contactId,
+                                  }),
+                                })
+                                  .then(() => {
+                                    setCallStatusMsg("Исходящий вызов инициирован…");
+                                    bumpTimeline();
+                                  })
+                                  .catch((err) => {
+                                    setCallStatusMsg(
+                                      err instanceof Error ? err.message : "Не удалось позвонить.",
+                                    );
+                                  })
+                                  .finally(() => setCallingPhone(false));
+                              }}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#cf0234] px-2.5 text-[12px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-50"
+                            >
+                              <Phone className="h-3.5 w-3.5" />
+                              <span>{callingPhone ? "Набор…" : "Позвонить"}</span>
+                            </button>
+                          ) : (
+                            <a
+                              href={`tel:${contactPhone.replace(/\s+/g, "")}`}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-2.5 text-[12px] font-medium text-white hover:bg-zinc-800"
+                            >
+                              <Phone className="h-3.5 w-3.5" />
+                              <span>Позвонить</span>
+                            </a>
+                          )
+                        ) : null}
+                        {digits ? (
+                          <a
+                            href={`https://wa.me/${digits}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#25D366] px-2.5 text-[12px] font-medium text-white"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            <span>WhatsApp</span>
+                          </a>
+                        ) : null}
+                        {telegramUrl ? (
+                          <a
+                            href={telegramUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#229ED9] px-2.5 text-[12px] font-medium text-white"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            <span>Telegram</span>
+                          </a>
+                        ) : null}
+                      </div>
+                      {callStatusMsg ? (
+                        <p className="text-[11.5px] text-zinc-600">
+                          <span>{callStatusMsg}</span>
+                        </p>
+                      ) : null}
+                    </div>
                   ) : null}
-                </div>
-              ) : null}
+                </>
+              )}
             </section>
 
             <section>

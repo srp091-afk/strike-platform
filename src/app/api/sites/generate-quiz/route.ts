@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 
 import { guardModuleRoute } from "@/lib/access";
+import { assertCanCreateSite, isSiteLimitError, siteLimitErrorResponse } from "@/lib/billing/sites-entitlements";
 import { recordUserMediaAsset } from "@/lib/media/media-library-server";
 import { getOpenAI } from "@/lib/openai";
 import {
@@ -29,6 +30,12 @@ export async function POST(request: Request) {
     const gate = await guardModuleRoute("sites");
     if (!gate.ok) return gate.response;
     const userId = gate.access.userId;
+    try {
+      await assertCanCreateSite(userId);
+    } catch (limitError) {
+      if (isSiteLimitError(limitError)) return siteLimitErrorResponse(limitError);
+      throw limitError;
+    }
     const body = (await request.json()) as {
       prompt?: string;
       agentId?: string | null;

@@ -2,13 +2,14 @@
 
 import useSWR from "swr";
 
-import { SitesHub } from "@/components/sites/sites-hub";
+import { SitesHub, type SitesHubEntitlement } from "@/components/sites/sites-hub";
 import { SitesRouteSkeleton } from "@/components/route-loading-skeleton";
 import type { LandingListItem } from "@/lib/landing-types";
 import { jsonFetcher } from "@/lib/swr";
 
 type LandingsResponse = {
   landings: LandingListItem[];
+  entitlement?: SitesHubEntitlement;
 };
 
 export function FunnelsPageClient() {
@@ -24,8 +25,9 @@ export function FunnelsPageClient() {
   return (
     <SitesHub
       sites={data?.landings ?? []}
+      entitlement={data?.entitlement}
       loadError={error ? error.message : null}
-      onSites={(next) => { void mutate({ landings: next }, { revalidate: false }); }}
+      onSites={(next) => { void mutate({ ...data, landings: next }, { revalidate: false }); }}
     />
   );
 }

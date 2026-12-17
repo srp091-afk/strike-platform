@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getEffectiveUserId } from "@/lib/account-context";
+import { assertCanPublishSite, assertCanUseCustomDomain } from "@/lib/billing/sites-entitlements";
 import { compactSubdomain, hostName, isCustomSiteHost, normalizeSubdomain, subdomainFromHost } from "@/lib/sites/domains";
 import { getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { getPublicSiteUrl } from "@/lib/sites/public-url";
@@ -213,6 +214,9 @@ export async function saveQuizDraft(id: string, patch: {
     row.slug = normalized.slug;
   }
   if (patch.customDomain !== undefined && patch.customDomain !== current.customDomain) {
+    if (patch.customDomain) {
+      await assertCanUseCustomDomain(current.userId, id);
+    }
     row.custom_domain = patch.customDomain;
     row.domain_status = patch.customDomain ? "pending_dns" : "subdomain_only";
   }
@@ -225,6 +229,9 @@ export async function publishQuiz(id: string) {
   const current = await getOwnedSite(id);
   if (!current) throw new Error("Квиз не найден.");
   if (!current.subdomain) throw new Error("Сначала задайте адрес сайта.");
+  if (current.status !== "published") {
+    await assertCanPublishSite(current.userId, id);
+  }
   const admin = createSupabaseAdminClient();
   const { error } = await admin
     .from("landings")

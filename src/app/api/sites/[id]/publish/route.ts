@@ -2,6 +2,7 @@ import { connection } from "next/server";
 
 import { guardModuleRoute } from "@/lib/access";
 import { deniedStatus } from "@/lib/account-context";
+import { isSiteLimitError, siteLimitErrorResponse } from "@/lib/billing/sites-entitlements";
 import { publishQuiz, saveQuizDraft } from "@/lib/sites/store";
 import type { AnalyticsConfig, QuizSchema, SeoConfig, ThemeConfig } from "@/lib/sites/quiz-schema";
 
@@ -41,6 +42,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       publicUrl: published.publicUrl,
     });
   } catch (error) {
+    if (isSiteLimitError(error)) {
+      return siteLimitErrorResponse(error);
+    }
     console.error("publish quiz failed", error);
     const message = error instanceof Error ? error.message : "Не удалось опубликовать.";
     const missing = message === "Квиз не найден.";

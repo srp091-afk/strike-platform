@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowRightLeft, CheckCircle2, Loader2, Mail, ShieldCheck, X } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, ArrowRightLeft, CheckCircle2, Lock, Loader2, Mail, ShieldCheck, X } from "lucide-react";
 
 import { settingsInputClass, settingsLabelClass } from "@/components/sites/settings-accordion";
 import { IconSwitch } from "@/components/sites/studio-controls";
@@ -18,11 +19,13 @@ export type SiteTransferHistoryItem = {
 export function TransferSiteForm({
   siteId,
   showHistory = false,
+  canTransfer = true,
   onTransferred,
 }: {
   siteId: string;
   siteTitle?: string;
   showHistory?: boolean;
+  canTransfer?: boolean;
   onTransferred?: (item: SiteTransferHistoryItem) => void;
 }) {
   const [email, setEmail] = useState("");
@@ -34,7 +37,7 @@ export function TransferSiteForm({
   const [historyLoaded, setHistoryLoaded] = useState(false);
 
   useEffect(() => {
-    if (!showHistory) return;
+    if (!showHistory || !canTransfer) return;
     let cancelled = false;
     async function loadHistory() {
       try {
@@ -53,7 +56,7 @@ export function TransferSiteForm({
     return () => {
       cancelled = true;
     };
-  }, [showHistory, siteId]);
+  }, [canTransfer, showHistory, siteId]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -109,6 +112,37 @@ export function TransferSiteForm({
     } finally {
       setBusy(false);
     }
+  }
+
+  if (!canTransfer) {
+    return (
+      <div className="studio-ink space-y-3 rounded-xl border border-zinc-200/90 bg-white p-4">
+        <div className="flex items-start gap-3">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-zinc-100 text-zinc-700">
+            <Lock className="h-4 w-4" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="text-[13px] font-semibold text-zinc-950">
+              <span>Передача копий сайтов клиентам по email</span>
+            </p>
+            <p className="text-xs leading-5 text-zinc-600">
+              <span>
+                Отправляйте полную независимую копию сайта (сценарий, дизайн, калькулятор, медиа и SEO) на аккаунт клиента в 1 клик. Доступно на тарифе Agency.
+              </span>
+            </p>
+          </div>
+        </div>
+        <div className="flex justify-end">
+          <Link
+            href="/dashboard/billing?tab=sites"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 text-xs font-semibold text-white transition hover:bg-zinc-800"
+          >
+            <span>Перейти на Agency</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -213,9 +247,11 @@ export function TransferSiteForm({
 
 export function TransferSiteModal({
   site,
+  canTransfer = true,
   onClose,
 }: {
   site: LandingListItem;
+  canTransfer?: boolean;
   onClose: () => void;
 }) {
   useEffect(() => {
@@ -263,7 +299,7 @@ export function TransferSiteModal({
         </div>
 
         <div className="mt-4">
-          <TransferSiteForm siteId={site.id} siteTitle={site.title} />
+          <TransferSiteForm siteId={site.id} siteTitle={site.title} canTransfer={canTransfer} />
         </div>
       </div>
     </div>

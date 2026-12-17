@@ -97,6 +97,7 @@ export type CrmContact = {
   customFields: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
+  isLockedByPlan?: boolean;
 };
 
 export type CrmContactWithStats = CrmContact & {
@@ -152,6 +153,7 @@ export type CrmDeal = {
   createdAt: string;
   updatedAt: string;
   contact: CrmContact | null;
+  isLockedByPlan?: boolean;
 };
 
 export type CrmStageStats = {

@@ -21,7 +21,7 @@ async function runTests() {
     console.log(`PASS: ${name}`);
   };
 
-  // 1. Trial: CRM and Agents open; leads/ads/smm/sites locked
+  // 1. Trial: CRM, Agents, and Sites (Free tier) open; leads/ads/smm locked
   {
     const access = resolveAccess({ tier_agents: "trial", is_admin: false });
     assert.equal(access.isAdmin, false);
@@ -29,18 +29,18 @@ async function runTests() {
     assert.equal(access.maxAgents, 1);
     assert.equal(moduleAllowed(access.allowedModules, "agents"), true);
     assert.equal(moduleAllowed(access.allowedModules, "crm"), true);
+    assert.equal(moduleAllowed(access.allowedModules, "sites"), true);
     assert.equal(moduleAllowed(access.allowedModules, "leads"), false);
     assert.equal(moduleAllowed(access.allowedModules, "ads"), false);
     assert.equal(moduleAllowed(access.allowedModules, "smm"), false);
-    assert.equal(moduleAllowed(access.allowedModules, "sites"), false);
 
     const locked = lockedModuleHrefs(access.allowedModules);
     assert.equal(locked.includes("/crm"), false);
+    assert.equal(locked.includes("/funnels"), false);
     assert.equal(locked.includes("/leads"), true);
     assert.equal(locked.includes("/ads"), true);
     assert.equal(locked.includes("/smm"), true);
-    assert.equal(locked.includes("/funnels"), true);
-    pass("trial opens CRM & Agents, locks leads/ads/smm/sites");
+    pass("trial opens CRM, Agents & Sites (Free), locks leads/ads/smm");
   }
 
   // 2. Start / Pro / Agency module & feature progression
@@ -86,7 +86,7 @@ async function runTests() {
     });
     assert.equal(moduleAllowed(individual.allowedModules, "smm"), true);
     assert.equal(moduleAllowed(individual.allowedModules, "ads"), true);
-    assert.equal(moduleAllowed(individual.allowedModules, "sites"), false);
+    assert.equal(moduleAllowed(individual.allowedModules, "sites"), true);
     assert.equal(moduleAllowed(individual.allowedModules, "leads"), false);
 
     for (const unpaid of [null, undefined, "", "free", "none", "trial", "inactive", "null"]) {

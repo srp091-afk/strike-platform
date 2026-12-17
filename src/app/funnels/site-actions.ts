@@ -3,6 +3,12 @@
 import { revalidatePath } from "next/cache";
 
 import { requireModuleAccess } from "@/lib/access";
+import {
+  assertCanCreateSite,
+  getLockedSiteSubmissionIds,
+  isSiteLimitError,
+  readOwnerSitesPlan,
+} from "@/lib/billing/sites-entitlements";
 import { getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import type { AnalyticsConfig, QuizSchema, SeoConfig, ThemeConfig, ThemePreset } from "@/lib/sites/quiz-schema";
 import type { LandingListItem } from "@/lib/landing-types";
@@ -11,21 +17,53 @@ import { createBlankLanding, createBlankQuiz, createQuizSite, getOwnedSite, publ
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function createManualQuiz(title: string, preset: ThemePreset = "dark_premium", language: SiteLanguage = "ru") {
-  await requireModuleAccess("sites");
+  const access = await requireModuleAccess("sites");
+  try {
+    await assertCanCreateSite(access.userId);
+  } catch (error) {
+    if (isSiteLimitError(error)) {
+      return {
+        ok: false as const,
+        code: error.code,
+        error: error.message,
+        plan: error.plan,
+        limit: error.limit,
+        current: error.current,
+        id: null,
+      };
+    }
+    throw error;
+  }
   const lang = normalizeSiteLanguage(language);
   const dict = getSiteDictionary(lang);
   const site = await createBlankQuiz({ title: title.trim() || dict.blankQuizTitle, preset, language: lang });
   revalidatePath("/funnels");
-  return { id: site.id };
+  return { ok: true as const, id: site.id, error: null, code: null };
 }
 
 export async function createManualLanding(title: string, preset: ThemePreset = "dark_premium", language: SiteLanguage = "ru") {
-  await requireModuleAccess("sites");
+  const access = await requireModuleAccess("sites");
+  try {
+    await assertCanCreateSite(access.userId);
+  } catch (error) {
+    if (isSiteLimitError(error)) {
+      return {
+        ok: false as const,
+        code: error.code,
+        error: error.message,
+        plan: error.plan,
+        limit: error.limit,
+        current: error.current,
+        id: null,
+      };
+    }
+    throw error;
+  }
   const lang = normalizeSiteLanguage(language);
   const dict = getSiteDictionary(lang);
   const site = await createBlankLanding({ title: title.trim() || dict.blankLandingTitle, preset, language: lang });
   revalidatePath("/funnels");
-  return { id: site.id };
+  return { ok: true as const, id: site.id, error: null, code: null };
 }
 
 export async function saveQuiz(id: string, patch: {
@@ -69,11 +107,31 @@ export async function publishQuizSite(id: string) {
   }
 }
 
-export async function duplicateSite(id: string): Promise<{ ok: true; error: null; site: LandingListItem } | { ok: false; error: string; site: null }> {
+export async function duplicateSite(id: string): Promise<
+  | { ok: true; error: null; site: LandingListItem }
+  | { ok: false; error: string; code?: string; plan?: string; limit?: number; current?: number; site: null }
+> {
+  let access;
   try {
-    await requireModuleAccess("sites");
+    access = await requireModuleAccess("sites");
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Нет доступа к модулю Сайты.", site: null };
+  }
+  try {
+    await assertCanCreateSite(access.userId);
+  } catch (error) {
+    if (isSiteLimitError(error)) {
+      return {
+        ok: false,
+        code: error.code,
+        error: error.message,
+        plan: error.plan,
+        limit: error.limit,
+        current: error.current,
+        site: null,
+      };
+    }
+    throw error;
   }
   const site = await getOwnedSite(id);
   if (!site || site.siteType !== "quiz") return { ok: false, error: "Сайт не найден.", site: null };
@@ -128,6 +186,8 @@ export async function listSubmissions(id: string) {
   const site = await getOwnedSite(id);
   if (!site) return [];
   const admin = createSupabaseAdminClient();
+  const plan = await readOwnerSitesPlan(site.userId);
+  const lockedIds = await getLockedSiteSubmissionIds(admin, site.userId, plan);
   const { data, error } = await admin
     .from("site_submissions")
     .select("id, contact_name, contact_phone, contact_email, preferred_messenger, answers, calculated_result, created_at")
@@ -135,15 +195,32 @@ export async function listSubmissions(id: string) {
     .eq("user_id", site.userId)
     .order("created_at", { ascending: false })
     .limit(200);
-  if (error) {
-    const fallback = await admin
-      .from("site_submissions")
-      .select("id, contact_name, contact_phone, contact_email, preferred_messenger, answers, created_at")
-      .eq("site_id", id)
-      .eq("user_id", site.userId)
-      .order("created_at", { ascending: false })
-      .limit(200);
-    return (fallback.data ?? []).map((row) => ({ ...row, calculated_result: null }));
-  }
-  return data ?? [];
+  const rows = error
+    ? (
+        (
+          await admin
+            .from("site_submissions")
+            .select("id, contact_name, contact_phone, contact_email, preferred_messenger, answers, created_at")
+            .eq("site_id", id)
+            .eq("user_id", site.userId)
+            .order("created_at", { ascending: false })
+            .limit(200)
+        ).data ?? []
+      ).map((row) => ({ ...row, calculated_result: null }))
+    : (data ?? []);
+
+  return rows.map((row) => {
+    const rowId = typeof row.id === "string" ? row.id : "";
+    if (!rowId || !lockedIds.has(rowId)) {
+      return { ...row, isLockedByPlan: false };
+    }
+    return {
+      ...row,
+      contact_name: "Контакт скрыт",
+      contact_phone: null,
+      contact_email: null,
+      preferred_messenger: null,
+      isLockedByPlan: true,
+    };
+  });
 }

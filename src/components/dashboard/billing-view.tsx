@@ -8,7 +8,8 @@ import { useRouter } from "next/navigation";
 import { toast } from "@/components/ui/toaster";
 import { ConsentCheckbox } from "@/components/consent-checkbox";
 import { BillingPlans } from "@/components/dashboard/billing-plans";
-import { formatSc, TOP_UPS, tierLabel, type TopUp } from "@/lib/billing-catalog";
+import type { SitesBillingStatus } from "@/components/billing/sites-plans-showcase";
+import { formatSc, TOP_UPS, tierLabel, type ModuleId, type TopUp } from "@/lib/billing-catalog";
 import { TIER_LIMITS, normalizeAgentTier } from "@/lib/config/pricing";
 import { AGENT_REPLY_MIN_SC, CREDITS_EMPTY_MESSAGE } from "@/lib/credits-policy";
 import { PADDLE_CREDIT_PRICE_IDS } from "@/lib/paddle-catalog";
@@ -28,6 +29,8 @@ export type BillingData = {
   subscriptionEndsAt: string | null;
   strikeCredits: number;
   tiers: { agents: string; smm: string; ads: string; sites: string };
+  sitesStatus?: SitesBillingStatus;
+  initialTab?: ModuleId;
   isBundleActive: boolean;
   isAdmin: boolean;
   hasSubscription: boolean;
@@ -404,7 +407,11 @@ export function BillingView({ data }: { data: BillingData }) {
           </Card>
         </div>
 
-        <BillingPlans current={{ ...data.tiers, bundle: data.isBundleActive }} />
+        <BillingPlans
+          current={{ ...data.tiers, bundle: data.isBundleActive }}
+          sitesStatus={data.sitesStatus}
+          initialModule={data.initialTab}
+        />
         {/* История транзакций */}
         <section className="mt-5">
           <Card>

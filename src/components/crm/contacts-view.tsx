@@ -5,6 +5,7 @@ import {
   Building2,
   GitMerge,
   Loader2,
+  Lock,
   Mail,
   Phone,
   Plus,
@@ -13,6 +14,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { ContactMergeModal } from "@/components/crm/contact-merge-modal";
@@ -211,13 +213,35 @@ export function ContactsView({
                   className="cursor-pointer border-t border-zinc-100 transition-colors hover:bg-zinc-50/90"
                 >
                   <td className="px-4 py-3 font-medium text-zinc-950">
-                    <span>{contact.name || "Без имени"}</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>{contact.name || "Без имени"}</span>
+                      {contact.isLockedByPlan ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#cf0234]">
+                          <Lock className="h-2.5 w-2.5" />
+                          <span>Лимит 10 заявок</span>
+                        </span>
+                      ) : null}
+                    </span>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-[13px] text-zinc-600">
-                    <span>{contact.phone || "—"}</span>
+                    {contact.isLockedByPlan ? (
+                      <span className="select-none blur-[3px]" aria-hidden="true">+7 (999) 555-35-35</span>
+                    ) : (
+                      <span>{contact.phone || "—"}</span>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-[13px] text-zinc-600">
-                    <span>{contact.email || "—"}</span>
+                    {contact.isLockedByPlan ? (
+                      <Link
+                        href="/dashboard/billing?tab=sites"
+                        onClick={(event) => event.stopPropagation()}
+                        className="text-[12px] font-semibold text-[#cf0234] hover:underline"
+                      >
+                        <span>Открыть контакты — от $15/мес</span>
+                      </Link>
+                    ) : (
+                      <span>{contact.email || "—"}</span>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-[13px] text-zinc-600">
                     <span>{contact.company || "—"}</span>
@@ -460,7 +484,27 @@ function ContactDrawer({
           </div>
         ) : null}
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
+        {contact?.isLockedByPlan ? (
+          <div className="mt-5 space-y-3 rounded-2xl border border-rose-200/90 bg-rose-50/50 p-4">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-semibold text-[#cf0234]">
+              <Lock className="h-3 w-3" />
+              <span>Лимит 10 бесплатных заявок исчерпан</span>
+            </span>
+            <p className="select-none text-xs text-zinc-500 blur-[3px]" aria-hidden="true">
+              +7 (999) 555-35-35 · client@example.com
+            </p>
+            <p className="text-xs leading-5 text-zinc-600">
+              <span>Заявка сохранена в CRM. Подключите платный тариф «Сайты», чтобы мгновенно открыть контакты этого и будущих клиентов.</span>
+            </p>
+            <Link
+              href="/dashboard/billing?tab=sites"
+              className="inline-flex h-9 items-center justify-center rounded-xl bg-[#cf0234] px-4 text-xs font-semibold text-white transition hover:bg-[#b8022e]"
+            >
+              <span>Открыть контакты — от $15/мес</span>
+            </Link>
+          </div>
+        ) : (
+          <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
           <div>
             <label className="block text-[12px] font-medium text-zinc-600">Имя</label>
             <input
@@ -634,6 +678,7 @@ function ContactDrawer({
             </button>
           </div>
         </form>
+        )}
 
         {contact && deals.length > 0 ? (
           <div className="mt-7 border-t border-zinc-100 pt-5">

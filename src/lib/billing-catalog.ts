@@ -1,5 +1,6 @@
 /** Каталог модульных тарифов STRIKE и пакетов STRIKE Credits (SC). Единый источник для /pricing и /dashboard/billing. */
 
+import { PAID_SITES_PLAN_IDS, SITES_PLANS } from "@/lib/billing/sites-plans";
 import { TIER_LIMITS } from "@/lib/config/pricing";
 
 export type ModuleId = "agents" | "smm" | "ads" | "sites" | "bundle";
@@ -29,7 +30,7 @@ export const MODULE_BLURBS: Record<ModuleId, Text2> = {
   agents: { ru: "Автоматизируйте диалоги и продажи с помощью AI-агентов.", en: "Automate conversations and sales with AI agents." },
   smm: { ru: "Контент-план, AI-видео и публикации для ваших проектов.", en: "Content plans, AI video and publishing for your projects." },
   ads: { ru: "Рекламные кампании и креативы, сгенерированные AI.", en: "AI-generated ad campaigns and creatives." },
-  sites: { ru: "AI-лендинги и сайты для вашего бизнеса.", en: "AI landing pages and websites for your business." },
+  sites: { ru: "AI-квизы, лендинги, живой калькулятор и поток заявок с сайта прямо в CRM.", en: "AI quizzes, landing pages, live calculators, and leads straight into CRM." },
   bundle: { ru: "Всё включено на общем балансе STRIKE Credits.", en: "Everything included on one shared STRIKE Credits balance." },
 };
 
@@ -101,10 +102,16 @@ export const TIERS: Record<Exclude<ModuleId, "bundle">, Tier[]> = {
     },
     { id: "agency", name: "Agency", price: 149, features: [{ ru: "Безлимит проектов", en: "Unlimited projects" }, sc("12 000")] },
   ],
-  sites: [
-    { id: "basic", name: "Basic", price: 15, features: [{ ru: "1 сайт", en: "1 website" }] },
-    { id: "pro", name: "Pro", price: 29, popular: true, features: [{ ru: "3 сайта", en: "3 websites" }, sc("1 000")] },
-  ],
+  sites: PAID_SITES_PLAN_IDS.map((id) => {
+    const spec = SITES_PLANS[id];
+    return {
+      id: spec.id,
+      name: spec.name,
+      price: spec.monthlyPriceUsd,
+      ...(spec.popular ? { popular: true } : {}),
+      features: spec.features,
+    };
+  }),
 };
 
 export const BUNDLE: Tier = {

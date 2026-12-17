@@ -1,3 +1,4 @@
+import { getLockedSiteSubmissionIds, maskLockedCrmLead } from "@/lib/billing/sites-entitlements";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export const CRM_STATUSES = ["new", "in_progress", "qualified", "won", "lost"] as const;
@@ -33,6 +34,7 @@ export type CrmLead = {
   notes: string;
   createdAt: string;
   updatedAt: string;
+  isLockedByPlan?: boolean;
 };
 
 const SELECT = "id, site_id, source_type, source_title, contact_name, contact_phone, contact_email, preferred_messenger, answers, calculated_result, utm_params, bonus_title, page_url, status, deal_amount, notes, created_at, updated_at";
@@ -128,12 +130,13 @@ export async function listNewCrmCreatedAt(userId: string) {
 
 export async function listCrmLeads(userId: string, filters: { siteId?: string; from?: string }) {
   const admin = createSupabaseAdminClient();
+  const lockedIds = await getLockedSiteSubmissionIds(admin, userId);
   let query = admin.from("site_submissions").select(SELECT).eq("user_id", userId).order("created_at", { ascending: false }).limit(1000);
   if (filters.siteId) query = query.eq("site_id", filters.siteId);
   if (filters.from) query = query.gte("created_at", filters.from);
   const { data, error } = await query;
   if (error) throw new Error(error.message);
-  return (data ?? []).map(readLead);
+  return (data ?? []).map((row) => maskLockedCrmLead(readLead(row), lockedIds));
 }
 
 export async function updateCrmLead(userId: string, id: string, patch: Partial<Pick<CrmLead, "status" | "notes" | "dealAmount" | "name" | "phone" | "email" | "messenger">>) {

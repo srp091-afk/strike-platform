@@ -12,10 +12,9 @@ import {
   settingsLabelClass,
   settingsTextareaClass,
 } from "@/components/sites/settings-accordion";
+import { buildStrikeBadgeHref } from "@/lib/billing/sites-plans";
 import { getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { emptyFooter, footerLink, type QuizFooterConfig, type QuizFooterLink, type QuizSchema, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
-
-const STRIKE_URL = "https://strikeplatform.io?utm_source=powered_by";
 
 type Tone = { bg: string; fg: string; line: string; veil: string; veilLine: string };
 
@@ -54,17 +53,19 @@ export function PoweredByStrikeBadge({
   preset,
   floating = false,
   embedded = false,
+  siteSlug,
 }: {
   preset: ThemePreset;
   floating?: boolean;
   embedded?: boolean;
+  siteSlug?: string | null;
 }) {
   const tone = toneOf(preset);
   const dark = preset === "dark_premium";
   const link = (
     <StrikePoweredBadge
       theme={dark ? "dark" : "light"}
-      href={STRIKE_URL}
+      href={buildStrikeBadgeHref(siteSlug)}
       background={tone.veil}
       color={tone.fg}
     />
@@ -85,28 +86,47 @@ export function QuizSiteFooter({
   theme,
   phase,
   embedded = false,
+  hideBadge = false,
+  siteSlug,
 }: {
   schema: QuizSchema;
   theme: ThemeConfig;
   phase: "start" | "step" | "lead" | "thanks";
   embedded?: boolean;
+  hideBadge?: boolean;
+  siteSlug?: string | null;
 }) {
   const footer = schema.footer ?? emptyFooter();
   const badgePreset = framePreset(theme, schema, phase);
   if (!footer.enabled) {
+    if (hideBadge) return null;
     if (phase === "start") {
-      return <PoweredByStrikeBadge preset={badgePreset} floating embedded={embedded} />;
+      return <PoweredByStrikeBadge preset={badgePreset} floating embedded={embedded} siteSlug={siteSlug} />;
     }
     return (
       <div className="mt-auto flex w-full shrink-0 justify-center px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-6">
-        <PoweredByStrikeBadge preset={badgePreset} />
+        <PoweredByStrikeBadge preset={badgePreset} siteSlug={siteSlug} />
       </div>
     );
   }
-  return <ClientFooter footer={footer} theme={theme} embedded={embedded} language={normalizeSiteLanguage(schema.language)} />;
+  return <ClientFooter footer={footer} theme={theme} embedded={embedded} hideBadge={hideBadge} siteSlug={siteSlug} language={normalizeSiteLanguage(schema.language)} />;
 }
 
-function ClientFooter({ footer, theme, embedded, language }: { footer: QuizFooterConfig; theme: ThemeConfig; embedded: boolean; language: SiteLanguage }) {
+function ClientFooter({
+  footer,
+  theme,
+  embedded,
+  hideBadge,
+  siteSlug,
+  language,
+}: {
+  footer: QuizFooterConfig;
+  theme: ThemeConfig;
+  embedded: boolean;
+  hideBadge: boolean;
+  siteSlug?: string | null;
+  language: SiteLanguage;
+}) {
   const dict = getSiteDictionary(language);
   const tone = toneOf(theme.preset);
   const [open, setOpen] = useState<QuizFooterLink | null>(null);
@@ -154,9 +174,11 @@ function ClientFooter({ footer, theme, embedded, language }: { footer: QuizFoote
             ) : null}
           </div>
           {footer.disclaimer?.trim() ? <p className="hidden break-words text-[11px] leading-5 opacity-50 @min-[640px]/quiz:block"><span>{footer.disclaimer}</span></p> : null}
-          <div className="flex w-full justify-center border-t pt-4" style={{ borderColor: tone.line }}>
-            <PoweredByStrikeBadge preset={theme.preset} />
-          </div>
+          {!hideBadge ? (
+            <div className="flex w-full justify-center border-t pt-4" style={{ borderColor: tone.line }}>
+              <PoweredByStrikeBadge preset={theme.preset} siteSlug={siteSlug} />
+            </div>
+          ) : null}
         </div>
       </footer>
       {open ? <DocModal link={open} tone={tone} embedded={embedded} language={language} onClose={() => setOpen(null)} /> : null}

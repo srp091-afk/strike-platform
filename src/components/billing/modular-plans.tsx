@@ -3,6 +3,7 @@
 import { ArrowRight, Check, Loader2, Sparkles } from "lucide-react";
 import { useState, type CSSProperties, type MouseEvent } from "react";
 
+import { SitesPlansShowcase, type SitesBillingStatus } from "@/components/billing/sites-plans-showcase";
 import {
   BUNDLE,
   BUNDLE_SAVING,
@@ -98,6 +99,9 @@ export function ModularPlans({
   theme,
   lang = "ru",
   current,
+  sitesStatus,
+  initialModule = "agents",
+  onActiveChange,
   onSelect,
   pendingKey,
   unavailableModules = [],
@@ -105,14 +109,22 @@ export function ModularPlans({
   theme: PlansTheme;
   lang?: Lang;
   current?: CurrentPlans;
+  sitesStatus?: SitesBillingStatus;
+  initialModule?: ModuleId;
+  onActiveChange?: (id: ModuleId) => void;
   onSelect: (key: string) => void;
   pendingKey?: string | null;
   /** Модули без чекаута: кнопки неактивны и не вызывают onSelect. */
   unavailableModules?: readonly ModuleId[];
 }) {
-  const [active, setActive] = useState<ModuleId>("agents");
+  const [active, setActive] = useState<ModuleId>(initialModule);
   const th = THEMES[theme];
-  const unavailable = unavailableModules.includes(active);
+  const unavailable = active !== "sites" && unavailableModules.includes(active);
+
+  function switchTab(id: ModuleId) {
+    setActive(id);
+    onActiveChange?.(id);
+  }
 
   return (
     <div>
@@ -128,62 +140,77 @@ export function ModularPlans({
               type="button"
               role="tab"
               aria-selected={active === id}
-              onClick={() => setActive(id)}
+              onClick={() => switchTab(id)}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold transition-colors",
+                "inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold transition-colors",
                 active === id ? th.tabActive : th.tabIdle,
               )}
             >
               {id === "bundle" ? <Sparkles className="size-3.5 text-strike" strokeWidth={2.25} /> : null}
-              {MODULE_LABELS[id][lang]}
+              <span>{MODULE_LABELS[id][lang]}</span>
             </button>
           ))}
         </div>
       </div>
 
-      <p className={cn("mx-auto mt-5 max-w-xl text-center text-sm", th.muted)}>{MODULE_BLURBS[active][lang]}</p>
-      {unavailable ? (
-        <p className={cn("mx-auto mt-4 max-w-2xl rounded-xl border px-4 py-3 text-center text-sm", th.notice)}>{UI.beta[lang]}</p>
-      ) : null}
-
-      {active === "bundle" ? (
-        <div className="mx-auto mt-8 max-w-md">
-          <PlanCard
-            module="bundle"
-            tier={BUNDLE}
+      {active === "sites" ? (
+        <div className="mt-7">
+          <SitesPlansShowcase
             theme={theme}
             lang={lang}
-            hot
-            badge={BUNDLE_SAVING[lang]}
-            isCurrent={Boolean(current?.bundle)}
-            pending={pendingKey === "bundle"}
-            comingSoon={unavailable}
+            currentStatus={sitesStatus}
+            pendingKey={pendingKey}
             onSelect={onSelect}
+            onSwitchToBundle={() => switchTab("bundle")}
           />
         </div>
       ) : (
-        <div
-          className={cn(
-            "mt-8 grid items-stretch gap-5",
-            TIERS[active].length === 2 ? "mx-auto max-w-3xl md:grid-cols-2" : "lg:grid-cols-3",
+        <>
+          <p className={cn("mx-auto mt-5 max-w-xl text-center text-sm", th.muted)}>{MODULE_BLURBS[active][lang]}</p>
+          {unavailable ? (
+            <p className={cn("mx-auto mt-4 max-w-2xl rounded-xl border px-4 py-3 text-center text-sm", th.notice)}>{UI.beta[lang]}</p>
+          ) : null}
+
+          {active === "bundle" ? (
+            <div className="mx-auto mt-8 max-w-md">
+              <PlanCard
+                module="bundle"
+                tier={BUNDLE}
+                theme={theme}
+                lang={lang}
+                hot
+                badge={BUNDLE_SAVING[lang]}
+                isCurrent={Boolean(current?.bundle)}
+                pending={pendingKey === "bundle"}
+                comingSoon={unavailable}
+                onSelect={onSelect}
+              />
+            </div>
+          ) : (
+            <div
+              className={cn(
+                "mt-8 grid items-stretch gap-5",
+                TIERS[active].length === 2 ? "mx-auto max-w-3xl md:grid-cols-2" : "lg:grid-cols-3",
+              )}
+            >
+              {TIERS[active].map((tier) => (
+                <PlanCard
+                  key={tier.id}
+                  module={active}
+                  tier={tier}
+                  theme={theme}
+                  lang={lang}
+                  hot={Boolean(tier.popular)}
+                  badge={tier.popular ? UI.popular[lang] : undefined}
+                  isCurrent={current ? !current.bundle && current[active] === tier.id : false}
+                  pending={pendingKey === planKey(active, tier.id)}
+                  comingSoon={unavailable}
+                  onSelect={onSelect}
+                />
+              ))}
+            </div>
           )}
-        >
-          {TIERS[active].map((tier) => (
-            <PlanCard
-              key={tier.id}
-              module={active}
-              tier={tier}
-              theme={theme}
-              lang={lang}
-              hot={Boolean(tier.popular)}
-              badge={tier.popular ? UI.popular[lang] : undefined}
-              isCurrent={current ? !current.bundle && current[active] === tier.id : false}
-              pending={pendingKey === planKey(active, tier.id)}
-              comingSoon={unavailable}
-              onSelect={onSelect}
-            />
-          ))}
-        </div>
+        </>
       )}
     </div>
   );

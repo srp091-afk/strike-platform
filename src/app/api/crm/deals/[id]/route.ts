@@ -1,5 +1,6 @@
 import { after, connection } from "next/server";
 
+import { getLockedSiteSubmissionIds, maskLockedCrmDeal } from "@/lib/billing/sites-entitlements";
 import { dispatchCrmEvent, runStageTriggers } from "@/lib/crm/automation-server";
 import { deleteDealCore, getDealByIdCore, updateDealCore } from "@/lib/crm/core";
 import {
@@ -22,9 +23,12 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     const scopeCheck = await assertDealScopeAccess(admin, ctx, id);
     if (!scopeCheck) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
 
-    const deal = await getDealByIdCore(admin, ctx.userId, id);
+    const [deal, lockedIds] = await Promise.all([
+      getDealByIdCore(admin, ctx.userId, id),
+      getLockedSiteSubmissionIds(admin, ctx.userId),
+    ]);
     if (!deal) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
-    return Response.json({ deal });
+    return Response.json({ deal: maskLockedCrmDeal(deal, lockedIds) });
   } catch (error) {
     return crmErrorResponse(error, "Не удалось загрузить сделку.", 401);
   }

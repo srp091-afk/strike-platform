@@ -1,5 +1,6 @@
 import { after, connection } from "next/server";
 
+import { getLockedSiteSubmissionIds, maskLockedCrmDeal } from "@/lib/billing/sites-entitlements";
 import { dispatchCrmEvent, runStageTriggers } from "@/lib/crm/automation-server";
 import {
   DEFAULT_DEALS_LIMIT,
@@ -35,27 +36,36 @@ export async function GET(request: Request) {
         : "all";
 
     const admin = createSupabaseAdminClient();
-    const result = await listDealsCore(admin, ctx.userId, {
-      pipelineId: url.searchParams.get("pipelineId"),
-      view,
-      q: url.searchParams.get("q"),
-      stageId: url.searchParams.get("stageId"),
-      source: url.searchParams.get("source"),
-      tag: url.searchParams.get("tag"),
-      ownerId: url.searchParams.get("ownerId"),
-      status,
-      taskStatus,
-      dateFrom: url.searchParams.get("dateFrom"),
-      dateTo: url.searchParams.get("dateTo"),
-      limit: parseLimit(url.searchParams.get("limit"), DEFAULT_DEALS_LIMIT, MAX_DEALS_LIMIT),
-      offset: parseOffset(url.searchParams.get("offset")),
-      scopeFilter:
-        ctx.permissions.crmScope !== "all"
-          ? { crmScope: ctx.permissions.crmScope, actorId: ctx.actorId }
-          : null,
-    });
+    const [result, lockedIds] = await Promise.all([
+      listDealsCore(admin, ctx.userId, {
+        pipelineId: url.searchParams.get("pipelineId"),
+        view,
+        q: url.searchParams.get("q"),
+        stageId: url.searchParams.get("stageId"),
+        source: url.searchParams.get("source"),
+        tag: url.searchParams.get("tag"),
+        ownerId: url.searchParams.get("ownerId"),
+        status,
+        taskStatus,
+        dateFrom: url.searchParams.get("dateFrom"),
+        dateTo: url.searchParams.get("dateTo"),
+        limit: parseLimit(url.searchParams.get("limit"), DEFAULT_DEALS_LIMIT, MAX_DEALS_LIMIT),
+        offset: parseOffset(url.searchParams.get("offset")),
+        scopeFilter:
+          ctx.permissions.crmScope !== "all"
+            ? { crmScope: ctx.permissions.crmScope, actorId: ctx.actorId }
+            : null,
+      }),
+      getLockedSiteSubmissionIds(admin, ctx.userId),
+    ]);
 
-    return Response.json(result);
+    return Response.json({
+      ...result,
+      deals:
+        lockedIds.size > 0
+          ? result.deals.map((deal) => maskLockedCrmDeal(deal, lockedIds))
+          : result.deals,
+    });
   } catch (error) {
     return crmErrorResponse(error, "Не удалось загрузить сделки CRM.", 401);
   }

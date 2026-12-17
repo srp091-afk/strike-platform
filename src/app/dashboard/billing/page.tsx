@@ -6,25 +6,42 @@ import { BillingView, type BillingData } from "@/components/dashboard/billing-vi
 import { readAccess } from "@/lib/access";
 import { getAuthenticatedUserId } from "@/lib/auth-user";
 import { getBillingOverview } from "@/lib/billing";
+import { MODULE_ORDER, type ModuleId } from "@/lib/billing-catalog";
+import { readUserSitesEntitlement } from "@/lib/billing/sites-entitlements";
 import { requireWorkspaceSection } from "@/lib/workspace-guard";
 
 export const metadata: Metadata = {
   title: "Биллинг",
 };
 
-export default function BillingPage() {
+export default function BillingPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   return (
     <Suspense fallback={<div className="h-[640px] bg-black" />}>
-      <LiveBilling />
+      <LiveBilling searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function LiveBilling() {
+async function LiveBilling({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   await io();
   await requireWorkspaceSection("billing");
-  const userId = await getAuthenticatedUserId();
-  const [overview, access] = await Promise.all([getBillingOverview(userId), readAccess(userId)]);
+  const [userId, query] = await Promise.all([getAuthenticatedUserId(), searchParams]);
+  const [overview, access, sitesEntitlement] = await Promise.all([
+    getBillingOverview(userId),
+    readAccess(userId),
+    readUserSitesEntitlement(userId),
+  ]);
+
+  const rawTab = typeof query.tab === "string" ? query.tab.trim().toLowerCase() : "";
+  const initialTab: ModuleId = MODULE_ORDER.includes(rawTab as ModuleId) ? (rawTab as ModuleId) : "agents";
 
   const data: BillingData = {
     status: overview.subscriptionStatus,
@@ -32,6 +49,15 @@ async function LiveBilling() {
     subscriptionEndsAt: overview.subscriptionEndsAt,
     strikeCredits: overview.strikeCredits,
     tiers: overview.tiers,
+    sitesStatus: {
+      plan: sitesEntitlement.plan,
+      isBundleActive: sitesEntitlement.isBundleActive,
+      renewsAt: sitesEntitlement.renewsAt,
+      totalSites: sitesEntitlement.usage.totalSites,
+      maxSites: sitesEntitlement.spec.maxSites,
+      totalLeads: sitesEntitlement.usage.totalLeads,
+    },
+    initialTab,
     isBundleActive: overview.isBundleActive,
     isAdmin: access.isAdmin,
     hasSubscription: overview.hasSubscription,

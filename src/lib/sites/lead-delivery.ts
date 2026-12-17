@@ -47,6 +47,63 @@ export async function deliverSiteLead(integrations: QuizIntegrations | undefined
   await Promise.allSettled(tasks);
 }
 
+/**
+ * Уведомление-тизер для 11+ заявки на тарифе Free (без телефона, email и ответов клиента).
+ */
+export async function deliverLockedSiteLeadTeaser(
+  integrations: QuizIntegrations | undefined,
+  lead: { siteId: string; siteTitle: string },
+) {
+  const cleanTitle = lead.siteTitle.trim() || "Сайт";
+  const teaserText = `Новая заявка с сайта «${escapeHtml(cleanTitle)}»!\n\nБесплатный лимит 10 заявок исчерпан — подключите тариф Starter, чтобы мгновенно открыть контакты клиента.`;
+  const tasks: Promise<void>[] = [];
+
+  if (integrations?.telegram?.enabled && integrations.telegram.chatId.trim()) {
+    const target = integrations.telegram.chatId.trim();
+    if (/^-?\d{5,20}$/.test(target)) {
+      tasks.push(
+        sendTelegramNotification(target, teaserText).then((result) => {
+          if (!result.ok) console.error("[site-telegram-teaser]", result.error);
+        }),
+      );
+    }
+  }
+
+  if (integrations?.email?.enabled && integrations.email.recipients.trim()) {
+    const parsed = parseEmailRecipients(integrations.email.recipients);
+    const apiKey = process.env.RESEND_API_KEY?.trim() ?? "";
+    if (parsed.valid.length > 0 && apiKey) {
+      const resend = new Resend(apiKey);
+      const plain = `Новая заявка с сайта «${cleanTitle}»! Бесплатный лимит 10 заявок исчерпан — подключите тариф Starter в биллинге STRIKE, чтобы мгновенно открыть контакты клиента.`;
+      tasks.push(
+        resend.emails
+          .send({
+            from: resolveLeadsEmailFrom(),
+            to: parsed.valid,
+            subject: `Новая заявка с сайта «${cleanTitle}» (лимит 10 заявок исчерпан)`,
+            text: plain,
+            html: `<p>${plain}</p>`,
+          })
+          .then(({ error }) => {
+            if (error) console.error("[site-email-teaser]", error.message);
+          })
+          .catch((error) => {
+            console.error("[site-email-teaser]", error instanceof Error ? error.message : error);
+          }),
+      );
+    }
+  }
+
+  await Promise.allSettled(tasks);
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
 export async function sendSiteTelegram(chatId: string, lead: SiteLeadNotice, template?: string) {
   const target = chatId.trim();
   if (!/^-?\d{5,20}$/.test(target)) return { ok: false as const, error: "Chat ID выглядит неверно. Нужно число с минусом, например -1001234567890." };

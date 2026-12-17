@@ -1,12 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, ArrowRightLeft, ArrowUpRight, Check, ChevronDown, Copy, FilePlus2, Globe, Inbox, Loader2, MoreHorizontal, Settings, Trash2 } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, ArrowUpRight, Check, ChevronDown, Copy, FilePlus2, Globe, Inbox, Loader2, MoreHorizontal, Settings, Sparkles, Trash2 } from "lucide-react";
 
 import { createManualLanding, createManualQuiz, deleteSite, duplicateSite } from "@/app/funnels/site-actions";
+import { SITES_ONBOARDING_STORAGE_KEY } from "@/components/sites/sites-landing";
+import { SitesUpgradeModal, type SitesUpgradePrompt } from "@/components/sites/sites-upgrade-modal";
 import { TransferSiteModal } from "@/components/sites/transfer-site";
 import { toast } from "@/components/ui/toaster";
+import type { SitesPlanId } from "@/lib/billing/sites-plans";
 import type { LandingListItem } from "@/lib/landing-types";
 import { detectPromptLanguage, getSiteDictionary, getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
@@ -56,7 +60,30 @@ const SURFACES = {
   editorial_warm: { bg: "#F5F2EB", fg: "#1C1917", muted: "rgba(28,25,23,0.62)", veil: "rgba(245,242,235,0.88)", line: "rgba(28,25,23,0.08)" },
 } as const;
 
-export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem[]; loadError: string | null; onSites?: (next: LandingListItem[]) => void }) {
+export type SitesHubEntitlement = {
+  plan: SitesPlanId;
+  planName: string;
+  maxSites: number;
+  maxPublishedSites: number;
+  leadLimit: number | null;
+  totalSites: number;
+  publishedSites: number;
+  totalLeads: number;
+  canTransferSite: boolean;
+  canHideStrikeBadge: boolean;
+};
+
+export function SitesHub({
+  sites,
+  entitlement,
+  loadError,
+  onSites,
+}: {
+  sites: LandingListItem[];
+  entitlement?: SitesHubEntitlement;
+  loadError: string | null;
+  onSites?: (next: LandingListItem[]) => void;
+}) {
   const router = useRouter();
   const field = useRef<HTMLTextAreaElement>(null);
   const [format, setFormat] = useState<(typeof SITE_FORMATS)[number]["id"]>("quiz");
@@ -79,7 +106,9 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [target, setTarget] = useState<LandingListItem | null>(null);
   const [transferTarget, setTransferTarget] = useState<LandingListItem | null>(null);
+  const [upgradePrompt, setUpgradePrompt] = useState<SitesUpgradePrompt | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const onboardingHandledRef = useRef(false);
   if (incoming !== seen) {
     setSeen(incoming);
     setItems(sites);
@@ -131,8 +160,8 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
     if (detected) setLanguage(detected);
   }
 
-  async function generate() {
-    const text = prompt.trim();
+  async function generate(overrideText?: string) {
+    const text = (overrideText ?? prompt).trim();
     if (text.length < 8 || generating || creatingBlank || (format !== "quiz" && format !== "landing")) return;
     if (format === "landing") {
       setGenerating(true);
@@ -143,19 +172,85 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
     }
     setGenerating(true);
     setError("");
-    const response = await fetch("/api/sites/generate-quiz", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ prompt: text, preset, language }),
-    });
-    const body = (await response.json()) as { id?: string; error?: string };
-    if (!response.ok || !body.id) {
+    try {
+      const response = await fetch("/api/sites/generate-quiz", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ prompt: text, preset, language }),
+      });
+      const body = (await response.json().catch(() => null)) as {
+        id?: string;
+        code?: string;
+        error?: string;
+        plan?: string;
+        limit?: number;
+        current?: number;
+      } | null;
+      if (!response.ok || !body?.id) {
+        setGenerating(false);
+        if (response.status === 403 && body?.code) {
+          setUpgradePrompt({
+            code: body.code,
+            message: body.error || "Достигнут лимит сайтов на тарифе.",
+            plan: body.plan,
+            limit: body.limit,
+            current: body.current,
+          });
+          return;
+        }
+        setError(body?.error ?? "Не удалось собрать квиз.");
+        return;
+      }
+      router.push(`/funnels/${body.id}`);
+    } catch {
       setGenerating(false);
-      setError(body.error ?? "Не удалось собрать квиз.");
-      return;
+      setError("Ошибка сети при генерации сайта.");
     }
-    router.push(`/funnels/${body.id}`);
   }
+
+  useEffect(() => {
+    if (onboardingHandledRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    let incomingPrompt = params.get("prompt")?.trim() ?? "";
+    let shouldAutostart = params.get("autostart") === "1";
+
+    if (!incomingPrompt) {
+      try {
+        const raw = window.sessionStorage.getItem(SITES_ONBOARDING_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { prompt?: unknown; ts?: unknown };
+          const fresh = typeof parsed.ts === "number" && Date.now() - parsed.ts < 30 * 60 * 1000;
+          if (fresh && typeof parsed.prompt === "string" && parsed.prompt.trim().length >= 8) {
+            incomingPrompt = parsed.prompt.trim();
+            shouldAutostart = true;
+          }
+        }
+      } catch {
+        // Ignore broken storage payload
+      }
+    }
+
+    if (!incomingPrompt) return;
+    onboardingHandledRef.current = true;
+    try {
+      window.sessionStorage.removeItem(SITES_ONBOARDING_STORAGE_KEY);
+    } catch {
+      // Ignore unavailable storage
+    }
+
+    if (params.has("prompt") || params.has("autostart") || params.has("ref") || params.has("from")) {
+      window.history.replaceState(null, "", "/funnels");
+    }
+
+    const timer = window.setTimeout(() => {
+      updatePrompt(incomingPrompt);
+      if (shouldAutostart && incomingPrompt.length >= 8) {
+        void generate(incomingPrompt);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function blank() {
     if (generating || creatingBlank || (format !== "quiz" && format !== "landing")) return;
@@ -166,6 +261,21 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
       const result = format === "landing"
         ? await createManualLanding(dict.blankLandingTitle, preset, language)
         : await createManualQuiz(dict.blankQuizTitle, preset, language);
+      if (!result.ok || !result.id) {
+        setCreatingBlank(false);
+        if (result.code) {
+          setUpgradePrompt({
+            code: result.code,
+            message: result.error || "Достигнут лимит сайтов на тарифе.",
+            plan: result.plan,
+            limit: result.limit,
+            current: result.current,
+          });
+          return;
+        }
+        setError(result.error || "Не удалось создать сайт.");
+        return;
+      }
       router.push(format === "landing" ? `/funnels/builder?id=${result.id}` : `/funnels/${result.id}`);
     } catch (cause) {
       setCreatingBlank(false);
@@ -179,6 +289,16 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
     const result = await duplicateSite(site.id);
     setDuplicatingId(null);
     if (!result.ok || !result.site) {
+      if (!result.ok && result.code) {
+        setUpgradePrompt({
+          code: result.code,
+          message: result.error || "Достигнут лимит сайтов на тарифе.",
+          plan: result.plan,
+          limit: result.limit,
+          current: result.current,
+        });
+        return;
+      }
       toast.error(result.error || "Не удалось продублировать сайт.");
       return;
     }
@@ -202,7 +322,22 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
 
   return (
     <div className="studio-ink mx-auto w-full max-w-6xl px-6 pb-16 pt-10 text-zinc-950">
-      <h1 className="mb-7 text-[32px] font-semibold leading-tight tracking-[-0.03em] text-zinc-950 sm:text-[36px]"><span>Что запускаем?</span></h1>
+      <div className="mb-7 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-[32px] font-semibold leading-tight tracking-[-0.03em] text-zinc-950 sm:text-[36px]"><span>Что запускаем?</span></h1>
+        {entitlement ? (
+          <Link
+            href="/dashboard/billing?tab=sites"
+            className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-white px-3.5 py-1.5 text-xs font-medium text-zinc-700 shadow-2xs transition hover:border-zinc-300 hover:text-zinc-950"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[#cf0234]" />
+            <span>
+              {entitlement.plan === "free"
+                ? `Free · Сайтов: ${entitlement.totalSites}/${entitlement.maxSites} · Бесплатных заявок: ${Math.min(10, entitlement.totalLeads)}/10`
+                : `${entitlement.planName} · Сайтов: ${entitlement.totalSites}/${entitlement.maxSites} · Заявки: безлимит`}
+            </span>
+          </Link>
+        ) : null}
+      </div>
       <div className="mb-6 flex items-end gap-7 overflow-x-auto border-b border-zinc-200/80 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {ready.map((item) => {
           const active = format === item.id;
@@ -369,7 +504,8 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
         )}
       </section>
       {target ? <DeleteSiteDialog site={target} busy={deleting} onCancel={() => { if (!deleting) setTarget(null); }} onConfirm={() => void confirmDelete()} /> : null}
-      {transferTarget ? <TransferSiteModal site={transferTarget} onClose={() => setTransferTarget(null)} /> : null}
+      {transferTarget ? <TransferSiteModal site={transferTarget} canTransfer={entitlement?.canTransferSite ?? true} onClose={() => setTransferTarget(null)} /> : null}
+      {upgradePrompt ? <SitesUpgradeModal prompt={upgradePrompt} onClose={() => setUpgradePrompt(null)} /> : null}
     </div>
   );
 }

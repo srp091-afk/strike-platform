@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowLeft, ArrowRightLeft, ArrowUp, BarChart3, Bot, Check, CheckCircle2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRightLeft, ArrowUp, BarChart3, Bot, Check, CheckCircle2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Lock, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Shield, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
 import {
   DndContext,
   DragOverlay,
@@ -35,8 +35,10 @@ import { DeliveryFields, StartInspector } from "@/components/sites/start-inspect
 import { ResultInspector } from "@/components/sites/result-inspector";
 import { ConsultantSettings, HelperInspector } from "@/components/sites/consultant-inspector";
 import { TransferSiteForm } from "@/components/sites/transfer-site";
+import { SitesUpgradeModal, type SitesUpgradePrompt } from "@/components/sites/sites-upgrade-modal";
 import { saveQuiz } from "@/app/funnels/site-actions";
 import { toast as appToast } from "@/components/ui/toaster";
+import { canHideStrikeBadge, canTransferSite, canUseCustomDomain, type SitesPlanId } from "@/lib/billing/sites-plans";
 import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
 import { getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
@@ -68,7 +70,7 @@ const field = "h-11 w-full min-w-0 max-w-full rounded-xl border border-[#e4e4e7]
 const LEFT_KEY = "strike_studio_left_panel";
 const RIGHT_KEY = "strike_studio_right_panel";
 
-export function QuizStudio({ site, agents, initialPanel = "flow" }: { site: StudioSite; agents: { id: string; name: string }[]; initialPanel?: Panel }) {
+export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "free" }: { site: StudioSite; agents: { id: string; name: string }[]; initialPanel?: Panel; sitesPlan?: SitesPlanId }) {
   const [title, setTitle] = useState(stripMarkers(site.title));
   const [draft, setDraft] = useState(site.draft);
   const [theme, setTheme] = useState(site.theme);
@@ -88,6 +90,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow" }: { site: Stud
   const [publishing, setPublishing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [errorText, setErrorText] = useState("");
+  const [upgradePrompt, setUpgradePrompt] = useState<SitesUpgradePrompt | null>(null);
   const [toast, setToast] = useState<{ href: string } | null>(null);
   const [calcPreview, setCalcPreview] = useState(0);
   const [translating, setTranslating] = useState(false);
@@ -170,8 +173,18 @@ export function QuizStudio({ site, agents, initialPanel = "flow" }: { site: Stud
           headers: { "content-type": "application/json" },
           body: JSON.stringify(patch),
         });
-        const body = (await response.json().catch(() => null)) as { ok?: boolean; error?: string; publicUrl?: string; subdomain?: string } | null;
+        const body = (await response.json().catch(() => null)) as { ok?: boolean; code?: string; error?: string; publicUrl?: string; subdomain?: string; plan?: string; limit?: number; current?: number } | null;
         if (!response.ok || !body?.ok) {
+          if (response.status === 403 && body?.code) {
+            setUpgradePrompt({
+              code: body.code,
+              message: body.error || "Достигнут лимит тарифа.",
+              plan: body.plan,
+              limit: body.limit,
+              current: body.current,
+            });
+            return;
+          }
           throw new Error(body?.error || `Не удалось опубликовать (${response.status}).`);
         }
         setStatus("published");
@@ -314,6 +327,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow" }: { site: Stud
     <Settings
       siteId={site.id}
       title={title}
+      sitesPlan={sitesPlan}
       subdomain={subdomain}
       customDomain={customDomain}
       language={currentLanguage}
@@ -336,6 +350,10 @@ export function QuizStudio({ site, agents, initialPanel = "flow" }: { site: Stud
       onCopy={(slug) => void copyLink(slug)}
       footer={draft.footer ?? emptyFooter()}
       onFooter={(footer) => setDraft((current) => ({ ...current, footer }))}
+      hideStrikeBadge={Boolean(draft.hideBranding || draft.hideStrikeBadge)}
+      onHideStrikeBadge={(hide) =>
+        setDraft((current) => ({ ...current, hideBranding: hide, hideStrikeBadge: hide }))
+      }
       integrations={draft.integrations}
       onIntegrations={(integrations) => setDraft((current) => {
         if (!integrations) {
@@ -640,7 +658,19 @@ export function QuizStudio({ site, agents, initialPanel = "flow" }: { site: Stud
             <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4">
               <div className={`mx-auto flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl border border-[#e4e4e7]/80 bg-[#fff] shadow-sm ${device === "mobile" ? "max-w-[390px]" : ""}`}>
                 <div className="min-h-0 flex-1">
-                  <QuizRunner schema={draft} theme={theme} siteId={site.id} siteTitle={title} live={false} screen={walk ? undefined : screen} compact={device === "mobile"} embedded calcPreview={screen === "lead" && !walk ? calcPreview : 0} />
+                  <QuizRunner
+                    schema={draft}
+                    theme={theme}
+                    siteId={site.id}
+                    siteTitle={title}
+                    siteSlug={subdomain || site.id}
+                    hideBadge={canHideStrikeBadge(sitesPlan) && Boolean(draft.hideBranding || draft.hideStrikeBadge)}
+                    live={false}
+                    screen={walk ? undefined : screen}
+                    compact={device === "mobile"}
+                    embedded
+                    calcPreview={screen === "lead" && !walk ? calcPreview : 0}
+                  />
                 </div>
               </div>
             </main>
@@ -654,6 +684,9 @@ export function QuizStudio({ site, agents, initialPanel = "flow" }: { site: Stud
             </aside>
           ) : null}
         </div>
+      {upgradePrompt ? (
+        <SitesUpgradeModal prompt={upgradePrompt} onClose={() => setUpgradePrompt(null)} />
+      ) : null}
     </div>
   );
 }
@@ -784,6 +817,7 @@ function Design({ theme, consultant, siteId, onChange, onConsultant }: { theme: 
 function Settings(props: {
   siteId: string;
   title: string;
+  sitesPlan: SitesPlanId;
   subdomain: string;
   customDomain: string;
   language: SiteLanguage;
@@ -798,6 +832,8 @@ function Settings(props: {
   domainNote: string;
   footer: QuizSchema["footer"];
   onFooter: (footer: QuizSchema["footer"]) => void;
+  hideStrikeBadge: boolean;
+  onHideStrikeBadge: (hide: boolean) => void;
   integrations: QuizSchema["integrations"];
   onIntegrations: (integrations: QuizSchema["integrations"]) => void;
   onSubdomain: (value: string) => void;
@@ -907,17 +943,33 @@ function Settings(props: {
             </label>
 
             <label className="block">
-              <span className={settingsLabelClass}>Свой домен</span>
+              <span className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-neutral-600">Свой домен</span>
+                {!canUseCustomDomain(props.sitesPlan) ? (
+                  <Link
+                    href="/dashboard/billing?tab=sites"
+                    className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2 py-0.5 text-[10.5px] font-medium text-zinc-700 hover:bg-zinc-200"
+                  >
+                    <Lock className="h-2.5 w-2.5" />
+                    <span>Доступно с тарифа Starter →</span>
+                  </Link>
+                ) : null}
+              </span>
               <input
-                className={settingsInputClass}
+                className={`${settingsInputClass} disabled:cursor-not-allowed disabled:bg-neutral-50 disabled:text-neutral-400`}
                 value={props.customDomain}
                 placeholder="myagency.com"
+                disabled={!canUseCustomDomain(props.sitesPlan)}
                 onChange={(event) => props.onDomain(event.target.value)}
               />
               <p className="mt-1.5 text-xs leading-snug text-neutral-400">
-                <span>Подключите свой домен через CNAME-запись в DNS.</span>
+                <span>
+                  {canUseCustomDomain(props.sitesPlan)
+                    ? "Подключите свой домен через CNAME-запись в DNS."
+                    : "Подключение собственного домена и SSL открывается с тарифа Starter."}
+                </span>
               </p>
-              {props.customDomain ? (
+              {props.customDomain && canUseCustomDomain(props.sitesPlan) ? (
                 <div className="mt-2 text-xs leading-5 text-neutral-500">
                   <p><span>CNAME → cname.vercel-dns.com · A → 76.76.21.21</span></p>
                   <button
@@ -1126,6 +1178,73 @@ function Settings(props: {
         </SettingsAccordionRow>
 
         <FooterSettings footer={props.footer} onChange={props.onFooter} />
+
+        <SettingsAccordionRow
+          icon={
+            <SettingsIcon tone="bg-rose-50 text-[#cf0234]">
+              <Shield className="h-4 w-4" aria-hidden />
+            </SettingsIcon>
+          }
+          title="Брендинг STRIKE (White-label)"
+          description="Управление бейджем Powered by STRIKE на опубликованном сайте"
+          open={Boolean(openRows.branding)}
+          onToggleOpen={() => toggleRow("branding")}
+          badge={<SettingsStatusPill label="Agency" active={canHideStrikeBadge(props.sitesPlan) && props.hideStrikeBadge} />}
+        >
+          <div className="space-y-3 rounded-xl border border-neutral-200/80 bg-white p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-[13.5px] font-medium text-neutral-900">
+                    <span>Скрыть бейдж Powered by STRIKE</span>
+                  </p>
+                  <span className="rounded-full bg-zinc-900 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white">
+                    <span>Agency</span>
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-5 text-neutral-500">
+                  <span>Убирает упоминание платформы STRIKE со стартового экрана, шагов и подвала опубликованного сайта.</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={canHideStrikeBadge(props.sitesPlan) && props.hideStrikeBadge}
+                aria-label="Скрыть бейдж Powered by STRIKE"
+                disabled={!canHideStrikeBadge(props.sitesPlan)}
+                onClick={() => {
+                  if (canHideStrikeBadge(props.sitesPlan)) {
+                    props.onHideStrikeBadge(!props.hideStrikeBadge);
+                  }
+                }}
+                className={`relative mt-0.5 inline-flex h-6 w-10 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                  !canHideStrikeBadge(props.sitesPlan)
+                    ? "cursor-not-allowed bg-neutral-200 opacity-60"
+                    : props.hideStrikeBadge
+                      ? "cursor-pointer bg-[#cf0234]"
+                      : "cursor-pointer bg-neutral-300"
+                }`}
+              >
+                <span
+                  className={`h-5 w-5 rounded-full bg-white shadow-xs transition-transform ${
+                    canHideStrikeBadge(props.sitesPlan) && props.hideStrikeBadge ? "translate-x-4" : "translate-x-0"
+                  }`}
+                />
+              </button>
+            </div>
+            {!canHideStrikeBadge(props.sitesPlan) ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50 px-3 py-2 text-xs">
+                <span className="text-zinc-600">Отключение бейджа доступно на тарифе Agency.</span>
+                <Link
+                  href="/dashboard/billing?tab=sites"
+                  className="font-semibold text-[#cf0234] hover:underline"
+                >
+                  <span>Доступно на тарифе Agency →</span>
+                </Link>
+              </div>
+            ) : null}
+          </div>
+        </SettingsAccordionRow>
       </SettingsSection>
 
       <SettingsSection title="Передача сайта">
@@ -1139,8 +1258,14 @@ function Settings(props: {
           description="Независимая копия сайта по email в статусе черновика"
           open={Boolean(openRows.transfer)}
           onToggleOpen={() => toggleRow("transfer")}
+          badge={!canTransferSite(props.sitesPlan) ? <SettingsStatusPill label="Agency" plain /> : undefined}
         >
-          <TransferSiteForm siteId={props.siteId} siteTitle={props.title} showHistory />
+          <TransferSiteForm
+            siteId={props.siteId}
+            siteTitle={props.title}
+            showHistory
+            canTransfer={canTransferSite(props.sitesPlan)}
+          />
         </SettingsAccordionRow>
       </SettingsSection>
     </div>

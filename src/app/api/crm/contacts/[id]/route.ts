@@ -1,5 +1,11 @@
 import { connection } from "next/server";
 
+import {
+  getLockedCrmContactIds,
+  getLockedSiteSubmissionIds,
+  maskLockedCrmContact,
+  maskLockedCrmDeal,
+} from "@/lib/billing/sites-entitlements";
 import { deleteContactCore, getContactByIdCore, updateContactCore } from "@/lib/crm/core";
 import { requireCrmUser } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
@@ -14,9 +20,17 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     if (!isCrmUuid(id)) return Response.json({ error: "Контакт не найден." }, { status: 404 });
 
     const admin = createSupabaseAdminClient();
-    const result = await getContactByIdCore(admin, userId, id);
+    const [result, lockedSubmissionIds] = await Promise.all([
+      getContactByIdCore(admin, userId, id),
+      getLockedSiteSubmissionIds(admin, userId),
+    ]);
     if (!result) return Response.json({ error: "Контакт не найден." }, { status: 404 });
-    return Response.json(result);
+    const lockedContactIds = await getLockedCrmContactIds(admin, userId, lockedSubmissionIds);
+    return Response.json({
+      ...result,
+      contact: maskLockedCrmContact(result.contact, lockedContactIds),
+      deals: result.deals.map((deal) => maskLockedCrmDeal(deal, lockedSubmissionIds)),
+    });
   } catch (error) {
     return crmErrorResponse(error, "Не удалось загрузить контакт.", 401);
   }

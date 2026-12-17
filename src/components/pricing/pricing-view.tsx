@@ -103,7 +103,7 @@ export function PricingView() {
 
   /** Оверлей Paddle. Без сессии платёж не к чему привязать, поэтому сначала вход. */
   async function buy(key: string) {
-    if (!key.startsWith("agents_")) {
+    if (!key.startsWith("agents_") && !key.startsWith("sites_")) {
       toast.error(t.checkoutSoon);
       return;
     }

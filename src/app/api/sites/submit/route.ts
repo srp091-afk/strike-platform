@@ -2,9 +2,11 @@ import { createHash } from "node:crypto";
 
 import { after, connection } from "next/server";
 
+import { readOwnerSitesPlan } from "@/lib/billing/sites-entitlements";
+import { isSiteLeadUnlocked } from "@/lib/billing/sites-plans";
 import { ingestLeadToCrm } from "@/lib/crm/ingest";
 import { normalizeAnswers } from "@/lib/crm/leads";
-import { deliverSiteLead } from "@/lib/sites/lead-delivery";
+import { deliverLockedSiteLeadTeaser, deliverSiteLead } from "@/lib/sites/lead-delivery";
 import { computeQuizResult, type QuizAnswerInput } from "@/lib/sites/quiz-calculator";
 import { parseQuizSchema } from "@/lib/sites/quiz-schema";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -67,6 +69,12 @@ export async function POST(request: Request) {
   await admin.from("landings").update({ leads_count: Number(await countLeads(admin, siteId)) }).eq("id", siteId);
   await admin.from("site_events").insert({ site_id: siteId, event_type: "lead_submit", session_id: text(body?.sessionId).slice(0, 80) });
 
+  const [ownerPlan, totalOwnerLeads] = await Promise.all([
+    readOwnerSitesPlan(ownerId),
+    countOwnerLeads(admin, ownerId),
+  ]);
+  const leadUnlocked = isSiteLeadUnlocked(ownerPlan, totalOwnerLeads);
+
   const integrations = parseQuizSchema(site.data.draft_schema).integrations ?? schema.integrations;
   const utm = object(body?.utm);
   const notice = {
@@ -95,7 +103,10 @@ export async function POST(request: Request) {
 
   after(async () => {
     await Promise.allSettled([
-      deliverSiteLead(integrations, notice).catch((error) => console.error("[site-lead]", error instanceof Error ? error.message : error)),
+      (leadUnlocked
+        ? deliverSiteLead(integrations, notice)
+        : deliverLockedSiteLeadTeaser(integrations, { siteId, siteTitle })
+      ).catch((error) => console.error("[site-lead]", error instanceof Error ? error.message : error)),
       ingestLeadToCrm({
         userId: ownerId,
         legacyLeadId: submissionId,
@@ -124,6 +135,11 @@ export async function POST(request: Request) {
 async function countLeads(admin: ReturnType<typeof createSupabaseAdminClient>, siteId: string) {
   const { count } = await admin.from("site_submissions").select("id", { count: "exact", head: true }).eq("site_id", siteId);
   return count ?? 0;
+}
+
+async function countOwnerLeads(admin: ReturnType<typeof createSupabaseAdminClient>, userId: string) {
+  const { count } = await admin.from("site_submissions").select("id", { count: "exact", head: true }).eq("user_id", userId);
+  return count ?? 1;
 }
 
 function hashIp(value: string) {

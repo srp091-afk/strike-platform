@@ -1,4 +1,4 @@
-/** Лимиты и права доступа по тарифам. CRM и Агенты открыты всем тарифам; SMM, Ads и Сайты открываются оплатой модуля, бандлом или is_admin; Лидогенерация открыта с Start. */
+/** Лимиты и права доступа по тарифам. CRM, Агенты и Сайты (Free) открыты всем тарифам; SMM и Ads открываются оплатой модуля, бандлом или is_admin; Лидогенерация открыта с Start. */
 export type AgentTier = "trial" | "start" | "pro" | "agency";
 export type AccessModule = "agents" | "smm" | "ads" | "sites" | "crm" | "leads";
 
@@ -21,10 +21,10 @@ export type AgentTierLimits = {
 };
 
 export const TIER_LIMITS = {
-  trial: { maxAgents: 1, allowedModules: ["agents", "crm"] },
-  start: { maxAgents: 3, allowedModules: ["agents", "crm", "leads"] },
-  pro: { maxAgents: 10, allowedModules: ["agents", "crm", "leads"] },
-  agency: { maxAgents: Infinity, allowedModules: ["agents", "crm", "leads"] },
+  trial: { maxAgents: 1, allowedModules: ["agents", "crm", "sites"] },
+  start: { maxAgents: 3, allowedModules: ["agents", "crm", "leads", "sites"] },
+  pro: { maxAgents: 10, allowedModules: ["agents", "crm", "leads", "sites"] },
+  agency: { maxAgents: Infinity, allowedModules: ["agents", "crm", "leads", "sites"] },
 } as const satisfies Record<AgentTier, { maxAgents: number; allowedModules: readonly AccessModule[] }>;
 
 const AGENT_TIER_FEATURES: Record<AgentTier, AgentTierLimits> = {

@@ -12,7 +12,8 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
-import { CheckCircle2, Globe, MessageSquare, Mic, Plus, Upload, User, Webhook, XCircle } from "lucide-react";
+import { CheckCircle2, Globe, Lock, MessageSquare, Mic, Plus, Upload, User, Webhook, XCircle } from "lucide-react";
+import Link from "next/link";
 import { useState, type ReactNode } from "react";
 
 import { formatMoney, formatWhen, sourceAppearance, trafficLightInfo } from "@/components/crm/crm-api";
@@ -265,7 +266,27 @@ function DealCardBody({ deal, nowMs }: { deal: CrmDeal; nowMs: number | null }) 
         />
       </div>
 
-      {contactLine ? (
+      {deal.isLockedByPlan ? (
+        <div className="mt-2 space-y-2 rounded-lg border border-rose-200/80 bg-rose-50/50 p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1 rounded-full bg-rose-100/90 px-2 py-0.5 text-[10px] font-semibold text-[#cf0234]">
+              <Lock className="h-2.5 w-2.5" />
+              <span>Лимит 10 заявок</span>
+            </span>
+          </div>
+          <p className="select-none text-[11.5px] text-zinc-500 blur-[3px]" aria-hidden="true">
+            +7 (999) 555-35-35 · lead@mail.ru
+          </p>
+          <Link
+            href="/dashboard/billing?tab=sites"
+            onClick={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+            className="inline-flex w-full items-center justify-center rounded-lg bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-zinc-800"
+          >
+            <span>Открыть контакты — от $15/мес</span>
+          </Link>
+        </div>
+      ) : contactLine ? (
         <p className="mt-1 truncate text-[12px] text-zinc-500">
           <span>{contactLine}</span>
         </p>

@@ -4,6 +4,7 @@ import { io } from "next/cache";
 
 import { QuizStudio } from "@/components/sites/quiz-studio";
 import { listAgents } from "@/lib/agents";
+import { readUserSitesEntitlement } from "@/lib/billing/sites-entitlements";
 import { getOwnedSite } from "@/lib/sites/store";
 
 export const metadata: Metadata = { title: "Студия" };
@@ -23,10 +24,11 @@ export default async function SiteStudioPage({
   if (query.panel === "leads") redirect(`/crm?siteId=${site.id}`);
   const rawTab = (query.tab ?? query.panel ?? "").toLowerCase();
   const initialPanel = rawTab === "settings" ? "settings" : rawTab === "design" ? "design" : "flow";
-  const agents = await listAgents();
+  const [agents, entitlement] = await Promise.all([listAgents(), readUserSitesEntitlement(site.userId)]);
   return (
     <QuizStudio
       initialPanel={initialPanel}
+      sitesPlan={entitlement.plan}
       site={{
         id: site.id,
         title: site.title,

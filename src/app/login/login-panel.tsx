@@ -20,12 +20,14 @@ export function LoginPanel() {
   const searchParams = useSearchParams();
   const callbackError = searchParams.get("error");
   const authCode = searchParams.get("code");
+  const rawNext = searchParams.get("next");
+  const nextPath = rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/";
 
   // Если Supabase вернул code на /login — передаём его в обработчик, чтобы не зависать на экране входа.
   useEffect(() => {
     if (!authCode) return;
-    window.location.replace(`/auth/callback?code=${encodeURIComponent(authCode)}&next=/`);
-  }, [authCode]);
+    window.location.replace(`/auth/callback?code=${encodeURIComponent(authCode)}&next=${encodeURIComponent(nextPath)}`);
+  }, [authCode, nextPath]);
   const [email, setEmail] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +54,7 @@ export function LoginPanel() {
       const supabase = createSupabaseBrowserClient();
       const { error: otpError } = await supabase.auth.signInWithOtp({
         email: address,
-        options: { emailRedirectTo: `${window.location.origin}/auth/callback?next=/` },
+        options: { emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}` },
       });
       if (otpError) {
         setError(otpError.message);
@@ -109,7 +111,7 @@ export function LoginPanel() {
         }}
       />
 
-      <GoogleSignInButton canProceed={agreed} onBlocked={() => setConsentMissing(true)} />
+      <GoogleSignInButton canProceed={agreed} nextPath={nextPath} onBlocked={() => setConsentMissing(true)} />
 
       <div className="flex items-center gap-3" role="separator" aria-label="или">
         <span className="h-px flex-1 bg-zinc-800" />

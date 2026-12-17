@@ -1,6 +1,7 @@
 "use client";
 
-import { Loader2 } from "lucide-react";
+import { Loader2, Lock } from "lucide-react";
+import Link from "next/link";
 
 import { formatMoney, formatWhen, sourceAppearance, trafficLightInfo } from "@/components/crm/crm-api";
 import type { CrmDeal, CrmPipeline, CrmStage } from "@/lib/crm/types";
@@ -74,13 +75,32 @@ export function DealsList({
                       <p className="font-medium text-zinc-950">
                         <span>{deal.title}</span>
                       </p>
-                      <p className="mt-0.5 text-[12px] text-zinc-500">
-                        <span>
-                          {[deal.contact?.name, deal.contact?.phone, deal.contact?.email]
-                            .filter(Boolean)
-                            .join(" · ") || "Без контакта"}
-                        </span>
-                      </p>
+                      {deal.isLockedByPlan ? (
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <span className="select-none text-[12px] text-zinc-500 blur-[3px]" aria-hidden="true">
+                            +7 (999) 555-35-35
+                          </span>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#cf0234]">
+                            <Lock className="h-2.5 w-2.5" />
+                            <span>Лимит 10 бесплатных заявок исчерпан</span>
+                          </span>
+                          <Link
+                            href="/dashboard/billing?tab=sites"
+                            onClick={(event) => event.stopPropagation()}
+                            className="text-[11.5px] font-semibold text-[#cf0234] hover:underline"
+                          >
+                            <span>Открыть контакты — от $15/мес</span>
+                          </Link>
+                        </div>
+                      ) : (
+                        <p className="mt-0.5 text-[12px] text-zinc-500">
+                          <span>
+                            {[deal.contact?.name, deal.contact?.phone, deal.contact?.email]
+                              .filter(Boolean)
+                              .join(" · ") || "Без контакта"}
+                          </span>
+                        </p>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 align-top font-semibold text-zinc-950">
                       <span>{deal.amount > 0 ? formatMoney(deal.amount, deal.currency) : "—"}</span>
@@ -184,13 +204,32 @@ export function DealsList({
                     <p className="font-medium text-zinc-950">
                       <span>{deal.title}</span>
                     </p>
-                    <p className="mt-0.5 text-[12px] text-zinc-500">
-                      <span>
-                        {[deal.contact?.name, deal.contact?.phone, deal.contact?.email]
-                          .filter(Boolean)
-                          .join(" · ") || "Без контакта"}
-                      </span>
-                    </p>
+                    {deal.isLockedByPlan ? (
+                      <div className="mt-1 flex flex-wrap items-center gap-2">
+                        <span className="select-none text-[12px] text-zinc-500 blur-[3px]" aria-hidden="true">
+                          +7 (999) 555-35-35
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#cf0234]">
+                          <Lock className="h-2.5 w-2.5" />
+                          <span>Лимит 10 бесплатных заявок исчерпан</span>
+                        </span>
+                        <Link
+                          href="/dashboard/billing?tab=sites"
+                          onClick={(event) => event.stopPropagation()}
+                          className="text-[11.5px] font-semibold text-[#cf0234] hover:underline"
+                        >
+                          <span>Открыть контакты — от $15/мес</span>
+                        </Link>
+                      </div>
+                    ) : (
+                      <p className="mt-0.5 text-[12px] text-zinc-500">
+                        <span>
+                          {[deal.contact?.name, deal.contact?.phone, deal.contact?.email]
+                            .filter(Boolean)
+                            .join(" · ") || "Без контакта"}
+                        </span>
+                      </p>
+                    )}
                   </td>
                   <td className="px-4 py-3 align-top" onClick={(event) => event.stopPropagation()}>
                     <select

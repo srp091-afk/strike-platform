@@ -33,6 +33,8 @@ export function QuizRunner({
   theme,
   siteId,
   siteTitle = "",
+  siteSlug,
+  hideBadge = false,
   live = false,
   screen,
   compact = false,
@@ -43,6 +45,8 @@ export function QuizRunner({
   theme: ThemeConfig;
   siteId?: string;
   siteTitle?: string;
+  siteSlug?: string | null;
+  hideBadge?: boolean;
   live?: boolean;
   screen?: string;
   compact?: boolean;
@@ -216,7 +220,7 @@ export function QuizRunner({
   const tone = noteTone(theme.preset);
   const shellClass = `${embedded ? "relative flex min-h-full min-w-0 flex-1 flex-col overflow-x-clip" : "relative flex min-h-[100svh] flex-col overflow-x-clip"} quiz-canvas`;
   const canvas = canvasStyle(theme, palette);
-  const foot = <QuizSiteFooter schema={schema} theme={theme} phase={shownPhase} embedded={embedded} />;
+  const foot = <QuizSiteFooter schema={schema} theme={theme} phase={shownPhase} embedded={embedded} hideBadge={hideBadge} siteSlug={siteSlug} />;
   const hasCustomFooter = schema.footer?.enabled === true;
   function stage(screen: ReactNode) {
     if (!embedded) return <div lang={language} dir={dir} className="@container/quiz overflow-x-clip">{screen}{hasCustomFooter || shownPhase === "start" ? foot : null}</div>;

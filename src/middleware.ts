@@ -87,8 +87,9 @@ export async function middleware(request: NextRequest) {
     pathname === "/refund" ||
     pathname === "/manifest.webmanifest" ||
     pathname === "/robots.txt" ||
-    // Публичная маркетинговая страница тарифов.
+    // Публичная маркетинговая страница тарифов и посадочная страница конструктора сайтов.
     pathname === "/pricing" ||
+    pathname === "/sites" ||
     pathname === "/api/webhooks" ||
     pathname.startsWith("/api/webhooks/") ||
     // Вебхук Telegram-бота поддержки: публичный вход, защищён X-Telegram-Bot-Api-Secret-Token.
@@ -130,10 +131,12 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  // Если пользователь уже залогинен и идет на /login -> на /agents
+  // Если пользователь уже залогинен и идет на /login -> на безопасный ?next или на /agents
   if (user && pathname === "/login") {
-    const url = request.nextUrl.clone();
-    url.pathname = "/agents";
+    const rawNext = request.nextUrl.searchParams.get("next");
+    const safeNext = rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : null;
+    const url = safeNext ? new URL(safeNext, request.url) : request.nextUrl.clone();
+    if (!safeNext) url.pathname = "/agents";
     return NextResponse.redirect(url);
   }
 

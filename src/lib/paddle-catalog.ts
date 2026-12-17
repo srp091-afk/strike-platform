@@ -61,8 +61,66 @@ export const PADDLE_PLANS: Record<string, PaddlePlan> = {
   ads_start: { priceId: "pri_ads_start", credits: 1500, usd: 29, patch: { tier_ads: "start" } },
   ads_pro: { priceId: "pri_ads_pro", credits: 4000, usd: 59, patch: { tier_ads: "pro" } },
   ads_agency: { priceId: "pri_ads_agency", credits: 12000, usd: 149, patch: { tier_ads: "agency" } },
-  sites_basic: { priceId: "pri_sites_basic", credits: 0, usd: 15, patch: { tier_sites: "basic" } },
-  sites_pro: { priceId: "pri_sites_pro", credits: 1000, usd: 29, patch: { tier_sites: "pro" } },
+  sites_starter_monthly: {
+    priceId: paddlePrice(
+      process.env.PADDLE_PRICE_SITES_STARTER_MONTHLY,
+      process.env.NEXT_PUBLIC_PADDLE_PRICE_SITES_STARTER_MONTHLY,
+      "NEXT_PUBLIC_PADDLE_PRICE_SITES_STARTER_MONTHLY",
+    ),
+    credits: 500,
+    usd: 19,
+    patch: { tier_sites: "starter" },
+  },
+  sites_starter_yearly: {
+    priceId: paddlePrice(
+      process.env.PADDLE_PRICE_SITES_STARTER_YEARLY,
+      process.env.NEXT_PUBLIC_PADDLE_PRICE_SITES_STARTER_YEARLY,
+      "NEXT_PUBLIC_PADDLE_PRICE_SITES_STARTER_YEARLY",
+    ),
+    credits: 500,
+    usd: 180,
+    patch: { tier_sites: "starter" },
+  },
+  sites_pro_monthly: {
+    priceId: paddlePrice(
+      process.env.PADDLE_PRICE_SITES_PRO_MONTHLY,
+      process.env.NEXT_PUBLIC_PADDLE_PRICE_SITES_PRO_MONTHLY,
+      "NEXT_PUBLIC_PADDLE_PRICE_SITES_PRO_MONTHLY",
+    ),
+    credits: 2000,
+    usd: 39,
+    patch: { tier_sites: "pro" },
+  },
+  sites_pro_yearly: {
+    priceId: paddlePrice(
+      process.env.PADDLE_PRICE_SITES_PRO_YEARLY,
+      process.env.NEXT_PUBLIC_PADDLE_PRICE_SITES_PRO_YEARLY,
+      "NEXT_PUBLIC_PADDLE_PRICE_SITES_PRO_YEARLY",
+    ),
+    credits: 2000,
+    usd: 372,
+    patch: { tier_sites: "pro" },
+  },
+  sites_agency_monthly: {
+    priceId: paddlePrice(
+      process.env.PADDLE_PRICE_SITES_AGENCY_MONTHLY,
+      process.env.NEXT_PUBLIC_PADDLE_PRICE_SITES_AGENCY_MONTHLY,
+      "NEXT_PUBLIC_PADDLE_PRICE_SITES_AGENCY_MONTHLY",
+    ),
+    credits: 6000,
+    usd: 89,
+    patch: { tier_sites: "agency" },
+  },
+  sites_agency_yearly: {
+    priceId: paddlePrice(
+      process.env.PADDLE_PRICE_SITES_AGENCY_YEARLY,
+      process.env.NEXT_PUBLIC_PADDLE_PRICE_SITES_AGENCY_YEARLY,
+      "NEXT_PUBLIC_PADDLE_PRICE_SITES_AGENCY_YEARLY",
+    ),
+    credits: 6000,
+    usd: 852,
+    patch: { tier_sites: "agency" },
+  },
   bundle: {
     priceId: "pri_bundle",
     credits: 15000,
@@ -86,16 +144,19 @@ export function creditPackByPriceId(priceId: string): { credits: number; usd: nu
 }
 
 /** Старые цены AI-Агентов. Продление по ним начисляет прежние SC, пока подписка не переведена на новую цену. */
-const LEGACY_AGENT_PLANS: PaddlePlan[] = [
+const LEGACY_EXTRA_PLANS: PaddlePlan[] = [
   { priceId: "pri_agents_start", credits: 2500, usd: 29, patch: { tier_agents: "start" } },
   { priceId: "pri_agents_pro", credits: 8000, usd: 79, patch: { tier_agents: "pro" } },
   { priceId: "pri_agents_agency", credits: 25000, usd: 199, patch: { tier_agents: "agency" } },
+  { priceId: "pri_sites_basic", credits: 0, usd: 15, patch: { tier_sites: "starter" } },
+  { priceId: "pri_sites_pro", credits: 1000, usd: 29, patch: { tier_sites: "pro" } },
 ];
 
 export function planByPriceId(priceId: string): PaddlePlan | null {
+  if (!priceId || !priceId.startsWith("pri_")) return null;
   return (
     Object.values(PADDLE_PLANS).find((plan) => plan.priceId === priceId) ??
-    LEGACY_AGENT_PLANS.find((plan) => plan.priceId === priceId) ??
+    LEGACY_EXTRA_PLANS.find((plan) => plan.priceId === priceId) ??
     null
   );
 }
@@ -110,8 +171,12 @@ const PLAN_LABELS: Record<string, string> = {
   ads_start: "STRIKE Ads Start",
   ads_pro: "STRIKE Ads Pro",
   ads_agency: "STRIKE Ads Agency",
-  sites_basic: "STRIKE Sites Basic",
-  sites_pro: "STRIKE Sites Pro",
+  sites_starter_monthly: "STRIKE Sites Starter",
+  sites_starter_yearly: "STRIKE Sites Starter (Год)",
+  sites_pro_monthly: "STRIKE Sites Pro",
+  sites_pro_yearly: "STRIKE Sites Pro (Год)",
+  sites_agency_monthly: "STRIKE Sites Agency",
+  sites_agency_yearly: "STRIKE Sites Agency (Год)",
   bundle: "STRIKE Business",
 };
 
@@ -119,6 +184,8 @@ const LEGACY_LABELS: Record<string, string> = {
   pri_agents_start: "STRIKE Start",
   pri_agents_pro: "STRIKE Pro",
   pri_agents_agency: "STRIKE Agency",
+  pri_sites_basic: "STRIKE Sites Basic",
+  pri_sites_pro: "STRIKE Sites Pro",
 };
 
 /** Название строки в истории оплат: тариф или пакет кредитов. */

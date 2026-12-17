@@ -23,10 +23,21 @@ export function siteMetadata(site: SiteRecord | null): Metadata {
   };
 }
 
-export function PublishedSite({ site, live }: { site: SiteRecord; live: boolean }) {
+export function PublishedSite({
+  site,
+  live,
+  hideBadge = false,
+  siteSlug,
+}: {
+  site: SiteRecord;
+  live: boolean;
+  hideBadge?: boolean;
+  siteSlug?: string | null;
+}) {
   const language = normalizeSiteLanguage(site.language);
   const dir = getSiteDirection(language);
   const dict = getSiteDictionary(language);
+  const resolvedSlug = siteSlug ?? site.subdomain ?? site.slug;
   if (!live || site.status === "paused") {
     return (
       <main lang={language} dir={dir} className="grid min-h-screen place-items-center bg-[#fafafa] px-6 text-center text-[#09090b]">
@@ -35,7 +46,7 @@ export function PublishedSite({ site, live }: { site: SiteRecord; live: boolean 
           <h1 className="text-3xl font-semibold"><span>{site.status === "paused" ? dict.sitePaused : dict.siteUnpublished}</span></h1>
           <p className="mt-3 text-sm text-[#52525b]"><span>{site.title}</span></p>
         </div>
-        <PoweredByStrikeBadge preset="light_minimal" floating />
+        {!hideBadge ? <PoweredByStrikeBadge preset="light_minimal" floating siteSlug={resolvedSlug} /> : null}
       </main>
     );
   }
@@ -44,7 +55,15 @@ export function PublishedSite({ site, live }: { site: SiteRecord; live: boolean 
       <>
         <SiteLanguageSync lang={language} />
         <Pixels site={site} />
-        <QuizRunner schema={site.published} theme={site.theme} siteId={site.id} siteTitle={site.title} live />
+        <QuizRunner
+          schema={site.published}
+          theme={site.theme}
+          siteId={site.id}
+          siteTitle={site.title}
+          siteSlug={resolvedSlug}
+          hideBadge={hideBadge}
+          live
+        />
       </>
     );
   }
@@ -52,7 +71,7 @@ export function PublishedSite({ site, live }: { site: SiteRecord; live: boolean 
     return (
       <>
         <LandingBridge id={site.id} />
-        <PoweredByStrikeBadge preset="light_minimal" floating />
+        {!hideBadge ? <PoweredByStrikeBadge preset="light_minimal" floating siteSlug={resolvedSlug} /> : null}
       </>
     );
   }

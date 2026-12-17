@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { promises as dns } from "node:dns";
 
 import { guardModuleRoute } from "@/lib/access";
+import { assertCanUseCustomDomain, isSiteLimitError } from "@/lib/billing/sites-entitlements";
 import { normalizeCustomDomain } from "@/lib/sites/domains";
 import { getOwnedSite } from "@/lib/sites/store";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -14,6 +15,7 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
     if (!gate.ok) return gate.response;
     const site = await getOwnedSite(id);
     if (!site?.customDomain) return Response.json({ ok: false, status: "error", detail: "Сначала сохраните домен." }, { status: 400 });
+    await assertCanUseCustomDomain(site.userId, id);
     const domain = normalizeCustomDomain(site.customDomain);
     if (!domain.ok) return Response.json({ ok: false, status: "error", detail: domain.reason }, { status: 400 });
     const matched = await dnsMatches(domain.domain);
@@ -26,6 +28,9 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
       detail: matched ? "DNS указывает на STRIKE." : "Запись ещё не видна. Подождите и проверьте снова.",
     });
   } catch (error) {
+    if (isSiteLimitError(error)) {
+      return Response.json({ ok: false, code: error.code, status: "error", detail: error.message }, { status: 403 });
+    }
     return Response.json({ ok: false, status: "error", detail: error instanceof Error ? error.message : "Проверка не удалась." }, { status: 500 });
   }
 }

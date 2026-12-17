@@ -280,6 +280,7 @@ export type QuizSchema = {
   resultPreview: ResultPreview;
   consultant: QuizConsultant;
   hideBranding: boolean;
+  hideStrikeBadge?: boolean;
   footer: QuizFooterConfig;
   /** Уведомления о заявке. Нет объекта — старые квизы просто сохраняют лид в CRM. */
   integrations?: QuizIntegrations;
@@ -413,6 +414,7 @@ export function blankQuiz(title?: string, language: SiteLanguage = "ru"): QuizSc
       primaryAction: { label: "", url: "", type: "none" },
     },
     hideBranding: false,
+    hideStrikeBadge: false,
     footer: emptyFooter(),
     resultPreview: disabledResult(lang),
     consultant: defaultConsultant(false, lang),
@@ -478,7 +480,8 @@ export function parseQuizSchema(value: unknown, fallbackLanguage?: SiteLanguage)
     thankYouScreen: readThanks(record.thankYouScreen, fallback.thankYouScreen),
     resultPreview: readResult(record.resultPreview, language),
     consultant: readConsultant(record.consultant, language),
-    hideBranding: record.hideBranding === true,
+    hideBranding: record.hideBranding === true || record.hideStrikeBadge === true,
+    hideStrikeBadge: record.hideBranding === true || record.hideStrikeBadge === true,
     footer: readFooter(record.footer, language),
     ...optionalIntegrations(record.integrations),
   };

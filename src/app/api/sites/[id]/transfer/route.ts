@@ -2,6 +2,8 @@ import { revalidatePath } from "next/cache";
 import { connection } from "next/server";
 
 import { guardModuleRoute } from "@/lib/access";
+import { readOwnerSitesPlan } from "@/lib/billing/sites-entitlements";
+import { canTransferSite } from "@/lib/billing/sites-plans";
 import { isMissingMediaLibraryTableError } from "@/lib/media/media-library";
 import { compactSubdomain, normalizeSubdomain } from "@/lib/sites/domains";
 import {
@@ -111,6 +113,18 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!gate.ok) return gate.response;
 
   const ownerUserId = gate.access.userId;
+  const senderPlan = await readOwnerSitesPlan(ownerUserId);
+  if (!canTransferSite(senderPlan)) {
+    return Response.json(
+      {
+        ok: false,
+        code: "TRANSFER_REQUIRES_AGENCY",
+        error: "Передача копий сайтов по email доступна на тарифе Agency.",
+      },
+      { status: 403 },
+    );
+  }
+
   const body = (await request.json().catch(() => null)) as {
     recipientEmail?: unknown;
     includeIntegrations?: unknown;

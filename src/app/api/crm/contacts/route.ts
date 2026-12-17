@@ -1,6 +1,11 @@
 import { connection } from "next/server";
 
 import {
+  getLockedCrmContactIds,
+  getLockedSiteSubmissionIds,
+  maskLockedCrmContact,
+} from "@/lib/billing/sites-entitlements";
+import {
   DEFAULT_CONTACTS_LIMIT,
   MAX_CONTACTS_LIMIT,
   createContactCore,
@@ -19,13 +24,23 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const admin = createSupabaseAdminClient();
 
-    const result = await listContactsCore(admin, userId, {
-      q: url.searchParams.get("q"),
-      limit: parseLimit(url.searchParams.get("limit"), DEFAULT_CONTACTS_LIMIT, MAX_CONTACTS_LIMIT),
-      offset: parseOffset(url.searchParams.get("offset")),
-    });
+    const [result, lockedSubmissionIds] = await Promise.all([
+      listContactsCore(admin, userId, {
+        q: url.searchParams.get("q"),
+        limit: parseLimit(url.searchParams.get("limit"), DEFAULT_CONTACTS_LIMIT, MAX_CONTACTS_LIMIT),
+        offset: parseOffset(url.searchParams.get("offset")),
+      }),
+      getLockedSiteSubmissionIds(admin, userId),
+    ]);
+    const lockedContactIds = await getLockedCrmContactIds(admin, userId, lockedSubmissionIds);
 
-    return Response.json(result);
+    return Response.json({
+      ...result,
+      contacts:
+        lockedContactIds.size > 0
+          ? result.contacts.map((contact) => maskLockedCrmContact(contact, lockedContactIds))
+          : result.contacts,
+    });
   } catch (error) {
     return crmErrorResponse(error, "Не удалось загрузить контакты CRM.", 401);
   }

@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 
 import { guardModuleRoute } from "@/lib/access";
+import { assertCanCreateSite, isSiteLimitError, siteLimitErrorResponse } from "@/lib/billing/sites-entitlements";
 import { getLanding, saveLanding } from "@/lib/landings";
 import { normalizeLandingPreset, type LandingDocument, type LandingThemePreset } from "@/lib/landing-types";
 import { getOpenAI } from "@/lib/openai";
@@ -38,6 +39,14 @@ export async function POST(request: NextRequest) {
     const existing = body.landingId ? await getLanding(body.landingId) : null;
     if (body.landingId && !existing) {
       return Response.json({ error: "Воронка не найдена." }, { status: 404 });
+    }
+    if (!existing) {
+      try {
+        await assertCanCreateSite(userId);
+      } catch (limitError) {
+        if (isSiteLimitError(limitError)) return siteLimitErrorResponse(limitError);
+        throw limitError;
+      }
     }
     const language = normalizeSiteLanguage(body.language ?? existing?.document.language);
     const preset = normalizeLandingPreset(body.preset ?? existing?.document.preset ?? "light_minimal");
