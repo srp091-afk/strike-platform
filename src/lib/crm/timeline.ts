@@ -8,6 +8,11 @@ import {
   isCrmUuid,
   normalizeAmount,
 } from "@/lib/crm/normalize";
+import {
+  computeTimelineCounts,
+  filterTimelineItems,
+  matchesTimelineFilter,
+} from "@/lib/crm/timeline-filters";
 import type {
   CrmActivityRecord,
   CrmActivityType,
@@ -22,11 +27,13 @@ import type {
 } from "@/lib/crm/timeline-types";
 import { CRM_ACTIVITY_TYPES, CRM_TIMELINE_FILTERS } from "@/lib/crm/timeline-types";
 
+export { computeTimelineCounts, filterTimelineItems, matchesTimelineFilter };
+
 export const CRM_ATTACHMENTS_BUCKET = "crm_attachments";
 export const MAX_CRM_FILE_BYTES = 20 * 1024 * 1024;
 export const MAX_CRM_VOICE_NOTE_BYTES = 15 * 1024 * 1024;
 export const DEFAULT_TIMELINE_LIMIT = 60;
-export const MAX_TIMELINE_LIMIT = 150;
+export const MAX_TIMELINE_LIMIT = 300;
 
 const BOT_CONTROL_MARKERS = new Set([
   "strike:bot:on",
@@ -493,42 +500,9 @@ export function mergeAndFilterTimeline(input: {
     return a.id.localeCompare(b.id);
   });
 
-  const matchesFilter = (item: CrmTimelineItem, filter: CrmTimelineFilter): boolean => {
-    if (filter === "all") return true;
-    if (filter === "chats") return item.kind === "chat_message";
-    if (filter === "calls") return item.kind === "call";
-    if (filter === "notes") {
-      return (
-        item.kind === "activity" &&
-        (item.activityType === "note_text" || item.activityType === "note_voice")
-      );
-    }
-    if (filter === "files") {
-      return item.kind === "activity" && item.activityType === "file";
-    }
-    if (filter === "system") {
-      return (
-        item.kind === "activity" &&
-        (item.activityType === "stage_change" ||
-          item.activityType === "deal_created" ||
-          item.activityType === "task_created" ||
-          item.activityType === "task_done" ||
-          item.activityType === "automation_notice")
-      );
-    }
-    return true;
-  };
+  const countsByFilter = computeTimelineCounts(allItems);
 
-  const countsByFilter: CrmTimelineCounts = {
-    all: allItems.length,
-    chats: allItems.filter((item) => matchesFilter(item, "chats")).length,
-    calls: allItems.filter((item) => matchesFilter(item, "calls")).length,
-    notes: allItems.filter((item) => matchesFilter(item, "notes")).length,
-    files: allItems.filter((item) => matchesFilter(item, "files")).length,
-    system: allItems.filter((item) => matchesFilter(item, "system")).length,
-  };
-
-  const filtered = allItems.filter((item) => matchesFilter(item, input.filter));
+  const filtered = allItems.filter((item) => matchesTimelineFilter(item, input.filter));
   const sliced = filtered.length > input.limit ? filtered.slice(-input.limit) : filtered;
 
   return {

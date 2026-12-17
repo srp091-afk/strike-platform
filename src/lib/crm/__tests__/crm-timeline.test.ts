@@ -11,6 +11,10 @@ import {
   validateCrmFileUpload,
   validateCrmVoiceUpload,
 } from "@/lib/crm/timeline";
+import {
+  filterTimelineItems,
+  getChatSummaryForFeed,
+} from "@/lib/crm/timeline-filters";
 import type { CrmActivityRecord } from "@/lib/crm/timeline-types";
 
 type Row = Record<string, unknown>;
@@ -321,12 +325,47 @@ async function runTests() {
     assert.equal(mergedAll.latestAiSummary?.sections.need, "Автоматизация продаж");
     assert.deepEqual(mergedAll.countsByFilter, {
       all: 5,
+      feed: 4,
       chats: 1,
       calls: 1,
       notes: 1,
       files: 1,
+      events: 1,
       system: 1,
     });
+
+    // Feed tab excludes chat messages, keeps calls/notes/files/events
+    const feedOnly = filterTimelineItems(mergedAll.items, "feed");
+    assert.deepEqual(
+      feedOnly.map((i) => i.id),
+      ["act-created", "act-call", "act-note", "act-file"],
+    );
+
+    const chatsOnly = filterTimelineItems(mergedAll.items, "chats");
+    assert.deepEqual(
+      chatsOnly.map((i) => i.id),
+      ["chat:msg-1"],
+    );
+
+    const callsOnly = filterTimelineItems(mergedAll.items, "calls");
+    assert.deepEqual(
+      callsOnly.map((i) => i.id),
+      ["act-call"],
+    );
+
+    const eventsOnly = filterTimelineItems(mergedAll.items, "events");
+    assert.deepEqual(
+      eventsOnly.map((i) => i.id),
+      ["act-created"],
+    );
+
+    const chatSummary = getChatSummaryForFeed(mergedAll.items);
+    assert.ok(chatSummary);
+    assert.equal(chatSummary.count, 1);
+    assert.equal(chatSummary.provider, "whatsapp");
+    assert.equal(chatSummary.conversationId, CONV_ID);
+    assert.equal(chatSummary.lastMessageBody, "Здравствуйте, сколько стоит?");
+    assert.equal(getChatSummaryForFeed(feedOnly), null);
 
     const notesOnly = mergeAndFilterTimeline({
       activities,
@@ -356,6 +395,7 @@ async function runTests() {
       amount: 1500,
     });
 
+    assert.equal(deal.currency, "USD");
     assert.equal(db.crm_activities.length, 1);
     assert.equal(db.crm_activities[0]!.type, "deal_created");
     assert.equal(db.crm_activities[0]!.deal_id, deal.id);

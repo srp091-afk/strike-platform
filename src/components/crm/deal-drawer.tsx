@@ -17,12 +17,12 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { crmFetch, formatTaskDueShort, sourceAppearance, taskTypeLabel, trafficLightInfo } from "@/components/crm/crm-api";
 import { CustomFieldsEditor } from "@/components/crm/custom-fields-editor";
 import { TaskCompleteModal } from "@/components/crm/task-complete-modal";
-import { DealComposer } from "@/components/crm/timeline/deal-composer";
+import { DealComposer, type DealComposerHandle } from "@/components/crm/timeline/deal-composer";
 import { DealTimeline } from "@/components/crm/timeline/deal-timeline";
 import type {
   CrmFieldDefinition,
@@ -31,13 +31,17 @@ import type {
   CrmTasksPageResult,
   CrmTeamMember,
 } from "@/lib/crm/phase3-types";
+import {
+  computeTimelineCounts,
+  filterTimelineItems,
+  getChatSummaryForFeed,
+} from "@/lib/crm/timeline-filters";
 import type {
   CrmAiSummarySections,
   CrmLinkedConversation,
-  CrmTimelineCounts,
-  CrmTimelineFilter,
   CrmTimelineItem,
   CrmTimelineResponse,
+  CrmTimelineTab,
 } from "@/lib/crm/timeline-types";
 import { CRM_CURRENCIES, type CrmContact, type CrmDeal, type CrmPipeline, type CrmStage } from "@/lib/crm/types";
 import { canClaimUnassignedDeal, type CrmScope } from "@/lib/team-permissions";
@@ -63,14 +67,29 @@ type DealDrawerProps = {
   telephonyEnabled?: boolean;
 };
 
-const EMPTY_COUNTS: CrmTimelineCounts = {
-  all: 0,
-  chats: 0,
-  calls: 0,
-  notes: 0,
-  files: 0,
-  system: 0,
-};
+const TIMELINE_CACHE_MAX = 30;
+const timelineCache = new Map<string, CrmTimelineResponse>();
+
+function setCachedTimeline(dealId: string, payload: CrmTimelineResponse) {
+  if (timelineCache.has(dealId)) {
+    timelineCache.delete(dealId);
+  } else if (timelineCache.size >= TIMELINE_CACHE_MAX) {
+    const oldestKey = timelineCache.keys().next().value;
+    if (oldestKey) timelineCache.delete(oldestKey);
+  }
+  timelineCache.set(dealId, payload);
+}
+
+function appendTimelineItems(
+  prev: CrmTimelineItem[],
+  incoming: CrmTimelineItem[],
+): CrmTimelineItem[] {
+  if (incoming.length === 0) return prev;
+  const seen = new Set(prev.map((item) => item.id));
+  const additions = incoming.filter((item) => !seen.has(item.id));
+  if (additions.length === 0) return prev;
+  return [...prev, ...additions];
+}
 
 export function DealDrawer({
   deal,
@@ -88,9 +107,10 @@ export function DealDrawer({
   onTasksChanged,
   telephonyEnabled = false,
 }: DealDrawerProps) {
+  const cached = timelineCache.get(deal.id);
   const [title, setTitle] = useState(deal.title);
   const [amount, setAmount] = useState(deal.amount > 0 ? String(deal.amount) : "");
-  const [currency, setCurrency] = useState(deal.currency);
+  const [currency, setCurrency] = useState(deal.currency || "USD");
   const [tagDraft, setTagDraft] = useState("");
   const [attributionOpen, setAttributionOpen] = useState(false);
   const [answersOpen, setAnswersOpen] = useState(false);
@@ -106,15 +126,19 @@ export function DealDrawer({
   const [contactSaving, setContactSaving] = useState(false);
 
   // Timeline state (Карточка 2.0)
-  const [timelineFilter, setTimelineFilter] = useState<CrmTimelineFilter>("all");
-  const [timelineItems, setTimelineItems] = useState<CrmTimelineItem[]>([]);
-  const [countsByFilter, setCountsByFilter] = useState<CrmTimelineCounts>(EMPTY_COUNTS);
-  const [linkedConversation, setLinkedConversation] = useState<CrmLinkedConversation | null>(null);
-  const [suggestedConversation, setSuggestedConversation] =
-    useState<CrmLinkedConversation | null>(null);
+  const [timelineFilter, setTimelineFilter] = useState<CrmTimelineTab>("feed");
+  const [allTimelineItems, setAllTimelineItems] = useState<CrmTimelineItem[]>(
+    () => cached?.items ?? [],
+  );
+  const [linkedConversation, setLinkedConversation] = useState<CrmLinkedConversation | null>(
+    () => cached?.linkedConversation ?? null,
+  );
+  const [suggestedConversation, setSuggestedConversation] = useState<CrmLinkedConversation | null>(
+    () => cached?.suggestedConversation ?? null,
+  );
   const [latestAiSummary, setLatestAiSummary] =
-    useState<CrmTimelineResponse["latestAiSummary"]>(null);
-  const [timelineLoading, setTimelineLoading] = useState(true);
+    useState<CrmTimelineResponse["latestAiSummary"]>(() => cached?.latestAiSummary ?? null);
+  const [timelineLoading, setTimelineLoading] = useState(!cached);
   const [timelineError, setTimelineError] = useState("");
   const [timelineRefreshNonce, setTimelineRefreshNonce] = useState(0);
   const [generatingSummary, setGeneratingSummary] = useState(false);
@@ -123,6 +147,7 @@ export function DealDrawer({
   const [openTasks, setOpenTasks] = useState<CrmTask[]>([]);
   const [completingTask, setCompletingTask] = useState<CrmTask | null>(null);
   const [nowMs, setNowMs] = useState<number | null>(null);
+  const composerRef = useRef<DealComposerHandle | null>(null);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -149,15 +174,15 @@ export function DealDrawer({
   useEffect(() => {
     const controller = new AbortController();
     void crmFetch<CrmTimelineResponse>(
-      `/api/crm/deals/${deal.id}/timeline?filter=${encodeURIComponent(timelineFilter)}&limit=80`,
+      `/api/crm/deals/${deal.id}/timeline?filter=all&limit=250`,
       { signal: controller.signal },
     )
       .then((res) => {
-        setTimelineItems(res.items);
-        setCountsByFilter(res.countsByFilter);
+        setAllTimelineItems(res.items);
         setLinkedConversation(res.linkedConversation);
         setSuggestedConversation(res.suggestedConversation);
         setLatestAiSummary(res.latestAiSummary);
+        setCachedTimeline(deal.id, res);
         setTimelineError("");
         setTimelineLoading(false);
       })
@@ -167,7 +192,25 @@ export function DealDrawer({
         setTimelineLoading(false);
       });
     return () => controller.abort();
-  }, [deal.id, deal.stageId, deal.amount, deal.lostReason, timelineFilter, timelineRefreshNonce]);
+  }, [deal.id, deal.stageId, deal.amount, deal.lostReason, timelineRefreshNonce]);
+
+  const countsByFilter = useMemo(
+    () => computeTimelineCounts(allTimelineItems),
+    [allTimelineItems],
+  );
+  const visibleTimelineItems = useMemo(
+    () => filterTimelineItems(allTimelineItems, timelineFilter),
+    [allTimelineItems, timelineFilter],
+  );
+  const chatSummary = useMemo(
+    () => getChatSummaryForFeed(allTimelineItems),
+    [allTimelineItems],
+  );
+
+  const handleChangeTimelineFilter = useCallback((next: CrmTimelineTab) => {
+    setTimelineFilter(next);
+    composerRef.current?.syncWithTimelineTab(next);
+  }, []);
 
   const activeStages = pipeline.stages.filter((s) => s.stageType === "active");
   const wonStage = pipeline.stages.find((s) => s.stageType === "won") ?? null;
@@ -254,10 +297,20 @@ export function DealDrawer({
   async function handleSendNote(body: string) {
     setTimelineError("");
     try {
-      await crmFetch<{ item: CrmTimelineItem }>(`/api/crm/deals/${deal.id}/notes`, {
+      const res = await crmFetch<{ item: CrmTimelineItem }>(`/api/crm/deals/${deal.id}/notes`, {
         method: "POST",
         body: JSON.stringify({ body }),
       });
+      const nextItems = appendTimelineItems(allTimelineItems, [res.item]);
+      setAllTimelineItems(nextItems);
+      const existing = timelineCache.get(deal.id);
+      if (existing) {
+        setCachedTimeline(deal.id, {
+          ...existing,
+          items: nextItems,
+          countsByFilter: computeTimelineCounts(nextItems),
+        });
+      }
       bumpTimeline();
       return true;
     } catch (err) {
@@ -305,10 +358,20 @@ export function DealDrawer({
       const form = new FormData();
       form.append("audio", blob, "voice-note.webm");
       form.append("durationSec", String(durationSec));
-      await crmFetch<{ item: CrmTimelineItem }>(`/api/crm/deals/${deal.id}/voice-notes`, {
+      const res = await crmFetch<{ item: CrmTimelineItem }>(`/api/crm/deals/${deal.id}/voice-notes`, {
         method: "POST",
         body: form,
       });
+      const nextItems = appendTimelineItems(allTimelineItems, [res.item]);
+      setAllTimelineItems(nextItems);
+      const existing = timelineCache.get(deal.id);
+      if (existing) {
+        setCachedTimeline(deal.id, {
+          ...existing,
+          items: nextItems,
+          countsByFilter: computeTimelineCounts(nextItems),
+        });
+      }
       bumpTimeline();
       return true;
     } catch (err) {
@@ -328,10 +391,20 @@ export function DealDrawer({
       for (const file of files) {
         form.append("files", file);
       }
-      await crmFetch<{ items: CrmTimelineItem[] }>(`/api/crm/deals/${deal.id}/files`, {
+      const res = await crmFetch<{ items: CrmTimelineItem[] }>(`/api/crm/deals/${deal.id}/files`, {
         method: "POST",
         body: form,
       });
+      const nextItems = appendTimelineItems(allTimelineItems, res.items);
+      setAllTimelineItems(nextItems);
+      const existing = timelineCache.get(deal.id);
+      if (existing) {
+        setCachedTimeline(deal.id, {
+          ...existing,
+          items: nextItems,
+          countsByFilter: computeTimelineCounts(nextItems),
+        });
+      }
       bumpTimeline();
     } catch (err) {
       setTimelineError(err instanceof Error ? err.message : "Не удалось загрузить файл.");
@@ -343,10 +416,20 @@ export function DealDrawer({
   async function handleSendChatReply(text: string) {
     setTimelineError("");
     try {
-      await crmFetch<{ item: CrmTimelineItem }>(`/api/crm/deals/${deal.id}/reply`, {
+      const res = await crmFetch<{ item: CrmTimelineItem }>(`/api/crm/deals/${deal.id}/reply`, {
         method: "POST",
         body: JSON.stringify({ text }),
       });
+      const nextItems = appendTimelineItems(allTimelineItems, [res.item]);
+      setAllTimelineItems(nextItems);
+      const existing = timelineCache.get(deal.id);
+      if (existing) {
+        setCachedTimeline(deal.id, {
+          ...existing,
+          items: nextItems,
+          countsByFilter: computeTimelineCounts(nextItems),
+        });
+      }
       bumpTimeline();
       return true;
     } catch (err) {
@@ -367,6 +450,14 @@ export function DealDrawer({
       });
       setLinkedConversation(res.linkedConversation);
       if (conversationId) setSuggestedConversation(null);
+      const existing = timelineCache.get(deal.id);
+      if (existing) {
+        setCachedTimeline(deal.id, {
+          ...existing,
+          linkedConversation: res.linkedConversation,
+          suggestedConversation: conversationId ? null : existing.suggestedConversation,
+        });
+      }
       bumpTimeline();
     } catch (err) {
       setTimelineError(err instanceof Error ? err.message : "Не удалось привязать диалог.");
@@ -375,15 +466,25 @@ export function DealDrawer({
 
   async function handleDeleteActivity(activityId: string) {
     setTimelineError("");
-    const prev = timelineItems;
-    setTimelineItems((curr) => curr.filter((item) => item.id !== activityId));
+    const prev = allTimelineItems;
+    const nextItems = prev.filter((item) => item.id !== activityId);
+    setAllTimelineItems(nextItems);
+    const existing = timelineCache.get(deal.id);
+    if (existing) {
+      setCachedTimeline(deal.id, {
+        ...existing,
+        items: nextItems,
+        countsByFilter: computeTimelineCounts(nextItems),
+      });
+    }
     try {
       await crmFetch(`/api/crm/deals/${deal.id}/activities/${activityId}`, {
         method: "DELETE",
       });
       bumpTimeline();
     } catch (err) {
-      setTimelineItems(prev);
+      setAllTimelineItems(prev);
+      if (existing) setCachedTimeline(deal.id, existing);
       setTimelineError(err instanceof Error ? err.message : "Не удалось удалить запись.");
     }
   }
@@ -421,6 +522,13 @@ export function DealDrawer({
         };
       }>(`/api/crm/deals/${deal.id}/ai-summary`, { method: "POST" });
       setLatestAiSummary(res.summary);
+      const existing = timelineCache.get(deal.id);
+      if (existing) {
+        setCachedTimeline(deal.id, {
+          ...existing,
+          latestAiSummary: res.summary,
+        });
+      }
     } catch (err) {
       setTimelineError(err instanceof Error ? err.message : "Не удалось создать AI-сводку.");
     } finally {
@@ -1045,15 +1153,17 @@ export function DealDrawer({
 
             <DealTimeline
               filter={timelineFilter}
-              items={timelineItems}
+              items={visibleTimelineItems}
               countsByFilter={countsByFilter}
               latestAiSummary={latestAiSummary}
+              linkedConversation={linkedConversation}
+              chatSummary={chatSummary}
               suggestedConversation={suggestedConversation}
               loading={timelineLoading}
               generatingSummary={generatingSummary}
               retranscribingId={retranscribingId}
               error={timelineError}
-              onChangeFilter={(next) => setTimelineFilter(next)}
+              onChangeFilter={handleChangeTimelineFilter}
               onGenerateSummary={() => void handleGenerateSummary()}
               onLinkSuggestedConversation={(convId) => void handleLinkConversation(convId)}
               onDeleteActivity={(actId) => void handleDeleteActivity(actId)}
@@ -1062,6 +1172,7 @@ export function DealDrawer({
             />
 
             <DealComposer
+              composerRef={composerRef}
               dealId={deal.id}
               dealOwnerId={deal.ownerId}
               teamMembers={teamMembers}

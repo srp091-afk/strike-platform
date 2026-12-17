@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowRight,
   ArrowUpRight,
   CheckCircle2,
   ChevronDown,
@@ -24,22 +25,32 @@ import { useState } from "react";
 
 import { AiSummaryCard } from "@/components/crm/timeline/ai-summary-card";
 import { AudioPlayer } from "@/components/crm/timeline/audio-player";
+import type { CrmFeedChatSummary } from "@/lib/crm/timeline-filters";
 import type {
   CrmLinkedConversation,
   CrmTimelineCounts,
-  CrmTimelineFilter,
   CrmTimelineItem,
   CrmTimelineResponse,
+  CrmTimelineTab,
 } from "@/lib/crm/timeline-types";
 
-const FILTER_TABS: Array<{ id: CrmTimelineFilter; label: string }> = [
-  { id: "all", label: "Всё" },
-  { id: "chats", label: "Чаты" },
+const FILTER_TABS: Array<{ id: CrmTimelineTab; label: string }> = [
+  { id: "feed", label: "Лента" },
+  { id: "chats", label: "Переписка" },
   { id: "calls", label: "Звонки" },
   { id: "notes", label: "Заметки" },
   { id: "files", label: "Файлы" },
-  { id: "system", label: "События" },
+  { id: "events", label: "События" },
 ];
+
+function formatMessagesCount(count: number): string {
+  const mod100 = count % 100;
+  const mod10 = count % 10;
+  if (mod100 >= 11 && mod100 <= 14) return `${count} сообщений`;
+  if (mod10 === 1) return `${count} сообщение`;
+  if (mod10 >= 2 && mod10 <= 4) return `${count} сообщения`;
+  return `${count} сообщений`;
+}
 
 const PROVIDER_LABELS: Record<string, string> = {
   whatsapp: "WhatsApp",
@@ -53,16 +64,18 @@ const PROVIDER_LABELS: Record<string, string> = {
 };
 
 type DealTimelineProps = {
-  filter: CrmTimelineFilter;
+  filter: CrmTimelineTab;
   items: CrmTimelineItem[];
   countsByFilter: CrmTimelineCounts;
   latestAiSummary: CrmTimelineResponse["latestAiSummary"];
+  linkedConversation: CrmLinkedConversation | null;
+  chatSummary: CrmFeedChatSummary | null;
   suggestedConversation: CrmLinkedConversation | null;
   loading: boolean;
   generatingSummary: boolean;
   retranscribingId: string | null;
   error: string;
-  onChangeFilter: (filter: CrmTimelineFilter) => void;
+  onChangeFilter: (filter: CrmTimelineTab) => void;
   onGenerateSummary: () => void;
   onLinkSuggestedConversation: (conversationId: string) => void;
   onDeleteActivity: (activityId: string) => void;
@@ -75,6 +88,8 @@ export function DealTimeline({
   items,
   countsByFilter,
   latestAiSummary,
+  linkedConversation,
+  chatSummary,
   suggestedConversation,
   loading,
   generatingSummary,
@@ -182,7 +197,7 @@ export function DealTimeline({
       ) : null}
 
       {/* AI-сводка */}
-      {latestAiSummary ? (
+      {latestAiSummary && filter !== "chats" ? (
         <AiSummaryCard
           summary={latestAiSummary}
           generating={generatingSummary}
@@ -198,6 +213,75 @@ export function DealTimeline({
           </p>
         ) : null}
 
+        {filter === "feed" && chatSummary && chatSummary.count > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/70 px-4 py-3">
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-xl border border-zinc-200 bg-white text-[#cf0234]">
+                <MessageCircle className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+                  <span className="font-semibold text-zinc-900">
+                    {PROVIDER_LABELS[chatSummary.provider] ?? "Чат"}
+                  </span>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-600 ring-1 ring-zinc-200/80">
+                    <span>{formatMessagesCount(chatSummary.count)}</span>
+                  </span>
+                  {chatSummary.lastMessageAt ? (
+                    <span className="text-[11px] text-zinc-400">
+                      {formatTime(chatSummary.lastMessageAt)}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-1 truncate text-[12.5px] text-zinc-600">
+                  <span>
+                    {chatSummary.lastMessageRole === "user" ? "Клиент: " : "Оператор: "}
+                    {chatSummary.lastMessageBody}
+                  </span>
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onChangeFilter("chats")}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[12px] font-medium text-zinc-900 transition-colors hover:border-zinc-300 hover:text-[#cf0234]"
+            >
+              <span>Открыть переписку</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : null}
+
+        {filter === "chats" && (linkedConversation || chatSummary) ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-200/80 bg-zinc-50/70 px-4 py-2.5">
+            <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
+              <MessageCircle className="h-4 w-4 shrink-0 text-[#cf0234]" />
+              <span className="font-semibold text-zinc-900">
+                {PROVIDER_LABELS[linkedConversation?.provider ?? chatSummary?.provider ?? ""] ?? "Чат"}
+              </span>
+              {linkedConversation?.contactName || linkedConversation?.contactHandle ? (
+                <span className="truncate text-zinc-500">
+                  · {linkedConversation.contactName || linkedConversation.contactHandle}
+                </span>
+              ) : null}
+              {countsByFilter.chats > 0 ? (
+                <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-600 ring-1 ring-zinc-200/80">
+                  <span>{formatMessagesCount(countsByFilter.chats)}</span>
+                </span>
+              ) : null}
+            </div>
+            {(linkedConversation?.id ?? chatSummary?.conversationId) ? (
+              <Link
+                href={`/chats?conversation=${linkedConversation?.id ?? chatSummary?.conversationId}`}
+                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-[11.5px] font-medium text-zinc-800 transition-colors hover:border-zinc-300 hover:text-[#cf0234]"
+              >
+                <span>Открыть в Чатах</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+            ) : null}
+          </div>
+        ) : null}
+
         {loading && items.length === 0 ? (
           <div className="flex items-center gap-2 py-8 text-[13px] text-zinc-500">
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -205,9 +289,13 @@ export function DealTimeline({
           </div>
         ) : null}
 
-        {!loading && items.length === 0 ? (
+        {!loading && items.length === 0 && !(filter === "feed" && chatSummary) ? (
           <div className="rounded-2xl border border-dashed border-zinc-200 px-5 py-12 text-center text-[13px] text-zinc-400">
-            <span>Событий пока нет. Добавьте заметку, голосовую, файл или перетащите документ сюда.</span>
+            <span>
+              {filter === "chats"
+                ? "Переписки по этой сделке пока нет."
+                : "Событий пока нет. Добавьте заметку, голосовую, файл или перетащите документ сюда."}
+            </span>
           </div>
         ) : null}
 
@@ -482,13 +570,6 @@ function ChatMessageRow({
         <span>
           {isClient ? "Клиент" : "Оператор / Агент"} · {channelLabel} · {formatTime(item.createdAt)}
         </span>
-        <Link
-          href={`/chats?conversation=${item.conversationId}`}
-          className="inline-flex items-center gap-0.5 text-zinc-500 hover:text-[#cf0234]"
-        >
-          <span>Открыть в Чатах</span>
-          <ArrowUpRight className="h-3 w-3" />
-        </Link>
       </div>
     </div>
   );

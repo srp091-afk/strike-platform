@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   ensureDefaultPipelineCore,
   findOrCreateContactCore,
+  ingestLeadToCrmCore,
   syncLegacyLeadsToDealsCore,
   updateDealCore,
 } from "@/lib/crm/core";
@@ -315,7 +316,21 @@ async function runTests() {
     const deal2 = db.crm_deals.find((d) => d.legacy_lead_id === LEGACY_2)!;
     assert.equal(deal2.stage_id, wonStage.id);
     assert.equal(deal2.source, "voice_agent");
+    assert.equal(deal2.currency, "USD");
     assert.ok(deal2.closed_at);
+
+    // Verify ingestLeadToCrmCore defaults new leads to USD when currency is omitted
+    const ingestedUsd = await ingestLeadToCrmCore(supabase, {
+      userId: USER_ID,
+      name: "Лид без валюты",
+      phone: "+7 900 777-88-99",
+      source: "site",
+      amount: 250,
+    });
+    assert.ok(ingestedUsd.dealId);
+    const ingestedRow = db.crm_deals.find((d) => d.id === ingestedUsd.dealId);
+    assert.equal(ingestedRow?.currency, "USD");
+    const dbCountAfterIngest = db.crm_deals.length;
 
     // Re-running legacy sync must be completely idempotent
     const secondSync = await syncLegacyLeadsToDealsCore(
@@ -325,7 +340,7 @@ async function runTests() {
     );
     assert.equal(secondSync.synced, 0);
     assert.equal(secondSync.skipped, 2);
-    assert.equal(db.crm_deals.length, 2);
+    assert.equal(db.crm_deals.length, dbCountAfterIngest);
     pass("creates default pipeline and migrates legacy site_submissions idempotently without duplicates");
   }
 

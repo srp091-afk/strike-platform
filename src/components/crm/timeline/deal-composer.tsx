@@ -14,7 +14,7 @@ import {
   Unlink,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import TextareaAutosize from "react-textarea-autosize";
 
 import {
@@ -28,9 +28,13 @@ import {
   type CrmTaskType,
   type CrmTeamMember,
 } from "@/lib/crm/phase3-types";
-import type { CrmLinkedConversation } from "@/lib/crm/timeline-types";
+import type { CrmLinkedConversation, CrmTimelineTab } from "@/lib/crm/timeline-types";
 
 type ComposerMode = "note" | "task" | "voice" | "file" | "reply";
+
+export type DealComposerHandle = {
+  syncWithTimelineTab: (tab: CrmTimelineTab) => void;
+};
 
 const PROVIDER_LABELS: Record<string, string> = {
   whatsapp: "WhatsApp",
@@ -44,6 +48,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 };
 
 type DealComposerProps = {
+  composerRef?: Ref<DealComposerHandle>;
   dealId: string;
   dealOwnerId?: string | null;
   teamMembers?: CrmTeamMember[];
@@ -64,6 +69,7 @@ type DealComposerProps = {
 };
 
 export function DealComposer({
+  composerRef,
   dealId,
   dealOwnerId = null,
   teamMembers = [],
@@ -106,6 +112,27 @@ export function DealComposer({
   const [convOptions, setConvOptions] = useState<CrmLinkedConversation[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useImperativeHandle(
+    composerRef,
+    () => ({
+      syncWithTimelineTab(tab: CrmTimelineTab) {
+        if (recording) return;
+        if (tab === "chats") {
+          if (linkedConversation && !noteText.trim() && !taskTitle.trim()) {
+            setMode("reply");
+          }
+          return;
+        }
+        if (tab === "feed" || tab === "notes") {
+          if (!replyText.trim() && !taskTitle.trim()) {
+            setMode("note");
+          }
+        }
+      },
+    }),
+    [linkedConversation, noteText, recording, replyText, taskTitle],
+  );
 
   useEffect(() => {
     if (!recording) return;

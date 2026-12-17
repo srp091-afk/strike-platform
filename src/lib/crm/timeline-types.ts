@@ -16,12 +16,24 @@ export type CrmActivityType = (typeof CRM_ACTIVITY_TYPES)[number];
 export const CRM_ATTACHMENT_KINDS = ["file", "voice_note"] as const;
 export type CrmAttachmentKind = (typeof CRM_ATTACHMENT_KINDS)[number];
 
-export const CRM_TIMELINE_FILTERS = [
-  "all",
+export const CRM_TIMELINE_TABS = [
+  "feed",
   "chats",
   "calls",
   "notes",
   "files",
+  "events",
+] as const;
+export type CrmTimelineTab = (typeof CRM_TIMELINE_TABS)[number];
+
+export const CRM_TIMELINE_FILTERS = [
+  "all",
+  "feed",
+  "chats",
+  "calls",
+  "notes",
+  "files",
+  "events",
   "system",
 ] as const;
 export type CrmTimelineFilter = (typeof CRM_TIMELINE_FILTERS)[number];
