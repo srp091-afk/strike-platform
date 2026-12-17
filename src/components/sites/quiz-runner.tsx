@@ -294,7 +294,6 @@ export function QuizRunner({
             messenger={messenger}
             error={error}
             sending={sending}
-            estimateText={!schema.resultPreview.enabled ? runningTotal : null}
             onName={setName}
             onPhone={setPhone}
             onEmail={setEmail}
@@ -304,7 +303,7 @@ export function QuizRunner({
           />
           </div>
         ) : null}
-        {shownPhase === "thanks" ? <Thanks schema={schema} language={language} theme={theme} palette={palette} result={computed} compact={compact} estimateText={runningTotal} /> : null}
+        {shownPhase === "thanks" ? <Thanks schema={schema} language={language} theme={theme} palette={palette} result={computed} compact={compact} /> : null}
       </div>
       {!hasCustomFooter ? foot : null}
     </div>
@@ -810,7 +809,6 @@ function Lead(props: {
   messenger: string;
   error: string;
   sending: boolean;
-  estimateText: string | null;
   compact?: boolean;
   onName: (value: string) => void;
   onPhone: (value: string) => void;
@@ -843,7 +841,6 @@ function Lead(props: {
         </p>
       ) : null}
       <ExpertSign consultant={props.schema.consultant} palette={props.palette} />
-      {props.estimateText ? <p className="mt-4 text-sm" style={{ color: props.palette.fg }}><span>{props.estimateText}</span></p> : null}
       <div className="mt-4 grid gap-3">
         {lead.askName ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderName} value={props.name} onChange={(event) => props.onName(event.target.value)} /> : null}
         {lead.askPhone ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderPhone} value={props.phone} onChange={(event) => props.onPhone(event.target.value)} /> : null}
@@ -878,7 +875,7 @@ function Lead(props: {
   );
 }
 
-function Thanks({ schema, language, theme, palette, result, compact = false, estimateText }: { schema: QuizSchema; language: SiteLanguage; theme: ThemeConfig; palette: ReturnType<typeof quizPalette>; result: ReturnType<typeof computeQuizResult>; compact?: boolean; estimateText: string | null }) {
+function Thanks({ schema, language, theme, palette, result, compact = false }: { schema: QuizSchema; language: SiteLanguage; theme: ThemeConfig; palette: ReturnType<typeof quizPalette>; result: ReturnType<typeof computeQuizResult>; compact?: boolean }) {
   const dict = getSiteDictionary(language);
   const action = schema.thankYouScreen.primaryAction;
   const channel = schema.giftsConfig.deliveryChannel;
@@ -896,7 +893,6 @@ function Thanks({ schema, language, theme, palette, result, compact = false, est
       {held ? <p className="text-sm font-medium" style={{ color: palette.fg }}><span>{held}</span></p> : null}
       <h2 className={`${reveal || schema.resultPreview.enabled ? "mt-6" : ""} break-words text-[28px] font-semibold tracking-tight @min-[640px]/quiz:text-4xl`} style={{ lineHeight: 1.15 }}><span>{schema.thankYouScreen.headline}</span></h2>
       <p className="mt-4 text-lg leading-7" style={{ color: palette.muted }}><span>{schema.thankYouScreen.subheadline}</span></p>
-      {schema.thankYouScreen.showSummary && estimateText && !schema.resultPreview.enabled ? <p className="mt-6 text-sm" style={{ color: palette.fg }}><span>{estimateText}</span></p> : null}
       <UnlockedGifts schema={schema} palette={palette} />
       {channel === "page" && action.type !== "none" && action.url ? (
         <a href={action.url} className="mt-8 inline-flex h-12 items-center justify-center px-6 text-sm font-semibold text-[#fff]" style={{ background: palette.accent, borderRadius: palette.radius }}>

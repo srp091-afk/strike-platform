@@ -18,7 +18,7 @@ import { stripMarkers } from "@/lib/sites/quiz-polish";
 
 import { resolveCtaAnimation, type CtaAnimation, type DeliveryChannel, type GiftType, type HeroContrastMode, type QuizGift, type QuizSchema, type StartLayout, type ThemePreset, type TrustBadgePosition, type TrustBadgeVariant } from "@/lib/sites/quiz-schema";
 
-const field = "h-10 w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-sm text-[#09090b] outline-none";
+const field = "h-10 w-full min-w-0 max-w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-sm text-[#09090b] outline-none";
 
 const BULLET_ICONS = [
   ["check", "Галочка"],
@@ -305,11 +305,11 @@ export function StartInspector({
   }
 
   return (
-    <div className="grid gap-3">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-sm font-semibold"><span>Стартовый экран</span></p>
-        <button type="button" className="inline-flex items-center gap-1 text-xs text-[#cf0234]" disabled={busy === "ai"} onClick={() => void improve()}>
-          <Sparkles size={12} />
+    <div className="grid grid-cols-1 min-w-0 gap-3">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <p className="min-w-0 truncate text-sm font-semibold"><span>Стартовый экран</span></p>
+        <button type="button" className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-xs text-[#cf0234]" disabled={busy === "ai"} onClick={() => void improve()}>
+          <Sparkles size={12} className="shrink-0" />
           <span>{busy === "ai" ? "Пишем" : "Улучшить с ИИ"}</span>
         </button>
       </div>
@@ -317,7 +317,7 @@ export function StartInspector({
       <StudioToggle label="Показывать" checked={start.enabled} onChange={(enabled) => patch({ enabled })} />
 
       <Section title="Стиль" open={focus !== "gifts"}>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 min-w-0 gap-2">
           {LAYOUTS.map((item) => (
             <button key={item.id} type="button" className={`rounded-xl border p-2 text-left ${start.layout === item.id ? "border-[#09090b]" : "border-[#e4e4e7]"}`} onClick={() => patch({ layout: item.id })}>
               <LayoutGlyph layout={item.id} />
@@ -474,7 +474,7 @@ export function StartInspector({
         <ToggleText label="Надзаголовок" value={start.eyebrow} onChange={(eyebrow) => patch({ eyebrow })} />
         <StudioToggle label="Бейдж доверия" checked={start.trustBadge.show} onChange={(show) => patch({ trustBadge: { ...start.trustBadge, show } })} />
         {start.trustBadge.show ? (
-          <div className="grid gap-2">
+          <div className="grid grid-cols-1 min-w-0 gap-2">
             <input className={field} placeholder="4.9 Google" value={start.trustBadge.primaryText} onChange={(event) => patch({ trustBadge: { ...start.trustBadge, primaryText: event.target.value } })} />
             <input className={field} placeholder="Вторая строка" value={start.trustBadge.secondaryText ?? ""} onChange={(event) => patch({ trustBadge: { ...start.trustBadge, secondaryText: event.target.value } })} />
             <div className="grid gap-1">
@@ -530,18 +530,20 @@ export function StartInspector({
 
       <Section title="Буллиты">
         <StudioToggle label="Показывать" checked={start.bullets.show} onChange={(show) => patch({ bullets: { ...start.bullets, show } })} />
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 min-w-0 gap-2">
           <StudioSelect ariaLabel="Маркеры" value={start.bullets.iconStyle} onChange={(iconStyle) => patch({ bullets: { ...start.bullets, iconStyle: iconStyle as QuizSchema["startScreen"]["bullets"]["iconStyle"] } })} options={[{ value: "check", label: "Галочки" }, { value: "icon", label: "Иконки" }, { value: "number", label: "Цифры" }]} />
           <StudioSelect ariaLabel="Сетка" value={start.bullets.layout} onChange={(layout) => patch({ bullets: { ...start.bullets, layout: layout as QuizSchema["startScreen"]["bullets"]["layout"] } })} options={[{ value: "auto", label: "Авто" }, { value: "grid_2", label: "2×2" }, { value: "stack", label: "Список" }]} />
         </div>
         <p className="text-[11px] text-[#71717a]"><span>**текст** делает цифры жирными.</span></p>
         {start.bullets.items.map((item, index) => (
-          <div key={item.id} className="flex gap-2">
+          <div key={item.id} className="flex min-w-0 items-center gap-2">
             {start.bullets.iconStyle === "icon" ? (
-              <StudioSelect ariaLabel="Иконка пункта" value={item.icon || "check"} onChange={(icon) => patch({ bullets: { ...start.bullets, items: start.bullets.items.map((entry, entryIndex) => entryIndex === index ? { ...entry, icon } : entry) } })} options={BULLET_ICONS.map(([id, label]) => ({ value: id, label }))} />
+              <div className="w-24 shrink-0">
+                <StudioSelect ariaLabel="Иконка пункта" value={item.icon || "check"} onChange={(icon) => patch({ bullets: { ...start.bullets, items: start.bullets.items.map((entry, entryIndex) => entryIndex === index ? { ...entry, icon } : entry) } })} options={BULLET_ICONS.map(([id, label]) => ({ value: id, label }))} />
+              </div>
             ) : null}
             <input className={field} value={item.text} onChange={(event) => patch({ bullets: { ...start.bullets, items: start.bullets.items.map((entry, entryIndex) => entryIndex === index ? { ...entry, text: event.target.value } : entry) } })} />
-            <button type="button" className="text-xs text-[#cf0234]" onClick={() => patch({ bullets: { ...start.bullets, items: start.bullets.items.filter((entry) => entry.id !== item.id) } })}><span>Удалить</span></button>
+            <button type="button" className="shrink-0 text-xs text-[#cf0234]" onClick={() => patch({ bullets: { ...start.bullets, items: start.bullets.items.filter((entry) => entry.id !== item.id) } })}><span>Удалить</span></button>
           </div>
         ))}
         {start.bullets.items.length < 6 ? (
@@ -587,29 +589,26 @@ function GiftsEditor({
     patch({ items: gifts.items.map((item) => item.id === id ? { ...item, ...next } : item) });
   }
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 min-w-0 gap-3">
       <StudioToggle label="Показывать на старте" checked={gifts.showOnStart} onChange={(showOnStart) => patch({ showOnStart })} />
       <StudioToggle label="Напоминать на шагах" checked={gifts.showInProgress} onChange={(showInProgress) => patch({ showInProgress })} />
       <StudioToggle label="Выдавать на экране «Спасибо»" checked={gifts.showOnThankYou} onChange={(showOnThankYou) => patch({ showOnThankYou })} />
       <DeliveryFields gifts={gifts} onChange={patch} />
       <input className={field} value={gifts.sectionLabel} onChange={(event) => patch({ sectionLabel: event.target.value })} />
       {gifts.items.map((item) => (
-        <div key={item.id} className="relative grid gap-2 rounded-xl border border-[#e4e4e7] p-3">
-          <button type="button" className="absolute right-2 top-2 text-[#a1a1aa] hover:text-[#09090b]" aria-label="Удалить бонус" onClick={() => patch({ items: gifts.items.filter((entry) => entry.id !== item.id) })}>
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+        <div key={item.id} className="grid grid-cols-1 min-w-0 gap-2 rounded-xl border border-[#e4e4e7] p-3">
           <StudioSelect ariaLabel="Тип бонуса" value={item.type} onChange={(type) => update(item.id, { type: type as GiftType })} options={[{ value: "file", label: "Файл / PDF" }, { value: "link", label: "Ссылка / Каталог" }, { value: "discount", label: "Скидка / Расчёт" }]} />
           <input className={field} placeholder="Название" value={item.title} onChange={(event) => update(item.id, { title: event.target.value })} />
           <input className={field} placeholder="Короткое описание" value={item.subtitle} onChange={(event) => update(item.id, { subtitle: event.target.value })} />
           {item.type === "link" ? <input className={field} placeholder="https://" value={item.actionUrl ?? ""} onChange={(event) => update(item.id, { actionUrl: event.target.value || null })} /> : null}
           <input className={field} placeholder="Текст кнопки на экране «Спасибо»" value={item.actionLabel} onChange={(event) => update(item.id, { actionLabel: event.target.value })} />
           {item.type === "file" ? (
-            <div className="flex flex-wrap items-center gap-2 pr-6 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <UploadButton icon="file" label={busy === `file-${item.id}` ? "Загрузка" : item.fileName ? "Заменить файл" : "Загрузить файл"} busy={busy === `file-${item.id}`} onFile={(file) => void upload(siteId, "gift_file", file, setBusy, setError, (asset) => update(item.id, { fileUrl: asset.url, fileName: asset.fileName }), `file-${item.id}`)} />
               {item.fileName ? <span className="truncate text-[#52525b]">{item.fileName}</span> : null}
             </div>
           ) : null}
-          <div className="flex flex-wrap items-center gap-2 pr-6 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <UploadButton icon="image" label={busy === `cover-${item.id}` ? "Загрузка" : "Обложка"} busy={busy === `cover-${item.id}`} onFile={(file) => void upload(siteId, "gift_cover", file, setBusy, setError, (asset) => update(item.id, { coverUrl: asset.url }), `cover-${item.id}`)} />
             {item.coverUrl ? <button type="button" className="text-[#71717a]" onClick={() => update(item.id, { coverUrl: null })}><span>Убрать обложку</span></button> : <span className="text-[#71717a]">Без обложки нарисуется карточка документа</span>}
           </div>
@@ -626,9 +625,9 @@ function GiftsEditor({
 
 function CtaMotionPicker({ value, onChange }: { value: CtaAnimation; onChange: (value: CtaAnimation) => void }) {
   return (
-    <div className="grid gap-1.5">
+    <div className="grid grid-cols-1 min-w-0 gap-1.5">
       <p className="text-[11px] font-medium text-[#52525b]"><span>Анимация кнопки</span></p>
-      <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
+      <div className="grid grid-cols-3 min-w-0 gap-1 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
         {CTA_MOTION.map((item) => (
           <button
             key={item.id}
@@ -646,16 +645,16 @@ function CtaMotionPicker({ value, onChange }: { value: CtaAnimation; onChange: (
 
 function Section({ title, open, children }: { title: string; open?: boolean; children: ReactNode }) {
   return (
-    <details open={open} className="rounded-xl border border-[#e4e4e7] px-3 py-2">
+    <details open={open} className="min-w-0 rounded-xl border border-[#e4e4e7] px-3 py-2">
       <summary className="cursor-pointer text-xs font-semibold"><span>{title}</span></summary>
-      <div className="mt-3 grid gap-2">{children}</div>
+      <div className="mt-3 grid grid-cols-1 min-w-0 gap-2">{children}</div>
     </details>
   );
 }
 
 function ToggleText({ label, value, onChange }: { label: string; value: { show: boolean; text: string }; onChange: (value: { show: boolean; text: string }) => void }) {
   return (
-    <div className="grid gap-1">
+    <div className="grid grid-cols-1 min-w-0 gap-1">
       <StudioToggle label={label} checked={value.show} onChange={(show) => onChange({ ...value, show })} />
       {value.show ? <input className={field} value={value.text} onChange={(event) => onChange({ ...value, text: event.target.value })} /> : null}
     </div>
@@ -688,9 +687,9 @@ const DELIVERY: { id: DeliveryChannel; label: string }[] = [
 
 export function DeliveryFields({ gifts, onChange }: { gifts: QuizSchema["giftsConfig"]; onChange: (next: Partial<QuizSchema["giftsConfig"]>) => void }) {
   return (
-    <div className="grid gap-2">
+    <div className="grid grid-cols-1 min-w-0 gap-2">
       <p className="text-xs text-[#52525b]"><span>Способ выдачи</span></p>
-      <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
+      <div className="grid grid-cols-3 min-w-0 gap-1 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
         {DELIVERY.map((item) => (
           <button key={item.id} type="button" className={`rounded-md px-1 py-1.5 ${gifts.deliveryChannel === item.id ? "bg-[#fff] font-medium text-[#09090b]" : "text-[#71717a]"}`} onClick={() => onChange({ deliveryChannel: item.id })}>
             <span>{item.label}</span>
