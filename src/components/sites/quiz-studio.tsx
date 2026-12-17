@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowLeft, ArrowUp, BarChart3, Bot, Check, CheckCircle2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Send, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRightLeft, ArrowUp, BarChart3, Bot, Check, CheckCircle2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
 import {
   DndContext,
   DragOverlay,
@@ -68,7 +68,7 @@ const field = "h-11 w-full min-w-0 max-w-full rounded-xl border border-[#e4e4e7]
 const LEFT_KEY = "strike_studio_left_panel";
 const RIGHT_KEY = "strike_studio_right_panel";
 
-export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: string; name: string }[] }) {
+export function QuizStudio({ site, agents, initialPanel = "flow" }: { site: StudioSite; agents: { id: string; name: string }[]; initialPanel?: Panel }) {
   const [title, setTitle] = useState(stripMarkers(site.title));
   const [draft, setDraft] = useState(site.draft);
   const [theme, setTheme] = useState(site.theme);
@@ -78,7 +78,7 @@ export function QuizStudio({ site, agents }: { site: StudioSite; agents: { id: s
   const [subdomain, setSubdomain] = useState(site.subdomain ?? "");
   const [customDomain, setCustomDomain] = useState(site.customDomain ?? "");
   const [domainNote, setDomainNote] = useState("");
-  const [panel, setPanel] = useState<Panel>("flow");
+  const [panel, setPanel] = useState<Panel>(initialPanel);
   const [screen, setScreen] = useState<Screen>("start");
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [leftOpen, setLeftOpen] = useState(true);
@@ -1132,7 +1132,7 @@ function Settings(props: {
         <SettingsAccordionRow
           icon={
             <SettingsIcon tone="bg-sky-50 text-sky-600">
-              <Send className="h-4 w-4" aria-hidden />
+              <ArrowRightLeft className="h-4 w-4" aria-hidden />
             </SettingsIcon>
           }
           title="Передать копию другому пользователю"

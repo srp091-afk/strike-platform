@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, ArrowUpRight, Check, ChevronDown, Copy, CopyPlus, FilePlus2, Globe, Inbox, Loader2, Send, Trash2 } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, ArrowUpRight, Check, ChevronDown, Copy, FilePlus2, Globe, Inbox, Loader2, MoreHorizontal, Settings, Trash2 } from "lucide-react";
 
 import { createManualLanding, createManualQuiz, deleteSite, duplicateSite } from "@/app/funnels/site-actions";
 import { TransferSiteModal } from "@/components/sites/transfer-site";
@@ -74,8 +74,9 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
   const incoming = sites.map((site) => site.id).join("\n");
   const [seen, setSeen] = useState(incoming);
   const [openingId, setOpeningId] = useState<string | null>(null);
-  const [openingKind, setOpeningKind] = useState<"editor" | "leads" | null>(null);
+  const [openingKind, setOpeningKind] = useState<"editor" | "leads" | "settings" | null>(null);
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [target, setTarget] = useState<LandingListItem | null>(null);
   const [transferTarget, setTransferTarget] = useState<LandingListItem | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -100,11 +101,23 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
     router.refresh();
   }
 
-  function open(site: LandingListItem, kind: "editor" | "leads") {
+  function open(site: LandingListItem, kind: "editor" | "leads" | "settings") {
     setOpeningId(site.id);
     setOpeningKind(kind);
     const quiz = site.siteType === "quiz";
-    router.push(!quiz ? `/funnels/builder?id=${site.id}` : kind === "leads" ? `/crm?siteId=${site.id}` : `/funnels/${site.id}`);
+    if (!quiz) {
+      router.push(`/funnels/builder?id=${site.id}`);
+      return;
+    }
+    if (kind === "leads") {
+      router.push(`/crm?siteId=${site.id}`);
+      return;
+    }
+    if (kind === "settings") {
+      router.push(`/funnels/${site.id}?tab=settings`);
+      return;
+    }
+    router.push(`/funnels/${site.id}`);
   }
 
   function updatePrompt(nextValue: string) {
@@ -300,9 +313,10 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
               const conversion = site.views > 0 ? Math.round((site.leads / site.views) * 1000) / 10 : 0;
               const openingEditor = openingId === site.id && openingKind === "editor";
               const openingLeads = openingId === site.id && openingKind === "leads";
+              const menuOpen = openMenuId === site.id;
               return (
-                <li key={site.id} className="group overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-                  <button type="button" className="relative block w-full cursor-pointer text-left" onClick={() => open(site, "editor")}>
+                <li key={site.id} className={`group relative rounded-2xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)] ${menuOpen ? "z-30" : ""}`}>
+                  <button type="button" className="relative block w-full cursor-pointer overflow-hidden rounded-t-2xl text-left" onClick={() => open(site, "editor")}>
                     <SiteCover site={site} />
                     {openingEditor ? <span className="absolute inset-0 grid place-items-center bg-black/25"><Loader2 className="h-5 w-5 animate-spin text-white" /></span> : null}
                   </button>
@@ -324,30 +338,28 @@ export function SitesHub({ sites, loadError, onSites }: { sites: LandingListItem
                     <p className="mt-2.5 text-[12.5px] text-zinc-500"><span>{`${site.views} просмотров · ${site.leads} лидов · ${conversion}% · ${site.agentName ?? "Агент не выбран"}`}</span></p>
                     <div className="mt-4 flex items-center justify-between gap-2 border-t border-zinc-100 pt-3.5">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <button type="button" className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-[12.5px] font-medium text-white transition-all hover:bg-zinc-800 active:scale-[0.98]" onClick={() => open(site, "editor")}>
+                        <button type="button" className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-zinc-900 px-3 text-[12.5px] font-medium text-white transition-all hover:bg-zinc-800 active:scale-[0.98]" onClick={() => open(site, "editor")}>
                           {openingEditor ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                           <span>{openingEditor ? "Открываем…" : "Открыть редактор"}</span>
                         </button>
                         {site.siteType === "quiz" ? (
-                          <button type="button" className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12.5px] font-medium text-zinc-700 transition-all hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950 active:scale-[0.98]" onClick={() => open(site, "leads")}>
+                          <button type="button" className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 text-[12.5px] font-medium text-zinc-700 transition-all hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950 active:scale-[0.98]" onClick={() => open(site, "leads")}>
                             {openingLeads ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Inbox className="h-3.5 w-3.5" />}
                             <span>{openingLeads ? "Открываем…" : "Заявки"}</span>
                           </button>
                         ) : null}
                       </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {site.siteType === "quiz" ? (
-                          <button type="button" title="Дублировать" aria-label="Дублировать" className="inline-flex h-8 cursor-pointer items-center rounded-lg px-2.5 text-zinc-500 transition-all hover:bg-zinc-100 hover:text-zinc-900 active:scale-95" onClick={() => void duplicate(site)}>
-                            {duplicatingId === site.id ? <Loader2 className="h-[15px] w-[15px] animate-spin" /> : <CopyPlus className="h-[15px] w-[15px]" />}
-                          </button>
-                        ) : null}
-                        <button type="button" title="Передать копию по email" aria-label="Передать копию по email" className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-zinc-500 transition-all hover:bg-zinc-100 hover:text-zinc-900 active:scale-95" onClick={() => setTransferTarget(site)}>
-                          <Send className="h-[15px] w-[15px]" />
-                        </button>
-                        <button type="button" title="Удалить сайт" aria-label="Удалить сайт" className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-zinc-400 transition-all hover:bg-red-50 hover:text-red-600 active:scale-95" onClick={() => setTarget(site)}>
-                          <Trash2 className="h-[15px] w-[15px]" />
-                        </button>
-                      </div>
+                      <SiteCardMenu
+                        site={site}
+                        open={menuOpen}
+                        duplicating={duplicatingId === site.id}
+                        onToggle={() => setOpenMenuId((current) => (current === site.id ? null : site.id))}
+                        onClose={() => setOpenMenuId((current) => (current === site.id ? null : current))}
+                        onDuplicate={() => void duplicate(site)}
+                        onTransfer={() => setTransferTarget(site)}
+                        onSettings={() => open(site, "settings")}
+                        onDelete={() => setTarget(site)}
+                      />
                     </div>
                   </div>
                 </li>
@@ -494,6 +506,130 @@ function coverOf(site: LandingListItem): SiteCardPreview {
     brandName: "",
     heroContrastMode: "theme",
   };
+}
+
+function SiteCardMenu({
+  site,
+  open,
+  duplicating,
+  onToggle,
+  onClose,
+  onDuplicate,
+  onTransfer,
+  onSettings,
+  onDelete,
+}: {
+  site: LandingListItem;
+  open: boolean;
+  duplicating: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+  onDuplicate: () => void;
+  onTransfer: () => void;
+  onSettings: () => void;
+  onDelete: () => void;
+}) {
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onDocClick(event: MouseEvent) {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) onClose();
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    document.addEventListener("mousedown", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open, onClose]);
+
+  const itemClass =
+    "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-zinc-700 transition-colors hover:bg-zinc-100/80 hover:text-zinc-950";
+
+  return (
+    <div ref={rootRef} className="relative shrink-0">
+      <button
+        type="button"
+        title="Действия с сайтом"
+        aria-label="Действия с сайтом"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className={`flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-all active:scale-95 ${
+          open
+            ? "border-zinc-300 bg-zinc-100 text-zinc-900"
+            : "border-transparent text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+        }`}
+        onClick={onToggle}
+      >
+        <MoreHorizontal className="h-4 w-4" />
+      </button>
+
+      {open ? (
+        <div
+          role="menu"
+          aria-label={`Действия для «${site.title}»`}
+          className="studio-ink absolute right-0 top-full z-40 mt-1.5 w-52 rounded-xl border border-black/[0.08] bg-white p-1.5 shadow-lg"
+        >
+          {site.siteType === "quiz" ? (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={duplicating}
+              className={`${itemClass} disabled:opacity-60`}
+              onClick={() => {
+                onClose();
+                onDuplicate();
+              }}
+            >
+              {duplicating ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-zinc-500" /> : <Copy className="h-4 w-4 shrink-0 text-zinc-500" />}
+              <span>{duplicating ? "Дублируем…" : "Дублировать"}</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            role="menuitem"
+            className={itemClass}
+            onClick={() => {
+              onClose();
+              onTransfer();
+            }}
+          >
+            <ArrowRightLeft className="h-4 w-4 shrink-0 text-zinc-500" />
+            <span>Отправить копию</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={itemClass}
+            onClick={() => {
+              onClose();
+              onSettings();
+            }}
+          >
+            <Settings className="h-4 w-4 shrink-0 text-zinc-500" />
+            <span>Настройки</span>
+          </button>
+          <div className="my-1 border-t border-black/[0.06]" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-red-600 transition-colors hover:bg-red-50"
+            onClick={() => {
+              onClose();
+              onDelete();
+            }}
+          >
+            <Trash2 className="h-4 w-4 shrink-0 text-red-500" />
+            <span>Удалить сайт</span>
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 function DeleteSiteDialog({ site, busy, onCancel, onConfirm }: { site: LandingListItem; busy: boolean; onCancel: () => void; onConfirm: () => void }) {

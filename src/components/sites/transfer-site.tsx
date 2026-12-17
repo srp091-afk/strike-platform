@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { CheckCircle2, Loader2, Mail, Send, ShieldCheck, X } from "lucide-react";
+import { ArrowRightLeft, CheckCircle2, Loader2, Mail, ShieldCheck, X } from "lucide-react";
 
 import { settingsInputClass, settingsLabelClass } from "@/components/sites/settings-accordion";
 import { IconSwitch } from "@/components/sites/studio-controls";
@@ -144,7 +144,7 @@ export function TransferSiteForm({
                 disabled={busy || !email.trim()}
                 className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-neutral-900 px-4 text-[13px] font-medium text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-55"
               >
-                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowRightLeft className="h-3.5 w-3.5" />}
                 <span>{busy ? "Передаём…" : "Передать копию"}</span>
               </button>
             </div>
@@ -241,7 +241,7 @@ export function TransferSiteModal({
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-sky-50 text-sky-600">
-              <Send className="h-4 w-4" aria-hidden />
+              <ArrowRightLeft className="h-4 w-4" aria-hidden />
             </span>
             <div className="min-w-0">
               <h2 id="transfer-site-title" className="text-[17px] font-semibold tracking-tight text-zinc-950">
