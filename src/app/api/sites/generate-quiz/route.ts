@@ -209,6 +209,7 @@ function withConsultant(schema: QuizSchema, language: SiteLanguage): QuizSchema 
   const base = defaultConsultant(true, language);
   const consultant = { ...base, ...schema.consultant, enabled: true };
   if (!consultant.name.trim()) consultant.name = base.name;
+  if (!consultant.role.trim()) consultant.role = base.role;
   return {
     ...schema,
     language,

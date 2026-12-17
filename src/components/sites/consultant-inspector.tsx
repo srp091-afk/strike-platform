@@ -22,7 +22,7 @@ export function ConsultantSettings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return (
-    <div className="mt-4 grid gap-2.5 border-t border-zinc-200 pt-3">
+    <div className="studio-ink mt-4 grid gap-2.5 border-t border-zinc-200 pt-3">
       <p className="text-[13px] font-semibold text-zinc-950"><span>Консультант</span></p>
       <StudioToggle label="Показывать консультанта на шагах" checked={consultant.enabled} onChange={(enabled) => onChange({ ...consultant, enabled })} />
       <AvatarGrid consultant={consultant} onPick={(id) => onChange({ ...consultant, aiAvatarId: id, avatarUrl: null })} />
@@ -39,8 +39,8 @@ export function ConsultantSettings({
         </label>
         <button type="button" className="text-[11px] font-medium text-zinc-600 transition-colors hover:text-zinc-900" onClick={() => onChange({ ...consultant, avatarUrl: null, aiAvatarId: null })}><span>Сбросить</span></button>
       </div>
-      <label><span className={label}>Имя</span><input className={compact} value={consultant.name} onChange={(event) => onChange({ ...consultant, name: event.target.value.slice(0, 60) })} /></label>
-      <label><span className={label}>Должность</span><input className={compact} value={consultant.role} onChange={(event) => onChange({ ...consultant, role: event.target.value.slice(0, 80) })} /></label>
+      <label className="block"><span className={label}>Имя эксперта</span><input className={compact} value={consultant.name} maxLength={60} placeholder="Имя эксперта" onChange={(event) => onChange({ ...consultant, name: event.target.value.slice(0, 60) })} /></label>
+      <label className="block"><span className={label}>Подпись / должность</span><input className={compact} value={consultant.role} maxLength={80} placeholder="Например: Руководитель проектов" onChange={(event) => onChange({ ...consultant, role: event.target.value.slice(0, 80) })} /></label>
       {error ? <p className="text-xs text-[#cf0234]"><span>{error}</span></p> : null}
     </div>
   );
@@ -80,18 +80,23 @@ export function HelperInspector({
     setPicker(false);
   }
   return (
-    <div className="grid gap-3 rounded-xl border border-[#e4e4e7] p-3">
+    <div className="studio-ink grid gap-3 rounded-xl border border-[#e4e4e7] p-3">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm font-semibold"><span>Подсказка эксперта</span></p>
         <StudioToggle label="На этом шаге" checked={helper.enabled} onChange={(enabled) => patch({ ...helper, enabled })} />
       </div>
-      <div className="flex items-center gap-3">
-        <Portrait consultant={consultant} size={36} />
-        <p className="min-w-0 flex-1 text-xs">
-          <span className="block truncate font-medium">{consultant.name}</span>
-          <span className="block truncate text-[#71717a]">{consultant.role}</span>
-        </p>
-        <button type="button" className="text-xs text-[#cf0234]" onClick={() => setPicker((value) => !value)}><span>Сменить фото/аватар</span></button>
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <Portrait consultant={consultant} size={36} />
+          <button
+            type="button"
+            aria-expanded={picker}
+            className="cursor-pointer text-xs font-medium text-[#cf0234] transition-colors hover:text-[#a8022a]"
+            onClick={() => setPicker((value) => !value)}
+          >
+            <span>Сменить фото/аватар</span>
+          </button>
+        </div>
       </div>
       {picker ? (
         <div className="grid gap-2">
@@ -110,6 +115,28 @@ export function HelperInspector({
           </label>
         </div>
       ) : null}
+      <div className="grid gap-2">
+        <label className="block">
+          <span className={label}>Имя эксперта</span>
+          <input
+            className={compact}
+            value={consultant.name}
+            maxLength={60}
+            placeholder="Имя эксперта"
+            onChange={(event) => onConsultant({ ...consultant, name: event.target.value.slice(0, 60) })}
+          />
+        </label>
+        <label className="block">
+          <span className={label}>Подпись / должность</span>
+          <input
+            className={compact}
+            value={consultant.role}
+            maxLength={80}
+            placeholder="Например: Руководитель проектов"
+            onChange={(event) => onConsultant({ ...consultant, role: event.target.value.slice(0, 80) })}
+          />
+        </label>
+      </div>
       <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#f4f4f5] p-1 text-[11px]">
         {(["text", "ai_avatar", "custom_video"] as ConsultantMode[]).map((item) => (
           <button key={item} type="button" className={`rounded-lg py-2 ${mode === item ? "bg-[#fff] font-semibold" : "text-[#52525b]"}`} onClick={() => patch({ ...helper, mode: item })}>
@@ -295,7 +322,7 @@ function AvatarGrid({ consultant, onPick }: { consultant: QuizConsultant; onPick
 function Portrait({ consultant, size }: { consultant: QuizConsultant; size: number }) {
   const src = consultantPortrait(consultant);
   if (src) return <img src={src} alt="" className="shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />;
-  const letters = consultant.name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "A";
+  const letters = consultant.name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "A";
   return <span className="grid shrink-0 place-items-center rounded-full bg-[#f4f4f5] text-[11px]" style={{ width: size, height: size }}><span>{letters}</span></span>;
 }
 

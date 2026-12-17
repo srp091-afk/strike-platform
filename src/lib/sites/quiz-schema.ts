@@ -941,8 +941,8 @@ function readConsultant(value: unknown, language: SiteLanguage = "ru"): QuizCons
   return {
     enabled: record.enabled === true,
     defaultMode: mode,
-    name: text(record.name, base.name).slice(0, 60),
-    role: text(record.role, base.role).slice(0, 80),
+    name: copyOrDefault(record.name, base.name, 60),
+    role: copyOrDefault(record.role, base.role, 80),
     avatarUrl: text(record.avatarUrl, "") || null,
     aiAvatarId: text(record.aiAvatarId, "") || null,
     aiVoiceLocale: locale,

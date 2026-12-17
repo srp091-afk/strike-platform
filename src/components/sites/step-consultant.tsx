@@ -63,7 +63,9 @@ export type ResolvedConsultant = {
 export function resolveConsultant(consultant: QuizConsultant, step: QuizStep, preview = false): ResolvedConsultant | null {
   if (!consultant.enabled || !step.helper.enabled) return null;
   const mode = stepMode(step.helper);
-  const named = AI_AVATARS.find((item) => consultant.name.trim().startsWith(item.name.split(" ")[0] ?? ""));
+  const name = consultant.name.trim();
+  const role = consultant.role.trim();
+  const named = name ? AI_AVATARS.find((item) => name.startsWith(item.name.split(" ")[0] ?? "")) : undefined;
   const portrait = consultantPortrait(consultant) || (mode === "ai_avatar" ? findAvatar(step.helper.aiAvatar.avatarId)?.previewImageUrl ?? null : null) || named?.previewImageUrl || null;
   const written = step.helper.text.trim();
   const spoken = step.helper.aiAvatar.script.trim();
@@ -71,7 +73,7 @@ export function resolveConsultant(consultant: QuizConsultant, step: QuizStep, pr
   const generated = step.helper.aiAvatar.videoUrl;
   const own = step.helper.customVideoUrl;
   const playable = mode === "custom_video" ? own : mode === "ai_avatar" ? generated : null;
-  const base = { name: consultant.name, role: consultant.role, portrait, text };
+  const base = { name, role, portrait, text };
   if (mode !== "text" && playable) {
     return { ...base, mode: "video", videoUrl: playable, poster: step.helper.customVideoPosterUrl, placeholder: false };
   }
@@ -130,13 +132,15 @@ export function StepConsultantWidget({
 }
 
 export function ExpertSign({ consultant, palette }: { consultant: QuizConsultant; palette: QuizPalette }) {
-  if (!consultant.enabled || !consultant.showOnLeadScreen || !consultant.name.trim()) return null;
+  const name = consultant.name.trim();
+  const role = consultant.role.trim();
+  if (!consultant.enabled || !consultant.showOnLeadScreen || (!name && !role)) return null;
   return (
     <div className="mt-6 flex items-center gap-3">
-      <Face name={consultant.name} src={consultantPortrait(consultant)} size={32} palette={palette} />
+      <Face name={name || role} src={consultantPortrait(consultant)} size={32} palette={palette} />
       <p className="min-w-0 text-[13px] leading-4">
-        <span className="block font-medium">{consultant.name}</span>
-        <span className="block text-[11px]" style={{ color: palette.muted }}>{consultant.role}</span>
+        {name ? <span className="block font-medium">{name}</span> : null}
+        {role ? <span className={`${name ? "mt-0.5 " : ""}block text-[11px]`} style={{ color: palette.muted }}>{role}</span> : null}
       </p>
     </div>
   );
@@ -162,24 +166,31 @@ function Editorial({ resolved, palette, compact, stepId, tone, language }: { res
       <p className={`mb-3 text-[10.5px] font-medium uppercase tracking-[0.14em] ${compact ? "hidden" : "hidden lg:block"}`} style={{ color: ink.label }}><span>{dict.consultantLabel}</span></p>
       {video}
       {resolved.placeholder || resolved.text ? copy : null}
-      <div className={compact ? "order-first" : "order-first lg:order-none"}>
-        <Byline resolved={resolved} palette={palette} ink={ink} compact={compact} />
-      </div>
+      {resolved.portrait || resolved.name || resolved.role ? (
+        <div className={compact ? "order-first" : "order-first lg:order-none"}>
+          <Byline resolved={resolved} palette={palette} ink={ink} compact={compact} />
+        </div>
+      ) : null}
     </aside>
   );
 }
 
 function Byline({ resolved, palette, ink, compact }: { resolved: ResolvedConsultant; palette: QuizPalette; ink: (typeof NOTES)["dark"]; compact: boolean }) {
+  const name = resolved.name.trim();
+  const role = resolved.role.trim();
+  if (!resolved.portrait && !name && !role) return null;
   return (
     <div className={compact ? "flex items-center gap-2.5" : "flex items-center gap-2.5 lg:mt-5 lg:gap-3"}>
       <span className={`relative block shrink-0 ${compact ? "h-7 w-7" : "h-7 w-7 lg:h-10 lg:w-10"}`}>
-        <Face name={resolved.name} src={resolved.portrait} size={28} palette={palette} ring={ink.ring} fill />
+        <Face name={name || role} src={resolved.portrait} size={28} palette={palette} ring={ink.ring} fill />
         <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500" style={{ boxShadow: `0 0 0 2px ${palette.bg}` }} />
       </span>
-      <p className="min-w-0">
-        <span className="block truncate text-[13px] font-medium leading-4" style={{ color: ink.name }}>{resolved.name}</span>
-        <span className="mt-0.5 block truncate text-[11.5px] leading-4" style={{ color: ink.role }}>{resolved.role}</span>
-      </p>
+      {name || role ? (
+        <p className="min-w-0">
+          {name ? <span className="block truncate text-[13px] font-medium leading-4" style={{ color: ink.name }}>{name}</span> : null}
+          {role ? <span className={`${name ? "mt-0.5 " : ""}block truncate text-[11.5px] leading-4`} style={{ color: ink.role }}>{role}</span> : null}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -343,7 +354,7 @@ function Face({ name, src, size, palette, ring, fill = false }: { name: string; 
   const frame = ring ? { boxShadow: `0 0 0 1px ${ring}` } : undefined;
   const box = fill ? { width: "100%", height: "100%", ...frame } : { width: size, height: size, ...frame };
   if (src) return <img src={src} alt="" className="shrink-0 rounded-full object-cover" style={box} />;
-  const letters = name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "A";
+  const letters = name.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase() || "A";
   return (
     <span className="grid shrink-0 place-items-center rounded-full text-[11px] font-medium" style={{ ...box, background: palette.card, color: palette.fg, boxShadow: ring ? `0 0 0 1px ${ring}` : undefined, border: ring ? undefined : `1px solid ${palette.line}` }}>
       <span>{letters}</span>
