@@ -1,11 +1,14 @@
 import { connection } from "next/server";
 
+import { guardModuleRoute } from "@/lib/access";
 import { listLandingsPreview } from "@/lib/landings";
 
 export async function GET() {
   await connection();
 
   try {
+    const gate = await guardModuleRoute("sites");
+    if (!gate.ok) return gate.response;
     const landings = await listLandingsPreview();
     return Response.json(
       { landings },

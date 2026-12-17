@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
-import { getAuthenticatedUserId } from "@/lib/auth-user";
+import { requireModuleAccess } from "@/lib/access";
 import { getOwnedProject } from "@/lib/smm-projects";
 import {
   SMM_BRAND_COLOR_PATTERN,
@@ -27,7 +27,7 @@ function friendly(message: string) {
 
 export async function getProjects(): Promise<{ ok: true; projects: SmmProject[] } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const { data, error } = await createSupabaseAdminClient()
       .from("smm_projects")
       .select("id, name, avatar_url, created_at")
@@ -51,7 +51,7 @@ export async function getProjects(): Promise<{ ok: true; projects: SmmProject[] 
 /** Создаёт проект и возвращает его id: клиент сразу переходит на /smm/p/[id]/settings. */
 export async function createProject(name: string): Promise<{ ok: true; id: string } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const clean = String(name ?? "").trim().replace(/\s+/g, " ");
     if (!clean) return { ok: false, error: "Введите название проекта." };
     if (clean.length > SMM_PROJECT_NAME_MAX) return { ok: false, error: `Название слишком длинное: максимум ${SMM_PROJECT_NAME_MAX} символов.` };
@@ -76,7 +76,7 @@ export async function createProject(name: string): Promise<{ ok: true; id: strin
 /** Удаляет проект вместе с интеграциями, стратегией и постами (on delete cascade). */
 export async function deleteProject(projectId: string): Promise<{ ok: true } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await getOwnedProject(userId, String(projectId));
     if (!project) return { ok: false, error: "Проект не найден." };
     const { error } = await createSupabaseAdminClient().from("smm_projects").delete().eq("id", project.id).eq("user_id", userId);
@@ -90,7 +90,7 @@ export async function deleteProject(projectId: string): Promise<{ ok: true } | F
 
 export async function getProjectSettings(projectId: string): Promise<{ ok: true; settings: SmmProjectSettings } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await getOwnedProject(userId, String(projectId));
     if (!project) return { ok: false, error: "Проект не найден." };
     const { data, error } = await createSupabaseAdminClient()
@@ -116,7 +116,7 @@ export async function getProjectSettings(projectId: string): Promise<{ ok: true;
 
 export async function updateProjectSettings(projectId: string, data: SmmProjectSettings): Promise<{ ok: true; settings: SmmProjectSettings } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await getOwnedProject(userId, String(projectId));
     if (!project) return { ok: false, error: "Проект не найден." };
 

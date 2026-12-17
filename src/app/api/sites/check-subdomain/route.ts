@@ -1,16 +1,13 @@
 import { connection } from "next/server";
 
-import { getAuthenticatedUserId } from "@/lib/auth-user";
+import { guardModuleRoute } from "@/lib/access";
 import { normalizeSubdomain } from "@/lib/sites/domains";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function GET(request: Request) {
   await connection();
-  try {
-    await getAuthenticatedUserId();
-  } catch {
-    return Response.json({ available: false, normalized: "", reason: "Нужно войти." }, { status: 401 });
-  }
+  const gate = await guardModuleRoute("sites", "Нужно войти.");
+  if (!gate.ok) return gate.response;
   const slug = new URL(request.url).searchParams.get("slug") ?? "";
   const except = new URL(request.url).searchParams.get("except") ?? "";
   const normalized = normalizeSubdomain(slug);

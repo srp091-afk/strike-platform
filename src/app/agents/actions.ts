@@ -626,6 +626,25 @@ async function persistAgent(formData: FormData): Promise<SaveState> {
     const messengerRequested = fields.messengerEnabled;
     let agentId = fields.id;
     if (fields.id) {
+      const { data: existingChannelsRow } = await supabase
+        .from("agents")
+        .select("active_channels")
+        .eq("id", fields.id)
+        .eq("user_id", userId)
+        .maybeSingle();
+      const existingChannelsObj =
+        existingChannelsRow?.active_channels &&
+        typeof existingChannelsRow.active_channels === "object" &&
+        !Array.isArray(existingChannelsRow.active_channels)
+          ? (existingChannelsRow.active_channels as Record<string, unknown>)
+          : null;
+      if (existingChannelsObj?.widget_hide_branding === true) {
+        (payload as Record<string, unknown>).active_channels = {
+          ...fields.activeChannels,
+          widget_hide_branding: true,
+        };
+      }
+
       let updated = await supabase
         .from("agents")
         .update(payload)

@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 
-import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { guardModuleRoute } from "@/lib/access";
+import { deniedStatus } from "@/lib/account-context";
 import { getOpenAI } from "@/lib/openai";
 import { getSiteLanguageConfig, normalizeSiteLanguage } from "@/lib/sites/i18n";
 
@@ -9,7 +10,8 @@ export const maxDuration = 60;
 export async function POST(request: Request) {
   await connection();
   try {
-    await getEffectiveUserId();
+    const gate = await guardModuleRoute("sites", "Нужно войти.");
+    if (!gate.ok) return gate.response;
     const body = (await request.json()) as {
       action?: string;
       language?: string;

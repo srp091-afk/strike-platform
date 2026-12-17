@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 
-import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { guardModuleRoute } from "@/lib/access";
+import { deniedStatus } from "@/lib/account-context";
 import { recordUserMediaAsset } from "@/lib/media/media-library-server";
 import { generateHeroImageWithMeta } from "@/lib/sites/generate-hero-image";
 import type { StartLayout, ThemePreset } from "@/lib/sites/quiz-schema";
@@ -13,7 +14,9 @@ const LAYOUTS = new Set<StartLayout>(["cinematic_hero", "editorial_split", "spot
 export async function POST(request: Request) {
   await connection();
   try {
-    const userId = await getEffectiveUserId();
+    const gate = await guardModuleRoute("sites");
+    if (!gate.ok) return gate.response;
+    const userId = gate.access.userId;
     const body = (await request.json()) as {
       siteId?: string;
       nichePrompt?: string;

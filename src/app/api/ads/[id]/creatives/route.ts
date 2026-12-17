@@ -1,5 +1,5 @@
+import { guardModuleRoute } from "@/lib/access";
 import { insertAdCreatives } from "@/lib/ad-creatives";
-import { getAuthenticatedUserId } from "@/lib/auth-user";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export const maxDuration = 60;
@@ -20,12 +20,9 @@ type RouteContext = { params: Promise<{ id: string }> };
  * `deleted_at` set on the target — still no physical deletion anywhere.
  */
 export async function DELETE(request: Request, context: RouteContext) {
-  let userId: string;
-  try {
-    userId = await getAuthenticatedUserId();
-  } catch {
-    return Response.json({ error: "Нужно войти через Google." }, { status: 401 });
-  }
+  const gate = await guardModuleRoute("ads", "Нужно войти через Google.");
+  if (!gate.ok) return gate.response;
+  const userId = gate.access.userId;
 
   const { id: projectId } = await context.params;
   if (!isUuid(projectId)) return Response.json({ error: "Некорректный id проекта." }, { status: 400 });

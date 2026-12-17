@@ -1,13 +1,15 @@
 import { connection } from "next/server";
 
-import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { guardModuleRoute } from "@/lib/access";
+import { deniedStatus } from "@/lib/account-context";
 import { sendSiteEmail, sendSiteSheet, sendSiteTelegram, type SiteLeadNotice } from "@/lib/sites/lead-delivery";
 import { getOwnedSite } from "@/lib/sites/store";
 
 export async function POST(request: Request) {
   await connection();
   try {
-    await getEffectiveUserId();
+    const gate = await guardModuleRoute("sites");
+    if (!gate.ok) return gate.response;
     const body = (await request.json().catch(() => null)) as {
       siteId?: string;
       kind?: string;

@@ -1,6 +1,6 @@
+import { guardModuleRoute } from "@/lib/access";
 import { parseAdStrategy } from "@/lib/ad-strategy";
 import { fromDateInputValue } from "@/lib/ad-project-media";
-import { getAuthenticatedUserId } from "@/lib/auth-user";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export const maxDuration = 60;
@@ -8,12 +8,9 @@ export const maxDuration = 60;
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, context: RouteContext) {
-  let userId: string;
-  try {
-    userId = await getAuthenticatedUserId();
-  } catch {
-    return Response.json({ error: "Нужно войти через Google." }, { status: 401 });
-  }
+  const gate = await guardModuleRoute("ads", "Нужно войти через Google.");
+  if (!gate.ok) return gate.response;
+  const userId = gate.access.userId;
 
   const { id } = await context.params;
   if (!isUuid(id)) return Response.json({ error: "Некорректный id." }, { status: 400 });
@@ -91,12 +88,9 @@ export async function PATCH(request: Request, context: RouteContext) {
 }
 
 export async function DELETE(_request: Request, context: RouteContext) {
-  let userId: string;
-  try {
-    userId = await getAuthenticatedUserId();
-  } catch {
-    return Response.json({ error: "Нужно войти через Google." }, { status: 401 });
-  }
+  const gate = await guardModuleRoute("ads", "Нужно войти через Google.");
+  if (!gate.ok) return gate.response;
+  const userId = gate.access.userId;
 
   const { id } = await context.params;
   if (!isUuid(id)) return Response.json({ error: "Некорректный id." }, { status: 400 });

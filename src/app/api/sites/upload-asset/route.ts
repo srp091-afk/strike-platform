@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 
-import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { guardModuleRoute } from "@/lib/access";
+import { deniedStatus } from "@/lib/account-context";
 import { recordUserMediaAsset } from "@/lib/media/media-library-server";
 import { getOwnedSite } from "@/lib/sites/store";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -34,7 +35,9 @@ const KIND = new Set(["hero_media", "gift_cover", "gift_file", "logo", "option_i
 export async function POST(request: Request) {
   await connection();
   try {
-    const userId = await getEffectiveUserId();
+    const gate = await guardModuleRoute("sites");
+    if (!gate.ok) return gate.response;
+    const userId = gate.access.userId;
     const form = await request.formData();
     const file = form.get("file");
     const siteId = String(form.get("siteId") ?? "");

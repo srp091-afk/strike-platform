@@ -29,7 +29,15 @@ export async function GET(request: Request) {
         agents,
         greenDefaults,
         whatsappProvider: evolutionConfigured() ? "evolution" : "green",
-        agentAccess: { isAdmin: access.isAdmin, maxAgents: Number.isFinite(access.maxAgents) ? access.maxAgents : null },
+        agentAccess: {
+          isAdmin: access.isAdmin,
+          tier: access.tier,
+          maxAgents: Number.isFinite(access.maxAgents) ? access.maxAgents : null,
+          allowVoiceAgents: access.limits.allowVoiceAgents,
+          allowWhiteLabel: access.limits.allowWhiteLabel,
+          maxKnowledgeFiles: Number.isFinite(access.limits.maxKnowledgeFiles) ? access.limits.maxKnowledgeFiles : null,
+          maxWebPages: access.limits.maxWebPages,
+        },
       },
       { headers: { "Cache-Control": "private, max-age=10, stale-while-revalidate=30" } },
     );

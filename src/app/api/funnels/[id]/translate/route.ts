@@ -1,7 +1,8 @@
 import { revalidatePath } from "next/cache";
 import { connection } from "next/server";
 
-import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { guardModuleRoute } from "@/lib/access";
+import { deniedStatus } from "@/lib/account-context";
 import { getLanding, readDocument, saveLanding } from "@/lib/landings";
 import type { LandingRecord } from "@/lib/landing-types";
 import { getOpenAI } from "@/lib/openai";
@@ -24,7 +25,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   await connection();
   const { id } = await context.params;
   try {
-    const userId = await getEffectiveUserId();
+    const gate = await guardModuleRoute("sites", "Нужно войти.");
+    if (!gate.ok) return gate.response;
+    const userId = gate.access.userId;
     const body = (await request.json().catch(() => null)) as {
       targetLanguage?: string;
       title?: string;

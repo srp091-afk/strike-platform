@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 import { promises as dns } from "node:dns";
 
+import { guardModuleRoute } from "@/lib/access";
 import { normalizeCustomDomain } from "@/lib/sites/domains";
 import { getOwnedSite } from "@/lib/sites/store";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -9,6 +10,8 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
   await connection();
   const { id } = await context.params;
   try {
+    const gate = await guardModuleRoute("sites");
+    if (!gate.ok) return gate.response;
     const site = await getOwnedSite(id);
     if (!site?.customDomain) return Response.json({ ok: false, status: "error", detail: "Сначала сохраните домен." }, { status: 400 });
     const domain = normalizeCustomDomain(site.customDomain);

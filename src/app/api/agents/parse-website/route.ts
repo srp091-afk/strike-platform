@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 
-import { getAuthenticatedUserId } from "@/lib/auth-user";
+import { readAccess } from "@/lib/access";
+import { deniedStatus } from "@/lib/account-context";
 import { normalizeSiteUrl } from "@/lib/jina-reader";
 import { getOpenAI } from "@/lib/openai";
 import { extractSiteKnowledge, generateVoicePromptFromSite } from "@/lib/voice/web-to-knowledge";
@@ -93,11 +94,17 @@ function publicSiteUrl(raw: string) {
 
 export async function POST(request: Request) {
   await connection();
+  let access: Awaited<ReturnType<typeof readAccess>>;
   try {
-    await getAuthenticatedUserId();
-  } catch {
-    return Response.json({ error: "Нужно войти." }, { status: 401 });
+    access = await readAccess();
+  } catch (error) {
+    const status = error instanceof Error && error.message.includes("Нужно войти") ? 401 : deniedStatus(error, 401);
+    return Response.json(
+      { error: error instanceof Error ? error.message : "Нужно войти." },
+      { status },
+    );
   }
+  const maxSubpages = access.limits.maxWebSubpagesPerRequest;
 
   let body: unknown;
   try {
@@ -123,6 +130,7 @@ export async function POST(request: Request) {
       voiceId,
       voiceGender,
       agentName,
+      maxSubpages,
     });
     if (!voiceResult.ok) {
       return Response.json({ error: voiceResult.error }, { status: voiceResult.status });
@@ -136,7 +144,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const site = await extractSiteKnowledge(url);
+  const site = await extractSiteKnowledge(url, { maxSubpages });
   if (!site.ok) return Response.json({ error: site.error }, { status: 422 });
 
   try {

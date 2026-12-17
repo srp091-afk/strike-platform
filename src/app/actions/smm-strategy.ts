@@ -1,6 +1,6 @@
 "use server";
 
-import { getAuthenticatedUserId } from "@/lib/auth-user";
+import { requireModuleAccess } from "@/lib/access";
 import { getOpenAI } from "@/lib/openai";
 import { getOwnedProject } from "@/lib/smm-projects";
 import {
@@ -62,7 +62,7 @@ async function ownedPost(userId: string, postId: string) {
 
 export async function getProjectIdeas(projectId: string): Promise<{ ok: true; ideas: SmmIdea[] } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await getOwnedProject(userId, String(projectId));
     if (!project) return { ok: false, error: "Проект не найден." };
     const { data, error } = await createSupabaseAdminClient()
@@ -93,7 +93,7 @@ export async function generateStrategyAction(params: {
   topic?: string;
 }): Promise<{ ok: true; ideas: SmmIdea[] } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await getOwnedProject(userId, String(params?.projectId));
     if (!project) return { ok: false, error: "Проект не найден." };
 
@@ -199,7 +199,7 @@ export async function generateStrategyAction(params: {
 export async function updatePostStatus(postId: string, newStatus: SmmIdeaStatus): Promise<{ ok: true } | Failure> {
   try {
     if (!(SMM_IDEA_STATUSES as readonly string[]).includes(String(newStatus))) return { ok: false, error: "Недопустимый статус." };
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const post = await ownedPost(userId, postId);
     if (!post) return NO_POST;
     const { error } = await createSupabaseAdminClient().from("smm_posts").update({ status: newStatus }).eq("id", post.id).eq("user_id", userId);
@@ -211,7 +211,7 @@ export async function updatePostStatus(postId: string, newStatus: SmmIdeaStatus)
 
 export async function updatePostContent(postId: string, data: SmmIdeaEdit): Promise<{ ok: true; idea: SmmIdea } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const post = await ownedPost(userId, postId);
     if (!post) return NO_POST;
     const title = text(data?.title, 200);
@@ -242,7 +242,7 @@ export async function updatePostContent(postId: string, data: SmmIdeaEdit): Prom
 
 export async function deletePost(postId: string): Promise<{ ok: true } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const post = await ownedPost(userId, postId);
     if (!post) return NO_POST;
     const { error } = await createSupabaseAdminClient().from("smm_posts").delete().eq("id", post.id).eq("user_id", userId);
@@ -254,7 +254,7 @@ export async function deletePost(postId: string): Promise<{ ok: true } | Failure
 
 export async function schedulePost(postId: string, scheduledTime: string, channels: string[]): Promise<{ ok: true; idea: SmmIdea } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const post = await ownedPost(userId, postId);
     if (!post) return NO_POST;
     const date = new Date(String(scheduledTime));
@@ -279,7 +279,7 @@ export async function schedulePost(postId: string, scheduledTime: string, channe
 /** Пост для автозаполнения AI-Видеостудии (?postId=). */
 export async function getPostForStudio(projectId: string, postId: string): Promise<StudioPostData | null> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await getOwnedProject(userId, String(projectId));
     if (!project || !/^[0-9a-f-]{36}$/i.test(String(postId))) return null;
     const { data } = await createSupabaseAdminClient()

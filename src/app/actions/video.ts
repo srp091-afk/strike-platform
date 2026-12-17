@@ -1,6 +1,6 @@
 "use server";
 
-import { getAuthenticatedUserId } from "@/lib/auth-user";
+import { requireModuleAccess } from "@/lib/access";
 import { getOwnedProject } from "@/lib/smm-projects";
 import { STUDIO_STYLES, type StudioRenderOptions } from "@/lib/smm-studio-types";
 import { getSupabaseUrl } from "@/lib/supabase";
@@ -53,7 +53,7 @@ export async function startVideoGeneration(
 ): Promise<StartResult> {
   let userId: string;
   try {
-    userId = await getAuthenticatedUserId();
+    userId = (await requireModuleAccess("smm")).userId;
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Нужно войти в аккаунт." };
   }
@@ -173,7 +173,11 @@ export async function startVideoGeneration(
 }
 export async function checkVideoStatus(jobId: string): Promise<StatusResult> {
   try {
-    await getAuthenticatedUserId();
+    await requireModuleAccess("smm");
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Нет доступа к модулю SMM." };
+  }
+  try {
     const config = engineConfig();
     if (!config) return { ok: false, error: "Видеодвижок не настроен." };
     if (!VIDEO_JOB_ID_PATTERN.test(String(jobId))) return { ok: false, error: "Некорректный идентификатор задачи." };

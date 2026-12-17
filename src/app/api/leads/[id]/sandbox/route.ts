@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 
-import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { guardModuleRoute } from "@/lib/access";
+import { deniedStatus } from "@/lib/account-context";
 import { getCampaign, getRandomLog } from "@/lib/outreach";
 import { generateOutreachMessage } from "@/lib/outreach-generate";
 import { OUTREACH_CHANNELS } from "@/lib/outreach-types";
@@ -12,8 +13,10 @@ export const maxDuration = 60;
 export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   await connection();
   try {
+    const gate = await guardModuleRoute("leads");
+    if (!gate.ok) return gate.response;
+    const userId = gate.access.userId;
     const { id } = await params;
-    const userId = await getEffectiveUserId();
     const campaign = await getCampaign(userId, id);
     if (!campaign) return Response.json({ error: "Кампания не найдена." }, { status: 404 });
     if (!campaign.agent_id || !campaign.channel_type) return Response.json({ error: "Сначала выберите агента и канал." }, { status: 400 });

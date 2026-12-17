@@ -85,6 +85,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import type { AgentTier } from "@/lib/config/pricing";
 import {
   AGENT_MODELS,
   DEFAULT_ACTIVE_CHANNELS,
@@ -358,7 +359,15 @@ export function AgentManager({
   initialEditingId?: string;
   /** Канал из ?connect=: сразу открыть его модалку в правке initialEditingId. */
   initialConnectChannel?: "whatsapp" | "telegram" | "widget";
-  agentAccess?: { isAdmin: boolean; maxAgents: number | null };
+  agentAccess?: {
+    isAdmin: boolean;
+    tier?: AgentTier;
+    maxAgents: number | null;
+    allowVoiceAgents?: boolean;
+    allowWhiteLabel?: boolean;
+    maxKnowledgeFiles?: number | null;
+    maxWebPages?: number;
+  };
 }) {
   const router = useRouter();
   const [editingBase, setEditing] = useState<AgentRecord | null>(null);
@@ -667,7 +676,11 @@ export function AgentManager({
       )}
 
       {createPickerOpen ? (
-        <CreateAgentTypeDialog onSelect={handleSelectCreateType} onClose={() => setCreatePickerOpen(false)} />
+        <CreateAgentTypeDialog
+          allowVoiceAgents={agentAccess?.allowVoiceAgents ?? true}
+          onSelect={handleSelectCreateType}
+          onClose={() => setCreatePickerOpen(false)}
+        />
       ) : null}
 
       {voiceDialog.open ? (
@@ -701,6 +714,7 @@ export function AgentManager({
           }
           greenDefaults={greenDefaults}
           evolutionWhatsApp={evolutionWhatsApp}
+          allowWhiteLabel={agentAccess?.allowWhiteLabel ?? false}
           onClose={closeDialog}
         />
       ) : null}
@@ -2471,6 +2485,7 @@ function AgentDialog({
   saved,
   greenDefaults,
   evolutionWhatsApp = false,
+  allowWhiteLabel = false,
   onClose,
 }: {
   editing: AgentRecord | null;
@@ -2482,6 +2497,7 @@ function AgentDialog({
   saved: { attemptId: string; agentId: string; waPhoneNumber: string } | null;
   greenDefaults: GreenDefaults;
   evolutionWhatsApp?: boolean;
+  allowWhiteLabel?: boolean;
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -2799,6 +2815,7 @@ function AgentDialog({
                     phone={draft.wa_phone_number}
                     greenDefaults={greenDefaults}
                     evolutionWhatsApp={evolutionWhatsApp}
+                    allowWhiteLabel={allowWhiteLabel}
                     channels={draft.active_channels}
                     onChannelsChange={(active_channels) => patchDraft({ active_channels })}
                     delays={draft.channel_delays}
@@ -3491,6 +3508,7 @@ function ChannelSettings({
   phone,
   greenDefaults,
   evolutionWhatsApp = false,
+  allowWhiteLabel = false,
   channels,
   onChannelsChange,
   delays,
@@ -3540,6 +3558,7 @@ function ChannelSettings({
   phone: string;
   greenDefaults: GreenDefaults;
   evolutionWhatsApp?: boolean;
+  allowWhiteLabel?: boolean;
   channels: ActiveChannels;
   onChannelsChange: (channels: ActiveChannels) => void;
   delays: ChannelDelays;
@@ -3884,6 +3903,7 @@ function ChannelSettings({
         <WidgetConnectModal
           agentId={agentId}
           initialSettings={readWidgetSettings(agent ? { ...agent } : undefined)}
+          allowWhiteLabel={allowWhiteLabel}
           onClose={() => setWidgetOpen(false)}
           // Сохранённые настройки = виджет инициализирован: включаем тумблер.
           onSaved={() => {

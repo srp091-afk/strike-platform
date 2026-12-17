@@ -3,8 +3,8 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 
+import { requireModuleAccess } from "@/lib/access";
 import { extractSpreadsheetId } from "@/lib/google-sheets";
-import { getEffectiveUserId } from "@/lib/account-context";
 import { cancelOutreachCampaignPlan, getCampaign, listAgentOptions, replanCampaignQueue } from "@/lib/outreach";
 import { cancelCampaignQueue, outreachQueueConfigured } from "@/lib/outreach-queue";
 import { isAutomaticTimeZone, readTimeZone, readWorkTime } from "@/lib/outreach-schedule";
@@ -26,6 +26,15 @@ type Result = { ok: true; message?: string } | { ok: false; error: string };
 
 const fail = (error: string): Result => ({ ok: false, error });
 
+async function leadsUser(): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
+  try {
+    const access = await requireModuleAccess("leads");
+    return { ok: true, userId: access.userId };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Нет доступа к модулю Лидогенерации." };
+  }
+}
+
 const DEFAULT_NAME = "Новая кампания";
 
 /** «Новая кампания», «Новая кампания (1)», «Новая кампания (2)»…: первое свободное имя среди кампаний пользователя. */
@@ -46,7 +55,7 @@ async function nextDraftName(userId: string) {
 
 /** «+ Новая кампания»: создаёт черновик в БД и переводит на рабочую область кампании. */
 export async function createCampaignDraft(timezoneInput?: string) {
-  const userId = await getEffectiveUserId();
+  const { userId } = await requireModuleAccess("leads");
   const supabase = createSupabaseAdminClient();
   const name = await nextDraftName(userId);
   const provided = typeof timezoneInput === "string" && timezoneInput.trim() && readTimeZone(timezoneInput) === timezoneInput.trim();
@@ -84,7 +93,9 @@ export async function createCampaignDraft(timezoneInput?: string) {
 
 /** Заменяет автоматический UTC на пояс браузера. Явный выбор пользователя не трогает. */
 export async function adoptCampaignTimeZone(id: string, timezoneInput: string): Promise<Result & { changed?: boolean }> {
-  const userId = await getEffectiveUserId();
+  const auth = await leadsUser();
+  if (!auth.ok) return auth;
+  const { userId } = auth;
   const zone = readTimeZone(timezoneInput);
   if (!timezoneInput?.trim() || zone !== timezoneInput.trim()) return fail("Неизвестный часовой пояс.");
   const campaign = await getCampaign(userId, id);
@@ -180,7 +191,9 @@ function validateGoogleSheetsConfig(
 }
 
 export async function saveCampaignSettings(id: string, input: CampaignSettingsInput): Promise<Result> {
-  const userId = await getEffectiveUserId();
+  const auth = await leadsUser();
+  if (!auth.ok) return auth;
+  const { userId } = auth;
   const campaign = await getCampaign(userId, id);
   if (!campaign) return fail("Кампания не найдена.");
   if (campaign.status === "active") return fail("Поставьте кампанию на паузу, чтобы изменить настройки.");
@@ -287,7 +300,9 @@ export async function saveCampaignGoogleSheets(
   id: string,
   input: GoogleSheetsSyncConfig | null,
 ): Promise<Result> {
-  const userId = await getEffectiveUserId();
+  const auth = await leadsUser();
+  if (!auth.ok) return auth;
+  const { userId } = auth;
   const campaign = await getCampaign(userId, id);
   if (!campaign) return fail("Кампания не найдена.");
 
@@ -329,7 +344,9 @@ export type ImportChunk = {
 };
 
 export async function importContacts(id: string, chunk: ImportChunk): Promise<Result> {
-  const userId = await getEffectiveUserId();
+  const auth = await leadsUser();
+  if (!auth.ok) return auth;
+  const { userId } = auth;
   const campaign = await getCampaign(userId, id);
   if (!campaign) return fail("Кампания не найдена.");
   if (campaign.status === "active") return fail("Остановите кампанию перед заменой базы.");
@@ -378,7 +395,9 @@ export async function importContacts(id: string, chunk: ImportChunk): Promise<Re
 }
 
 export async function controlCampaign(id: string, action: "start" | "pause" | "stop"): Promise<Result> {
-  const userId = await getEffectiveUserId();
+  const auth = await leadsUser();
+  if (!auth.ok) return auth;
+  const { userId } = auth;
   const campaign = await getCampaign(userId, id);
   if (!campaign) return fail("Кампания не найдена.");
   const supabase = createSupabaseAdminClient();
@@ -448,7 +467,9 @@ export async function controlCampaign(id: string, action: "start" | "pause" | "s
 }
 
 export async function deleteCampaign(id: string): Promise<Result> {
-  const userId = await getEffectiveUserId();
+  const auth = await leadsUser();
+  if (!auth.ok) return auth;
+  const { userId } = auth;
   const { data, error } = await createSupabaseAdminClient()
     .from("outreach_campaigns")
     .delete()
@@ -467,8 +488,10 @@ export async function reorderCampaigns(ids: string[]): Promise<{ ok: boolean; er
     return { ok: false, error: "Некорректный порядок кампаний." };
   }
 
+  const auth = await leadsUser();
+  if (!auth.ok) return auth;
+  const { userId } = auth;
   const supabase = createSupabaseAdminClient();
-  const userId = await getEffectiveUserId();
   const results = await Promise.all(
     ids.map((id, index) => supabase.from("outreach_campaigns").update({ order_index: index }).eq("id", id).eq("user_id", userId)),
   );
@@ -490,7 +513,7 @@ const bad = (error: string) => ({ ok: false as const, error });
 
 export async function generateOutreachInstruction(agentId: string): Promise<{ ok: true; instruction: string } | { ok: false; error: string }> {
   try {
-    const userId = await getEffectiveUserId();
+    const { userId } = await requireModuleAccess("leads");
     if (!agentId) return bad("Сначала выберите агента.");
     const { data: agent } = await createSupabaseAdminClient()
       .from("agents")

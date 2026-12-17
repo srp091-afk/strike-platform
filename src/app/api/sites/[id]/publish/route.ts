@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 
-import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { guardModuleRoute } from "@/lib/access";
+import { deniedStatus } from "@/lib/account-context";
 import { publishQuiz, saveQuizDraft } from "@/lib/sites/store";
 import type { AnalyticsConfig, QuizSchema, SeoConfig, ThemeConfig } from "@/lib/sites/quiz-schema";
 
@@ -8,7 +9,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   await connection();
   const { id } = await context.params;
   try {
-    await getEffectiveUserId();
+    const gate = await guardModuleRoute("sites", "Нужно войти.");
+    if (!gate.ok) return gate.response;
     const body = (await request.json().catch(() => null)) as {
       title?: string;
       subdomain?: string;

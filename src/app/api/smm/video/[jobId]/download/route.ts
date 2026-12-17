@@ -1,16 +1,13 @@
 import { connection } from "next/server";
 
-import { getAuthenticatedUserId } from "@/lib/auth-user";
+import { guardModuleRoute } from "@/lib/access";
 import { VIDEO_JOB_ID_PATTERN } from "@/lib/video-types";
 
 /** Прокси скачивания: токен видеодвижка остаётся на сервере, браузер получает только готовый файл. */
 export async function GET(_request: Request, { params }: { params: Promise<{ jobId: string }> }) {
   await connection();
-  try {
-    await getAuthenticatedUserId();
-  } catch {
-    return Response.json({ error: "Нужно войти в аккаунт." }, { status: 401 });
-  }
+  const gate = await guardModuleRoute("smm", "Нужно войти в аккаунт.");
+  if (!gate.ok) return gate.response;
 
   const { jobId } = await params;
   if (!VIDEO_JOB_ID_PATTERN.test(jobId)) return Response.json({ error: "Некорректная задача." }, { status: 400 });

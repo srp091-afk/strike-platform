@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 
-import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { guardModuleRoute } from "@/lib/access";
+import { deniedStatus } from "@/lib/account-context";
 import { findAvatar } from "@/lib/sites/ai-avatars";
 import { requestAvatarVideo } from "@/lib/sites/avatar-provider";
 import { getOwnedSite } from "@/lib/sites/store";
@@ -13,7 +14,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 export async function POST(request: Request) {
   await connection();
   try {
-    await getEffectiveUserId();
+    const gate = await guardModuleRoute("sites", "Нужно войти.");
+    if (!gate.ok) return gate.response;
     const body = (await request.json()) as {
       siteId?: string;
       stepId?: string;

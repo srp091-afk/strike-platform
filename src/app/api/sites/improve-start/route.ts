@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 
-import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { guardModuleRoute } from "@/lib/access";
+import { deniedStatus } from "@/lib/account-context";
 import { getOpenAI } from "@/lib/openai";
 import { formatQuizMicroText, getSiteDictionary, getSiteLanguageConfig, normalizeSiteLanguage } from "@/lib/sites/i18n";
 import { parseQuizSchema, type GiftsConfig, type StartScreen } from "@/lib/sites/quiz-schema";
@@ -11,7 +12,8 @@ export const maxDuration = 60;
 export async function POST(request: Request) {
   await connection();
   try {
-    await getEffectiveUserId();
+    const gate = await guardModuleRoute("sites");
+    if (!gate.ok) return gate.response;
     const body = (await request.json()) as { title?: string; language?: string; startScreen?: StartScreen; giftsConfig?: GiftsConfig };
     const language = normalizeSiteLanguage(body.language);
     const langConfig = getSiteLanguageConfig(language);

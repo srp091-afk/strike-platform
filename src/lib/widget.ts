@@ -1,5 +1,6 @@
 import "server-only";
 
+import { readAccess } from "@/lib/access";
 import { readActiveChannels, readWidgetSettings, type WidgetSettings } from "@/lib/agent-models";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { readPublicAnalytics } from "@/lib/widget-analytics";
@@ -59,8 +60,19 @@ export async function getWidgetConfig(agentId: string): Promise<WidgetConfig | n
   if (!row || row.is_active !== true) return null;
 
   // Выключенный тумблер Web Widget в настройках агента скрывает виджет на сайтах.
-  const channels = await supabase.from("agents").select("active_channels").eq("id", agentId).maybeSingle();
+  const channels = await supabase.from("agents").select("user_id, active_channels").eq("id", agentId).maybeSingle();
   if (!channels.error && !readActiveChannels(channels.data?.active_channels).widget) return null;
+
+  const settings = readWidgetSettings({
+    ...(row as Record<string, unknown>),
+    active_channels: channels.error ? undefined : channels.data?.active_channels,
+  });
+  if (settings.widget_hide_branding && channels.data?.user_id) {
+    const ownerAccess = await readAccess(String(channels.data.user_id)).catch(() => null);
+    settings.widget_hide_branding = Boolean(ownerAccess?.limits.allowWhiteLabel);
+  } else {
+    settings.widget_hide_branding = false;
+  }
 
   const analytics = await supabase
     .from("agents")
@@ -71,7 +83,7 @@ export async function getWidgetConfig(agentId: string): Promise<WidgetConfig | n
   return {
     agentId: String(row.id),
     agentName: typeof row.name === "string" && row.name.trim() ? row.name.trim() : "STRIKE",
-    ...readWidgetSettings(row as Record<string, unknown>),
+    ...settings,
     ...readPublicAnalytics(analytics.error ? null : (analytics.data as Record<string, unknown> | null)),
   };
 }

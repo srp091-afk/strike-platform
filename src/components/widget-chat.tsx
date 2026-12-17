@@ -259,18 +259,22 @@ export function WidgetChat({ config }: { config: WidgetConfig }) {
           </button>
         </form>
 
-        <p className="px-3 pt-2 pb-3 text-center text-[10px] text-neutral-500">
-          Разработано на платформе{" "}
-          <a
-            href="/"
-            target="_blank"
-            rel="noreferrer"
-            tabIndex={isOpen ? 0 : -1}
-            className="font-semibold text-neutral-400 transition-colors hover:text-[#dd0005]"
-          >
-            STRIKE
-          </a>
-        </p>
+        {!config.widget_hide_branding ? (
+          <p className="px-3 pt-2 pb-3 text-center text-[10px] text-neutral-500">
+            Разработано на платформе{" "}
+            <a
+              href="/"
+              target="_blank"
+              rel="noreferrer"
+              tabIndex={isOpen ? 0 : -1}
+              className="font-semibold text-neutral-400 transition-colors hover:text-[#dd0005]"
+            >
+              STRIKE
+            </a>
+          </p>
+        ) : (
+          <div className="h-3" aria-hidden />
+        )}
       </section>
 
       <button

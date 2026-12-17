@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
-import { getAuthenticatedUserId } from "@/lib/auth-user";
+import { requireModuleAccess } from "@/lib/access";
 import { getOwnedProject } from "@/lib/smm-projects";
 import { isVideoUrl, type SmmAssetItem, type SmmAssetType } from "@/lib/smm-asset-types";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -13,7 +13,7 @@ const BUCKET = "smm_media";
 
 export async function getProjectAssets(projectId: string): Promise<{ ok: true; assets: SmmAssetItem[] } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await getOwnedProject(userId, String(projectId));
     if (!project) return { ok: false, error: "Проект не найден." };
     const { data, error } = await createSupabaseAdminClient()
@@ -42,7 +42,7 @@ export async function getProjectAssets(projectId: string): Promise<{ ok: true; a
 /** Удаляет запись и файл. Путь в бакете берём из записи БД (а не из клиента), владельца проверяем по user_id. */
 export async function deleteAsset(assetId: string, fileUrl: string): Promise<{ ok: true } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     if (!/^[0-9a-f-]{36}$/i.test(String(assetId))) return { ok: false, error: "Файл не найден." };
     const supabase = createSupabaseAdminClient();
     const { data: asset } = await supabase

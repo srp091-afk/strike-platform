@@ -112,6 +112,7 @@ export type WidgetSettings = {
   widget_greeting: string;
   widget_avatar_agent: string | null;
   widget_avatar_operator: string | null;
+  widget_hide_branding?: boolean;
 };
 
 export const DEFAULT_WIDGET_SETTINGS: WidgetSettings = {
@@ -125,6 +126,7 @@ export const DEFAULT_WIDGET_SETTINGS: WidgetSettings = {
   widget_greeting: "Здравствуйте! Я — AI-ассистент. Готов ответить на ваши вопросы.",
   widget_avatar_agent: null,
   widget_avatar_operator: null,
+  widget_hide_branding: false,
 };
 
 export function readWidgetText(value: unknown, fallback: string, maxLength = 120): string {
@@ -147,9 +149,13 @@ export function readWidgetAvatar(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-/** Собрать WidgetSettings из плоских колонок widget_* строки агента. */
+/** Собрать WidgetSettings из плоских колонок widget_* (и active_channels.widget_hide_branding) строки агента. */
 export function readWidgetSettings(source: Record<string, unknown> | null | undefined): WidgetSettings {
   const row = source ?? {};
+  const activeChannels =
+    row.active_channels && typeof row.active_channels === "object" && !Array.isArray(row.active_channels)
+      ? (row.active_channels as Record<string, unknown>)
+      : null;
   return {
     widget_position: readWidgetPosition(row.widget_position),
     widget_agent_name: readWidgetText(row.widget_agent_name, DEFAULT_WIDGET_SETTINGS.widget_agent_name),
@@ -161,6 +167,7 @@ export function readWidgetSettings(source: Record<string, unknown> | null | unde
     widget_greeting: readWidgetText(row.widget_greeting, DEFAULT_WIDGET_SETTINGS.widget_greeting, 1000),
     widget_avatar_agent: readWidgetAvatar(row.widget_avatar_agent),
     widget_avatar_operator: readWidgetAvatar(row.widget_avatar_operator),
+    widget_hide_branding: row.widget_hide_branding === true || activeChannels?.widget_hide_branding === true,
   };
 }
 
@@ -284,6 +291,7 @@ export type AgentRecord = {
   widget_greeting: string;
   widget_avatar_agent: string | null;
   widget_avatar_operator: string | null;
+  widget_hide_branding?: boolean;
   created_at: string;
 };
 

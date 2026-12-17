@@ -4,7 +4,7 @@ import { resolveCreativeFormat } from "@/lib/creative-format";
 import { buildCreatives, parseFormattedBriefRow, publicCreativesError, resolveStyleId } from "@/lib/generate-creatives";
 import { parseAdStrategy } from "@/lib/ad-strategy";
 import { isRealCreativeImageUrl, plusDaysIso } from "@/lib/ad-project-media";
-import { getAuthenticatedUserId } from "@/lib/auth-user";
+import { guardModuleRoute } from "@/lib/access";
 import { getCreativeTemplatePrompts } from "@/lib/creative-templates";
 import { isCreativeLanguage, resolveCreativeStyleId, studioStyles } from "@/lib/studio-styles";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -14,12 +14,9 @@ export const maxDuration = 120;
 const REPLACE_AFTER_DAYS = 14;
 
 export async function POST(request: Request) {
-  let userId: string;
-  try {
-    userId = await getAuthenticatedUserId();
-  } catch {
-    return Response.json({ error: "Нужно войти через Google." }, { status: 401 });
-  }
+  const gate = await guardModuleRoute("ads", "Нужно войти через Google.");
+  if (!gate.ok) return gate.response;
+  const userId = gate.access.userId;
 
   let body: unknown;
   try {

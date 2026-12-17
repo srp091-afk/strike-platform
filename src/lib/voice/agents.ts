@@ -2,7 +2,12 @@ import "server-only";
 
 import { revalidatePath } from "next/cache";
 
-import { assertCanCreateAgent } from "@/lib/access";
+import {
+  assertCanCreateAgent,
+  readAccess,
+  VOICE_REQUIRES_PRO_CODE,
+  VOICE_REQUIRES_PRO_MESSAGE,
+} from "@/lib/access";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { readAmoDomain } from "@/lib/amocrm";
 import { readBitrixWebhook } from "@/lib/bitrix24";
@@ -47,9 +52,11 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 export class VoiceAgentError extends Error {
   status: number;
-  constructor(message: string, status = 400) {
+  code?: string;
+  constructor(message: string, status = 400, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -722,6 +729,10 @@ export async function createVoiceAgent(rawInput: unknown): Promise<VoiceAgentRec
   }
 
   const userId = await getEffectiveUserId();
+  const access = await readAccess(userId);
+  if (!access.limits.allowVoiceAgents) {
+    throw new VoiceAgentError(VOICE_REQUIRES_PRO_MESSAGE, 403, VOICE_REQUIRES_PRO_CODE);
+  }
   await assertCanCreateAgent(userId);
 
   const input = parsed.data;

@@ -24,6 +24,10 @@ export async function POST(request: Request) {
     return Response.json({ agent }, { status: 201, headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Не удалось создать голосового агента.";
-    return Response.json({ error: message }, { status: errorStatus(error), headers: { "Cache-Control": "no-store" } });
+    const code = error instanceof VoiceAgentError && error.code ? error.code : undefined;
+    return Response.json(
+      { error: message, ...(code ? { code } : {}) },
+      { status: errorStatus(error), headers: { "Cache-Control": "no-store" } },
+    );
   }
 }

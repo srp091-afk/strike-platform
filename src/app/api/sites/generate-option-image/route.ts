@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 
-import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { guardModuleRoute } from "@/lib/access";
+import { deniedStatus } from "@/lib/account-context";
 import { generateOptionImage } from "@/lib/sites/generate-option-image";
 import type { ThemePreset } from "@/lib/sites/quiz-schema";
 import { getOwnedSite } from "@/lib/sites/store";
@@ -10,7 +11,9 @@ export const maxDuration = 180;
 export async function POST(request: Request) {
   await connection();
   try {
-    const userId = await getEffectiveUserId();
+    const gate = await guardModuleRoute("sites");
+    if (!gate.ok) return gate.response;
+    const userId = gate.access.userId;
     const body = (await request.json()) as {
       siteId?: string;
       siteTitle?: string;

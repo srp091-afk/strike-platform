@@ -31,6 +31,7 @@ const PREVIEW_LAUNCHER_ALIGN: Record<WidgetPosition, string> = {
 export type WidgetConnectModalProps = {
   agentId: string;
   initialSettings: WidgetSettings;
+  allowWhiteLabel?: boolean;
   onClose: () => void;
   onSaved?: (settings: WidgetSettings) => void;
 };
@@ -40,7 +41,7 @@ export type WidgetConnectModalProps = {
  * приветствие) с live-превью и вкладкой установки iframe-кода на сайт.
  * Строго тёмный стиль STRIKE: карточки #171717, белые акцентные кнопки.
  */
-export function WidgetConnectModal({ agentId, initialSettings, onClose, onSaved }: WidgetConnectModalProps) {
+export function WidgetConnectModal({ agentId, initialSettings, allowWhiteLabel = false, onClose, onSaved }: WidgetConnectModalProps) {
   const router = useRouter();
   const [settings, setSettings] = useState<WidgetSettings>(initialSettings);
   const [error, setError] = useState<string | null>(null);
@@ -233,6 +234,25 @@ export function WidgetConnectModal({ agentId, initialSettings, onClose, onSaved 
                       onChange={(event) => patch({ widget_open_delay: Number(event.target.value) })}
                     />
                   </label>
+                  <div className="border-t border-zinc-800/80 pt-3">
+                    <label className="flex items-center justify-between gap-3">
+                      <span className="text-sm text-zinc-300">Скрыть брендинг STRIKE (White-label)</span>
+                      <Switch
+                        checked={Boolean(settings.widget_hide_branding) && allowWhiteLabel}
+                        disabled={!allowWhiteLabel}
+                        onCheckedChange={(checked) => patch({ widget_hide_branding: checked })}
+                        aria-label="Скрыть брендинг STRIKE (White-label)"
+                      />
+                    </label>
+                    {!allowWhiteLabel ? (
+                      <p className="mt-1.5 text-xs text-zinc-400">
+                        <span>Доступно на тарифе Agency — </span>
+                        <a href="/dashboard/billing" className="font-medium text-white underline underline-offset-2">
+                          <span>перейти к тарифам</span>
+                        </a>
+                      </p>
+                    ) : null}
+                  </div>
                 </section>
 
                 <section className={cardClass}>
@@ -510,17 +530,21 @@ function WidgetPreview({ settings }: { settings: WidgetSettings }) {
               <Send className="size-5" strokeWidth={1.75} />
             </span>
           </div>
-          <p className="px-1 pt-2 pb-3 text-center text-[10px] text-neutral-500">
-            Разработано на платформе{" "}
-            <a
-              href="/"
-              target="_blank"
-              rel="noreferrer"
-              className="font-semibold text-neutral-400 transition-colors hover:text-[#dd0005]"
-            >
-              STRIKE
-            </a>
-          </p>
+          {!settings.widget_hide_branding ? (
+            <p className="px-1 pt-2 pb-3 text-center text-[10px] text-neutral-500">
+              Разработано на платформе{" "}
+              <a
+                href="/"
+                target="_blank"
+                rel="noreferrer"
+                className="font-semibold text-neutral-400 transition-colors hover:text-[#dd0005]"
+              >
+                STRIKE
+              </a>
+            </p>
+          ) : (
+            <div className="h-3" aria-hidden />
+          )}
         </div>
       </div>
       <div className={`mt-4 flex ${PREVIEW_LAUNCHER_ALIGN[settings.widget_position]}`}>

@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 
-import { getEffectiveUserId } from "@/lib/account-context";
+import { guardModuleRoute } from "@/lib/access";
 import { getLanding, saveLanding } from "@/lib/landings";
 import { normalizeLandingPreset, type LandingDocument, type LandingThemePreset } from "@/lib/landing-types";
 import { getOpenAI } from "@/lib/openai";
@@ -20,6 +20,9 @@ const LANDING_IMAGE_TIMEOUT_MS = 65_000;
 
 export async function POST(request: NextRequest) {
   try {
+    const gate = await guardModuleRoute("sites");
+    if (!gate.ok) return gate.response;
+    const userId = gate.access.userId;
     const body = (await request.json()) as {
       prompt?: string;
       landingId?: string;
@@ -89,7 +92,6 @@ export async function POST(request: NextRequest) {
     const sectionTargets = !existing ? generated.sectionImagePrompts.slice(0, MAX_SECTION_IMAGES) : [];
 
     if (process.env.REPLICATE_API_TOKEN?.trim() && (needsHeroImage || sectionTargets.length > 0)) {
-      const userId = await getEffectiveUserId();
       const heroTask = needsHeroImage
         ? prepareHeroImage({
             nichePrompt: prompt,

@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 
+import { KNOWLEDGE_LIMIT_CODE, readAccess } from "@/lib/access";
 import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
 import { indexKnowledgeFile } from "@/lib/knowledge";
 import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
@@ -79,7 +80,7 @@ async function ownedAgent(agentId: string) {
   }
   if (query.error) throw new Error(query.error.message);
   if (!query.data) return null;
-  return admin;
+  return { admin, userId };
 }
 
 async function ensureBucket() {
@@ -121,20 +122,29 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   await connection();
   try {
     const { id } = await params;
-    const admin = await ownedAgent(id);
-    if (!admin) return Response.json({ error: "Агент не найден." }, { status: 404 });
-    const { data, error } = await admin
-      .from("agent_knowledge_files")
-      .select("id, file_name, file_size, file_url, created_at")
-      .eq("agent_id", id)
-      .order("created_at", { ascending: false });
+    const owned = await ownedAgent(id);
+    if (!owned) return Response.json({ error: "Агент не найден." }, { status: 404 });
+    const [{ data, error }, access] = await Promise.all([
+      owned.admin
+        .from("agent_knowledge_files")
+        .select("id, file_name, file_size, file_url, created_at")
+        .eq("agent_id", id)
+        .order("created_at", { ascending: false }),
+      readAccess(owned.userId),
+    ]);
     if (error) {
       if (migrationMissing(error.message)) {
         return Response.json({ error: "Примените миграцию 20261120_agent_knowledge_files.sql." }, { status: 503 });
       }
       throw new Error(error.message);
     }
-    return Response.json({ files: (data ?? []).map(fileRow) }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json(
+      {
+        files: (data ?? []).map(fileRow),
+        maxKnowledgeFiles: Number.isFinite(access.limits.maxKnowledgeFiles) ? access.limits.maxKnowledgeFiles : null,
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
   } catch (error) {
     return Response.json({ error: error instanceof Error ? error.message : "Не удалось загрузить файлы." }, { status: statusOf(error) });
   }
@@ -144,8 +154,33 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   await connection();
   try {
     const { id } = await params;
-    const admin = await ownedAgent(id);
-    if (!admin) return Response.json({ error: "Агент не найден." }, { status: 404 });
+    const owned = await ownedAgent(id);
+    if (!owned) return Response.json({ error: "Агент не найден." }, { status: 404 });
+    const { admin, userId } = owned;
+
+    const access = await readAccess(userId);
+    if (Number.isFinite(access.limits.maxKnowledgeFiles)) {
+      const existingCount = await admin
+        .from("agent_knowledge_files")
+        .select("id", { count: "exact", head: true })
+        .eq("agent_id", id);
+      if (existingCount.error) {
+        if (migrationMissing(existingCount.error.message)) {
+          return Response.json({ error: "Примените миграцию 20261120_agent_knowledge_files.sql." }, { status: 503 });
+        }
+        throw new Error(existingCount.error.message);
+      }
+      if ((existingCount.count ?? 0) >= access.limits.maxKnowledgeFiles) {
+        return Response.json(
+          {
+            error: `Достигнут лимит базы знаний для вашего тарифа (до ${access.limits.maxKnowledgeFiles} файлов на агента).`,
+            code: KNOWLEDGE_LIMIT_CODE,
+            limit: access.limits.maxKnowledgeFiles,
+          },
+          { status: 403, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+    }
 
     const form = await request.formData();
     const file = form.get("file");
@@ -199,8 +234,9 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   await connection();
   try {
     const { id } = await params;
-    const admin = await ownedAgent(id);
-    if (!admin) return Response.json({ error: "Агент не найден." }, { status: 404 });
+    const owned = await ownedAgent(id);
+    if (!owned) return Response.json({ error: "Агент не найден." }, { status: 404 });
+    const { admin } = owned;
 
     const fromQuery = new URL(request.url).searchParams.get("fileId") ?? "";
     let fileId = UUID_PATTERN.test(fromQuery) ? fromQuery : "";

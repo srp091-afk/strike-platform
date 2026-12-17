@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
-import { getAuthenticatedUserId } from "@/lib/auth-user";
+import { requireModuleAccess } from "@/lib/access";
 import { getOwnedProject } from "@/lib/smm-projects";
 import { SMM_CHANNELS, SMM_VIDEO_FORMATS, type SmmChannelId, type SmmPlanItem, type SmmVideoFormat } from "@/lib/smm-strategy-types";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -27,7 +27,7 @@ async function ownedPost(userId: string, postId: string) {
 
 export async function getScheduledPosts(projectId: string): Promise<{ ok: true; posts: SmmPlanItem[] } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await getOwnedProject(userId, String(projectId));
     if (!project) return { ok: false, error: "Проект не найден." };
     const { data, error } = await createSupabaseAdminClient()
@@ -65,7 +65,7 @@ export async function getScheduledPosts(projectId: string): Promise<{ ok: true; 
 /** Снимает пост с публикации: чистит время и каналы, возвращает пост на доску в «В работе». */
 export async function cancelScheduledPost(postId: string): Promise<{ ok: true } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const post = await ownedPost(userId, postId);
     if (!post) return { ok: false, error: "Пост не найден." };
     if (post.status !== "ready") return { ok: false, error: "Опубликованный пост нельзя снять с публикации." };
@@ -84,7 +84,7 @@ export async function cancelScheduledPost(postId: string): Promise<{ ok: true } 
 
 export async function reschedulePost(postId: string, newTime: string): Promise<{ ok: true; scheduledTime: string } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const post = await ownedPost(userId, postId);
     if (!post) return { ok: false, error: "Пост не найден." };
     if (post.status !== "ready") return { ok: false, error: "Опубликованный пост нельзя перенести." };

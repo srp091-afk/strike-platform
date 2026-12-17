@@ -2,7 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 
-import { getAuthenticatedUserId } from "@/lib/auth-user";
+import { requireModuleAccess } from "@/lib/access";
 import { generateImage } from "@/lib/generate-creatives";
 import { isRateLimited } from "@/lib/demo-rate-limit";
 import { getOwnedProject } from "@/lib/smm-projects";
@@ -31,7 +31,7 @@ export async function createStudioUploadUrl(
   size: number,
 ): Promise<{ ok: true; path: string; token: string } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await getOwnedProject(userId, String(projectId));
     if (!project) return { ok: false, error: "Проект не найден." };
 
@@ -51,7 +51,7 @@ export async function createStudioUploadUrl(
 /** Шаг 2: после загрузки проверяет, что файл существует в папке проекта, и записывает его в smm_assets. */
 export async function registerStudioUpload(projectId: string, path: string): Promise<{ ok: true; url: string; assetId: string } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await getOwnedProject(userId, String(projectId));
     if (!project) return { ok: false, error: "Проект не найден." };
     const clean = String(path ?? "");
@@ -84,7 +84,7 @@ export async function generateStudioDraft(input: {
   useAiBackground: boolean;
 }): Promise<{ ok: true; audioUrl: string | null; imageUrl: string | null } | Failure> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await getOwnedProject(userId, String(input?.projectId));
     if (!project) return { ok: false, error: "Проект не найден." };
 

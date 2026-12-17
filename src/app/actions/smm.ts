@@ -1,6 +1,6 @@
 "use server";
 
-import { getAuthenticatedUserId } from "@/lib/auth-user";
+import { requireModuleAccess } from "@/lib/access";
 import { getOwnedProject } from "@/lib/smm-projects";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import {
@@ -50,7 +50,7 @@ const NO_PROJECT = { ok: false as const, error: "Проект не найден.
 
 export async function getSmmStrategy(projectId: string): Promise<SmmActionResult<{ strategy: SmmStrategyState }>> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await ownedProjectId(userId, projectId);
     if (!project) return NO_PROJECT;
     const { data, error } = await createSupabaseAdminClient()
@@ -68,7 +68,7 @@ export async function getSmmStrategy(projectId: string): Promise<SmmActionResult
 
 export async function saveSmmStrategy(projectId: string, input: SmmStrategyState): Promise<SmmActionResult<{ strategy: SmmStrategyState }>> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await ownedProjectId(userId, projectId);
     if (!project) return NO_PROJECT;
     const description = String(input?.description ?? "").trim();
@@ -101,7 +101,7 @@ export async function saveSmmStrategy(projectId: string, input: SmmStrategyState
 
 export async function getSmmStudio(projectId: string): Promise<SmmActionResult<{ studio: SmmStudioState }>> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await ownedProjectId(userId, projectId);
     if (!project) return NO_PROJECT;
     const supabase = createSupabaseAdminClient();
@@ -125,7 +125,7 @@ export async function getSmmStudio(projectId: string): Promise<SmmActionResult<{
 
 export async function saveSmmAvatarId(projectId: string, value: string): Promise<SmmActionResult<{ avatarId: string }>> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await ownedProjectId(userId, projectId);
     if (!project) return NO_PROJECT;
     const avatarId = String(value ?? "").trim();
@@ -141,7 +141,7 @@ export async function saveSmmAvatarId(projectId: string, value: string): Promise
 }
 export async function getSmmPosts(projectId: string): Promise<SmmActionResult<{ posts: SmmPostItem[] }>> {
   try {
-    const userId = await getAuthenticatedUserId();
+    const userId = (await requireModuleAccess("smm")).userId;
     const project = await ownedProjectId(userId, projectId);
     if (!project) return NO_PROJECT;
     const { data, error } = await createSupabaseAdminClient()

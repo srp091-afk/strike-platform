@@ -1,4 +1,4 @@
-﻿import { getAuthenticatedUserId } from "@/lib/auth-user";
+﻿import { guardModuleRoute } from "@/lib/access";
 import { readBriefHistory, type BriefTurn } from "@/lib/brief-chat";
 import { getOpenAI } from "@/lib/openai";
 import {
@@ -14,11 +14,8 @@ const MAX_ATTEMPTS = 3;
 const TARGET_COUNT = 3;
 
 export async function POST(request: Request) {
-  try {
-    await getAuthenticatedUserId();
-  } catch {
-    return Response.json({ error: "Нужно войти через Google." }, { status: 401 });
-  }
+  const gate = await guardModuleRoute("ads", "Нужно войти через Google.");
+  if (!gate.ok) return gate.response;
 
   let body: unknown;
   try {

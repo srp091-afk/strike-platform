@@ -596,7 +596,10 @@ export async function generateVoicePromptFromSite(
   rawUrl: string,
   options?: VoicePromptPersonaOptions,
 ): Promise<VoicePromptGenerationResult> {
-  const site = await extractSiteKnowledge(rawUrl);
+  const site = await extractSiteKnowledge(
+    rawUrl,
+    options?.maxSubpages != null ? { maxSubpages: options.maxSubpages } : undefined,
+  );
   if (!site.ok) {
     return { ok: false, status: 422, error: site.error };
   }

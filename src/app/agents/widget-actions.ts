@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
+import { readAccess } from "@/lib/access";
 import { getEffectiveUserId } from "@/lib/account-context";
 import {
   readWidgetAvatar,
@@ -44,12 +45,17 @@ async function agentInWorkspace(agentId: string) {
   const userId = await getEffectiveUserId();
   const { data, error } = await supabase
     .from("agents")
-    .select("id")
+    .select("id, active_channels")
     .eq("id", agentId)
     .eq("user_id", userId)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  return data ? supabase : null;
+  if (!data) return null;
+  const activeChannels =
+    data.active_channels && typeof data.active_channels === "object" && !Array.isArray(data.active_channels)
+      ? (data.active_channels as Record<string, unknown>)
+      : {};
+  return { supabase, userId, activeChannels };
 }
 
 function normalizeWidgetSettings(input: WidgetSettings): WidgetSettings | { error: string } {
@@ -67,6 +73,7 @@ function normalizeWidgetSettings(input: WidgetSettings): WidgetSettings | { erro
     widget_greeting: readWidgetText(input.widget_greeting, DEFAULT_WIDGET_SETTINGS.widget_greeting, 1000),
     widget_avatar_agent: readWidgetAvatar(input.widget_avatar_agent),
     widget_avatar_operator: readWidgetAvatar(input.widget_avatar_operator),
+    widget_hide_branding: input.widget_hide_branding === true,
   };
 
   for (const url of [settings.widget_avatar_agent, settings.widget_avatar_operator]) {
@@ -83,10 +90,41 @@ export async function saveWidgetSettings(agentId: string, input: WidgetSettings)
   if ("error" in normalized) return { ok: false as const, error: normalized.error, settings: null };
 
   try {
-    const supabase = await agentInWorkspace(agentId);
-    if (!supabase) return { ok: false as const, error: "Агент не найден.", settings: null };
+    const workspace = await agentInWorkspace(agentId);
+    if (!workspace) return { ok: false as const, error: "Агент не найден.", settings: null };
 
-    const { error } = await supabase.from("agents").update({ ...normalized }).eq("id", agentId);
+    const access = await readAccess(workspace.userId);
+    const wantsHideBranding = normalized.widget_hide_branding === true;
+    if (wantsHideBranding && !access.limits.allowWhiteLabel) {
+      return {
+        ok: false as const,
+        error: "Скрытие брендинга STRIKE (White-label) доступно на тарифе Agency.",
+        settings: null,
+      };
+    }
+
+    const flatColumns = {
+      widget_position: normalized.widget_position,
+      widget_agent_name: normalized.widget_agent_name,
+      widget_operator_name: normalized.widget_operator_name,
+      widget_auto_open: normalized.widget_auto_open,
+      widget_open_delay: normalized.widget_open_delay,
+      widget_color_header_bg: normalized.widget_color_header_bg,
+      widget_color_header_text: normalized.widget_color_header_text,
+      widget_greeting: normalized.widget_greeting,
+      widget_avatar_agent: normalized.widget_avatar_agent,
+      widget_avatar_operator: normalized.widget_avatar_operator,
+    };
+    const hideBranding = wantsHideBranding && access.limits.allowWhiteLabel;
+    const nextActiveChannels = {
+      ...workspace.activeChannels,
+      widget_hide_branding: hideBranding,
+    };
+
+    const { error } = await workspace.supabase
+      .from("agents")
+      .update({ ...flatColumns, active_channels: nextActiveChannels })
+      .eq("id", agentId);
     if (error?.message.includes("widget_position")) {
       return {
         ok: false as const,
@@ -97,7 +135,7 @@ export async function saveWidgetSettings(agentId: string, input: WidgetSettings)
     if (error) return { ok: false as const, error: error.message, settings: null };
 
     revalidatePath("/agents");
-    return { ok: true as const, error: null, settings: normalized };
+    return { ok: true as const, error: null, settings: { ...normalized, widget_hide_branding: hideBranding } };
   } catch (error) {
     return {
       ok: false as const,
@@ -150,8 +188,9 @@ export async function uploadWidgetAvatar(file: File, agentId: string, role: Widg
   if (!extension) return { ok: false as const, url: null, error: "Нужна картинка PNG, JPEG, WebP, GIF или AVIF." };
 
   try {
-    const supabase = await agentInWorkspace(agentId);
-    if (!supabase) return { ok: false as const, url: null, error: "Агент не найден." };
+    const workspace = await agentInWorkspace(agentId);
+    if (!workspace) return { ok: false as const, url: null, error: "Агент не найден." };
+    const { supabase } = workspace;
 
     await ensureWidgetAvatarsBucket(supabase);
 
@@ -186,12 +225,13 @@ export async function uploadWidgetAvatar(file: File, agentId: string, role: Widg
 export async function loadWidgetSettings(agentId: string) {
   if (!UUID_PATTERN.test(agentId)) return { ok: false as const, error: "Сначала сохраните агента.", settings: null };
   try {
-    const supabase = await agentInWorkspace(agentId);
-    if (!supabase) return { ok: false as const, error: "Агент не найден.", settings: null };
+    const workspace = await agentInWorkspace(agentId);
+    if (!workspace) return { ok: false as const, error: "Агент не найден.", settings: null };
+    const { supabase } = workspace;
     const withPosition = await supabase
       .from("agents")
       .select(
-        "widget_position, widget_agent_name, widget_operator_name, widget_auto_open, widget_open_delay, widget_color_header_bg, widget_color_header_text, widget_greeting, widget_avatar_agent, widget_avatar_operator",
+        "active_channels, widget_position, widget_agent_name, widget_operator_name, widget_auto_open, widget_open_delay, widget_color_header_bg, widget_color_header_text, widget_greeting, widget_avatar_agent, widget_avatar_operator",
       )
       .eq("id", agentId)
       .maybeSingle();
@@ -199,7 +239,7 @@ export async function loadWidgetSettings(agentId: string) {
       ? await supabase
           .from("agents")
           .select(
-            "widget_agent_name, widget_operator_name, widget_auto_open, widget_open_delay, widget_color_header_bg, widget_color_header_text, widget_greeting, widget_avatar_agent, widget_avatar_operator",
+            "active_channels, widget_agent_name, widget_operator_name, widget_auto_open, widget_open_delay, widget_color_header_bg, widget_color_header_text, widget_greeting, widget_avatar_agent, widget_avatar_operator",
           )
           .eq("id", agentId)
           .maybeSingle()

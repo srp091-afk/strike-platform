@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 
-import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { guardModuleRoute } from "@/lib/access";
+import { deniedStatus } from "@/lib/account-context";
 import { getCampaign, listLogs } from "@/lib/outreach";
 
 function cell(value: string) {
@@ -13,9 +14,10 @@ function cell(value: string) {
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   await connection();
   try {
+    const gate = await guardModuleRoute("leads");
+    if (!gate.ok) return gate.response;
     const { id } = await params;
-    const userId = await getEffectiveUserId();
-    const campaign = await getCampaign(userId, id);
+    const campaign = await getCampaign(gate.access.userId, id);
     if (!campaign) return Response.json({ error: "Кампания не найдена." }, { status: 404 });
 
     const logs = await listLogs(id, 5000);

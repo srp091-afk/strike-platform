@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
+import { requireModuleAccess } from "@/lib/access";
 import { getLanding, saveLanding } from "@/lib/landings";
 import type { LandingDocument } from "@/lib/landing-types";
 
@@ -15,10 +16,11 @@ export async function saveLandingDraft(input: {
   successMessage: string;
   document: LandingDocument;
 }) {
-  const existing = await getLanding(input.id);
-  if (!existing) return { ok: false as const, error: "Воронка не найдена.", landing: null };
-
   try {
+    await requireModuleAccess("sites");
+    const existing = await getLanding(input.id);
+    if (!existing) return { ok: false as const, error: "Воронка не найдена.", landing: null };
+
     const landing = await saveLanding({
       id: input.id,
       title: input.title.trim() || existing.title,

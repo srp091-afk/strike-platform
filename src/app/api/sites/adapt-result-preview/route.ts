@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 
-import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { guardModuleRoute } from "@/lib/access";
+import { deniedStatus } from "@/lib/account-context";
 import { getOpenAI } from "@/lib/openai";
 import { evaluateExpr, previewFormulasOk } from "@/lib/sites/quiz-calculator";
 import { detectCurrency } from "@/lib/sites/currency";
@@ -15,7 +16,8 @@ const TEMPLATES = new Set<ResultTemplate>(["financial_forecast", "estimate_break
 export async function POST(request: Request) {
   await connection();
   try {
-    await getEffectiveUserId();
+    const gate = await guardModuleRoute("sites");
+    if (!gate.ok) return gate.response;
     const body = (await request.json()) as {
       siteId?: string;
       language?: string;

@@ -10,7 +10,7 @@ export type CrmContext = {
   canManageSettings: boolean;
 };
 
-/** CRM открыт только кабинету с is_admin. Остальным — 403, как у Сайтов, Ads и SMM. */
+/** CRM открыт для всех авторизованных тарифов; доступ к настройкам ограничен владельцем аккаунта (canManageSettings). */
 export async function requireCrmUser() {
   const userId = await getEffectiveUserId();
   const access = await readAccess(userId);

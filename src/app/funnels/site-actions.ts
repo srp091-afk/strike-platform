@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
-import { getEffectiveUserId } from "@/lib/account-context";
+import { requireModuleAccess } from "@/lib/access";
 import { getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import type { AnalyticsConfig, QuizSchema, SeoConfig, ThemeConfig, ThemePreset } from "@/lib/sites/quiz-schema";
 import type { LandingListItem } from "@/lib/landing-types";
@@ -11,6 +11,7 @@ import { createBlankLanding, createBlankQuiz, createQuizSite, getOwnedSite, publ
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function createManualQuiz(title: string, preset: ThemePreset = "dark_premium", language: SiteLanguage = "ru") {
+  await requireModuleAccess("sites");
   const lang = normalizeSiteLanguage(language);
   const dict = getSiteDictionary(lang);
   const site = await createBlankQuiz({ title: title.trim() || dict.blankQuizTitle, preset, language: lang });
@@ -19,6 +20,7 @@ export async function createManualQuiz(title: string, preset: ThemePreset = "dar
 }
 
 export async function createManualLanding(title: string, preset: ThemePreset = "dark_premium", language: SiteLanguage = "ru") {
+  await requireModuleAccess("sites");
   const lang = normalizeSiteLanguage(language);
   const dict = getSiteDictionary(lang);
   const site = await createBlankLanding({ title: title.trim() || dict.blankLandingTitle, preset, language: lang });
@@ -37,6 +39,7 @@ export async function saveQuiz(id: string, patch: {
   agentId: string | null;
 }) {
   try {
+    await requireModuleAccess("sites");
     await saveQuizDraft(id, {
       ...patch,
       customDomain: patch.customDomain.trim() ? patch.customDomain.trim().toLowerCase() : null,
@@ -49,6 +52,7 @@ export async function saveQuiz(id: string, patch: {
 
 export async function publishQuizSite(id: string) {
   try {
+    await requireModuleAccess("sites");
     const published = await publishQuiz(id);
     revalidatePath("/funnels");
     revalidatePath(`/funnels/${id}`);
@@ -66,6 +70,11 @@ export async function publishQuizSite(id: string) {
 }
 
 export async function duplicateSite(id: string): Promise<{ ok: true; error: null; site: LandingListItem } | { ok: false; error: string; site: null }> {
+  try {
+    await requireModuleAccess("sites");
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Нет доступа к модулю Сайты.", site: null };
+  }
   const site = await getOwnedSite(id);
   if (!site || site.siteType !== "quiz") return { ok: false, error: "Сайт не найден.", site: null };
   const copy = await createQuizSite({
@@ -101,7 +110,12 @@ export async function duplicateSite(id: string): Promise<{ ok: true; error: null
 }
 
 export async function deleteSite(id: string) {
-  const userId = await getEffectiveUserId();
+  let userId: string;
+  try {
+    userId = (await requireModuleAccess("sites")).userId;
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "Нет доступа к модулю Сайты." };
+  }
   const admin = createSupabaseAdminClient();
   const { error } = await admin.from("landings").delete().eq("id", id).eq("user_id", userId);
   if (error) return { ok: false as const, error: error.message };
@@ -110,6 +124,7 @@ export async function deleteSite(id: string) {
 }
 
 export async function listSubmissions(id: string) {
+  await requireModuleAccess("sites");
   const site = await getOwnedSite(id);
   if (!site) return [];
   const admin = createSupabaseAdminClient();

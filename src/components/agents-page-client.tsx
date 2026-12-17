@@ -6,13 +6,22 @@ import useSWR from "swr";
 import { AgentManager } from "@/components/agent-manager";
 import { CreditsBanner } from "@/components/credits-banner";
 import type { AgentRecord } from "@/lib/agent-models";
+import type { AgentTier } from "@/lib/config/pricing";
 import { jsonFetcher, useClientReady } from "@/lib/swr";
 
 type AgentsResponse = {
   agents: AgentRecord[];
   greenDefaults: { instanceId: string; apiToken: string };
   whatsappProvider?: "evolution" | "green";
-  agentAccess?: { isAdmin: boolean; maxAgents: number | null };
+  agentAccess?: {
+    isAdmin: boolean;
+    tier?: AgentTier;
+    maxAgents: number | null;
+    allowVoiceAgents?: boolean;
+    allowWhiteLabel?: boolean;
+    maxKnowledgeFiles?: number | null;
+    maxWebPages?: number;
+  };
 };
 
 function ManagerSkeleton() {

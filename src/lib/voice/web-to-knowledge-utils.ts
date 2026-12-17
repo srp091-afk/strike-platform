@@ -9,6 +9,7 @@ export type VoicePromptPersonaOptions = {
   voiceId?: string;
   voiceGender?: "female" | "male" | "neutral";
   agentName?: string;
+  maxSubpages?: number;
 };
 
 export type VoicePromptQualityStats = {

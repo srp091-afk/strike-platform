@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 
-import { getEffectiveUserId } from "@/lib/account-context";
+import { guardModuleRoute } from "@/lib/access";
 import { recordUserMediaAsset } from "@/lib/media/media-library-server";
 import { getOpenAI } from "@/lib/openai";
 import {
@@ -26,6 +26,9 @@ const IMAGE_BATCH_TIMEOUT_MS = 75_000;
 export async function POST(request: Request) {
   await connection();
   try {
+    const gate = await guardModuleRoute("sites");
+    if (!gate.ok) return gate.response;
+    const userId = gate.access.userId;
     const body = (await request.json()) as {
       prompt?: string;
       agentId?: string | null;
@@ -38,7 +41,6 @@ export async function POST(request: Request) {
       return Response.json({ error: "Опишите нишу хотя бы одним предложением." }, { status: 400 });
     }
     const language = normalizeSiteLanguage(body.language);
-    const userId = await getEffectiveUserId();
     const agent = body.agentId ? await loadAgent(userId, body.agentId) : null;
     const preset: ThemePreset =
       body.preset === "light_minimal" || body.preset === "editorial_warm" ? body.preset : "dark_premium";
