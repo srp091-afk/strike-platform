@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 
-import { requireCrmUser } from "@/lib/crm/guard";
+import { assertDealScopeAccess, requireCrmContext } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { isCrmUuid } from "@/lib/crm/normalize";
 import { generateDealAiSummaryCore } from "@/lib/crm/timeline";
@@ -15,15 +15,19 @@ export const maxDuration = 30;
 export async function POST(_request: Request, context: { params: Promise<{ id: string }> }) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
     const { id } = await context.params;
     if (!isCrmUuid(id)) {
       return Response.json({ error: "Сделка не найдена." }, { status: 404 });
     }
 
     const admin = createSupabaseAdminClient();
+    const scopeCheck = await assertDealScopeAccess(admin, ctx, id);
+    if (!scopeCheck) {
+      return Response.json({ error: "Сделка не найдена." }, { status: 404 });
+    }
     const author = await resolveCrmAuthor();
-    const summary = await generateDealAiSummaryCore(admin, userId, id, author, {
+    const summary = await generateDealAiSummaryCore(admin, ctx.userId, id, author, {
       generateSummaryJson: generateCrmAiSummaryJson,
     });
 

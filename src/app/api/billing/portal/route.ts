@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 
-import { getAuthenticatedUserId } from "@/lib/auth-user";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+import { guardWorkspaceSectionRoute } from "@/lib/workspace-guard";
 
 function paddleApiBase() {
   return process.env.NEXT_PUBLIC_PADDLE_ENVIRONMENT === "production" ? "https://api.paddle.com" : "https://sandbox-api.paddle.com";
@@ -15,12 +15,9 @@ function idOf(value: unknown, prefix: string) {
 /** Ссылка на Customer Portal Paddle: обзор, отмена и оплата подписки текущего пользователя. */
 export async function POST() {
   await connection();
-  let userId: string;
-  try {
-    userId = await getAuthenticatedUserId();
-  } catch {
-    return Response.json({ error: "Нужно войти через Google." }, { status: 401 });
-  }
+  const gate = await guardWorkspaceSectionRoute("billing", "Нужно войти через Google.");
+  if (!gate.ok) return gate.response;
+  const userId = gate.context.sessionUserId;
 
   const apiKey = process.env.PADDLE_API_KEY;
   if (!apiKey) {

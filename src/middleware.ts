@@ -117,7 +117,10 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/api/crm/collect/") ||
     pathname.startsWith("/api/crm/inbound/") ||
     pathname.startsWith("/api/crm/telephony/webhook/") ||
-    pathname.startsWith("/api/v1/crm/");
+    pathname.startsWith("/api/v1/crm/") ||
+    pathname === "/invite" ||
+    pathname.startsWith("/invite/") ||
+    pathname.startsWith("/api/team/invite/");
 
   // Локальный dev-сервер открывает страницы без Google. На production редирект остаётся
   // для всего, кроме явных public routes выше.

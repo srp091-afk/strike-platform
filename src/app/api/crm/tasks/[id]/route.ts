@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 
-import { requireCrmUser } from "@/lib/crm/guard";
+import { assertTaskScopeAccess, requireCrmContext } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { isCrmUuid } from "@/lib/crm/normalize";
 import { deleteTaskCore, updateTaskCore } from "@/lib/crm/phase3";
@@ -10,14 +10,16 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
     const { id } = await context.params;
     if (!isCrmUuid(id)) return Response.json({ error: "Задача не найдена." }, { status: 404 });
 
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const admin = createSupabaseAdminClient();
+    const scopeCheck = await assertTaskScopeAccess(admin, ctx, id);
+    if (!scopeCheck) return Response.json({ error: "Задача не найдена." }, { status: 404 });
 
-    const task = await updateTaskCore(admin, userId, id, {
+    const task = await updateTaskCore(admin, ctx.userId, id, {
       title: typeof body?.title === "string" ? body.title : undefined,
       description:
         body?.description === null
@@ -51,12 +53,15 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
     const { id } = await context.params;
     if (!isCrmUuid(id)) return Response.json({ error: "Задача не найдена." }, { status: 404 });
 
     const admin = createSupabaseAdminClient();
-    const removed = await deleteTaskCore(admin, userId, id);
+    const scopeCheck = await assertTaskScopeAccess(admin, ctx, id);
+    if (!scopeCheck) return Response.json({ error: "Задача не найдена." }, { status: 404 });
+
+    const removed = await deleteTaskCore(admin, ctx.userId, id);
     if (!removed) return Response.json({ error: "Задача не найдена." }, { status: 404 });
     return Response.json({ ok: true });
   } catch (error) {

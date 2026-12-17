@@ -5,6 +5,7 @@ import { io } from "next/cache";
 import { PageFrame } from "@/components/page-frame";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getAccountProfile } from "@/lib/auth-user";
+import { requireWorkspaceSection } from "@/lib/workspace-guard";
 
 import { listOwnedDelegations } from "./access-actions";
 import { AccessPanel } from "./access-panel";
@@ -32,6 +33,7 @@ export default function SettingsPage() {
 
 async function SettingsData() {
   await io();
+  await requireWorkspaceSection("settings");
   const account = await getAccountProfile();
   if (!account) {
     return (

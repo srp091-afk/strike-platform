@@ -25,6 +25,8 @@ export type ConversationsQueryOptions = {
   limit?: number;
   offset?: number;
   query?: string | null;
+  allowedIds?: readonly string[] | null;
+  excludedIds?: readonly string[] | null;
 };
 
 export type ChatBotStatusTone = "active" | "paused" | "inactive";
@@ -162,6 +164,9 @@ export async function listConversationsPageCore(
   deps?: { readBotStates?: BotStatesReader },
 ): Promise<ConversationsPageResult> {
   if (!userId) return { conversations: [], hasMore: false, nextOffset: null };
+  if (options?.allowedIds && options.allowedIds.length === 0) {
+    return { conversations: [], hasMore: false, nextOffset: null };
+  }
 
   const limit = parseConversationsLimit(options?.limit);
   const offset = parseConversationsOffset(options?.offset);
@@ -171,7 +176,7 @@ export async function listConversationsPageCore(
     supabase,
     userId,
     options?.agentId,
-    { limit, offset, searchOr },
+    { limit, offset, searchOr, allowedIds: options?.allowedIds, excludedIds: options?.excludedIds },
   );
 
   const hasMore = rawRows.length > limit;
@@ -458,7 +463,13 @@ async function loadConversationRows(
   supabase: SupabaseClient,
   userId: string,
   agentId: string | null | undefined,
-  paging: { limit: number; offset: number; searchOr: string },
+  paging: {
+    limit: number;
+    offset: number;
+    searchOr: string;
+    allowedIds?: readonly string[] | null;
+    excludedIds?: readonly string[] | null;
+  },
 ): Promise<{ rows: ConversationRow[]; hasBotStateColumns: boolean }> {
   const filter = await agentFilter(supabase, agentId);
   let withReset = true;
@@ -497,7 +508,15 @@ function conversationQuery(
   supabase: SupabaseClient,
   userId: string,
   filter: string,
-  options: { withReset: boolean; withBotState: boolean; limit: number; offset: number; searchOr: string },
+  options: {
+    withReset: boolean;
+    withBotState: boolean;
+    limit: number;
+    offset: number;
+    searchOr: string;
+    allowedIds?: readonly string[] | null;
+    excludedIds?: readonly string[] | null;
+  },
 ) {
   const columns = [
     "id",
@@ -513,6 +532,14 @@ function conversationQuery(
   columns.push("integrations(provider)");
 
   let query = supabase.from("conversations").select(columns.join(", ")).eq("user_id", userId);
+  if (options.allowedIds && options.allowedIds.length > 0) {
+    query = query.in("id", [...options.allowedIds.slice(0, 500)]);
+  } else if (options.excludedIds && options.excludedIds.length > 0) {
+    const safeExcluded = options.excludedIds.filter((id) => isChatUuid(id)).slice(0, 500);
+    if (safeExcluded.length > 0) {
+      query = query.not("id", "in", `(${safeExcluded.join(",")})`);
+    }
+  }
   if (options.withReset) {
     query = query.or("context_cleared_at.is.null,last_message_at.not.is.null");
   }

@@ -1,10 +1,10 @@
 import { connection } from "next/server";
 
-import { deniedStatus } from "@/lib/account-context";
 import { readAccess } from "@/lib/access";
 import { listAgents, listChatAgents } from "@/lib/agents";
 import { evolutionConfigured } from "@/lib/evolution-api";
 import { readOptionalGreenCredentials } from "@/lib/green-api";
+import { guardWorkspaceSectionRoute } from "@/lib/workspace-guard";
 
 export async function GET(request: Request) {
   await connection();
@@ -12,6 +12,8 @@ export async function GET(request: Request) {
 
   try {
     if (view === "chat") {
+      const chatGate = await guardWorkspaceSectionRoute("chats");
+      if (!chatGate.ok) return chatGate.response;
       const agents = await listChatAgents();
       return Response.json(
         { agents },
@@ -19,10 +21,13 @@ export async function GET(request: Request) {
       );
     }
 
+    const agentGate = await guardWorkspaceSectionRoute("agents");
+    if (!agentGate.ok) return agentGate.response;
+
     const [agents, greenDefaults, access] = await Promise.all([
       listAgents(),
       Promise.resolve(readOptionalGreenCredentials()),
-      readAccess(),
+      readAccess(agentGate.context.effectiveUserId),
     ]);
     return Response.json(
       {
@@ -44,7 +49,7 @@ export async function GET(request: Request) {
   } catch (error) {
     return Response.json(
       { error: error instanceof Error ? error.message : "Не удалось загрузить агентов." },
-      { status: deniedStatus(error), headers: { "Cache-Control": "no-store" } },
+      { status: 500, headers: { "Cache-Control": "no-store" } },
     );
   }
 }

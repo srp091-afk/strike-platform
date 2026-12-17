@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 
-import { requireCrmContext } from "@/lib/crm/guard";
+import { assertDealScopeAccess, requireCrmContext } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { initiateOutboundCall } from "@/lib/crm/telephony/adapters";
 import {
@@ -23,6 +23,9 @@ export async function POST(request: Request) {
     }
 
     const admin = createSupabaseAdminClient();
+    if (dealId) {
+      await assertDealScopeAccess(admin, ctx, dealId);
+    }
     const config = await getActiveRawTelephonyConfigCore(admin, ctx.userId);
     if (!config) {
       return Response.json(

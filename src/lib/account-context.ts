@@ -6,6 +6,14 @@ import { cache } from "react";
 import { getAuthenticatedUserId } from "@/lib/auth-user";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import type { ClientAccount } from "@/lib/active-account";
+import {
+  normalizeCrmScope,
+  normalizeTeamRole,
+  resolveTeamPermissions,
+  type CrmScope,
+  type TeamPermissions,
+  type TeamRole,
+} from "@/lib/team-permissions";
 
 export const ACCOUNT_COOKIE = "strike_account_id";
 export const ACCOUNT_HEADER = "x-account-id";
@@ -25,7 +33,28 @@ export function deniedStatus(error: unknown, fallback = 500) {
   return error instanceof AccountAccessError ? 403 : fallback;
 }
 
-async function requestedAccountId() {
+export type WorkspaceContext = {
+  sessionUserId: string;
+  effectiveUserId: string;
+  isSeatOnly: boolean;
+  delegationId: string | null;
+  permissions: TeamPermissions;
+};
+
+type DelegationRecord = {
+  id: string;
+  ownerId: string;
+  role: TeamRole;
+  crmScope: CrmScope;
+  canExportCsv: boolean;
+  displayName: string | null;
+};
+
+function isMissingTeamColumnError(message: string): boolean {
+  return /role|crm_scope|can_export_csv|display_name|is_seat_only|schema cache/i.test(message);
+}
+
+async function requestedAccountId(): Promise<string> {
   const headerList = await headers();
   const cookieStore = await cookies();
   const fromHeader = headerList.get(ACCOUNT_HEADER)?.trim() ?? "";
@@ -33,38 +62,193 @@ async function requestedAccountId() {
   return fromHeader || fromCookie;
 }
 
-async function delegationExists(ownerId: string, delegateId: string) {
+function mapDelegationRow(row: Record<string, unknown>): DelegationRecord {
+  return {
+    id: String(row.id),
+    ownerId: String(row.owner_id),
+    role: normalizeTeamRole(row.role, "full_delegate"),
+    crmScope: normalizeCrmScope(row.crm_scope, "all"),
+    canExportCsv: Boolean(row.can_export_csv),
+    displayName: typeof row.display_name === "string" && row.display_name.trim() ? row.display_name.trim() : null,
+  };
+}
+
+async function loadDelegationForOwner(
+  ownerId: string,
+  delegateId: string,
+): Promise<DelegationRecord | null> {
   const admin = createSupabaseAdminClient();
-  const { data, error } = await admin
+  const res = await admin
     .from("account_delegations")
-    .select("id")
+    .select("id, owner_id, role, crm_scope, can_export_csv, display_name")
     .eq("owner_id", ownerId)
     .eq("delegate_id", delegateId)
     .maybeSingle();
-  if (error) {
-    if (/account_delegations/.test(error.message)) return false;
-    throw new AccountAccessError(error.message);
+
+  if (res.error && isMissingTeamColumnError(res.error.message)) {
+    const legacy = await admin
+      .from("account_delegations")
+      .select("id, owner_id")
+      .eq("owner_id", ownerId)
+      .eq("delegate_id", delegateId)
+      .maybeSingle();
+    if (legacy.error) {
+      if (/account_delegations/.test(legacy.error.message)) return null;
+      throw new AccountAccessError(legacy.error.message);
+    }
+    return legacy.data ? mapDelegationRow(legacy.data as Record<string, unknown>) : null;
   }
-  return Boolean(data);
+
+  if (res.error) {
+    if (/account_delegations/.test(res.error.message)) return null;
+    throw new AccountAccessError(res.error.message);
+  }
+  return res.data ? mapDelegationRow(res.data as Record<string, unknown>) : null;
 }
+
+async function loadSeatAutoWorkspace(sessionId: string): Promise<{
+  isSeatOnly: boolean;
+  delegations: DelegationRecord[];
+}> {
+  const admin = createSupabaseAdminClient();
+  const [profileRes, delegationsRes] = await Promise.all([
+    admin.from("profiles").select("is_seat_only").eq("id", sessionId).maybeSingle(),
+    admin
+      .from("account_delegations")
+      .select("id, owner_id, role, crm_scope, can_export_csv, display_name")
+      .eq("delegate_id", sessionId)
+      .order("created_at", { ascending: true })
+      .limit(20),
+  ]);
+
+  const isSeatOnly = !profileRes.error && Boolean(profileRes.data?.is_seat_only);
+
+  if (!delegationsRes.error) {
+    const delegations = ((delegationsRes.data ?? []) as Array<Record<string, unknown>>).map(mapDelegationRow);
+    return { isSeatOnly, delegations };
+  }
+
+  if (isMissingTeamColumnError(delegationsRes.error.message)) {
+    const legacy = await admin
+      .from("account_delegations")
+      .select("id, owner_id")
+      .eq("delegate_id", sessionId)
+      .limit(20);
+    const delegations = ((legacy.data ?? []) as Array<Record<string, unknown>>).map(mapDelegationRow);
+    return { isSeatOnly, delegations };
+  }
+
+  return { isSeatOnly, delegations: [] };
+}
+
+/**
+ * Единое разрешение контекста воркспейса в рамках запроса (React cache):
+ * определяет sessionUserId, effectiveUserId (с автоподключением seat_only сотрудников) и матрицу прав.
+ */
+export const getWorkspaceContext = cache(async (): Promise<WorkspaceContext> => {
+  const sessionId = await getAuthenticatedUserId();
+  const requested = await requestedAccountId();
+
+  if (requested && requested !== sessionId) {
+    if (!UUID_PATTERN.test(requested)) throw new AccountAccessError();
+    const delegation = await loadDelegationForOwner(requested, sessionId);
+    if (!delegation) throw new AccountAccessError();
+    const admin = createSupabaseAdminClient();
+    const profileRes = await admin.from("profiles").select("is_seat_only").eq("id", sessionId).maybeSingle();
+    const isSeatOnly = !profileRes.error && Boolean(profileRes.data?.is_seat_only);
+    return {
+      sessionUserId: sessionId,
+      effectiveUserId: requested,
+      isSeatOnly,
+      delegationId: delegation.id,
+      permissions: resolveTeamPermissions({
+        isOwner: false,
+        role: delegation.role,
+        crmScope: delegation.crmScope,
+        canExportCsv: delegation.canExportCsv,
+      }),
+    };
+  }
+
+  // Нет явного переключения на чужой кабинет -> проверяем seat_only или единственную командную делегацию
+  const { isSeatOnly, delegations } = await loadSeatAutoWorkspace(sessionId);
+
+  if (isSeatOnly && delegations.length > 0) {
+    const chosen = delegations[0]!;
+    return {
+      sessionUserId: sessionId,
+      effectiveUserId: chosen.ownerId,
+      isSeatOnly: true,
+      delegationId: chosen.id,
+      permissions: resolveTeamPermissions({
+        isOwner: false,
+        role: chosen.role,
+        crmScope: chosen.crmScope,
+        canExportCsv: chosen.canExportCsv,
+      }),
+    };
+  }
+
+  if (!requested && delegations.length === 1 && (delegations[0]!.role === "manager" || delegations[0]!.role === "rop")) {
+    const chosen = delegations[0]!;
+    return {
+      sessionUserId: sessionId,
+      effectiveUserId: chosen.ownerId,
+      isSeatOnly,
+      delegationId: chosen.id,
+      permissions: resolveTeamPermissions({
+        isOwner: false,
+        role: chosen.role,
+        crmScope: chosen.crmScope,
+        canExportCsv: chosen.canExportCsv,
+      }),
+    };
+  }
+
+  if (isSeatOnly && delegations.length === 0) {
+    return {
+      sessionUserId: sessionId,
+      effectiveUserId: sessionId,
+      isSeatOnly: true,
+      delegationId: null,
+      permissions: resolveTeamPermissions({
+        isOwner: false,
+        role: "manager",
+        crmScope: "own_only",
+        canExportCsv: false,
+      }),
+    };
+  }
+
+  return {
+    sessionUserId: sessionId,
+    effectiveUserId: sessionId,
+    isSeatOnly,
+    delegationId: null,
+    permissions: resolveTeamPermissions({ isOwner: true }),
+  };
+});
 
 /** Сессия остаётся своей. Чужой id возвращается только если этот пользователь явно выдал доступ. */
 export const getEffectiveUserId = cache(async () => {
-  const sessionId = await getAuthenticatedUserId();
-  const requested = await requestedAccountId();
-  if (!requested || requested === sessionId) return sessionId;
-  if (!UUID_PATTERN.test(requested)) throw new AccountAccessError();
-  const allowed = await delegationExists(requested, sessionId);
-  if (!allowed) throw new AccountAccessError();
-  return requested;
+  const ctx = await getWorkspaceContext();
+  return ctx.effectiveUserId;
 });
 
 export async function readAccountSwitcher() {
-  const sessionId = await getAuthenticatedUserId();
-  const requested = (await cookies()).get(ACCOUNT_COOKIE)?.value?.trim() ?? "";
-  const accounts = await listClientAccounts(sessionId);
-  const activeAccountId = accounts.some((account) => account.id === requested) ? requested : sessionId;
-  return { sessionId, activeAccountId, accounts };
+  const ctx = await getWorkspaceContext();
+  const accounts = await listClientAccounts(ctx.sessionUserId);
+  const activeAccountId =
+    ctx.effectiveUserId !== ctx.sessionUserId && accounts.some((a) => a.id === ctx.effectiveUserId)
+      ? ctx.effectiveUserId
+      : ctx.sessionUserId;
+  return {
+    sessionId: ctx.sessionUserId,
+    activeAccountId,
+    accounts,
+    isSeatOnly: ctx.isSeatOnly,
+    permissions: ctx.permissions,
+  };
 }
 
 async function listClientAccounts(sessionId: string): Promise<ClientAccount[]> {

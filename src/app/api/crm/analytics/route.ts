@@ -13,6 +13,9 @@ export async function GET(request: Request) {
   await connection();
   try {
     const ctx = await requireCrmContext();
+    if (!ctx.canViewAnalytics) {
+      return Response.json({ error: "Аналитика CRM недоступна для вашей роли." }, { status: 403 });
+    }
     const url = new URL(request.url);
     const rawPeriod = url.searchParams.get("period") ?? "30d";
     const period = CRM_ANALYTICS_PERIODS.includes(rawPeriod as CrmAnalyticsPeriod)

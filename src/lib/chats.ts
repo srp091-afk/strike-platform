@@ -1,35 +1,43 @@
 import "server-only";
 
-import { getEffectiveUserId } from "@/lib/account-context";
+import { getEffectiveUserId, getWorkspaceContext } from "@/lib/account-context";
 import { readBotStates, writeBotFlag } from "@/lib/bot-state";
 import type { ChatMessage, ChatThread } from "@/lib/chat-types";
 import {
   isChatUuid,
-  listConversationsCore,
   listConversationsPageCore,
   listMessagesCore,
   type ConversationsPageResult,
   type ConversationsQueryOptions,
 } from "@/lib/chats-core";
+import { canAccessConversationByScope, resolveConversationScopeFilter } from "@/lib/chats-scope";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function listConversationsPage(
   options: ConversationsQueryOptions,
   effectiveUserId?: string,
 ): Promise<ConversationsPageResult> {
-  const userId = effectiveUserId ?? (await getEffectiveUserId());
+  const ctx = await getWorkspaceContext().catch(() => null);
+  const userId = effectiveUserId ?? ctx?.effectiveUserId ?? (await getEffectiveUserId());
   if (!userId) return { conversations: [], hasMore: false, nextOffset: null };
 
   const supabase = createSupabaseAdminClient();
-  return listConversationsPageCore(supabase, userId, options, { readBotStates });
+  let scopedOptions = options;
+  if (ctx && ctx.effectiveUserId === userId && ctx.permissions.crmScope !== "all") {
+    const scope = await resolveConversationScopeFilter(supabase, {
+      userId,
+      actorId: ctx.sessionUserId,
+      crmScope: ctx.permissions.crmScope,
+    });
+    if (scope.empty) return { conversations: [], hasMore: false, nextOffset: null };
+    scopedOptions = { ...options, allowedIds: scope.allowedIds, excludedIds: scope.excludedIds };
+  }
+  return listConversationsPageCore(supabase, userId, scopedOptions, { readBotStates });
 }
 
 export async function listConversations(agentId?: string | null, effectiveUserId?: string): Promise<ChatThread[]> {
-  const userId = effectiveUserId ?? (await getEffectiveUserId());
-  if (!userId) return [];
-
-  const supabase = createSupabaseAdminClient();
-  return listConversationsCore(supabase, userId, agentId, { readBotStates });
+  const result = await listConversationsPage({ agentId }, effectiveUserId);
+  return result.conversations;
 }
 
 export async function listMessages(
@@ -38,19 +46,37 @@ export async function listMessages(
   options?: { after?: string | null },
 ): Promise<ChatMessage[]> {
   if (!isChatUuid(conversationId)) return [];
-  const userId = effectiveUserId ?? (await getEffectiveUserId());
+  const ctx = await getWorkspaceContext().catch(() => null);
+  const userId = effectiveUserId ?? ctx?.effectiveUserId ?? (await getEffectiveUserId());
   if (!userId) return [];
 
   const supabase = createSupabaseAdminClient();
+  if (ctx && ctx.effectiveUserId === userId && ctx.permissions.crmScope !== "all") {
+    const allowed = await canAccessConversationByScope(
+      supabase,
+      { userId, actorId: ctx.sessionUserId, crmScope: ctx.permissions.crmScope },
+      conversationId,
+    );
+    if (!allowed) return [];
+  }
   return listMessagesCore(supabase, conversationId, userId, options);
 }
 
 export async function deleteConversation(conversationId: string) {
   if (!isChatUuid(conversationId)) return { ok: false as const, error: "Диалог не найден." };
-  const userId = await getEffectiveUserId();
+  const ctx = await getWorkspaceContext();
+  const userId = ctx.effectiveUserId;
   if (!userId) return { ok: false as const, error: "Рабочее пространство не найдено." };
 
   const supabase = createSupabaseAdminClient();
+  if (ctx.permissions.crmScope !== "all") {
+    const allowed = await canAccessConversationByScope(
+      supabase,
+      { userId, actorId: ctx.sessionUserId, crmScope: ctx.permissions.crmScope },
+      conversationId,
+    );
+    if (!allowed) return { ok: false as const, error: "Нет доступа к диалогу другого менеджера." };
+  }
   const { data: owned, error: ownedError } = await supabase
     .from("conversations")
     .select("id")
@@ -124,10 +150,19 @@ export async function deleteConversation(conversationId: string) {
 
 export async function setConversationBotActive(conversationId: string, active: boolean) {
   if (!isChatUuid(conversationId)) return { ok: false as const, error: "Диалог не найден." };
-  const userId = await getEffectiveUserId();
+  const ctx = await getWorkspaceContext();
+  const userId = ctx.effectiveUserId;
   if (!userId) return { ok: false as const, error: "Рабочее пространство не найдено." };
 
   const supabase = createSupabaseAdminClient();
+  if (ctx.permissions.crmScope !== "all") {
+    const allowed = await canAccessConversationByScope(
+      supabase,
+      { userId, actorId: ctx.sessionUserId, crmScope: ctx.permissions.crmScope },
+      conversationId,
+    );
+    if (!allowed) return { ok: false as const, error: "Нет доступа к диалогу другого менеджера." };
+  }
   return writeBotFlag(supabase, conversationId, userId, active);
 }
 

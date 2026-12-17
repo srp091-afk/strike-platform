@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { LockedModuleOverlay } from "@/components/locked-module";
 import { canUseModule, readAccess } from "@/lib/access";
 import type { AccessModule } from "@/lib/config/pricing";
+import { requireWorkspaceSection } from "@/lib/workspace-guard";
 
 export function ModuleGateFallback() {
   return (
@@ -25,7 +26,8 @@ export function ModuleGateFallback() {
 /** Прямой заход на закрытый модуль показывает заглушку вместо содержимого. */
 export async function ModuleGate({ module, children }: { module: AccessModule; children: ReactNode }) {
   await io();
-  const access = await readAccess();
+  const ctx = await requireWorkspaceSection(module);
+  const access = await readAccess(ctx?.effectiveUserId);
   if (!canUseModule(access, module)) return <LockedModuleOverlay />;
   return children;
 }

@@ -32,6 +32,7 @@ import type {
   CrmTeamSettings,
 } from "@/lib/crm/phase3-types";
 import type { CrmDeal, CrmPipeline, CrmStage } from "@/lib/crm/types";
+import { resolveTeamPermissions, type TeamPermissions } from "@/lib/team-permissions";
 
 type CrmTab = "deals" | "tasks" | "contacts" | "analytics";
 
@@ -53,6 +54,10 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     updatedAt: "",
   });
   const [canManageSettings, setCanManageSettings] = useState(true);
+  const [permissions, setPermissions] = useState<TeamPermissions>(() =>
+    resolveTeamPermissions({ isOwner: true }),
+  );
+  const [actorId, setActorId] = useState(viewerId);
   const [fields, setFields] = useState<CrmFieldDefinition[]>([]);
   const [overdueTasksCount, setOverdueTasksCount] = useState(0);
   const [telephonyEnabled, setTelephonyEnabled] = useState(false);
@@ -108,6 +113,14 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           setTeamMembers(teamRes.members);
           setTeamSettings(teamRes.settings);
           setCanManageSettings(teamRes.canManageSettings);
+          if (teamRes.permissions) {
+            setPermissions(teamRes.permissions);
+          } else if (!teamRes.canManageSettings) {
+            setPermissions(resolveTeamPermissions({ isOwner: false, role: "full_delegate" }));
+          }
+          if (teamRes.actorId) {
+            setActorId(teamRes.actorId);
+          }
         }
         if (fieldsRes) {
           setFields(fieldsRes.fields);
@@ -238,54 +251,58 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             <span>Новая сделка</span>
           </button>
 
-          <div ref={csvMenuRef} className="relative">
+          {permissions.canExportCsv ? (
+            <div ref={csvMenuRef} className="relative">
+              <button
+                type="button"
+                disabled={!activePipelineId}
+                onClick={() => setCsvMenuOpen((prev) => !prev)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+              >
+                <span>Импорт / Экспорт CSV</span>
+                <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+              </button>
+              {csvMenuOpen ? (
+                <div className="absolute right-0 z-30 mt-1.5 w-52 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-lg">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCsvMenuOpen(false);
+                      setImportOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-zinc-500" />
+                    <span>Импорт из CSV / Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportCsv()}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100"
+                  >
+                    <Download className="h-3.5 w-3.5 text-zinc-500" />
+                    <span>Экспорт сделок в CSV</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {permissions.canViewAnalytics ? (
             <button
               type="button"
               disabled={!activePipelineId}
-              onClick={() => setCsvMenuOpen((prev) => !prev)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+              onClick={() => setTab((prev) => (prev === "analytics" ? "deals" : "analytics"))}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-[13px] font-medium transition-colors disabled:opacity-50 ${
+                tab === "analytics"
+                  ? "border-zinc-900 bg-zinc-900 text-white"
+                  : "border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50"
+              }`}
             >
-              <span>Импорт / Экспорт CSV</span>
-              <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+              <BarChart3 className="h-3.5 w-3.5" />
+              <span>Аналитика</span>
             </button>
-            {csvMenuOpen ? (
-              <div className="absolute right-0 z-30 mt-1.5 w-52 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-lg">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCsvMenuOpen(false);
-                    setImportOpen(true);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100"
-                >
-                  <Upload className="h-3.5 w-3.5 text-zinc-500" />
-                  <span>Импорт из CSV / Excel</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleExportCsv()}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100"
-                >
-                  <Download className="h-3.5 w-3.5 text-zinc-500" />
-                  <span>Экспорт сделок в CSV</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
-
-          <button
-            type="button"
-            disabled={!activePipelineId}
-            onClick={() => setTab((prev) => (prev === "analytics" ? "deals" : "analytics"))}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-[13px] font-medium transition-colors disabled:opacity-50 ${
-              tab === "analytics"
-                ? "border-zinc-900 bg-zinc-900 text-white"
-                : "border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50"
-            }`}
-          >
-            <BarChart3 className="h-3.5 w-3.5" />
-            <span>Аналитика</span>
-          </button>
+          ) : null}
 
           {canManageSettings ? (
             <button
@@ -302,19 +319,21 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             </button>
           ) : null}
 
-          <button
-            type="button"
-            title="Настройки CRM"
-            aria-label="Настройки CRM"
-            disabled={!activePipelineId}
-            onClick={() => {
-              setSettingsInitialTab("pipelines");
-              setSettingsOpen(true);
-            }}
-            className="grid h-9 w-9 place-items-center rounded-xl border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
-          >
-            <Settings2 className="h-4 w-4" />
-          </button>
+          {canManageSettings || permissions.canManageTeam ? (
+            <button
+              type="button"
+              title="Настройки CRM"
+              aria-label="Настройки CRM"
+              disabled={!activePipelineId}
+              onClick={() => {
+                setSettingsInitialTab(canManageSettings ? "pipelines" : "team");
+                setSettingsOpen(true);
+              }}
+              className="grid h-9 w-9 place-items-center rounded-xl border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+            >
+              <Settings2 className="h-4 w-4" />
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -351,6 +370,9 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
         tab === "deals" ? (
           <DealsView
             viewerId={viewerId}
+            actorId={actorId}
+            crmScope={permissions.crmScope}
+            canDeleteDeals={permissions.canDeleteDeals}
             pipelines={pipelines}
             activePipelineId={activePipelineId}
             teamMembers={teamMembers}
@@ -392,6 +414,9 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           teamMembers={teamMembers}
           dealFieldDefinitions={dealFieldDefinitions}
           telephonyEnabled={telephonyEnabled}
+          actorId={actorId}
+          crmScope={permissions.crmScope}
+          canDeleteDeals={permissions.canDeleteDeals}
           onClose={() => setLinkedOpenDeal(null)}
           onSaveDeal={async (dealId, patch, optimistic) => {
             if (optimistic) setLinkedOpenDeal((prev) => (prev ? optimistic(prev) : prev));
@@ -448,6 +473,8 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           teamMembers={teamMembers}
           teamSettings={teamSettings}
           canManageSettings={canManageSettings}
+          canManageTeam={permissions.canManageTeam}
+          actorRole={permissions.role}
           initialTab={settingsInitialTab}
           onClose={() => setSettingsOpen(false)}
           onPipelinesChanged={(nextPipelines, preferredId) => {
@@ -457,6 +484,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           }}
           onFieldsChanged={(nextFields) => setFields(nextFields)}
           onTeamSettingsChanged={(nextSettings) => setTeamSettings(nextSettings)}
+          onMembersChanged={(nextMembers) => setTeamMembers(nextMembers)}
           onTelephonyChanged={refreshTelephonyStatus}
         />
       ) : null}

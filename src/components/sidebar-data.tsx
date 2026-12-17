@@ -14,38 +14,85 @@ import { countPendingApprovals } from "@/lib/proactive/load";
 import { readStrikeWallet } from "@/lib/strike-credits";
 import { getPlatformAdminStatus } from "@/lib/support/admin-auth";
 import { readPlatformAdminSupportNotices } from "@/lib/support/notifications";
+import {
+  ALL_WORKSPACE_SECTIONS,
+  canAccessSection,
+  resolveTeamPermissions,
+} from "@/lib/team-permissions";
 
 export async function SidebarData() {
   await io();
   const account = await getAccountProfile();
-  const access = account ? await readAccountSwitcher() : { activeAccountId: "", accounts: [] };
-  const gate = account ? await readAccess(access.activeAccountId) : null;
-  const walletUserId = access.activeAccountId || account?.id || "";
-  const wallet = walletUserId ? await readStrikeWallet(walletUserId).catch(() => null) : null;
-  const adminStatus = account ? await getPlatformAdminStatus().catch(() => null) : null;
-  const [cabinetNotices, supportNotices] = await Promise.all([
-    walletUserId ? readCabinetNotices(walletUserId) : Promise.resolve([]),
-    adminStatus?.isAdmin ? readPlatformAdminSupportNotices(15) : Promise.resolve([]),
+  const switcher = account
+    ? await readAccountSwitcher().catch(() => null)
+    : null;
+
+  const permissions =
+    switcher?.permissions ?? resolveTeamPermissions({ isOwner: true });
+  const activeAccountId = switcher?.activeAccountId ?? "";
+  const accounts = switcher?.accounts ?? [];
+  const isSeatOnly = switcher?.isSeatOnly ?? false;
+
+  const walletUserId = activeAccountId || account?.id || "";
+  const gate = account && walletUserId ? await readAccess(walletUserId) : null;
+
+  const allowCabinetNotices =
+    permissions.role === "owner" || permissions.role === "full_delegate";
+
+  const [wallet, adminStatus, cabinetNotices, assistantOpen] = await Promise.all([
+    walletUserId && permissions.canSeeCreditsBalance
+      ? readStrikeWallet(walletUserId).catch(() => null)
+      : Promise.resolve(null),
+    account ? getPlatformAdminStatus().catch(() => null) : Promise.resolve(null),
+    walletUserId && allowCabinetNotices
+      ? readCabinetNotices(walletUserId)
+      : Promise.resolve([]),
+    canAccessSection(permissions, "ai-tasks")
+      ? canUseAssistantPro()
+      : Promise.resolve(false),
   ]);
-  const notices = [...supportNotices, ...cabinetNotices];
-  const readKeys = account?.id
-    ? await readNotificationReads(account.id, notices.map((notice) => noticeReadKey(walletUserId, notice.id)))
+
+  const supportNotices = adminStatus?.isAdmin
+    ? await readPlatformAdminSupportNotices(15)
     : [];
-  const assistantOpen = await canUseAssistantPro();
-  const taskCount = assistantOpen && walletUserId ? await countPendingApprovals(walletUserId) : 0;
-  const crmOpen = Boolean(gate && canUseModule(gate, "crm"));
-  const crmCreatedAt = crmOpen && walletUserId ? await listNewCrmCreatedAt(walletUserId).catch(() => []) : [];
+
+  const notices = [...supportNotices, ...cabinetNotices];
+  const noticeCabinetId = allowCabinetNotices || adminStatus?.isAdmin ? walletUserId : "";
+  const readKeys =
+    account?.id && notices.length > 0
+      ? await readNotificationReads(
+          account.id,
+          notices.map((notice) => noticeReadKey(noticeCabinetId, notice.id)),
+        )
+      : [];
+
+  const taskCount =
+    assistantOpen && walletUserId ? await countPendingApprovals(walletUserId) : 0;
+  const crmOpen = Boolean(
+    gate && canUseModule(gate, "crm") && canAccessSection(permissions, "crm"),
+  );
+  const crmCreatedAt =
+    crmOpen && walletUserId ? await listNewCrmCreatedAt(walletUserId).catch(() => []) : [];
   const lockedHrefs = gate ? [...lockedModuleHrefs(gate.allowedModules)] : [];
-  if (!assistantOpen && !lockedHrefs.includes(ASSISTANT_PRO_HREF)) lockedHrefs.push(ASSISTANT_PRO_HREF);
+  if (!assistantOpen && canAccessSection(permissions, "ai-tasks") && !lockedHrefs.includes(ASSISTANT_PRO_HREF)) {
+    lockedHrefs.push(ASSISTANT_PRO_HREF);
+  }
+
   return (
     <AppSidebar
       account={account}
-      clients={access.accounts}
-      activeAccountId={access.activeAccountId}
+      clients={accounts}
+      activeAccountId={activeAccountId}
+      isSeatOnly={isSeatOnly}
+      allowedSections={
+        account ? [...permissions.allowedSections] : [...ALL_WORKSPACE_SECTIONS]
+      }
+      canAccessBilling={permissions.canAccessBilling}
+      canSeeCreditsBalance={permissions.canSeeCreditsBalance}
       lockedHrefs={lockedHrefs}
       wallet={wallet}
       notices={notices}
-      noticeCabinetId={walletUserId}
+      noticeCabinetId={noticeCabinetId}
       readNoticeKeys={readKeys}
       taskCount={taskCount}
       crmUserId={walletUserId}

@@ -10,6 +10,7 @@ import { DealsList } from "@/components/crm/deals-list";
 import type { CrmFieldDefinition, CrmTeamMember } from "@/lib/crm/phase3-types";
 import { CRM_SOURCES, type CrmContact, type CrmDeal, type CrmDealsKpi, type CrmDealsPageResult, type CrmPipeline, type CrmStage, type CrmStageStats } from "@/lib/crm/types";
 import { markCrmLeadsSeen } from "@/lib/crm/seen";
+import type { CrmScope } from "@/lib/team-permissions";
 
 const PERIODS = [
   { id: "all", label: "За всё время" },
@@ -39,6 +40,9 @@ export type DealsFilterSnapshot = {
 
 type DealsViewProps = {
   viewerId: string;
+  actorId?: string;
+  crmScope?: CrmScope;
+  canDeleteDeals?: boolean;
   pipelines: CrmPipeline[];
   activePipelineId: string;
   teamMembers?: CrmTeamMember[];
@@ -63,6 +67,9 @@ const EMPTY_KPI: CrmDealsKpi = {
 
 export function DealsView({
   viewerId,
+  actorId,
+  crmScope = "all",
+  canDeleteDeals = true,
   pipelines,
   activePipelineId,
   teamMembers = [],
@@ -545,6 +552,9 @@ export function DealsView({
           teamMembers={teamMembers}
           dealFieldDefinitions={dealFieldDefinitions}
           telephonyEnabled={telephonyEnabled}
+          actorId={actorId ?? viewerId}
+          crmScope={crmScope}
+          canDeleteDeals={canDeleteDeals}
           onClose={() => setOpenDealId(null)}
           onSaveDeal={saveDeal}
           onMoveDeal={handleMoveDeal}

@@ -8,6 +8,7 @@ import { PageFrame } from "@/components/page-frame";
 import { canUseAssistantPro } from "@/lib/assistant-pro";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { loadProactiveDesk } from "@/lib/proactive/load";
+import { requireWorkspaceSection } from "@/lib/workspace-guard";
 
 import { TasksDesk } from "./tasks-desk";
 
@@ -23,6 +24,7 @@ export default function AiTasksPage() {
 
 async function AiTasksGate() {
   await io();
+  await requireWorkspaceSection("ai-tasks");
   if (!(await canUseAssistantPro())) return <LockedModuleOverlay href="/billing" />;
   return (
     <PageFrame eyebrow="Агенты" title="Ассистент Pro" description="Утверждение черновиков, очередь отправки и источники для проактивных кампаний.">

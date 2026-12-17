@@ -1,11 +1,11 @@
 import { connection } from "next/server";
 
 import { readAccess } from "@/lib/access";
-import { deniedStatus } from "@/lib/account-context";
 import { normalizeSiteUrl } from "@/lib/jina-reader";
 import { getOpenAI } from "@/lib/openai";
 import { extractSiteKnowledge, generateVoicePromptFromSite } from "@/lib/voice/web-to-knowledge";
 import { stripMarkdownCodeFence } from "@/lib/voice/web-to-knowledge-utils";
+import { guardWorkspaceSectionRoute } from "@/lib/workspace-guard";
 
 export const maxDuration = 60;
 
@@ -94,16 +94,9 @@ function publicSiteUrl(raw: string) {
 
 export async function POST(request: Request) {
   await connection();
-  let access: Awaited<ReturnType<typeof readAccess>>;
-  try {
-    access = await readAccess();
-  } catch (error) {
-    const status = error instanceof Error && error.message.includes("Нужно войти") ? 401 : deniedStatus(error, 401);
-    return Response.json(
-      { error: error instanceof Error ? error.message : "Нужно войти." },
-      { status },
-    );
-  }
+  const gate = await guardWorkspaceSectionRoute("agents", "Нужно войти.");
+  if (!gate.ok) return gate.response;
+  const access = await readAccess(gate.context.effectiveUserId);
   const maxSubpages = access.limits.maxWebSubpagesPerRequest;
 
   let body: unknown;

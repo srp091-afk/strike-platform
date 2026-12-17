@@ -1,7 +1,7 @@
 import { after, connection } from "next/server";
 
 import { dispatchCrmEvent } from "@/lib/crm/automation-server";
-import { requireCrmUser } from "@/lib/crm/guard";
+import { assertTaskScopeAccess, requireCrmContext } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { isCrmUuid } from "@/lib/crm/normalize";
 import { completeTaskCore } from "@/lib/crm/phase3";
@@ -12,7 +12,8 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
+    const userId = ctx.userId;
     const { id } = await context.params;
     if (!isCrmUuid(id)) return Response.json({ error: "Задача не найдена." }, { status: 404 });
 
@@ -24,6 +25,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
     const author = await resolveCrmAuthor();
     const admin = createSupabaseAdminClient();
+    const scopeCheck = await assertTaskScopeAccess(admin, ctx, id);
+    if (!scopeCheck) return Response.json({ error: "Задача не найдена." }, { status: 404 });
 
     const result = await completeTaskCore(admin, userId, id, {
       resultNote: typeof body?.resultNote === "string" ? body.resultNote : null,

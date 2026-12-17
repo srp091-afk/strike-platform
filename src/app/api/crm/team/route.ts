@@ -10,14 +10,21 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 export async function GET() {
   await connection();
   try {
-    const { userId, canManageSettings } = await requireCrmContext();
+    const ctx = await requireCrmContext();
     const admin = createSupabaseAdminClient();
     const [members, settings] = await Promise.all([
-      loadAccountTeamMembers(admin, userId),
-      readTeamSettingsCore(admin, userId),
+      loadAccountTeamMembers(admin, ctx.userId),
+      readTeamSettingsCore(admin, ctx.userId),
     ]);
 
-    return Response.json({ members, settings, canManageSettings });
+    return Response.json({
+      members,
+      settings,
+      canManageSettings: ctx.canManageSettings,
+      canManageTeam: ctx.canManageTeam,
+      actorId: ctx.actorId,
+      permissions: ctx.permissions,
+    });
   } catch (error) {
     return crmErrorResponse(error, "Не удалось загрузить команду CRM.", 401);
   }
@@ -26,10 +33,10 @@ export async function GET() {
 export async function PATCH(request: Request) {
   await connection();
   try {
-    const { userId, canManageSettings } = await requireCrmContext();
-    if (!canManageSettings) {
+    const ctx = await requireCrmContext();
+    if (!ctx.canManageTeam) {
       return Response.json(
-        { error: "Управлять настройками команды может только владелец аккаунта." },
+        { error: "Управлять очередью Round-Robin могут только владелец аккаунта и РОП." },
         { status: 403 },
       );
     }
@@ -42,7 +49,7 @@ export async function PATCH(request: Request) {
       : undefined;
 
     const admin = createSupabaseAdminClient();
-    const settings = await updateTeamSettingsCore(admin, userId, {
+    const settings = await updateTeamSettingsCore(admin, ctx.userId, {
       roundRobinEnabled,
       roundRobinMembers,
     });

@@ -35,6 +35,7 @@ import type { CabinetNotice } from "@/lib/cabinet-notices";
 import type { AgentTier } from "@/lib/config/pricing";
 import { Logo } from "@/components/ui/Logo";
 import { bottomNav, isNavActive, mainNav, type NavItem } from "@/lib/navigation";
+import { sectionForNavHref, type WorkspaceSection } from "@/lib/team-permissions";
 import { CRM_LEADS_SEEN_EVENT, countUnseenCrmLeads, readCrmLastSeen } from "@/lib/crm/seen";
 import { jsonFetcher, preloadNavData } from "@/lib/swr";
 import { cn } from "@/lib/utils";
@@ -164,6 +165,10 @@ function SidebarBody({
   account,
   clients,
   activeAccountId,
+  isSeatOnly = false,
+  allowedSections,
+  canAccessBilling = true,
+  canSeeCreditsBalance = true,
   lockedHrefs,
   wallet,
   notices,
@@ -181,6 +186,10 @@ function SidebarBody({
   account: AccountProfile | null;
   clients: ClientAccount[];
   activeAccountId: string;
+  isSeatOnly?: boolean;
+  allowedSections?: readonly WorkspaceSection[];
+  canAccessBilling?: boolean;
+  canSeeCreditsBalance?: boolean;
   lockedHrefs: readonly string[];
   wallet: { tier: AgentTier; credits: number } | null;
   notices: CabinetNotice[];
@@ -195,16 +204,34 @@ function SidebarBody({
   onNavigate?: () => void;
   toggleIcon?: "collapse" | "close";
 }) {
+  const visibleMainNav = allowedSections
+    ? mainNav.filter((item) => {
+        const sec = sectionForNavHref(item.href);
+        return !sec || allowedSections.includes(sec);
+      })
+    : mainNav;
+
+  const visibleBottomNav = bottomNav.filter((item) => {
+    const sec = sectionForNavHref(item.href);
+    if (sec === "billing") return canAccessBilling;
+    if (sec === "settings") return !allowedSections || allowedSections.includes("settings");
+    return !allowedSections || !sec || allowedSections.includes(sec);
+  });
+
+  const homeHref = !allowedSections || allowedSections.includes("dashboard") ? "/dashboard" : "/crm";
+
   return (
     <div className="flex h-full flex-col">
       <div className={cn("flex shrink-0 items-center px-3", collapsed ? "flex-col gap-1 py-3" : "h-14 justify-between")}>
         {collapsed ? null : (
-          <Link href="/dashboard" aria-label="STRIKE" onClick={onNavigate} className="flex items-center pl-2">
+          <Link href={homeHref} aria-label="STRIKE" onClick={onNavigate} className="flex items-center pl-2">
             <Logo variant="dark" />
           </Link>
         )}
         <div className={cn("flex items-center", collapsed && "flex-col gap-1")}>
-          <NoticeBell notices={notices} cabinetId={noticeCabinetId} readKeys={readNoticeKeys} compact={collapsed} />
+          {noticeCabinetId || notices.length > 0 ? (
+            <NoticeBell notices={notices} cabinetId={noticeCabinetId} readKeys={readNoticeKeys} compact={collapsed} />
+          ) : null}
           {onToggle ? (
             <button
               type="button"
@@ -225,7 +252,7 @@ function SidebarBody({
       </div>
 
       <nav aria-label="Основное меню" className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-2">
-        {mainNav.map((item) => (
+        {visibleMainNav.map((item) => (
           <NavLink
             key={item.href}
             item={item}
@@ -239,10 +266,10 @@ function SidebarBody({
       </nav>
 
       <div className="flex shrink-0 flex-col gap-1 border-t border-gray-200 px-3 py-3">
-        {wallet ? (
+        {canSeeCreditsBalance && wallet ? (
           <CreditIndicator tier={wallet.tier} credits={wallet.credits} collapsed={collapsed} onNavigate={onNavigate} />
         ) : null}
-        {bottomNav.map((item) => (
+        {visibleBottomNav.map((item) => (
           <NavLink key={item.href} item={item} pathname={pathname} collapsed={collapsed} onNavigate={onNavigate} />
         ))}
         {isPlatformAdmin ? (
@@ -269,7 +296,13 @@ function SidebarBody({
         ) : null}
         {account ? (
           <div className="mt-1 border-t border-gray-100 pt-2">
-            <AccountMenu account={account} collapsed={collapsed} clients={clients} activeAccountId={activeAccountId} />
+            <AccountMenu
+              account={account}
+              collapsed={collapsed}
+              clients={clients}
+              activeAccountId={activeAccountId}
+              isSeatOnly={isSeatOnly}
+            />
           </div>
         ) : null}
       </div>
@@ -285,6 +318,10 @@ export function AppSidebar({
   account,
   clients = [],
   activeAccountId = "",
+  isSeatOnly = false,
+  allowedSections,
+  canAccessBilling = true,
+  canSeeCreditsBalance = true,
   lockedHrefs = [],
   wallet = null,
   notices = [],
@@ -298,6 +335,10 @@ export function AppSidebar({
   account: AccountProfile | null;
   clients?: ClientAccount[];
   activeAccountId?: string;
+  isSeatOnly?: boolean;
+  allowedSections?: readonly WorkspaceSection[];
+  canAccessBilling?: boolean;
+  canSeeCreditsBalance?: boolean;
   lockedHrefs?: readonly string[];
   wallet?: { tier: AgentTier; credits: number } | null;
   notices?: CabinetNotice[];
@@ -335,7 +376,6 @@ export function AppSidebar({
 
   useEffect(() => {
     function sync() {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSeenAt(readCrmLastSeen(crmUserId));
     }
     sync();
@@ -381,6 +421,10 @@ export function AppSidebar({
           account={account}
           clients={clients}
           activeAccountId={activeAccountId}
+          isSeatOnly={isSeatOnly}
+          allowedSections={allowedSections}
+          canAccessBilling={canAccessBilling}
+          canSeeCreditsBalance={canSeeCreditsBalance}
           lockedHrefs={lockedHrefs}
           wallet={wallet}
           notices={effectiveNotices}
@@ -405,15 +449,17 @@ export function AppSidebar({
         >
           <Menu className="size-5" strokeWidth={1.75} />
         </button>
-        <Link href="/dashboard" aria-label="STRIKE" className="flex items-center">
+        <Link href={!allowedSections || allowedSections.includes("dashboard") ? "/dashboard" : "/crm"} aria-label="STRIKE" className="flex items-center">
           <Logo variant="dark" />
         </Link>
-        <NoticeBell
-          notices={effectiveNotices}
-          cabinetId={effectiveNoticeCabinetId}
-          readKeys={effectiveReadKeys}
-          className="ml-auto"
-        />
+        {noticeCabinetId || notices.length > 0 ? (
+          <NoticeBell
+            notices={effectiveNotices}
+            cabinetId={effectiveNoticeCabinetId}
+            readKeys={effectiveReadKeys}
+            className="ml-auto"
+          />
+        ) : null}
       </div>
 
       {mobileOpen ? (
@@ -429,6 +475,10 @@ export function AppSidebar({
               account={account}
               clients={clients}
               activeAccountId={activeAccountId}
+              isSeatOnly={isSeatOnly}
+              allowedSections={allowedSections}
+              canAccessBilling={canAccessBilling}
+              canSeeCreditsBalance={canSeeCreditsBalance}
               lockedHrefs={lockedHrefs}
               wallet={wallet}
               notices={notices}

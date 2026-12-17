@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { deniedStatus } from "@/lib/account-context";
 import { deleteVoiceAgent, getVoiceAgentById, updateVoiceAgent, VoiceAgentError } from "@/lib/voice/agents";
 import { invalidateVoiceAuthCache } from "@/lib/voice/public-auth";
+import { guardWorkspaceSectionRoute } from "@/lib/workspace-guard";
 
 function errorStatus(error: unknown) {
   if (error instanceof VoiceAgentError) return error.status;
@@ -13,6 +14,8 @@ function errorStatus(error: unknown) {
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   await connection();
   try {
+    const gate = await guardWorkspaceSectionRoute("agents");
+    if (!gate.ok) return gate.response;
     const { id } = await params;
     const agent = await getVoiceAgentById(id);
     if (!agent) {
@@ -28,6 +31,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   await connection();
   try {
+    const gate = await guardWorkspaceSectionRoute("agents");
+    if (!gate.ok) return gate.response;
     const { id } = await params;
     const body = (await request.json().catch(() => null)) as unknown;
     if (!body || typeof body !== "object") {
@@ -45,6 +50,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   await connection();
   try {
+    const gate = await guardWorkspaceSectionRoute("agents");
+    if (!gate.ok) return gate.response;
     const { id } = await params;
     const deleted = await deleteVoiceAgent(id);
     invalidateVoiceAuthCache({ agentId: id });

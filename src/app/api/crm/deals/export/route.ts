@@ -2,18 +2,21 @@ import { connection } from "next/server";
 
 import { listDealsCore } from "@/lib/crm/core";
 import { serializeDealsToCsv } from "@/lib/crm/csv";
-import { requireCrmUser } from "@/lib/crm/guard";
+import { requireCrmContext } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function GET(request: Request) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
+    if (!ctx.canExportCsv) {
+      return Response.json({ error: "Экспорт CSV запрещён для вашей роли." }, { status: 403 });
+    }
     const url = new URL(request.url);
     const admin = createSupabaseAdminClient();
 
-    const result = await listDealsCore(admin, userId, {
+    const result = await listDealsCore(admin, ctx.userId, {
       pipelineId: url.searchParams.get("pipelineId"),
       view: "list",
       q: url.searchParams.get("q"),
@@ -24,6 +27,10 @@ export async function GET(request: Request) {
       dateTo: url.searchParams.get("dateTo"),
       limit: 1000,
       offset: 0,
+      scopeFilter:
+        ctx.permissions.crmScope !== "all"
+          ? { crmScope: ctx.permissions.crmScope, actorId: ctx.actorId }
+          : null,
     });
 
     const stageNames = new Map(result.pipeline.stages.map((stage) => [stage.id, stage.name]));

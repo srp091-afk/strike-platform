@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 
-import { requireCrmUser } from "@/lib/crm/guard";
+import { assertDealScopeAccess, requireCrmContext } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { isCrmUuid } from "@/lib/crm/normalize";
 import {
@@ -12,7 +12,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
     const { id } = await context.params;
     if (!isCrmUuid(id)) {
       return Response.json({ error: "Сделка не найдена." }, { status: 404 });
@@ -20,7 +20,11 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 
     const q = new URL(request.url).searchParams.get("q");
     const admin = createSupabaseAdminClient();
-    const conversations = await searchConversationsForDealCore(admin, userId, q);
+    const scopeCheck = await assertDealScopeAccess(admin, ctx, id);
+    if (!scopeCheck) {
+      return Response.json({ error: "Сделка не найдена." }, { status: 404 });
+    }
+    const conversations = await searchConversationsForDealCore(admin, ctx.userId, q);
     return Response.json({ conversations });
   } catch (error) {
     return crmErrorResponse(error, "Не удалось найти диалоги.");
@@ -30,7 +34,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
     const { id } = await context.params;
     if (!isCrmUuid(id)) {
       return Response.json({ error: "Сделка не найдена." }, { status: 404 });
@@ -49,7 +53,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
 
     const admin = createSupabaseAdminClient();
-    const result = await linkDealConversationCore(admin, userId, id, conversationId);
+    const scopeCheck = await assertDealScopeAccess(admin, ctx, id);
+    if (!scopeCheck) {
+      return Response.json({ error: "Сделка не найдена." }, { status: 404 });
+    }
+    const result = await linkDealConversationCore(admin, ctx.userId, id, conversationId);
     return Response.json(result);
   } catch (error) {
     return crmErrorResponse(error, "Не удалось привязать диалог к сделке.");

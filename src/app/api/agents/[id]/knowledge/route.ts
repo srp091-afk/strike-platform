@@ -1,10 +1,11 @@
 import { connection } from "next/server";
 
 import { KNOWLEDGE_LIMIT_CODE, readAccess } from "@/lib/access";
-import { deniedStatus, getEffectiveUserId } from "@/lib/account-context";
+import { deniedStatus } from "@/lib/account-context";
 import { indexKnowledgeFile } from "@/lib/knowledge";
 import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+import { guardWorkspaceSectionRoute } from "@/lib/workspace-guard";
 
 export const maxDuration = 120;
 
@@ -64,9 +65,8 @@ function objectPath(fileUrl: string) {
   return decodeURIComponent(fileUrl.slice(index + marker.length).split("?")[0] ?? "");
 }
 
-async function ownedAgent(agentId: string) {
+async function ownedAgent(agentId: string, userId: string) {
   if (!UUID_PATTERN.test(agentId)) return null;
-  const userId = await getEffectiveUserId();
   const admin = createSupabaseAdminClient();
   let query = await admin
     .from("agents")
@@ -121,8 +121,10 @@ function fileRow(row: {
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   await connection();
   try {
+    const gate = await guardWorkspaceSectionRoute("agents");
+    if (!gate.ok) return gate.response;
     const { id } = await params;
-    const owned = await ownedAgent(id);
+    const owned = await ownedAgent(id, gate.context.effectiveUserId);
     if (!owned) return Response.json({ error: "Агент не найден." }, { status: 404 });
     const [{ data, error }, access] = await Promise.all([
       owned.admin
@@ -153,8 +155,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   await connection();
   try {
+    const gate = await guardWorkspaceSectionRoute("agents");
+    if (!gate.ok) return gate.response;
     const { id } = await params;
-    const owned = await ownedAgent(id);
+    const owned = await ownedAgent(id, gate.context.effectiveUserId);
     if (!owned) return Response.json({ error: "Агент не найден." }, { status: 404 });
     const { admin, userId } = owned;
 
@@ -233,8 +237,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   await connection();
   try {
+    const gate = await guardWorkspaceSectionRoute("agents");
+    if (!gate.ok) return gate.response;
     const { id } = await params;
-    const owned = await ownedAgent(id);
+    const owned = await ownedAgent(id, gate.context.effectiveUserId);
     if (!owned) return Response.json({ error: "Агент не найден." }, { status: 404 });
     const { admin } = owned;
 

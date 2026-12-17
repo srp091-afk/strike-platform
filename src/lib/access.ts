@@ -2,13 +2,16 @@ import "server-only";
 
 import {
   isModuleAccessError,
+  isRoleAccessError,
   KNOWLEDGE_LIMIT_CODE,
   ModuleAccessError,
   moduleAccessErrorResponse,
+  RoleAccessError,
+  roleRestrictedResponse,
   VOICE_REQUIRES_PRO_CODE,
   VOICE_REQUIRES_PRO_MESSAGE,
 } from "@/lib/access-errors";
-import { AccountAccessError, getEffectiveUserId } from "@/lib/account-context";
+import { AccountAccessError, getEffectiveUserId, getWorkspaceContext } from "@/lib/account-context";
 import {
   normalizeAgentTier,
   resolveAccess,
@@ -17,13 +20,17 @@ import {
 } from "@/lib/config/pricing";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
+import { canAccessSection } from "@/lib/team-permissions";
 
 export const AGENT_LIMIT_MESSAGE = "Вы достигли лимита агентов для вашего тарифа";
 export {
   isModuleAccessError,
+  isRoleAccessError,
   KNOWLEDGE_LIMIT_CODE,
   ModuleAccessError,
   moduleAccessErrorResponse,
+  RoleAccessError,
+  roleRestrictedResponse,
   VOICE_REQUIRES_PRO_CODE,
   VOICE_REQUIRES_PRO_MESSAGE,
 };
@@ -62,9 +69,16 @@ export async function guardModuleRoute(
   authErrorMessage = "Нужно войти в аккаунт.",
 ): Promise<{ ok: true; access: AccountAccess } | { ok: false; response: Response }> {
   try {
-    const access = await requireModuleAccess(module);
+    const ctx = await getWorkspaceContext();
+    if (!canAccessSection(ctx.permissions, module)) {
+      return { ok: false, response: roleRestrictedResponse(new RoleAccessError(module)) };
+    }
+    const access = await requireModuleAccess(module, ctx.effectiveUserId);
     return { ok: true, access };
   } catch (error) {
+    if (isRoleAccessError(error)) {
+      return { ok: false, response: roleRestrictedResponse(error) };
+    }
     if (isModuleAccessError(error)) {
       return { ok: false, response: moduleAccessErrorResponse(error) };
     }

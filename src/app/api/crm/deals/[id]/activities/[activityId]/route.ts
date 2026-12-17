@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 
-import { requireCrmUser } from "@/lib/crm/guard";
+import { assertDealScopeAccess, requireCrmContext } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { isCrmUuid } from "@/lib/crm/normalize";
 import {
@@ -19,14 +19,16 @@ export async function DELETE(
 ) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
     const { id, activityId } = await context.params;
     if (!isCrmUuid(id) || !isCrmUuid(activityId)) {
       return Response.json({ error: "Событие не найдено." }, { status: 404 });
     }
 
     const admin = createSupabaseAdminClient();
-    const removed = await deleteDealActivityCore(admin, userId, id, activityId);
+    const scopeCheck = await assertDealScopeAccess(admin, ctx, id);
+    if (!scopeCheck) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
+    const removed = await deleteDealActivityCore(admin, ctx.userId, id, activityId);
     if (!removed) return Response.json({ error: "Событие не найдено." }, { status: 404 });
     return Response.json({ ok: true });
   } catch (error) {
@@ -40,7 +42,7 @@ export async function PATCH(
 ) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
     const { id, activityId } = await context.params;
     if (!isCrmUuid(id) || !isCrmUuid(activityId)) {
       return Response.json({ error: "Событие не найдено." }, { status: 404 });
@@ -52,8 +54,10 @@ export async function PATCH(
     }
 
     const admin = createSupabaseAdminClient();
+    const scopeCheck = await assertDealScopeAccess(admin, ctx, id);
+    if (!scopeCheck) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
     const storage = createCrmStorageHelpers(admin);
-    const item = await retranscribeVoiceActivityCore(admin, userId, id, activityId, {
+    const item = await retranscribeVoiceActivityCore(admin, ctx.userId, id, activityId, {
       downloadStorage: storage.downloadStorage,
       signUrl: storage.signUrl,
       transcribe: transcribeCrmVoiceAudio,

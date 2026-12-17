@@ -28,6 +28,7 @@ import {
   CRM_FIELD_TYPES,
   CRM_TASK_TYPES,
 } from "@/lib/crm/phase3-types";
+import type { CrmScope } from "@/lib/team-permissions";
 import { recordDealActivityCore } from "@/lib/crm/timeline";
 import type { CrmContact, CrmContactWithStats } from "@/lib/crm/types";
 
@@ -451,6 +452,7 @@ export async function listTasksCore(
     limit?: number;
     offset?: number;
     nowMs?: number;
+    scopeFilter?: { crmScope: CrmScope; actorId: string } | null;
   },
 ): Promise<CrmTasksPageResult> {
   const nowMs = options?.nowMs ?? Date.now();
@@ -466,14 +468,58 @@ export async function listTasksCore(
   const dateFilter = options?.date && /^\d{4}-\d{2}-\d{2}$/.test(options.date) ? options.date : null;
   const limit = Math.min(MAX_TASKS_LIMIT, Math.max(1, options?.limit ?? DEFAULT_TASKS_LIMIT));
   const offset = Math.max(0, options?.offset ?? 0);
+  const scopeFilter =
+    options?.scopeFilter && options.scopeFilter.crmScope !== "all" ? options.scopeFilter : null;
+
+  const actorDealIds = new Set<string>();
+  const otherDealIds = new Set<string>();
+  if (scopeFilter) {
+    const dealOwnersRes = await supabase
+      .from("crm_deals")
+      .select("id, owner_id")
+      .eq("user_id", userId)
+      .limit(5000);
+    if (dealOwnersRes.error) throwPhase3DbError(dealOwnersRes.error.message);
+    for (const row of (dealOwnersRes.data ?? []) as Array<Record<string, unknown>>) {
+      const id = str(row.id);
+      const ownerId = typeof row.owner_id === "string" ? row.owner_id : null;
+      if (ownerId === scopeFilter.actorId) actorDealIds.add(id);
+      else if (ownerId) otherDealIds.add(id);
+    }
+  }
+
+  const taskAllowedByScope = (row: Record<string, unknown>): boolean => {
+    if (!scopeFilter) return true;
+    const rowAssignee = typeof row.assignee_id === "string" ? row.assignee_id : null;
+    const rowDeal = typeof row.deal_id === "string" ? row.deal_id : null;
+    if (scopeFilter.crmScope === "own_only") {
+      if (rowAssignee === scopeFilter.actorId) return true;
+      if (!rowAssignee && rowDeal && actorDealIds.has(rowDeal)) return true;
+      return false;
+    }
+    // own_and_unassigned
+    if (rowAssignee === scopeFilter.actorId) return true;
+    if (!rowAssignee) {
+      return !rowDeal || !otherDealIds.has(rowDeal);
+    }
+    return false;
+  };
 
   // Load open tasks for accurate bucket counts (bounded to 1000)
   let openStatsQuery = supabase
     .from("crm_tasks")
-    .select("due_at")
+    .select("due_at, assignee_id, deal_id")
     .eq("user_id", userId)
     .is("completed_at", null);
-  if (assigneeId && isCrmUuid(assigneeId)) openStatsQuery = openStatsQuery.eq("assignee_id", assigneeId);
+  if (scopeFilter?.crmScope === "own_only" && actorDealIds.size === 0) {
+    openStatsQuery = openStatsQuery.eq("assignee_id", scopeFilter.actorId);
+  } else if (!scopeFilter && assigneeId && isCrmUuid(assigneeId)) {
+    openStatsQuery = openStatsQuery.eq("assignee_id", assigneeId);
+  } else if (scopeFilter && assigneeId === scopeFilter.actorId) {
+    openStatsQuery = openStatsQuery.eq("assignee_id", assigneeId);
+  } else if (scopeFilter && assigneeId === "unassigned") {
+    openStatsQuery = openStatsQuery.is("assignee_id", null);
+  }
   if (dealId) openStatsQuery = openStatsQuery.eq("deal_id", dealId);
   if (contactId) openStatsQuery = openStatsQuery.eq("contact_id", contactId);
   if (taskType) openStatsQuery = openStatsQuery.eq("type", taskType);
@@ -494,6 +540,7 @@ export async function listTasksCore(
   };
 
   for (const row of (openStatsRes.data ?? []) as Array<Record<string, unknown>>) {
+    if (!taskAllowedByScope(row)) continue;
     const dueMs = Date.parse(str(row.due_at));
     if (!Number.isFinite(dueMs)) continue;
     counts.allOpen += 1;
@@ -510,8 +557,20 @@ export async function listTasksCore(
     )
     .eq("user_id", userId);
 
-  if (assigneeId === "unassigned") query = query.is("assignee_id", null);
-  else if (assigneeId && isCrmUuid(assigneeId)) query = query.eq("assignee_id", assigneeId);
+  if (scopeFilter?.crmScope === "own_only") {
+    const dealList = Array.from(actorDealIds).slice(0, 200);
+    query =
+      dealList.length > 0
+        ? query.or(`assignee_id.eq.${scopeFilter.actorId},and(assignee_id.is.null,deal_id.in.(${dealList.join(",")}))`)
+        : query.eq("assignee_id", scopeFilter.actorId);
+  } else if (scopeFilter?.crmScope === "own_and_unassigned") {
+    if (assigneeId === "unassigned") query = query.is("assignee_id", null);
+    else if (assigneeId === scopeFilter.actorId) query = query.eq("assignee_id", scopeFilter.actorId);
+    else query = query.or(`assignee_id.eq.${scopeFilter.actorId},assignee_id.is.null`);
+  } else {
+    if (assigneeId === "unassigned") query = query.is("assignee_id", null);
+    else if (assigneeId && isCrmUuid(assigneeId)) query = query.eq("assignee_id", assigneeId);
+  }
 
   if (dealId) query = query.eq("deal_id", dealId);
   if (contactId) query = query.eq("contact_id", contactId);
@@ -551,7 +610,7 @@ export async function listTasksCore(
   const res = await query.range(offset, offset + limit);
   if (res.error) throwPhase3DbError(res.error.message);
 
-  const rawRows = (res.data ?? []) as Array<Record<string, unknown>>;
+  const rawRows = ((res.data ?? []) as Array<Record<string, unknown>>).filter(taskAllowedByScope);
   const hasMore = rawRows.length > limit;
   const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
   const nextOffset = hasMore ? offset + limit : null;

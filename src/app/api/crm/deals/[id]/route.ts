@@ -2,7 +2,11 @@ import { after, connection } from "next/server";
 
 import { dispatchCrmEvent, runStageTriggers } from "@/lib/crm/automation-server";
 import { deleteDealCore, getDealByIdCore, updateDealCore } from "@/lib/crm/core";
-import { requireCrmUser } from "@/lib/crm/guard";
+import {
+  assertDealScopeAccess,
+  requireCrmContext,
+  resolveActorDisplayName,
+} from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { isCrmUuid } from "@/lib/crm/normalize";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -10,12 +14,15 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
     const { id } = await context.params;
     if (!isCrmUuid(id)) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
 
     const admin = createSupabaseAdminClient();
-    const deal = await getDealByIdCore(admin, userId, id);
+    const scopeCheck = await assertDealScopeAccess(admin, ctx, id);
+    if (!scopeCheck) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
+
+    const deal = await getDealByIdCore(admin, ctx.userId, id);
     if (!deal) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
     return Response.json({ deal });
   } catch (error) {
@@ -26,12 +33,33 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
+    const userId = ctx.userId;
     const { id } = await context.params;
     if (!isCrmUuid(id)) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
 
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const admin = createSupabaseAdminClient();
+
+    const scopeCheck = await assertDealScopeAccess(admin, ctx, id);
+    if (!scopeCheck) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
+
+    const nextOwnerId =
+      body?.ownerId === null
+        ? null
+        : typeof body?.ownerId === "string"
+          ? body.ownerId
+          : undefined;
+    let nextOwnerName =
+      body?.ownerName === null
+        ? null
+        : typeof body?.ownerName === "string"
+          ? body.ownerName
+          : undefined;
+
+    if (nextOwnerId === ctx.actorId && !nextOwnerName) {
+      nextOwnerName = await resolveActorDisplayName(admin, ctx.actorId);
+    }
 
     let prevStageId: string | null = null;
     if (typeof body?.stageId === "string") {
@@ -84,18 +112,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
           : typeof body?.sourceLabel === "string"
             ? body.sourceLabel
             : undefined,
-      ownerId:
-        body?.ownerId === null
-          ? null
-          : typeof body?.ownerId === "string"
-            ? body.ownerId
-            : undefined,
-      ownerName:
-        body?.ownerName === null
-          ? null
-          : typeof body?.ownerName === "string"
-            ? body.ownerName
-            : undefined,
+      ownerId: nextOwnerId,
+      ownerName: nextOwnerName,
       customFields:
         body?.customFields && typeof body.customFields === "object" && !Array.isArray(body.customFields)
           ? (body.customFields as Record<string, unknown>)
@@ -168,12 +186,18 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
+    if (!ctx.canDeleteDeals) {
+      return Response.json({ error: "Удаление сделок недоступно для вашей роли." }, { status: 403 });
+    }
     const { id } = await context.params;
     if (!isCrmUuid(id)) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
 
     const admin = createSupabaseAdminClient();
-    const removed = await deleteDealCore(admin, userId, id);
+    const scopeCheck = await assertDealScopeAccess(admin, ctx, id);
+    if (!scopeCheck) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
+
+    const removed = await deleteDealCore(admin, ctx.userId, id);
     if (!removed) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
     return Response.json({ ok: true });
   } catch (error) {

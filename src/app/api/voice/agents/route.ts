@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { AGENT_LIMIT_MESSAGE } from "@/lib/access";
 import { deniedStatus } from "@/lib/account-context";
 import { createVoiceAgent, VoiceAgentError } from "@/lib/voice/agents";
+import { guardWorkspaceSectionRoute } from "@/lib/workspace-guard";
 
 function errorStatus(error: unknown) {
   if (error instanceof VoiceAgentError) return error.status;
@@ -16,6 +17,8 @@ function errorStatus(error: unknown) {
 export async function POST(request: Request) {
   await connection();
   try {
+    const gate = await guardWorkspaceSectionRoute("agents");
+    if (!gate.ok) return gate.response;
     const body = (await request.json().catch(() => null)) as unknown;
     if (!body || typeof body !== "object") {
       return Response.json({ error: "Некорректный JSON." }, { status: 400 });

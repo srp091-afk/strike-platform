@@ -1,4 +1,5 @@
 import type { CrmContactWithStats } from "@/lib/crm/types";
+import type { CrmScope, InviteRole, TeamPermissions, TeamRole } from "@/lib/team-permissions";
 
 export const CRM_TASK_TYPES = [
   "call",
@@ -93,6 +94,24 @@ export type CrmTeamMember = {
   name: string;
   email: string;
   role: "owner" | "member";
+  teamRole?: TeamRole;
+  crmScope?: CrmScope;
+  canExportCsv?: boolean;
+  sipExtension?: string | null;
+};
+
+export type CrmTeamInvite = {
+  id: string;
+  email: string;
+  displayName: string | null;
+  role: InviteRole;
+  crmScope: CrmScope;
+  canExportCsv: boolean;
+  addToRoundRobin: boolean;
+  sipExtension: string | null;
+  status: "pending" | "accepted" | "revoked" | "expired";
+  expiresAt: string;
+  createdAt: string;
 };
 
 export type CrmRoundRobinMember = {
@@ -114,6 +133,9 @@ export type CrmTeamResponse = {
   members: CrmTeamMember[];
   settings: CrmTeamSettings;
   canManageSettings: boolean;
+  canManageTeam?: boolean;
+  actorId?: string;
+  permissions?: TeamPermissions;
 };
 
 export type CrmDuplicateGroup = {

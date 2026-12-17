@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 
-import { requireCrmUser } from "@/lib/crm/guard";
+import { assertDealScopeAccess, requireCrmContext } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { isCrmUuid } from "@/lib/crm/normalize";
 import { sendDealChatReplyCore } from "@/lib/crm/timeline";
@@ -10,7 +10,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
     const { id } = await context.params;
     if (!isCrmUuid(id)) {
       return Response.json({ error: "Сделка не найдена." }, { status: 404 });
@@ -20,7 +20,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const text = typeof body?.text === "string" ? body.text : "";
 
     const admin = createSupabaseAdminClient();
-    const item = await sendDealChatReplyCore(admin, userId, id, text, {
+    const scopeCheck = await assertDealScopeAccess(admin, ctx, id);
+    if (!scopeCheck) {
+      return Response.json({ error: "Сделка не найдена." }, { status: 404 });
+    }
+    const item = await sendDealChatReplyCore(admin, ctx.userId, id, text, {
       sendOperatorReply,
     });
 

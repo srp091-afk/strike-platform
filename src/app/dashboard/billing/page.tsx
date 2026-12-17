@@ -6,6 +6,7 @@ import { BillingView, type BillingData } from "@/components/dashboard/billing-vi
 import { readAccess } from "@/lib/access";
 import { getAuthenticatedUserId } from "@/lib/auth-user";
 import { getBillingOverview } from "@/lib/billing";
+import { requireWorkspaceSection } from "@/lib/workspace-guard";
 
 export const metadata: Metadata = {
   title: "Биллинг",
@@ -21,6 +22,7 @@ export default function BillingPage() {
 
 async function LiveBilling() {
   await io();
+  await requireWorkspaceSection("billing");
   const userId = await getAuthenticatedUserId();
   const [overview, access] = await Promise.all([getBillingOverview(userId), readAccess(userId)]);
 

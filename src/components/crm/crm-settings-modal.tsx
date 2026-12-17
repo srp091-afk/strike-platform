@@ -5,15 +5,16 @@ import { useEffect, useState } from "react";
 
 import { CrmApiError, crmFetch } from "@/components/crm/crm-api";
 import { IntegrationsTab } from "@/components/crm/settings/integrations-tab";
+import { TeamTab } from "@/components/crm/settings/team-tab";
 import { TriggersTab } from "@/components/crm/settings/triggers-tab";
 import type {
   CrmFieldDefinition,
   CrmFieldEntityType,
   CrmFieldType,
-  CrmRoundRobinMember,
   CrmTeamMember,
   CrmTeamSettings,
 } from "@/lib/crm/phase3-types";
+import type { TeamRole } from "@/lib/team-permissions";
 import {
   CRM_STAGE_COLOR_PRESETS,
   type CrmPipeline,
@@ -37,11 +38,14 @@ type CrmSettingsModalProps = {
   teamMembers: CrmTeamMember[];
   teamSettings: CrmTeamSettings;
   canManageSettings: boolean;
+  canManageTeam?: boolean;
+  actorRole?: TeamRole;
   initialTab?: CrmSettingsTab;
   onClose: () => void;
   onPipelinesChanged: (pipelines: CrmPipeline[], preferredPipelineId?: string) => void;
   onFieldsChanged: (fields: CrmFieldDefinition[]) => void;
   onTeamSettingsChanged: (settings: CrmTeamSettings) => void;
+  onMembersChanged?: (members: CrmTeamMember[]) => void;
   onTelephonyChanged?: () => void;
 };
 
@@ -72,14 +76,18 @@ export function CrmSettingsModal({
   teamMembers,
   teamSettings,
   canManageSettings,
+  canManageTeam = false,
+  actorRole = "owner",
   initialTab = "pipelines",
   onClose,
   onPipelinesChanged,
   onFieldsChanged,
   onTeamSettingsChanged,
+  onMembersChanged,
   onTelephonyChanged,
 }: CrmSettingsModalProps) {
-  const [tab, setTab] = useState<CrmSettingsTab>(initialTab);
+  const ropOnlyTeam = !canManageSettings && canManageTeam;
+  const [tab, setTab] = useState<CrmSettingsTab>(ropOnlyTeam ? "team" : initialTab);
 
   // Pipelines tab state
   const [selectedId, setSelectedId] = useState(
@@ -105,21 +113,6 @@ export function CrmSettingsModal({
   const [newFieldType, setNewFieldType] = useState<CrmFieldType>("text");
   const [newFieldOptions, setNewFieldOptions] = useState("");
   const [savingField, setSavingField] = useState(false);
-
-  // Team & Round-Robin state
-  const [rrEnabled, setRrEnabled] = useState(teamSettings.roundRobinEnabled);
-  const [rrMembers, setRrMembers] = useState<CrmRoundRobinMember[]>(() =>
-    teamMembers.map((m) => {
-      const existing = teamSettings.roundRobinMembers.find((r) => r.userId === m.userId);
-      return {
-        userId: m.userId,
-        name: m.name,
-        email: m.email,
-        active: existing ? existing.active : true,
-      };
-    }),
-  );
-  const [savingTeam, setSavingTeam] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -258,26 +251,6 @@ export function CrmSettingsModal({
     }
   }
 
-  async function handleSaveTeam() {
-    if (!canManageSettings || savingTeam) return;
-    setError("");
-    setSavingTeam(true);
-    try {
-      const res = await crmFetch<{ settings: CrmTeamSettings }>("/api/crm/team", {
-        method: "PATCH",
-        body: JSON.stringify({
-          roundRobinEnabled: rrEnabled,
-          roundRobinMembers: rrMembers,
-        }),
-      });
-      onTeamSettingsChanged(res.settings);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось сохранить настройки команды.");
-    } finally {
-      setSavingTeam(false);
-    }
-  }
-
   function moveStage(index: number, delta: -1 | 1) {
     const target = index + delta;
     if (target < 0 || target >= stages.length) return;
@@ -322,14 +295,15 @@ export function CrmSettingsModal({
               <span>Настройки CRM</span>
             </h2>
             <div className="mt-2 flex flex-wrap gap-1 rounded-xl bg-zinc-100 p-1">
-              {(
-                [
-                  ["pipelines", "Воронки"],
-                  ["fields", "Кастомные поля"],
-                  ["team", "Команда и распределение"],
-                  ["integrations", "Интеграции"],
-                  ["triggers", "Автоматизация"],
-                ] as const
+              {(ropOnlyTeam
+                ? ([["team", "Команда и распределение"]] as const)
+                : ([
+                    ["pipelines", "Воронки"],
+                    ["fields", "Кастомные поля"],
+                    ["team", "Команда и распределение"],
+                    ["integrations", "Интеграции"],
+                    ["triggers", "Автоматизация"],
+                  ] as const)
               ).map(([id, label]) => (
                 <button
                   key={id}
@@ -359,7 +333,7 @@ export function CrmSettingsModal({
           </button>
         </header>
 
-        {!canManageSettings ? (
+        {!canManageSettings && !ropOnlyTeam ? (
           <div className="mx-6 mt-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900">
             <ShieldAlert className="h-4 w-4 shrink-0" />
             <span>
@@ -737,84 +711,14 @@ export function CrmSettingsModal({
           ) : null}
 
           {tab === "team" ? (
-            <div className="space-y-5">
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-zinc-200/80 bg-zinc-50/60 p-4">
-                <div>
-                  <p className="text-[14px] font-semibold text-zinc-950">
-                    <span>Автораспределение входящих сделок (Round-Robin)</span>
-                  </p>
-                  <p className="mt-0.5 text-[12.5px] text-zinc-500">
-                    <span>
-                      Новые заявки с сайтов, квизов и агентов автоматически распределяются по очереди
-                    </span>
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={rrEnabled}
-                  disabled={!canManageSettings}
-                  onClick={() => setRrEnabled((prev) => !prev)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50 ${
-                    rrEnabled ? "bg-[#cf0234]" : "bg-zinc-300"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                      rrEnabled ? "translate-x-6" : "translate-x-1"
-                    }`}
-                  />
-                </button>
-              </div>
-
-              <div>
-                <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
-                  Участники аккаунта и очередь
-                </h3>
-                <div className="mt-2.5 space-y-2">
-                  {rrMembers.map((member) => {
-                    const meta = teamMembers.find((m) => m.userId === member.userId);
-                    return (
-                      <label
-                        key={member.userId}
-                        className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-white px-4 py-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-[13.5px] font-medium text-zinc-950">
-                            <span>{member.name}</span>
-                            <span className="ml-2 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10.5px] text-zinc-600">
-                              {meta?.role === "owner" ? "Владелец" : "Менеджер"}
-                            </span>
-                          </p>
-                          {member.email ? (
-                            <p className="truncate text-[12px] text-zinc-500">{member.email}</p>
-                          ) : null}
-                        </div>
-
-                        <div className="flex items-center gap-2 text-[12px] text-zinc-600">
-                          <span>В очереди</span>
-                          <input
-                            type="checkbox"
-                            disabled={!canManageSettings}
-                            checked={member.active}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
-                              setRrMembers((prev) =>
-                                prev.map((m) =>
-                                  m.userId === member.userId ? { ...m, active: checked } : m,
-                                ),
-                              );
-                            }}
-                            className="h-4 w-4 accent-[#cf0234]"
-                          />
-                        </div>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
+            <TeamTab
+              teamMembers={teamMembers}
+              teamSettings={teamSettings}
+              actorRole={actorRole}
+              canManageTeam={canManageSettings || canManageTeam}
+              onTeamSettingsChanged={onTeamSettingsChanged}
+              onMembersChanged={onMembersChanged}
+            />
           ) : null}
 
           {tab === "integrations" ? (
@@ -855,17 +759,6 @@ export function CrmSettingsModal({
             >
               {savingPipeline ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               <span>Сохранить воронку</span>
-            </button>
-          ) : null}
-          {tab === "team" && canManageSettings ? (
-            <button
-              type="button"
-              disabled={savingTeam}
-              onClick={() => void handleSaveTeam()}
-              className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
-            >
-              {savingTeam ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              <span>Сохранить команду</span>
             </button>
           ) : null}
         </footer>

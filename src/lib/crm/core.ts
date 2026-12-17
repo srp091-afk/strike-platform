@@ -27,6 +27,7 @@ import {
 } from "@/lib/crm/phase3";
 import type { CrmTask } from "@/lib/crm/phase3-types";
 import { recordDealActivityCore } from "@/lib/crm/timeline";
+import type { CrmScope } from "@/lib/team-permissions";
 import type {
   CrmContact,
   CrmContactWithStats,
@@ -1197,7 +1198,26 @@ export type ListDealsOptions = {
   dateTo?: string | null;
   limit?: number;
   offset?: number;
+  scopeFilter?: { crmScope: CrmScope; actorId: string } | null;
 };
+
+function applyDealsOwnerAndScope<T extends { eq: (c: string, v: unknown) => T; is: (c: string, v: null) => T; or: (f: string) => T }>(
+  query: T,
+  ownerId: string | null,
+  scopeFilter?: { crmScope: CrmScope; actorId: string } | null,
+): T {
+  if (scopeFilter?.crmScope === "own_only") {
+    return query.eq("owner_id", scopeFilter.actorId);
+  }
+  if (scopeFilter?.crmScope === "own_and_unassigned") {
+    if (ownerId === "unassigned") return query.is("owner_id", null);
+    if (ownerId === scopeFilter.actorId) return query.eq("owner_id", scopeFilter.actorId);
+    return query.or(`owner_id.eq.${scopeFilter.actorId},owner_id.is.null`);
+  }
+  if (ownerId === "unassigned") return query.is("owner_id", null);
+  if (ownerId && isCrmUuid(ownerId)) return query.eq("owner_id", ownerId);
+  return query;
+}
 
 async function findMatchingContactIdsForDealsSearch(
   supabase: SupabaseClient,
@@ -1258,8 +1278,7 @@ export async function listDealsCore(
 
   if (source) statsQuery = statsQuery.eq("source", source);
   if (tag) statsQuery = statsQuery.contains("tags", [tag]);
-  if (ownerId === "unassigned") statsQuery = statsQuery.is("owner_id", null);
-  else if (ownerId && isCrmUuid(ownerId)) statsQuery = statsQuery.eq("owner_id", ownerId);
+  statsQuery = applyDealsOwnerAndScope(statsQuery, ownerId, options?.scopeFilter);
   if (taskStatus === "overdue") statsQuery = statsQuery.lt("next_task_at", nowIso);
   else if (taskStatus === "no_task") statsQuery = statsQuery.is("next_task_at", null);
   else if (taskStatus === "scheduled") statsQuery = statsQuery.gte("next_task_at", nowIso);
@@ -1298,8 +1317,7 @@ export async function listDealsCore(
 
   if (source) dealsQuery = dealsQuery.eq("source", source);
   if (tag) dealsQuery = dealsQuery.contains("tags", [tag]);
-  if (ownerId === "unassigned") dealsQuery = dealsQuery.is("owner_id", null);
-  else if (ownerId && isCrmUuid(ownerId)) dealsQuery = dealsQuery.eq("owner_id", ownerId);
+  dealsQuery = applyDealsOwnerAndScope(dealsQuery, ownerId, options?.scopeFilter);
   if (taskStatus === "overdue") dealsQuery = dealsQuery.lt("next_task_at", nowIso);
   else if (taskStatus === "no_task") dealsQuery = dealsQuery.is("next_task_at", null);
   else if (taskStatus === "scheduled") dealsQuery = dealsQuery.gte("next_task_at", nowIso);

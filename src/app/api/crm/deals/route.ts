@@ -9,14 +9,17 @@ import {
   parseLimit,
   parseOffset,
 } from "@/lib/crm/core";
-import { requireCrmUser } from "@/lib/crm/guard";
+import {
+  requireCrmContext,
+  resolveActorDisplayName,
+} from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function GET(request: Request) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
     const url = new URL(request.url);
     const viewParam = url.searchParams.get("view");
     const view = viewParam === "list" ? "list" : "kanban";
@@ -27,7 +30,7 @@ export async function GET(request: Request) {
         : "all";
 
     const admin = createSupabaseAdminClient();
-    const result = await listDealsCore(admin, userId, {
+    const result = await listDealsCore(admin, ctx.userId, {
       pipelineId: url.searchParams.get("pipelineId"),
       view,
       q: url.searchParams.get("q"),
@@ -40,6 +43,10 @@ export async function GET(request: Request) {
       dateTo: url.searchParams.get("dateTo"),
       limit: parseLimit(url.searchParams.get("limit"), DEFAULT_DEALS_LIMIT, MAX_DEALS_LIMIT),
       offset: parseOffset(url.searchParams.get("offset")),
+      scopeFilter:
+        ctx.permissions.crmScope !== "all"
+          ? { crmScope: ctx.permissions.crmScope, actorId: ctx.actorId }
+          : null,
     });
 
     return Response.json(result);
@@ -51,7 +58,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   await connection();
   try {
-    const userId = await requireCrmUser();
+    const ctx = await requireCrmContext();
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const rawContact =
       body?.contact && typeof body.contact === "object" && !Array.isArray(body.contact)
@@ -59,7 +66,14 @@ export async function POST(request: Request) {
         : null;
 
     const admin = createSupabaseAdminClient();
-    const deal = await createDealCore(admin, userId, {
+    let ownerId = typeof body?.ownerId === "string" ? body.ownerId : undefined;
+    let ownerName = typeof body?.ownerName === "string" ? body.ownerName : undefined;
+    if (ctx.permissions.role === "manager" && (!ownerId || ctx.permissions.crmScope === "own_only")) {
+      ownerId = ctx.actorId;
+      ownerName = ownerName || (await resolveActorDisplayName(admin, ctx.actorId));
+    }
+
+    const deal = await createDealCore(admin, ctx.userId, {
       pipelineId: typeof body?.pipelineId === "string" ? body.pipelineId : undefined,
       stageId: typeof body?.stageId === "string" ? body.stageId : undefined,
       contactId: typeof body?.contactId === "string" ? body.contactId : undefined,
@@ -80,13 +94,15 @@ export async function POST(request: Request) {
       tags: Array.isArray(body?.tags)
         ? body.tags.filter((t): t is string => typeof t === "string")
         : undefined,
-      ownerId: typeof body?.ownerId === "string" ? body.ownerId : undefined,
-      ownerName: typeof body?.ownerName === "string" ? body.ownerName : undefined,
+      ownerId,
+      ownerName,
       customFields:
         body?.customFields && typeof body.customFields === "object" && !Array.isArray(body.customFields)
           ? (body.customFields as Record<string, unknown>)
           : undefined,
     });
+
+    const userId = ctx.userId;
 
     after(async () => {
       await Promise.all([

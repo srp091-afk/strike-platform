@@ -27,11 +27,13 @@ export function AccountMenu({
   collapsed = false,
   clients = [],
   activeAccountId,
+  isSeatOnly = false,
 }: {
   account: AccountProfile;
   collapsed?: boolean;
   clients?: ClientAccount[];
   activeAccountId?: string;
+  isSeatOnly?: boolean;
 }) {
   const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -126,21 +128,25 @@ export function AccountMenu({
           )}
         >
           <p className="truncate px-2.5 py-2 text-xs text-gray-500">{account.email}</p>
-          <button
-            type="button"
-            role="menuitem"
-            disabled={pending}
-            onClick={() => void choose(account.id)}
-            className={cn(
-              "flex w-full rounded-lg px-2.5 py-2 text-left text-sm font-medium hover:bg-gray-100",
-              currentClient ? "text-gray-700" : "text-gray-900",
-            )}
-          >
-            Мой аккаунт
-          </button>
-          {clients.length > 0 ? (
+          {!isSeatOnly ? (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={pending}
+              onClick={() => void choose(account.id)}
+              className={cn(
+                "flex w-full rounded-lg px-2.5 py-2 text-left text-sm font-medium hover:bg-gray-100",
+                currentClient ? "text-gray-700" : "text-gray-900",
+              )}
+            >
+              Мой аккаунт
+            </button>
+          ) : null}
+          {clients.length > (isSeatOnly ? 1 : 0) ? (
             <div className="mt-1 border-t border-gray-100 pt-1">
-              <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-gray-400">Клиенты</p>
+              <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-gray-400">
+                {isSeatOnly ? "Команды" : "Клиенты"}
+              </p>
               {clients.map((client) => (
                 <button
                   key={client.id}

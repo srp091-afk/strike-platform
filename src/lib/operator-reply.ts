@@ -6,7 +6,8 @@ import { deliverChunk } from "@/lib/deliver";
 import { sendEmailReply, type EmailConfig } from "@/lib/email-channel";
 import { sendMessengerMessage } from "@/lib/messenger";
 import { markAgentReplied } from "@/lib/followup";
-import { getEffectiveUserId } from "@/lib/account-context";
+import { getWorkspaceContext } from "@/lib/account-context";
+import { canAccessConversationByScope } from "@/lib/chats-scope";
 import { isEvolutionInstance, sendConnectedWhatsApp } from "@/lib/evolution-api";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { sendTwilioSms } from "@/lib/twilio-sms";
@@ -20,10 +21,19 @@ export async function sendOperatorReply(conversationId: string, text: string) {
   if (!UUID_PATTERN.test(conversationId)) return { ok: false as const, error: "Диалог не найден." };
   if (!body) return { ok: false as const, error: "Введите текст ответа." };
 
-  const userId = await getEffectiveUserId();
+  const ctx = await getWorkspaceContext();
+  const userId = ctx.effectiveUserId;
   if (!userId) return { ok: false as const, error: "Рабочее пространство не найдено." };
 
   const supabase = createSupabaseAdminClient();
+  if (ctx.permissions.crmScope !== "all") {
+    const allowed = await canAccessConversationByScope(
+      supabase,
+      { userId, actorId: ctx.sessionUserId, crmScope: ctx.permissions.crmScope },
+      conversationId,
+    );
+    if (!allowed) return { ok: false as const, error: "Нет доступа к диалогу другого менеджера." };
+  }
   const { data: conversation, error: conversationError } = await supabase
     .from("conversations")
     .select("id, agent_id, external_chat_id, integrations(provider)")

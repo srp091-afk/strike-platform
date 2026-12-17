@@ -40,12 +40,16 @@ import type {
   CrmTimelineResponse,
 } from "@/lib/crm/timeline-types";
 import { CRM_CURRENCIES, type CrmContact, type CrmDeal, type CrmPipeline, type CrmStage } from "@/lib/crm/types";
+import { canClaimUnassignedDeal, type CrmScope } from "@/lib/team-permissions";
 
 type DealDrawerProps = {
   deal: CrmDeal;
   pipeline: CrmPipeline;
   teamMembers?: CrmTeamMember[];
   dealFieldDefinitions?: CrmFieldDefinition[];
+  actorId?: string;
+  crmScope?: CrmScope;
+  canDeleteDeals?: boolean;
   onClose: () => void;
   onSaveDeal: (
     dealId: string,
@@ -73,6 +77,9 @@ export function DealDrawer({
   pipeline,
   teamMembers = [],
   dealFieldDefinitions = [],
+  actorId,
+  crmScope = "all",
+  canDeleteDeals = true,
   onClose,
   onSaveDeal,
   onMoveDeal,
@@ -594,9 +601,32 @@ export function DealDrawer({
             </section>
 
             <section>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                <span>Ответственный</span>
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  <span>Ответственный</span>
+                </p>
+                {actorId && canClaimUnassignedDeal({ crmScope, dealOwnerId: deal.ownerId }) ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const self = teamMembers.find((m) => m.userId === actorId) ?? null;
+                      void onSaveDeal(
+                        deal.id,
+                        { ownerId: actorId, ownerName: self?.name ?? null },
+                        (item) => ({
+                          ...item,
+                          ownerId: actorId,
+                          ownerName: self?.name ?? item.ownerName,
+                        }),
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#cf0234] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#b5022d]"
+                  >
+                    <UserCheck className="h-3 w-3" />
+                    <span>Взять в работу</span>
+                  </button>
+                ) : null}
+              </div>
               <div className="mt-2 flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-2.5">
                 <UserCheck className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                 <select
@@ -952,35 +982,37 @@ export function DealDrawer({
               ) : null}
             </section>
 
-            <div className="pt-1">
-              {confirmDelete ? (
-                <div className="flex items-center gap-3">
+            {canDeleteDeals ? (
+              <div className="pt-1">
+                {confirmDelete ? (
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteDeal(deal.id)}
+                      className="rounded-lg bg-[#cf0234] px-3 py-1.5 text-[12.5px] font-medium text-white"
+                    >
+                      <span>Подтвердить удаление</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="text-[12.5px] text-zinc-500"
+                    >
+                      <span>Отмена</span>
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    onClick={() => void onDeleteDeal(deal.id)}
-                    className="rounded-lg bg-[#cf0234] px-3 py-1.5 text-[12.5px] font-medium text-white"
+                    onClick={() => setConfirmDelete(true)}
+                    className="inline-flex items-center gap-1.5 text-[12.5px] text-zinc-400 hover:text-[#cf0234]"
                   >
-                    <span>Подтвердить удаление</span>
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Удалить сделку</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(false)}
-                    className="text-[12.5px] text-zinc-500"
-                  >
-                    <span>Отмена</span>
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(true)}
-                  className="inline-flex items-center gap-1.5 text-[12.5px] text-zinc-400 hover:text-[#cf0234]"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Удалить сделку</span>
-                </button>
-              )}
-            </div>
+                )}
+              </div>
+            ) : null}
           </div>
 
           {/* Правая колонка: единый таймлайн событий + мультимодальный композер */}
