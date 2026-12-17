@@ -13,6 +13,7 @@ import {
 } from "@/lib/sites/generate-hero-image";
 import { normalizeSiteLanguage } from "@/lib/sites/i18n";
 import { generateLandingDraftPayload } from "@/lib/sites/landing-generation";
+import { getPlatformAdminStatus } from "@/lib/support/admin-auth";
 
 export const maxDuration = 120;
 
@@ -23,6 +24,13 @@ export async function POST(request: NextRequest) {
   try {
     const gate = await guardModuleRoute("sites");
     if (!gate.ok) return gate.response;
+    const adminStatus = await getPlatformAdminStatus().catch(() => null);
+    if (!adminStatus?.isAdmin && !gate.access.isAdmin) {
+      return Response.json(
+        { ok: false, error: "Конструктор лендингов скоро станет доступен" },
+        { status: 403 },
+      );
+    }
     const userId = gate.access.userId;
     const body = (await request.json()) as {
       prompt?: string;

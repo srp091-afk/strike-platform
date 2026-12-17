@@ -71,6 +71,7 @@ export type SitesHubEntitlement = {
   totalLeads: number;
   canTransferSite: boolean;
   canHideStrikeBadge: boolean;
+  isAdmin?: boolean;
 };
 
 export function SitesHub({
@@ -113,9 +114,15 @@ export function SitesHub({
     setSeen(incoming);
     setItems(sites);
   }
-  const presets = format === "landing" ? LANDING_PRESETS : QUIZ_PRESETS;
-  const ready = SITE_FORMATS.filter((item) => item.available);
-  const later = SITE_FORMATS.filter((item) => !item.available);
+  const isAdmin = Boolean(entitlement?.isAdmin);
+  const activeFormat = !isAdmin && format === "landing" ? "quiz" : format;
+  const presets = activeFormat === "landing" ? LANDING_PRESETS : QUIZ_PRESETS;
+  const ready = SITE_FORMATS.filter((item) => item.id === "quiz" || (item.id === "landing" && isAdmin));
+  const later = SITE_FORMATS.filter((item) => !ready.some((readyItem) => readyItem.id === item.id));
+  const hasLandings = items.some((site) => site.siteType === "landing");
+  const filterOptions: Array<[string, string]> = isAdmin || hasLandings
+    ? [["all", "Все"], ["quiz", "Квизы"], ["landing", "Лендинги"]]
+    : [["all", "Все"], ["quiz", "Квизы"]];
   const visible = useMemo(() => items.filter((site) => {
     if (filter === "quiz" && site.siteType !== "quiz") return false;
     if (filter === "landing" && site.siteType !== "landing") return false;
@@ -162,8 +169,8 @@ export function SitesHub({
 
   async function generate(overrideText?: string) {
     const text = (overrideText ?? prompt).trim();
-    if (text.length < 8 || generating || creatingBlank || (format !== "quiz" && format !== "landing")) return;
-    if (format === "landing") {
+    if (text.length < 8 || generating || creatingBlank || (activeFormat !== "quiz" && activeFormat !== "landing")) return;
+    if (activeFormat === "landing") {
       setGenerating(true);
       router.push(
         `/funnels/builder?prompt=${encodeURIComponent(text)}&lang=${encodeURIComponent(language)}&preset=${encodeURIComponent(preset)}`,
@@ -253,17 +260,17 @@ export function SitesHub({
   }, []);
 
   async function blank() {
-    if (generating || creatingBlank || (format !== "quiz" && format !== "landing")) return;
+    if (generating || creatingBlank || (activeFormat !== "quiz" && activeFormat !== "landing")) return;
     setCreatingBlank(true);
     setError("");
     try {
       const dict = getSiteDictionary(language);
-      const result = format === "landing"
+      const result = activeFormat === "landing"
         ? await createManualLanding(dict.blankLandingTitle, preset, language)
         : await createManualQuiz(dict.blankQuizTitle, preset, language);
       if (!result.ok || !result.id) {
         setCreatingBlank(false);
-        if (result.code) {
+        if (result.code === "SITE_LIMIT_REACHED") {
           setUpgradePrompt({
             code: result.code,
             message: result.error || "Достигнут лимит сайтов на тарифе.",
@@ -276,7 +283,7 @@ export function SitesHub({
         setError(result.error || "Не удалось создать сайт.");
         return;
       }
-      router.push(format === "landing" ? `/funnels/builder?id=${result.id}` : `/funnels/${result.id}`);
+      router.push(activeFormat === "landing" ? `/funnels/builder?id=${result.id}` : `/funnels/${result.id}`);
     } catch (cause) {
       setCreatingBlank(false);
       setError(cause instanceof Error ? cause.message : "Не удалось создать сайт.");
@@ -340,7 +347,7 @@ export function SitesHub({
       </div>
       <div className="mb-6 flex items-end gap-7 overflow-x-auto border-b border-zinc-200/80 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {ready.map((item) => {
-          const active = format === item.id;
+          const active = activeFormat === item.id;
           return (
             <button key={item.id} type="button" className={`relative -mb-px shrink-0 cursor-pointer pb-3 text-[15px] font-medium tracking-[-0.01em] transition-colors ${active ? "text-zinc-950" : "text-zinc-500 hover:text-zinc-950"}`} onClick={() => setFormat(item.id)}>
               <span>{item.label}</span>
@@ -362,7 +369,7 @@ export function SitesHub({
           <textarea
             ref={field}
             value={prompt}
-            placeholder={format === "landing" ? PLACEHOLDER.landing : PLACEHOLDER.quiz}
+            placeholder={activeFormat === "landing" ? PLACEHOLDER.landing : PLACEHOLDER.quiz}
             className="studio-plain min-h-[132px] w-full resize-none border-0 bg-transparent px-6 pb-4 pt-6 text-[16px] leading-relaxed text-zinc-950 outline-none placeholder:text-zinc-400"
             onChange={(event) => updatePrompt(event.target.value)}
             onKeyDown={(event) => {
@@ -406,7 +413,7 @@ export function SitesHub({
                 className={`group inline-flex h-10 items-center gap-2 rounded-xl px-5 text-[14px] font-medium transition-all duration-150 disabled:opacity-100 ${promptReady || generating ? "cursor-pointer bg-[#cf0234] text-white shadow-sm hover:bg-[#b5022d] hover:shadow-[0_4px_14px_rgba(207,2,52,0.32)] active:scale-[0.98]" : "cursor-not-allowed bg-zinc-100 text-zinc-400"}`}
               >
                 {generating ? <Loader2 className="h-[15px] w-[15px] animate-spin" /> : <ArrowRight className="h-[15px] w-[15px] transition-transform group-hover:translate-x-0.5" />}
-                <span>{generating ? "Собираем…" : format === "landing" ? "Собрать лендинг" : "Собрать квиз"}</span>
+                <span>{generating ? "Собираем…" : activeFormat === "landing" ? "Собрать лендинг" : "Собрать квиз"}</span>
               </button>
             </div>
           </div>
@@ -433,7 +440,7 @@ export function SitesHub({
           <input value={query} placeholder="Поиск" className="h-10 rounded-xl border border-zinc-200 bg-white px-3.5 text-[13.5px] text-zinc-900 outline-none placeholder:text-zinc-400" onChange={(event) => setQuery(event.target.value)} />
         </div>
         <div className="mt-4 flex gap-2 text-sm">
-          {[["all", "Все"], ["quiz", "Квизы"], ["landing", "Лендинги"]].map(([id, label]) => (
+          {filterOptions.map(([id, label]) => (
             <button key={id} type="button" className={`cursor-pointer rounded-full px-3 py-1 text-[13px] font-medium transition-all duration-150 active:scale-[0.98] ${filter === id ? "bg-zinc-900 text-white" : "border border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"}`} onClick={() => setFilter(id)}>
               <span>{label}</span>
             </button>

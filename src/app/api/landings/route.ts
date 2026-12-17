@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { guardModuleRoute } from "@/lib/access";
 import { readUserSitesEntitlement } from "@/lib/billing/sites-entitlements";
 import { listLandingsPreview } from "@/lib/landings";
+import { getPlatformAdminStatus } from "@/lib/support/admin-auth";
 
 export async function GET() {
   await connection();
@@ -10,9 +11,10 @@ export async function GET() {
   try {
     const gate = await guardModuleRoute("sites");
     if (!gate.ok) return gate.response;
-    const [landings, entitlement] = await Promise.all([
+    const [landings, entitlement, adminStatus] = await Promise.all([
       listLandingsPreview(),
       readUserSitesEntitlement(gate.access.userId),
+      getPlatformAdminStatus().catch(() => null),
     ]);
     return Response.json(
       {
@@ -28,6 +30,7 @@ export async function GET() {
           totalLeads: entitlement.usage.totalLeads,
           canTransferSite: entitlement.canTransferSite,
           canHideStrikeBadge: entitlement.canHideStrikeBadge,
+          isAdmin: Boolean(adminStatus?.isAdmin || entitlement.isAdmin),
         },
       },
       { headers: { "Cache-Control": "private, no-store" } },

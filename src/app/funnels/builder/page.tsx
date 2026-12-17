@@ -1,12 +1,17 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { io } from "next/cache";
 
 import { FunnelStudio } from "@/components/funnel-studio";
+import { readAccess } from "@/lib/access";
+import { getEffectiveUserId } from "@/lib/account-context";
 import { listAgents } from "@/lib/agents";
 import { normalizeLandingPreset } from "@/lib/landing-types";
 import { getLanding } from "@/lib/landings";
 import { normalizeSiteLanguage } from "@/lib/sites/i18n";
+import { getPlatformAdminStatus } from "@/lib/support/admin-auth";
+import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export const metadata: Metadata = {
   title: "Конструктор",
@@ -35,6 +40,31 @@ async function BuilderData({
   const id = first(params.id);
   const initialLanguage = normalizeSiteLanguage(first(params.lang));
   const initialPreset = normalizeLandingPreset(first(params.preset) || "light_minimal");
+
+  const [adminStatus, userId] = await Promise.all([
+    getPlatformAdminStatus().catch(() => null),
+    getEffectiveUserId().catch(() => ""),
+  ]);
+  const access = userId ? await readAccess(userId).catch(() => null) : null;
+  const isAdmin = Boolean(adminStatus?.isAdmin || access?.isAdmin);
+
+  if (!isAdmin) {
+    if (!id || !userId) {
+      redirect("/funnels");
+    }
+    const admin = createSupabaseAdminClient();
+    const { data: owned } = await admin
+      .from("landings")
+      .select("id")
+      .eq("id", id)
+      .eq("user_id", userId)
+      .eq("site_type", "landing")
+      .maybeSingle();
+    if (!owned) {
+      redirect("/funnels");
+    }
+  }
+
   const [agents, landing] = await Promise.all([listAgents(), id ? getLanding(id) : Promise.resolve(null)]);
 
   return (

@@ -14,6 +14,7 @@ import type { AnalyticsConfig, QuizSchema, SeoConfig, ThemeConfig, ThemePreset }
 import type { LandingListItem } from "@/lib/landing-types";
 import { previewFromQuiz } from "@/lib/sites/site-preview";
 import { createBlankLanding, createBlankQuiz, createQuizSite, getOwnedSite, publishQuiz, saveQuizDraft } from "@/lib/sites/store";
+import { getPlatformAdminStatus } from "@/lib/support/admin-auth";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function createManualQuiz(title: string, preset: ThemePreset = "dark_premium", language: SiteLanguage = "ru") {
@@ -43,6 +44,18 @@ export async function createManualQuiz(title: string, preset: ThemePreset = "dar
 
 export async function createManualLanding(title: string, preset: ThemePreset = "dark_premium", language: SiteLanguage = "ru") {
   const access = await requireModuleAccess("sites");
+  const adminStatus = await getPlatformAdminStatus().catch(() => null);
+  if (!adminStatus?.isAdmin && !access.isAdmin) {
+    return {
+      ok: false as const,
+      code: "LANDING_ADMIN_ONLY" as const,
+      error: "Конструктор лендингов скоро станет доступен",
+      plan: undefined,
+      limit: undefined,
+      current: undefined,
+      id: null,
+    };
+  }
   try {
     await assertCanCreateSite(access.userId);
   } catch (error) {

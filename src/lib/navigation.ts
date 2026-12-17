@@ -15,7 +15,7 @@ export const mainNav: readonly NavItem[] = [
   { href: "/agents", label: "Агенты", icon: "agents" },
   { href: "/leads", label: "Лидогенерация", icon: "outreach" },
   { href: "/ai-tasks", label: "Ассистент Pro", icon: "tasks" },
-  { href: "/funnels", label: "Сайты", icon: "sites", beta: true },
+  { href: "/funnels", label: "Сайты", icon: "sites" },
   { href: "/crm", label: "CRM", icon: "crm" },
   { href: "/ads", label: "Ads & Креативы", icon: "ads" },
   { href: "/smm", label: "SMM", icon: "smm", beta: true },
