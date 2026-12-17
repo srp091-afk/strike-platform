@@ -10,7 +10,6 @@ import {
   formatStepsLeftPrefix,
   getSiteDictionary,
   getSiteDirection,
-  getSiteLanguageConfig,
   normalizeSiteLanguage,
   type SiteLanguage,
 } from "@/lib/sites/i18n";
@@ -217,7 +216,6 @@ export function QuizRunner({
   const tone = noteTone(theme.preset);
   const shellClass = `${embedded ? "relative flex min-h-full min-w-0 flex-1 flex-col overflow-x-clip" : "relative flex min-h-[100svh] flex-col overflow-x-clip"} quiz-canvas`;
   const canvas = canvasStyle(theme, palette);
-  const runningTotal = schema.calculator.enabled && estimate > 0 ? `${schema.calculator.label}: ${formatAmount(schema, estimate, language)}` : null;
   const foot = <QuizSiteFooter schema={schema} theme={theme} phase={shownPhase} embedded={embedded} />;
   const hasCustomFooter = schema.footer?.enabled === true;
   function stage(screen: ReactNode) {
@@ -251,7 +249,6 @@ export function QuizRunner({
             total={total}
             answer={answers[step.id]}
             palette={palette}
-            estimateText={runningTotal}
             bonusTitle={schema.giftsConfig.showInProgress ? schema.giftsConfig.items.map((item) => item.title.trim()).find(Boolean) ?? null : null}
             onChoose={choose}
             siteId={siteId}
@@ -358,7 +355,6 @@ function Question(props: {
   total: number;
   answer?: Answer;
   palette: ReturnType<typeof quizPalette>;
-  estimateText: string | null;
   bonusTitle: string | null;
   siteId?: string;
   dark: boolean;
@@ -460,7 +456,6 @@ function Question(props: {
         ) : null}
       </div>
       {props.consultant ? null : step.expertTip ? <p className="mt-4 text-sm" style={{ color: palette.muted }}><span>{step.expertTip}</span></p> : null}
-      {props.estimateText ? <p className="mt-4 text-sm" style={{ color: palette.muted }}><span>{props.estimateText}</span></p> : null}
       {props.canBack || needsNext || manual ? (
         <div className={`mt-4 flex items-center gap-3 ${props.canBack && (needsNext || manual) ? "justify-between" : props.canBack ? "justify-start" : "justify-end"}`}>
           {props.canBack ? <QuietBack color={palette.fg} label={dict.back} onClick={props.onBack} /> : null}
@@ -901,16 +896,6 @@ function Thanks({ schema, language, theme, palette, result, compact = false }: {
       ) : null}
     </div>
   );
-}
-
-function formatAmount(schema: QuizSchema, amount: number, language: SiteLanguage) {
-  const langConfig = getSiteLanguageConfig(language);
-  if (schema.resultPreview.enabled) {
-    const money = schema.resultPreview.currency;
-    const text = amount.toLocaleString(langConfig.intlLocale, { minimumFractionDigits: money.decimals, maximumFractionDigits: money.decimals });
-    return money.position === "before" ? `${money.symbol}${text}` : `${text} ${money.symbol}`;
-  }
-  return `${amount.toLocaleString(langConfig.intlLocale)} ${schema.calculator.currency.trim() || langConfig.defaultCurrency.symbol}`;
 }
 
 function canvasStyle(theme: ThemeConfig, palette: ReturnType<typeof quizPalette>): CSSProperties {
