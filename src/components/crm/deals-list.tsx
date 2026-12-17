@@ -11,6 +11,8 @@ type DealsListProps = {
   nowMs: number | null;
   hasMore: boolean;
   loadingMore: boolean;
+  mode?: "default" | "closed";
+  closedKind?: "won" | "lost";
   onLoadMore: () => void;
   onOpenDeal: (dealId: string) => void;
   onMoveDeal: (deal: CrmDeal, targetStage: CrmStage) => void;
@@ -22,10 +24,120 @@ export function DealsList({
   nowMs,
   hasMore,
   loadingMore,
+  mode = "default",
+  closedKind,
   onLoadMore,
   onOpenDeal,
   onMoveDeal,
 }: DealsListProps) {
+  if (mode === "closed") {
+    return (
+      <div className="mt-4">
+        <div className="overflow-x-auto rounded-2xl border border-zinc-200/80 bg-white">
+          <table className="w-full min-w-[780px] text-left text-sm">
+            <thead className="border-b border-zinc-100 text-[11px] uppercase tracking-wider text-zinc-400">
+              <tr>
+                <th className="px-4 py-3 font-medium">
+                  <span>Клиент / Сделка</span>
+                </th>
+                <th className="px-4 py-3 font-medium">
+                  <span>Сумма</span>
+                </th>
+                <th className="px-4 py-3 font-medium">
+                  <span>Дата закрытия</span>
+                </th>
+                <th className="px-4 py-3 font-medium">
+                  <span>Ответственный</span>
+                </th>
+                <th className="px-4 py-3 font-medium">
+                  <span>{closedKind === "lost" ? "Причина отказа" : "Статус"}</span>
+                </th>
+                <th className="px-4 py-3 font-medium">
+                  <span>Источник</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {deals.map((deal) => {
+                const currentStage =
+                  pipeline.stages.find((stage) => stage.id === deal.stageId) ?? pipeline.stages[0];
+                const isWon = closedKind === "won" || currentStage?.stageType === "won";
+                const src = sourceAppearance(deal.source);
+
+                return (
+                  <tr
+                    key={deal.id}
+                    onClick={() => onOpenDeal(deal.id)}
+                    className="cursor-pointer border-t border-zinc-100 transition-colors hover:bg-zinc-50/90"
+                  >
+                    <td className="px-4 py-3 align-top">
+                      <p className="font-medium text-zinc-950">
+                        <span>{deal.title}</span>
+                      </p>
+                      <p className="mt-0.5 text-[12px] text-zinc-500">
+                        <span>
+                          {[deal.contact?.name, deal.contact?.phone, deal.contact?.email]
+                            .filter(Boolean)
+                            .join(" · ") || "Без контакта"}
+                        </span>
+                      </p>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 align-top font-semibold text-zinc-950">
+                      <span>{deal.amount > 0 ? formatMoney(deal.amount, deal.currency) : "—"}</span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 align-top text-[12.5px] text-zinc-500">
+                      <span>{formatWhen(deal.closedAt ?? deal.updatedAt, nowMs)}</span>
+                    </td>
+                    <td className="px-4 py-3 align-top text-[12.5px] text-zinc-600">
+                      <span>{deal.ownerName || "—"}</span>
+                    </td>
+                    <td className="px-4 py-3 align-top">
+                      {isWon ? (
+                        <span className="inline-flex rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11.5px] font-medium text-emerald-700">
+                          <span>{currentStage?.name || "Успешно"}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex rounded-full bg-rose-50 px-2.5 py-0.5 text-[11.5px] font-medium text-[#cf0234]">
+                          <span>{deal.lostReason || "Без причины"}</span>
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 align-top">
+                      <span
+                        className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${src.tone}`}
+                      >
+                        <span>{src.label}</span>
+                      </span>
+                      {deal.sourceLabel ? (
+                        <p className="mt-1 max-w-[180px] truncate text-[11.5px] text-zinc-400">
+                          <span>{deal.sourceLabel}</span>
+                        </p>
+                      ) : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {hasMore ? (
+          <div className="mt-4 flex justify-center">
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={onLoadMore}
+              className="inline-flex h-9 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-60"
+            >
+              {loadingMore ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              <span>{loadingMore ? "Загружаем…" : "Загрузить ещё"}</span>
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className="mt-4">
       <div className="overflow-x-auto rounded-2xl border border-zinc-200/80 bg-white">
@@ -118,10 +230,34 @@ export function DealsList({
                     ) : null}
                   </td>
                   <td className="px-4 py-3 align-top">
-                    <span className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${light.textClass}`}>
-                      <span className={`h-2 w-2 rounded-full ${light.dotClass}`} />
-                      <span>{currentStage?.stageType === "active" ? light.label : "Закрыта"}</span>
-                    </span>
+                    {currentStage?.stageType === "active" ? (
+                      <span className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${light.textClass}`}>
+                        <span className={`h-2 w-2 rounded-full ${light.dotClass}`} />
+                        <span>{light.label}</span>
+                      </span>
+                    ) : currentStage?.stageType === "won" ? (
+                      <div className="space-y-0.5">
+                        <span className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                          <span>Успешно</span>
+                        </span>
+                        {deal.closedAt ? (
+                          <p className="text-[11px] text-zinc-400">
+                            <span>{formatWhen(deal.closedAt, nowMs)}</span>
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div className="space-y-0.5">
+                        <span className="inline-flex rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-[#cf0234]">
+                          <span>Отказ</span>
+                        </span>
+                        {deal.lostReason ? (
+                          <p className="max-w-[160px] truncate text-[11px] text-zinc-500">
+                            <span>{deal.lostReason}</span>
+                          </p>
+                        ) : null}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3 align-top text-[12.5px] text-zinc-600">
                     <span>{deal.ownerName || "—"}</span>

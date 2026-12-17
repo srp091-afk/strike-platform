@@ -8,7 +8,7 @@ import { DealDrawer } from "@/components/crm/deal-drawer";
 import { DealsKanban } from "@/components/crm/deals-kanban";
 import { DealsList } from "@/components/crm/deals-list";
 import type { CrmFieldDefinition, CrmTeamMember } from "@/lib/crm/phase3-types";
-import { CRM_SOURCES, type CrmContact, type CrmDeal, type CrmDealsKpi, type CrmDealsPageResult, type CrmPipeline, type CrmStage, type CrmStageStats } from "@/lib/crm/types";
+import { CRM_SOURCES, type CrmContact, type CrmDeal, type CrmDealsKpi, type CrmDealsPageResult, type CrmDealsStatusCounts, type CrmDealStatusFilter, type CrmPipeline, type CrmStage, type CrmStageStats, type CrmStageType } from "@/lib/crm/types";
 import { markCrmLeadsSeen } from "@/lib/crm/seen";
 import type { CrmScope } from "@/lib/team-permissions";
 
@@ -65,6 +65,22 @@ const EMPTY_KPI: CrmDealsKpi = {
   lostCount: 0,
 };
 
+const EMPTY_COUNTS: CrmDealsStatusCounts = {
+  open: 0,
+  won: 0,
+  lost: 0,
+};
+
+function matchesStatusFilter(
+  stageType: CrmStageType,
+  filter: CrmDealStatusFilter,
+): boolean {
+  if (filter === "all") return true;
+  if (filter === "open") return stageType === "active";
+  if (filter === "won") return stageType === "won";
+  return stageType === "lost";
+}
+
 export function DealsView({
   viewerId,
   actorId,
@@ -82,6 +98,7 @@ export function DealsView({
   onTasksChanged,
 }: DealsViewProps) {
   const [viewMode, setViewMode] = useState<"kanban" | "list">("kanban");
+  const [statusFilter, setStatusFilter] = useState<CrmDealStatusFilter>("open");
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [source, setSource] = useState("");
@@ -93,6 +110,7 @@ export function DealsView({
   const [deals, setDeals] = useState<CrmDeal[]>([]);
   const [stageStats, setStageStats] = useState<Record<string, CrmStageStats>>({});
   const [kpi, setKpi] = useState<CrmDealsKpi>(EMPTY_KPI);
+  const [statusCounts, setStatusCounts] = useState<CrmDealsStatusCounts>(EMPTY_COUNTS);
   const [hasMore, setHasMore] = useState(false);
   const [nextOffset, setNextOffset] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -101,6 +119,7 @@ export function DealsView({
   const [nowMs, setNowMs] = useState<number | null>(null);
 
   const [openDealId, setOpenDealId] = useState<string | null>(null);
+  const [openDealOverride, setOpenDealOverride] = useState<CrmDeal | null>(null);
   const [lostPrompt, setLostPrompt] = useState<{
     deal: CrmDeal;
     targetStage: CrmStage;
@@ -132,17 +151,30 @@ export function DealsView({
       const params = new URLSearchParams();
       params.set("pipelineId", activePipelineId);
       params.set("view", viewMode);
+      params.set("status", statusFilter);
       if (debouncedQuery) params.set("q", debouncedQuery);
       if (source) params.set("source", source);
       if (ownerFilter) params.set("ownerId", ownerFilter);
-      if (taskStatus !== "all") params.set("taskStatus", taskStatus);
+      if ((statusFilter === "open" || statusFilter === "all") && taskStatus !== "all") {
+        params.set("taskStatus", taskStatus);
+      }
       if (dateFrom) params.set("dateFrom", dateFrom);
       if (viewMode === "list" && stageFilterId) params.set("stageId", stageFilterId);
-      params.set("limit", viewMode === "list" ? "50" : "200");
+      params.set("limit", viewMode === "kanban" && statusFilter === "open" ? "200" : "50");
       params.set("offset", String(offset));
       return `/api/crm/deals?${params.toString()}`;
     },
-    [activePipelineId, viewMode, debouncedQuery, source, ownerFilter, taskStatus, dateFrom, stageFilterId],
+    [
+      activePipelineId,
+      viewMode,
+      statusFilter,
+      debouncedQuery,
+      source,
+      ownerFilter,
+      taskStatus,
+      dateFrom,
+      stageFilterId,
+    ],
   );
 
   const loadDeals = useCallback(
@@ -157,6 +189,13 @@ export function DealsView({
         setDeals((prev) => (append ? [...prev, ...res.deals] : res.deals));
         setStageStats(res.stageStats);
         setKpi(res.kpi);
+        setStatusCounts(
+          res.counts ?? {
+            open: res.kpi.totalActiveCount,
+            won: res.kpi.wonCount,
+            lost: res.kpi.lostCount,
+          },
+        );
         setHasMore(res.hasMore);
         setNextOffset(res.nextOffset);
         setNowMs(Date.now());
@@ -178,6 +217,13 @@ export function DealsView({
         setDeals(res.deals);
         setStageStats(res.stageStats);
         setKpi(res.kpi);
+        setStatusCounts(
+          res.counts ?? {
+            open: res.kpi.totalActiveCount,
+            won: res.kpi.wonCount,
+            lost: res.kpi.lostCount,
+          },
+        );
         setHasMore(res.hasMore);
         setNextOffset(res.nextOffset);
         setNowMs(Date.now());
@@ -207,8 +253,10 @@ export function DealsView({
       optimistic?: (deal: CrmDeal) => CrmDeal,
     ) => {
       const previousDeals = deals;
+      const previousOverride = openDealOverride;
       if (optimistic) {
         setDeals((curr) => curr.map((d) => (d.id === dealId ? optimistic(d) : d)));
+        setOpenDealOverride((prev) => (prev?.id === dealId ? optimistic(prev) : prev));
       }
       try {
         const res = await crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${dealId}`, {
@@ -216,37 +264,50 @@ export function DealsView({
           body: JSON.stringify(patch),
         });
         setDeals((curr) => curr.map((d) => (d.id === dealId ? res.deal : d)));
+        setOpenDealOverride((prev) => (prev?.id === dealId ? res.deal : prev));
         return res.deal;
       } catch (err) {
         setDeals(previousDeals);
+        setOpenDealOverride(previousOverride);
         setError(err instanceof Error ? err.message : "Не удалось обновить сделку.");
         return null;
       }
     },
-    [deals],
+    [deals, openDealOverride],
   );
 
   const commitStageMove = useCallback(
-    async (deal: CrmDeal, targetStage: CrmStage, lostReason?: string | null) => {
+    async (
+      deal: CrmDeal,
+      targetStage: CrmStage,
+      lostReason?: string | null,
+      opts?: { reopen?: boolean },
+    ) => {
       if (!activePipeline) return;
       const previousDeals = deals;
       const previousStats = stageStats;
       const previousKpi = kpi;
+      const previousCounts = statusCounts;
+      const previousOverride = openDealOverride;
 
       const sourceStage = activePipeline.stages.find((s) => s.id === deal.stageId);
+      const staysInCurrentFilter = matchesStatusFilter(targetStage.stageType, statusFilter);
       const updatedDeal: CrmDeal = {
         ...deal,
         stageId: targetStage.id,
+        closedAt: targetStage.stageType === "active" ? null : new Date().toISOString(),
         lostReason: targetStage.stageType === "lost" ? lostReason ?? null : null,
       };
 
-      // В Канбане карточки с этапами won/lost уходят с активной доски
       setDeals((curr) => {
-        if (viewMode === "kanban" && targetStage.stageType !== "active") {
+        if (!staysInCurrentFilter) {
           return curr.filter((d) => d.id !== deal.id);
         }
         return curr.map((d) => (d.id === deal.id ? updatedDeal : d));
       });
+      if (openDealId === deal.id) {
+        setOpenDealOverride(staysInCurrentFilter ? null : updatedDeal);
+      }
 
       // Оптимистичный пересчёт счётчиков и KPI
       setStageStats((curr) => {
@@ -273,6 +334,8 @@ export function DealsView({
           } else if (sourceStage.stageType === "won") {
             next.wonCount = Math.max(0, next.wonCount - 1);
             next.wonAmount = Math.max(0, next.wonAmount - deal.amount);
+          } else if (sourceStage.stageType === "lost") {
+            next.lostCount = Math.max(0, next.lostCount - 1);
           }
           if (targetStage.stageType === "active") {
             next.totalActiveCount += 1;
@@ -280,7 +343,21 @@ export function DealsView({
           } else if (targetStage.stageType === "won") {
             next.wonCount += 1;
             next.wonAmount += deal.amount;
+          } else if (targetStage.stageType === "lost") {
+            next.lostCount += 1;
           }
+          return next;
+        });
+
+        setStatusCounts((curr) => {
+          const next = { ...curr };
+          if (sourceStage.stageType === "active") next.open = Math.max(0, next.open - 1);
+          else if (sourceStage.stageType === "won") next.won = Math.max(0, next.won - 1);
+          else if (sourceStage.stageType === "lost") next.lost = Math.max(0, next.lost - 1);
+
+          if (targetStage.stageType === "active") next.open += 1;
+          else if (targetStage.stageType === "won") next.won += 1;
+          else if (targetStage.stageType === "lost") next.lost += 1;
           return next;
         });
       }
@@ -290,23 +367,29 @@ export function DealsView({
           method: "PATCH",
           body: JSON.stringify({
             stageId: targetStage.id,
+            ...(opts?.reopen ? { status: "open" } : {}),
             ...(targetStage.stageType === "lost" ? { lostReason: lostReason ?? null } : {}),
           }),
         });
         setDeals((curr) => {
-          if (viewMode === "kanban" && targetStage.stageType !== "active") {
+          if (!staysInCurrentFilter) {
             return curr.filter((d) => d.id !== deal.id);
           }
           return curr.map((d) => (d.id === deal.id ? res.deal : d));
         });
+        if (openDealId === deal.id && !staysInCurrentFilter) {
+          setOpenDealOverride(res.deal);
+        }
       } catch (err) {
         setDeals(previousDeals);
         setStageStats(previousStats);
         setKpi(previousKpi);
+        setStatusCounts(previousCounts);
+        setOpenDealOverride(previousOverride);
         setError(err instanceof Error ? err.message : "Не удалось переместить сделку.");
       }
     },
-    [activePipeline, deals, kpi, stageStats, viewMode],
+    [activePipeline, deals, kpi, openDealId, openDealOverride, stageStats, statusCounts, statusFilter],
   );
 
   function handleMoveDeal(deal: CrmDeal, targetStage: CrmStage) {
@@ -318,10 +401,21 @@ export function DealsView({
     void commitStageMove(deal, targetStage);
   }
 
+  const handleReopenDeal = useCallback(
+    (deal: CrmDeal) => {
+      if (!activePipeline) return;
+      const activeStage = activePipeline.stages.find((s) => s.stageType === "active");
+      if (!activeStage) return;
+      void commitStageMove(deal, activeStage, null, { reopen: true });
+    },
+    [activePipeline, commitStageMove],
+  );
+
   async function handleDeleteDeal(dealId: string) {
     const previousDeals = deals;
     setDeals((curr) => curr.filter((d) => d.id !== dealId));
     setOpenDealId(null);
+    setOpenDealOverride(null);
     try {
       await crmFetch(`/api/crm/deals/${dealId}`, { method: "DELETE" });
       void loadDeals(0, false);
@@ -335,10 +429,17 @@ export function DealsView({
     setDeals((curr) =>
       curr.map((d) => (d.contactId === contact.id ? { ...d, contact } : d)),
     );
+    setOpenDealOverride((prev) => (prev && prev.contactId === contact.id ? { ...prev, contact } : prev));
   }
 
-  const openDeal = openDealId ? deals.find((d) => d.id === openDealId) ?? null : null;
+  const openDeal = openDealId
+    ? deals.find((d) => d.id === openDealId) ??
+      (openDealOverride?.id === openDealId ? openDealOverride : null)
+    : null;
   const dominantCurrency = deals[0]?.currency ?? "USD";
+  const showingClosedList =
+    viewMode === "kanban" && (statusFilter === "won" || statusFilter === "lost");
+  const totalAllDeals = statusCounts.open + statusCounts.won + statusCounts.lost;
 
   return (
     <div className="mt-5">
@@ -348,6 +449,11 @@ export function DealsView({
           label="Всего в воронке"
           value={String(kpi.totalActiveCount)}
           sub={kpi.totalActiveAmount > 0 ? formatMoney(kpi.totalActiveAmount, dominantCurrency) : "0"}
+          onClick={() => {
+            setStatusFilter("open");
+            setTaskStatus("all");
+            setStageFilterId("");
+          }}
         />
         <KpiCell label="Новые" value={String(kpi.newCount)} />
         <KpiCell label="В работе" value={String(kpi.inProgressCount)} />
@@ -356,6 +462,12 @@ export function DealsView({
           value={String(kpi.wonCount)}
           sub={kpi.wonAmount > 0 ? formatMoney(kpi.wonAmount, dominantCurrency) : ""}
           accent
+          active={statusFilter === "won"}
+          onClick={() => {
+            setStatusFilter("won");
+            setTaskStatus("all");
+            setStageFilterId("");
+          }}
         />
       </div>
 
@@ -458,7 +570,12 @@ export function DealsView({
             <button
               key={id}
               type="button"
-              onClick={() => setViewMode(id)}
+              onClick={() => {
+                setViewMode(id);
+                if (id === "kanban" && statusFilter === "all") {
+                  setStatusFilter("open");
+                }
+              }}
               className={`rounded-[10px] px-3 py-1.5 transition-colors ${
                 viewMode === id
                   ? "bg-white font-medium text-zinc-950 shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
@@ -471,28 +588,146 @@ export function DealsView({
         </div>
       </div>
 
-      {/* Быстрые фильтры по задачам */}
+      {/* Быстрые фильтры по статусу и задачам */}
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter("open");
+            setTaskStatus("all");
+          }}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
+            statusFilter === "open" && taskStatus === "all"
+              ? "border-zinc-900 bg-zinc-900 text-white"
+              : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
+          }`}
+        >
+          <span>В воронке</span>
+          <span
+            className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
+              statusFilter === "open" && taskStatus === "all"
+                ? "bg-white/20 text-white"
+                : "bg-zinc-100 text-zinc-500"
+            }`}
+          >
+            {statusCounts.open}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter("won");
+            setTaskStatus("all");
+            setStageFilterId("");
+          }}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
+            statusFilter === "won"
+              ? "border-emerald-600 bg-emerald-600 text-white"
+              : "border-zinc-200 bg-white text-zinc-700 hover:border-emerald-300"
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              statusFilter === "won" ? "bg-white" : "bg-emerald-500"
+            }`}
+          />
+          <span>Успешные</span>
+          <span
+            className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
+              statusFilter === "won"
+                ? "bg-white/20 text-white"
+                : "bg-emerald-50 text-emerald-700"
+            }`}
+          >
+            {statusCounts.won}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setStatusFilter("lost");
+            setTaskStatus("all");
+            setStageFilterId("");
+          }}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
+            statusFilter === "lost"
+              ? "border-[#cf0234] bg-[#cf0234] text-white"
+              : "border-zinc-200 bg-white text-zinc-700 hover:border-rose-300"
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              statusFilter === "lost" ? "bg-white" : "bg-[#cf0234]"
+            }`}
+          />
+          <span>Отказ</span>
+          <span
+            className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
+              statusFilter === "lost"
+                ? "bg-white/20 text-white"
+                : "bg-rose-50 text-[#cf0234]"
+            }`}
+          >
+            {statusCounts.lost}
+          </span>
+        </button>
+
+        {viewMode === "list" ? (
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter("all");
+              setTaskStatus("all");
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
+              statusFilter === "all" && taskStatus === "all"
+                ? "border-zinc-900 bg-zinc-900 text-white"
+                : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
+            }`}
+          >
+            <span>Все</span>
+            <span
+              className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
+                statusFilter === "all" && taskStatus === "all"
+                  ? "bg-white/20 text-white"
+                  : "bg-zinc-100 text-zinc-500"
+              }`}
+            >
+              {totalAllDeals}
+            </span>
+          </button>
+        ) : null}
+
+        <span className="mx-1 h-4 w-px bg-zinc-200" />
+
         {(
           [
-            ["all", "Все сделки", ""],
             ["overdue", "Просроченные задачи", "bg-[#cf0234]"],
             ["no_task", "Без задач", "bg-amber-400"],
           ] as const
         ).map(([id, label, dot]) => {
-          const active = taskStatus === id;
+          const active = statusFilter === "open" && taskStatus === id;
           return (
             <button
               key={id}
               type="button"
-              onClick={() => setTaskStatus(id)}
+              onClick={() => {
+                if (active) {
+                  setTaskStatus("all");
+                } else {
+                  setStatusFilter("open");
+                  setTaskStatus(id);
+                }
+              }}
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
                 active
                   ? "border-zinc-900 bg-zinc-900 text-white"
                   : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
               }`}
             >
-              {dot ? <span className={`h-1.5 w-1.5 rounded-full ${dot}`} /> : null}
+              <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
               <span>{label}</span>
             </button>
           );
@@ -508,24 +743,53 @@ export function DealsView({
         </div>
       ) : null}
 
-      {!loading && deals.length === 0 && viewMode === "list" ? (
+      {!loading && deals.length === 0 && (viewMode === "list" || showingClosedList) ? (
         <div className="mt-6 rounded-2xl border border-dashed border-zinc-200 bg-white px-6 py-16 text-center">
           <Inbox className="mx-auto h-5 w-5 text-zinc-400" />
           <p className="mt-3 text-sm text-zinc-500">
-            <span>Сделок по выбранным фильтрам пока нет.</span>
+            <span>
+              {statusFilter === "won"
+                ? "Успешных сделок пока нет."
+                : statusFilter === "lost"
+                  ? "Сделок в отказе пока нет."
+                  : "Сделок по выбранным фильтрам пока нет."}
+            </span>
           </p>
         </div>
       ) : null}
 
-      {activePipeline && viewMode === "kanban" ? (
+      {activePipeline && viewMode === "kanban" && !showingClosedList ? (
         <DealsKanban
           pipeline={activePipeline}
           deals={deals}
           stageStats={stageStats}
           nowMs={nowMs}
-          onOpenDeal={(dealId) => setOpenDealId(dealId)}
+          onOpenDeal={(dealId) => {
+            setOpenDealOverride(null);
+            setOpenDealId(dealId);
+          }}
           onMoveDeal={handleMoveDeal}
           onQuickCreateInStage={(stageId) => onQuickCreateDeal(stageId)}
+        />
+      ) : null}
+
+      {activePipeline && showingClosedList && deals.length > 0 ? (
+        <DealsList
+          pipeline={activePipeline}
+          deals={deals}
+          nowMs={nowMs}
+          mode="closed"
+          closedKind={statusFilter as "won" | "lost"}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          onLoadMore={() => {
+            if (nextOffset !== null) void loadDeals(nextOffset, true);
+          }}
+          onOpenDeal={(dealId) => {
+            setOpenDealOverride(null);
+            setOpenDealId(dealId);
+          }}
+          onMoveDeal={handleMoveDeal}
         />
       ) : null}
 
@@ -539,7 +803,10 @@ export function DealsView({
           onLoadMore={() => {
             if (nextOffset !== null) void loadDeals(nextOffset, true);
           }}
-          onOpenDeal={(dealId) => setOpenDealId(dealId)}
+          onOpenDeal={(dealId) => {
+            setOpenDealOverride(null);
+            setOpenDealId(dealId);
+          }}
           onMoveDeal={handleMoveDeal}
         />
       ) : null}
@@ -555,9 +822,13 @@ export function DealsView({
           actorId={actorId ?? viewerId}
           crmScope={crmScope}
           canDeleteDeals={canDeleteDeals}
-          onClose={() => setOpenDealId(null)}
+          onClose={() => {
+            setOpenDealId(null);
+            setOpenDealOverride(null);
+          }}
           onSaveDeal={saveDeal}
           onMoveDeal={handleMoveDeal}
+          onReopenDeal={handleReopenDeal}
           onDeleteDeal={handleDeleteDeal}
           onContactUpdated={handleContactUpdated}
           onTasksChanged={onTasksChanged}
@@ -585,14 +856,18 @@ function KpiCell({
   value,
   sub,
   accent = false,
+  active = false,
+  onClick,
 }: {
   label: string;
   value: string;
   sub?: string;
   accent?: boolean;
+  active?: boolean;
+  onClick?: () => void;
 }) {
-  return (
-    <div className="min-w-0">
+  const content = (
+    <>
       <p className="text-[12px] text-zinc-500">
         <span>{label}</span>
       </p>
@@ -608,8 +883,26 @@ function KpiCell({
           <span className="truncate text-[12.5px] font-medium text-zinc-500">{sub}</span>
         ) : null}
       </div>
-    </div>
+    </>
   );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className={`-mx-2 -my-1 min-w-0 rounded-xl px-2 py-1 text-left transition-colors ${
+          active
+            ? "bg-emerald-50/70 ring-1 ring-emerald-200/80"
+            : "hover:bg-zinc-50"
+        }`}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return <div className="min-w-0">{content}</div>;
 }
 
 function LostReasonModal({

@@ -1,6 +1,15 @@
 export const CRM_STAGE_TYPES = ["active", "won", "lost"] as const;
 export type CrmStageType = (typeof CRM_STAGE_TYPES)[number];
 
+export const CRM_DEAL_STATUS_FILTERS = ["open", "won", "lost", "all"] as const;
+export type CrmDealStatusFilter = (typeof CRM_DEAL_STATUS_FILTERS)[number];
+
+export type CrmDealsStatusCounts = {
+  open: number;
+  won: number;
+  lost: number;
+};
+
 export const CRM_CURRENCIES = ["USD", "EUR", "RUB", "KZT", "BYN", "GEL"] as const;
 export type CrmCurrency = (typeof CRM_CURRENCIES)[number] | (string & {});
 
@@ -165,6 +174,7 @@ export type CrmDealsPageResult = {
   deals: CrmDeal[];
   stageStats: Record<string, CrmStageStats>;
   kpi: CrmDealsKpi;
+  counts: CrmDealsStatusCounts;
   hasMore: boolean;
   nextOffset: number | null;
 };

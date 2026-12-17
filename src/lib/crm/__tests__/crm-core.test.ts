@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import {
+  createDealCore,
   ensureDefaultPipelineCore,
   findOrCreateContactCore,
   ingestLeadToCrmCore,
+  listDealsCore,
   syncLegacyLeadsToDealsCore,
   updateDealCore,
 } from "@/lib/crm/core";
@@ -50,6 +52,7 @@ function createStatefulMockSupabase(initial?: Partial<Record<string, Row[]>>) {
       const filters: Array<(row: Row) => boolean> = [];
       const orders: Array<{ col: string; asc: boolean }> = [];
       let limitVal: number | null = null;
+      let rangeVal: [number, number] | null = null;
       let singleMode: "single" | "maybeSingle" | null = null;
 
       const applyFilters = (rows: Row[]) =>
@@ -134,7 +137,8 @@ function createStatefulMockSupabase(initial?: Partial<Record<string, Row[]>>) {
             return ord.asc ? cmp : -cmp;
           });
         }
-        if (limitVal !== null) rows = rows.slice(0, limitVal);
+        if (rangeVal !== null) rows = rows.slice(rangeVal[0], rangeVal[1] + 1);
+        else if (limitVal !== null) rows = rows.slice(0, limitVal);
         if (singleMode === "single") return { data: rows[0] ?? null, error: null };
         if (singleMode === "maybeSingle") return { data: rows[0] ?? null, error: null };
         return { data: rows, error: null };
@@ -167,6 +171,22 @@ function createStatefulMockSupabase(initial?: Partial<Record<string, Row[]>>) {
           filters.push((row) => vals.includes(row[col]));
           return builder;
         },
+        is(col: string, val: unknown) {
+          filters.push((row) => (val === null ? row[col] === null || row[col] === undefined : row[col] === val));
+          return builder;
+        },
+        lt(col: string, val: string) {
+          filters.push((row) => typeof row[col] === "string" && row[col] < val);
+          return builder;
+        },
+        gte(col: string, val: string) {
+          filters.push((row) => typeof row[col] === "string" && row[col] >= val);
+          return builder;
+        },
+        lte(col: string, val: string) {
+          filters.push((row) => typeof row[col] === "string" && row[col] <= val);
+          return builder;
+        },
         not(col: string, op: string, val: unknown) {
           if (op === "is" && val === null) {
             filters.push((row) => row[col] !== null && row[col] !== undefined);
@@ -179,6 +199,10 @@ function createStatefulMockSupabase(initial?: Partial<Record<string, Row[]>>) {
         },
         limit(val: number) {
           limitVal = val;
+          return builder;
+        },
+        range(from: number, to: number) {
+          rangeVal = [from, to];
           return builder;
         },
         single() {
@@ -519,6 +543,143 @@ async function runTests() {
     assert.equal(kpi.wonAmount, 1200);
     assert.equal(kpi.lostCount, 1);
     pass("escapes special characters in search builders and aggregates stageStats and KPI accurately");
+  }
+
+  // 6. Status filters (open / won / lost / all) with counts & 1-click reopen clearing closed_at/lost_reason
+  {
+    const { supabase, db } = createStatefulMockSupabase();
+    const { defaultPipeline } = await ensureDefaultPipelineCore(supabase, USER_ID, {
+      skipLegacySync: true,
+    });
+    const activeStage = defaultPipeline.stages.find((s) => s.stageType === "active")!;
+    const wonStage = defaultPipeline.stages.find((s) => s.stageType === "won")!;
+    const lostStage = defaultPipeline.stages.find((s) => s.stageType === "lost")!;
+    const ACTOR_1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const ACTOR_2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    const dOpen1 = await createDealCore(supabase, USER_ID, {
+      pipelineId: defaultPipeline.id,
+      stageId: activeStage.id,
+      title: "Активная 1",
+      amount: 500,
+      source: "site",
+      ownerId: ACTOR_1,
+    });
+    const dOpen2 = await createDealCore(supabase, USER_ID, {
+      pipelineId: defaultPipeline.id,
+      stageId: activeStage.id,
+      title: "Активная 2",
+      amount: 700,
+      source: "manual",
+      ownerId: ACTOR_2,
+    });
+    const dWon = await createDealCore(supabase, USER_ID, {
+      pipelineId: defaultPipeline.id,
+      stageId: activeStage.id,
+      title: "Выигранная",
+      amount: 1500,
+      source: "site",
+      ownerId: ACTOR_1,
+    });
+    await updateDealCore(supabase, USER_ID, dWon.id, { stageId: wonStage.id });
+
+    const dLost = await createDealCore(supabase, USER_ID, {
+      pipelineId: defaultPipeline.id,
+      stageId: activeStage.id,
+      title: "Проигранная",
+      amount: 900,
+      source: "manual",
+      ownerId: ACTOR_2,
+    });
+    await updateDealCore(supabase, USER_ID, dLost.id, {
+      stageId: lostStage.id,
+      lostReason: "Дорого",
+    });
+
+    const openRes = await listDealsCore(supabase, USER_ID, {
+      pipelineId: defaultPipeline.id,
+      view: "kanban",
+      status: "open",
+    });
+    assert.deepEqual(
+      openRes.deals.map((d) => d.id).sort(),
+      [dOpen1.id, dOpen2.id].sort(),
+    );
+    assert.deepEqual(openRes.counts, { open: 2, won: 1, lost: 1 });
+
+    const wonRes = await listDealsCore(supabase, USER_ID, {
+      pipelineId: defaultPipeline.id,
+      view: "kanban",
+      status: "won",
+    });
+    assert.deepEqual(
+      wonRes.deals.map((d) => d.id),
+      [dWon.id],
+    );
+    assert.deepEqual(wonRes.counts, { open: 2, won: 1, lost: 1 });
+
+    const lostRes = await listDealsCore(supabase, USER_ID, {
+      pipelineId: defaultPipeline.id,
+      view: "kanban",
+      status: "lost",
+    });
+    assert.deepEqual(
+      lostRes.deals.map((d) => d.id),
+      [dLost.id],
+    );
+    assert.equal(lostRes.deals[0]?.lostReason, "Дорого");
+    assert.deepEqual(lostRes.counts, { open: 2, won: 1, lost: 1 });
+
+    const allRes = await listDealsCore(supabase, USER_ID, {
+      pipelineId: defaultPipeline.id,
+      view: "list",
+      status: "all",
+    });
+    assert.equal(allRes.deals.length, 4);
+
+    // Scoped + source filtering combined with status
+    const scopedOpen = await listDealsCore(supabase, USER_ID, {
+      pipelineId: defaultPipeline.id,
+      view: "list",
+      status: "open",
+      source: "site",
+      scopeFilter: { crmScope: "own_only", actorId: ACTOR_1 },
+    });
+    assert.deepEqual(
+      scopedOpen.deals.map((d) => d.id),
+      [dOpen1.id],
+    );
+    assert.deepEqual(scopedOpen.counts, { open: 1, won: 1, lost: 0 });
+
+    // Reopen won deal via status: "open" without passing stageId
+    const reopenedWon = await updateDealCore(supabase, USER_ID, dWon.id, { status: "open" });
+    assert.ok(reopenedWon);
+    assert.equal(reopenedWon.stageId, activeStage.id);
+    assert.equal(reopenedWon.closedAt, null);
+    assert.equal(reopenedWon.lostReason, null);
+
+    // Reopen lost deal via status: "open" without passing stageId
+    const reopenedLost = await updateDealCore(supabase, USER_ID, dLost.id, { status: "open" });
+    assert.ok(reopenedLost);
+    assert.equal(reopenedLost.stageId, activeStage.id);
+    assert.equal(reopenedLost.closedAt, null);
+    assert.equal(reopenedLost.lostReason, null);
+
+    const reopenEvents = (db.crm_activities ?? []).filter(
+      (a) =>
+        (a.deal_id === dWon.id || a.deal_id === dLost.id) &&
+        a.type === "stage_change" &&
+        (a.metadata as Record<string, unknown> | undefined)?.reopened === true,
+    );
+    assert.equal(reopenEvents.length, 2);
+
+    const afterReopen = await listDealsCore(supabase, USER_ID, {
+      pipelineId: defaultPipeline.id,
+      view: "kanban",
+      status: "open",
+    });
+    assert.deepEqual(afterReopen.counts, { open: 4, won: 0, lost: 0 });
+    pass("filters closed deals accurately and reopens won/lost deals with activity logging");
   }
 
   console.log(`\nALL ${passed} CRM CORE TESTS PASSED`);

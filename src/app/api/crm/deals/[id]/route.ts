@@ -62,7 +62,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
 
     let prevStageId: string | null = null;
-    if (typeof body?.stageId === "string") {
+    if (typeof body?.stageId === "string" || body?.status === "open") {
       const prevRes = await admin
         .from("crm_deals")
         .select("stage_id")
@@ -84,6 +84,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       currency: typeof body?.currency === "string" ? body.currency : undefined,
       pipelineId: typeof body?.pipelineId === "string" ? body.pipelineId : undefined,
       stageId: typeof body?.stageId === "string" ? body.stageId : undefined,
+      status: body?.status === "open" ? "open" : undefined,
       position: typeof body?.position === "number" ? body.position : undefined,
       contactId:
         body?.contactId === null

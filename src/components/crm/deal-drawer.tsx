@@ -12,6 +12,7 @@ import {
   MessageCircle,
   Phone,
   Plus,
+  RotateCcw,
   Trash2,
   UserCheck,
   X,
@@ -19,7 +20,7 @@ import {
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { crmFetch, formatTaskDueShort, sourceAppearance, taskTypeLabel, trafficLightInfo } from "@/components/crm/crm-api";
+import { crmFetch, formatTaskDueShort, formatWhen, sourceAppearance, taskTypeLabel, trafficLightInfo } from "@/components/crm/crm-api";
 import { CustomFieldsEditor } from "@/components/crm/custom-fields-editor";
 import { TaskCompleteModal } from "@/components/crm/task-complete-modal";
 import { DealComposer, type DealComposerHandle } from "@/components/crm/timeline/deal-composer";
@@ -61,6 +62,7 @@ type DealDrawerProps = {
     optimistic?: (deal: CrmDeal) => CrmDeal,
   ) => Promise<CrmDeal | null>;
   onMoveDeal: (deal: CrmDeal, targetStage: CrmStage) => void;
+  onReopenDeal?: (deal: CrmDeal) => void;
   onDeleteDeal: (dealId: string) => Promise<void>;
   onContactUpdated: (contact: CrmContact) => void;
   onTasksChanged?: () => void;
@@ -102,6 +104,7 @@ export function DealDrawer({
   onClose,
   onSaveDeal,
   onMoveDeal,
+  onReopenDeal,
   onDeleteDeal,
   onContactUpdated,
   onTasksChanged,
@@ -597,6 +600,53 @@ export function DealDrawer({
             <X className="h-4 w-4" />
           </button>
         </header>
+
+        {/* Плашка закрытой сделки и возврат в работу */}
+        {currentStage && currentStage.stageType !== "active" ? (
+          <div
+            className={`flex flex-wrap items-center justify-between gap-3 border-b px-5 py-2.5 ${
+              currentStage.stageType === "won"
+                ? "border-emerald-200/80 bg-emerald-50/60"
+                : "border-rose-200/80 bg-rose-50/60"
+            }`}
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px]">
+              <span
+                className={`inline-flex rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold ${
+                  currentStage.stageType === "won"
+                    ? "bg-emerald-600 text-white"
+                    : "bg-[#cf0234] text-white"
+                }`}
+              >
+                <span>{currentStage.stageType === "won" ? "Успешно" : "Отказ"}</span>
+              </span>
+              {currentStage.stageType === "lost" && deal.lostReason ? (
+                <span className="font-medium text-zinc-900">
+                  <span>{deal.lostReason}</span>
+                </span>
+              ) : null}
+              {deal.closedAt ? (
+                <span className="text-[12px] text-zinc-500">
+                  <span>Закрыта {formatWhen(deal.closedAt, nowMs)}</span>
+                </span>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (onReopenDeal) {
+                  onReopenDeal(deal);
+                } else if (activeStages[0]) {
+                  onMoveDeal(deal, activeStages[0]);
+                }
+              }}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[12px] font-medium text-zinc-900 shadow-2xs transition-colors hover:border-zinc-300 hover:text-[#cf0234]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Вернуть в работу</span>
+            </button>
+          </div>
+        ) : null}
 
         {/* Прогресс-бар этапов воронки */}
         <div className="border-b border-zinc-200/80 bg-zinc-50/70 px-5 py-2.5">

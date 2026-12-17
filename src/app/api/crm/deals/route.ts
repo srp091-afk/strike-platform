@@ -23,6 +23,11 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const viewParam = url.searchParams.get("view");
     const view = viewParam === "list" ? "list" : "kanban";
+    const rawStatus = url.searchParams.get("status");
+    const status =
+      rawStatus === "open" || rawStatus === "won" || rawStatus === "lost" || rawStatus === "all"
+        ? rawStatus
+        : null;
     const rawTaskStatus = url.searchParams.get("taskStatus");
     const taskStatus =
       rawTaskStatus === "overdue" || rawTaskStatus === "no_task" || rawTaskStatus === "scheduled"
@@ -38,6 +43,7 @@ export async function GET(request: Request) {
       source: url.searchParams.get("source"),
       tag: url.searchParams.get("tag"),
       ownerId: url.searchParams.get("ownerId"),
+      status,
       taskStatus,
       dateFrom: url.searchParams.get("dateFrom"),
       dateTo: url.searchParams.get("dateTo"),

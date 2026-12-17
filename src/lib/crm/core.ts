@@ -36,6 +36,7 @@ import type {
   CrmDealAnswerItem,
   CrmDealAnswersPayload,
   CrmDealsPageResult,
+  CrmDealStatusFilter,
   CrmImportResult,
   CrmImportRow,
   CrmPipeline,
@@ -1193,6 +1194,7 @@ export type ListDealsOptions = {
   source?: string | null;
   tag?: string | null;
   ownerId?: string | null;
+  status?: CrmDealStatusFilter | null;
   taskStatus?: "all" | "overdue" | "no_task" | "scheduled" | null;
   dateFrom?: string | null;
   dateTo?: string | null;
@@ -1255,6 +1257,15 @@ export async function listDealsCore(
   const source = options?.source?.trim() || null;
   const tag = options?.tag?.trim() || null;
   const ownerId = options?.ownerId?.trim() || null;
+  const statusParam: CrmDealStatusFilter | null =
+    options?.status === "open" ||
+    options?.status === "won" ||
+    options?.status === "lost" ||
+    options?.status === "all"
+      ? options.status
+      : null;
+  const effectiveStatus: CrmDealStatusFilter =
+    statusParam ?? (stageId ? "all" : view === "kanban" ? "open" : "all");
   const taskStatus = options?.taskStatus ?? null;
   const nowIso = new Date().toISOString();
   const dateFrom = options?.dateFrom && Number.isFinite(Date.parse(options.dateFrom))
@@ -1269,19 +1280,16 @@ export async function listDealsCore(
     : [];
   const searchOr = buildDealsSearchOr(q, matchingContactIds);
 
-  // Stats query (filtered by search/source/tag/date, across all stages of the pipeline)
+  // Stats query (filtered by search/source/tag/date/owner, across all stages of the pipeline)
   let statsQuery = supabase
     .from("crm_deals")
-    .select("stage_id, amount")
+    .select("stage_id, amount, next_task_at")
     .eq("user_id", userId)
     .eq("pipeline_id", pipeline.id);
 
   if (source) statsQuery = statsQuery.eq("source", source);
   if (tag) statsQuery = statsQuery.contains("tags", [tag]);
   statsQuery = applyDealsOwnerAndScope(statsQuery, ownerId, options?.scopeFilter);
-  if (taskStatus === "overdue") statsQuery = statsQuery.lt("next_task_at", nowIso);
-  else if (taskStatus === "no_task") statsQuery = statsQuery.is("next_task_at", null);
-  else if (taskStatus === "scheduled") statsQuery = statsQuery.gte("next_task_at", nowIso);
   if (dateFrom) statsQuery = statsQuery.gte("created_at", dateFrom);
   if (dateTo) statsQuery = statsQuery.lte("created_at", dateTo);
   if (searchOr) statsQuery = statsQuery.or(searchOr);
@@ -1289,14 +1297,87 @@ export async function listDealsCore(
   const statsRes = await statsQuery.limit(5000);
   if (statsRes.error) throwDbError(statsRes.error.message);
 
-  const { stageStats, kpi } = computeStageStatsAndKpi(
-    (statsRes.data ?? []) as Array<{ stage_id: string; amount: number | string | null }>,
-    pipeline.stages,
-  );
+  const allStatsRows = (statsRes.data ?? []) as Array<{
+    stage_id: string;
+    amount: number | string | null;
+    next_task_at?: string | null;
+  }>;
+  const baseAgg = computeStageStatsAndKpi(allStatsRows, pipeline.stages);
+  const counts = {
+    open: baseAgg.kpi.totalActiveCount,
+    won: baseAgg.kpi.wonCount,
+    lost: baseAgg.kpi.lostCount,
+  };
+  let stageStats = baseAgg.stageStats;
+  let kpi = baseAgg.kpi;
+  if (taskStatus === "overdue" || taskStatus === "no_task" || taskStatus === "scheduled") {
+    const taskFilteredRows = allStatsRows.filter((row) => {
+      const due = typeof row.next_task_at === "string" ? row.next_task_at : null;
+      if (taskStatus === "overdue") return Boolean(due && due < nowIso);
+      if (taskStatus === "no_task") return !due;
+      return Boolean(due && due >= nowIso);
+    });
+    const taskAgg = computeStageStatsAndKpi(taskFilteredRows, pipeline.stages);
+    stageStats = taskAgg.stageStats;
+    kpi = {
+      ...taskAgg.kpi,
+      wonCount: baseAgg.kpi.wonCount,
+      wonAmount: baseAgg.kpi.wonAmount,
+      lostCount: baseAgg.kpi.lostCount,
+    };
+  }
 
   // Deals query
   const limit = parseLimit(options?.limit, DEFAULT_DEALS_LIMIT, MAX_DEALS_LIMIT);
   const offset = parseOffset(options?.offset);
+
+  const activeIds = pipeline.stages
+    .filter((stage) => stage.stageType === "active")
+    .map((stage) => stage.id);
+  const wonIds = pipeline.stages
+    .filter((stage) => stage.stageType === "won")
+    .map((stage) => stage.id);
+  const lostIds = pipeline.stages
+    .filter((stage) => stage.stageType === "lost")
+    .map((stage) => stage.id);
+
+  let targetStageIds: string[] | null = null;
+  if (stageId) {
+    const chosenStage = pipeline.stages.find((stage) => stage.id === stageId);
+    if (effectiveStatus !== "all") {
+      const expectedType =
+        effectiveStatus === "open" ? "active" : effectiveStatus;
+      if (!chosenStage || chosenStage.stageType !== expectedType) {
+        return {
+          pipeline,
+          deals: [],
+          stageStats,
+          kpi,
+          counts,
+          hasMore: false,
+          nextOffset: null,
+        };
+      }
+    }
+  } else if (effectiveStatus === "open") {
+    targetStageIds = activeIds;
+  } else if (effectiveStatus === "won") {
+    targetStageIds = wonIds;
+  } else if (effectiveStatus === "lost") {
+    targetStageIds = lostIds;
+  }
+
+  if (targetStageIds && targetStageIds.length === 0) {
+    return {
+      pipeline,
+      deals: [],
+      stageStats,
+      kpi,
+      counts,
+      hasMore: false,
+      nextOffset: null,
+    };
+  }
 
   let dealsQuery = supabase
     .from("crm_deals")
@@ -1306,26 +1387,23 @@ export async function listDealsCore(
 
   if (stageId) {
     dealsQuery = dealsQuery.eq("stage_id", stageId);
-  } else if (view === "kanban") {
-    const activeIds = pipeline.stages
-      .filter((stage) => stage.stageType === "active")
-      .map((stage) => stage.id);
-    if (activeIds.length > 0) {
-      dealsQuery = dealsQuery.in("stage_id", activeIds);
-    }
+  } else if (targetStageIds) {
+    dealsQuery = dealsQuery.in("stage_id", targetStageIds);
   }
 
   if (source) dealsQuery = dealsQuery.eq("source", source);
   if (tag) dealsQuery = dealsQuery.contains("tags", [tag]);
   dealsQuery = applyDealsOwnerAndScope(dealsQuery, ownerId, options?.scopeFilter);
-  if (taskStatus === "overdue") dealsQuery = dealsQuery.lt("next_task_at", nowIso);
-  else if (taskStatus === "no_task") dealsQuery = dealsQuery.is("next_task_at", null);
-  else if (taskStatus === "scheduled") dealsQuery = dealsQuery.gte("next_task_at", nowIso);
+  if (effectiveStatus === "open" || effectiveStatus === "all") {
+    if (taskStatus === "overdue") dealsQuery = dealsQuery.lt("next_task_at", nowIso);
+    else if (taskStatus === "no_task") dealsQuery = dealsQuery.is("next_task_at", null);
+    else if (taskStatus === "scheduled") dealsQuery = dealsQuery.gte("next_task_at", nowIso);
+  }
   if (dateFrom) dealsQuery = dealsQuery.gte("created_at", dateFrom);
   if (dateTo) dealsQuery = dealsQuery.lte("created_at", dateTo);
   if (searchOr) dealsQuery = dealsQuery.or(searchOr);
 
-  if (view === "kanban") {
+  if (view === "kanban" && effectiveStatus === "open") {
     const kanbanLimit = Math.min(200, Math.max(limit, 200));
     const res = await dealsQuery
       .order("position", { ascending: true })
@@ -1338,14 +1416,20 @@ export async function listDealsCore(
       deals: ((res.data ?? []) as Array<Record<string, unknown>>).map(mapDealRow),
       stageStats,
       kpi,
+      counts,
       hasMore: false,
       nextOffset: null,
     };
   }
 
-  const res = await dealsQuery
-    .order("created_at", { ascending: false })
-    .range(offset, offset + limit);
+  const orderedQuery =
+    effectiveStatus === "won" || effectiveStatus === "lost"
+      ? dealsQuery
+          .order("closed_at", { ascending: false, nullsFirst: false })
+          .order("updated_at", { ascending: false })
+      : dealsQuery.order("created_at", { ascending: false });
+
+  const res = await orderedQuery.range(offset, offset + limit);
   if (res.error) throwDbError(res.error.message);
 
   const rows = (res.data ?? []) as Array<Record<string, unknown>>;
@@ -1358,6 +1442,7 @@ export async function listDealsCore(
     deals: pageRows.map(mapDealRow),
     stageStats,
     kpi,
+    counts,
     hasMore,
     nextOffset,
   };
@@ -1514,6 +1599,7 @@ export async function updateDealCore(
     currency?: string;
     pipelineId?: string;
     stageId?: string;
+    status?: "open";
     position?: number;
     contactId?: string | null;
     notes?: string | null;
@@ -1566,14 +1652,47 @@ export async function updateDealCore(
   }
 
   let nextStage: CrmStage | null = null;
+  let fromStageName: string | null = null;
+  let prevStageType: CrmStageType | null = null;
   const targetPipelineId =
     patch.pipelineId && isCrmUuid(patch.pipelineId) ? patch.pipelineId : current.pipelineId;
 
-  if (patch.stageId && isCrmUuid(patch.stageId)) {
+  let resolvedStageId =
+    patch.stageId && isCrmUuid(patch.stageId) ? patch.stageId : null;
+
+  if (resolvedStageId || patch.status === "open") {
+    const prevStageRes = await supabase
+      .from("crm_stages")
+      .select("name, stage_type")
+      .eq("id", current.stageId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    const prevData = prevStageRes.data as Record<string, unknown> | null;
+    fromStageName = strOrNull(prevData?.name);
+    prevStageType = prevData ? normalizeStageType(prevData.stage_type) : null;
+  }
+
+  if (!resolvedStageId && patch.status === "open" && prevStageType !== "active") {
+    const pipeStagesRes = await supabase
+      .from("crm_stages")
+      .select("id, user_id, pipeline_id, name, color, stage_type, position, created_at")
+      .eq("pipeline_id", targetPipelineId)
+      .eq("user_id", userId)
+      .order("position", { ascending: true });
+    if (pipeStagesRes.error) throwDbError(pipeStagesRes.error.message);
+    const activeStageRow = ((pipeStagesRes.data ?? []) as Array<Record<string, unknown>>)
+      .map(mapStageRow)
+      .find((s) => s.stageType === "active");
+    if (activeStageRow) {
+      resolvedStageId = activeStageRow.id;
+    }
+  }
+
+  if (resolvedStageId) {
     const stageRes = await supabase
       .from("crm_stages")
       .select("id, user_id, pipeline_id, name, color, stage_type, position, created_at")
-      .eq("id", patch.stageId)
+      .eq("id", resolvedStageId)
       .eq("user_id", userId)
       .maybeSingle();
     if (stageRes.error) throwDbError(stageRes.error.message);
@@ -1584,8 +1703,8 @@ export async function updateDealCore(
 
     const transition = computeStageTransition(nextStage.stageType, {
       currentClosedAt: nextStage.id === current.stageId ? current.closedAt : null,
-      requestedLostReason: patch.lostReason,
-      currentLostReason: current.lostReason,
+      requestedLostReason: patch.status === "open" ? null : patch.lostReason,
+      currentLostReason: patch.status === "open" ? null : current.lostReason,
     });
     row.closed_at = transition.closed_at;
     row.lost_reason = transition.lost_reason;
@@ -1593,7 +1712,10 @@ export async function updateDealCore(
     if (targetPipelineId !== current.pipelineId) {
       row.pipeline_id = targetPipelineId;
     }
-    if (patch.lostReason !== undefined) {
+    if (patch.status === "open") {
+      row.closed_at = null;
+      row.lost_reason = null;
+    } else if (patch.lostReason !== undefined) {
       row.lost_reason = strOrNull(patch.lostReason)?.slice(0, 200) ?? null;
     }
   }
@@ -1612,33 +1734,38 @@ export async function updateDealCore(
   const updated = mapDealRow(updatedRes.data as Record<string, unknown>);
 
   const stageChanged = Boolean(nextStage && nextStage.id !== current.stageId);
+  const isReopen =
+    Boolean(
+      nextStage &&
+        nextStage.stageType === "active" &&
+        (prevStageType === "won" || prevStageType === "lost"),
+    ) ||
+    (patch.status === "open" &&
+      !stageChanged &&
+      (current.closedAt !== null || current.lostReason !== null));
   const amountChanged = patch.amount !== undefined && updated.amount !== current.amount;
   const lostReasonChanged =
     patch.lostReason !== undefined && updated.lostReason !== current.lostReason;
 
-  if (stageChanged || amountChanged || lostReasonChanged) {
-    let fromStageName: string | null = null;
-    if (stageChanged) {
-      const prevStageRes = await supabase
-        .from("crm_stages")
-        .select("name")
-        .eq("id", current.stageId)
-        .eq("user_id", userId)
-        .maybeSingle();
-      fromStageName = strOrNull((prevStageRes.data as Record<string, unknown> | null)?.name);
-    }
+  if (stageChanged || isReopen || amountChanged || lostReasonChanged) {
+    const body = stageChanged
+      ? isReopen
+        ? `Возвращена в работу: ${fromStageName || "Закрыта"} → ${nextStage!.name}`
+        : `Этап: ${fromStageName || "Предыдущий"} → ${nextStage!.name}`
+      : isReopen
+        ? "Сделка возвращена в работу"
+        : amountChanged
+          ? `Бюджет: ${current.amount} → ${updated.amount} ${updated.currency}`
+          : `Причина отказа: ${updated.lostReason || "снята"}`;
 
     await recordDealActivityCore(supabase, {
       userId,
       dealId: updated.id,
       contactId: updated.contactId,
       type: "stage_change",
-      body: stageChanged
-        ? `Этап: ${fromStageName || "Предыдущий"} → ${nextStage!.name}`
-        : amountChanged
-          ? `Бюджет: ${current.amount} → ${updated.amount} ${updated.currency}`
-          : `Причина отказа: ${updated.lostReason || "снята"}`,
+      body,
       metadata: {
+        ...(isReopen ? { reopened: true } : {}),
         ...(stageChanged
           ? {
               fromStageId: current.stageId,
