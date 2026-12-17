@@ -448,7 +448,7 @@ export function DealsView({
         <KpiCell
           label="Всего в воронке"
           value={String(kpi.totalActiveCount)}
-          sub={kpi.totalActiveAmount > 0 ? formatMoney(kpi.totalActiveAmount, dominantCurrency) : "0"}
+          sub={formatMoney(kpi.totalActiveAmount, dominantCurrency)}
           onClick={() => {
             setStatusFilter("open");
             setTaskStatus("all");
@@ -460,7 +460,7 @@ export function DealsView({
         <KpiCell
           label="Успешные"
           value={String(kpi.wonCount)}
-          sub={kpi.wonAmount > 0 ? formatMoney(kpi.wonAmount, dominantCurrency) : ""}
+          sub={formatMoney(kpi.wonAmount, dominantCurrency)}
           accent
           active={statusFilter === "won"}
           onClick={() => {
@@ -871,7 +871,7 @@ function KpiCell({
       <p className="text-[12px] text-zinc-500">
         <span>{label}</span>
       </p>
-      <div className="mt-1 flex items-baseline gap-2">
+      <div className="mt-1 flex items-baseline gap-1.5">
         <span
           className={`text-[22px] font-semibold tracking-tight ${
             accent ? "text-emerald-600" : "text-zinc-950"
@@ -880,7 +880,12 @@ function KpiCell({
           {value}
         </span>
         {sub ? (
-          <span className="truncate text-[12.5px] font-medium text-zinc-500">{sub}</span>
+          <>
+            <span className="text-[13px] text-zinc-300" aria-hidden="true">
+              ·
+            </span>
+            <span className="truncate text-[13px] font-medium text-zinc-500">{sub}</span>
+          </>
         ) : null}
       </div>
     </>

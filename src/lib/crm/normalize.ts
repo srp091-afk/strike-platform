@@ -78,6 +78,32 @@ export function normalizeCurrency(value: unknown, fallback = "USD"): string {
   return cleaned || fallback;
 }
 
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  USD: "$",
+  EUR: "€",
+  RUB: "₽",
+  KZT: "₸",
+  BYN: "Br",
+  GEL: "₾",
+};
+
+const PREFIX_CURRENCIES = new Set(["USD", "EUR"]);
+
+export function formatMoney(amount: number, currency?: string | null): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  const code = normalizeCurrency(currency, "USD");
+  const formatted = Math.abs(safe).toLocaleString("ru-RU", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+  const sign = safe < 0 ? "-" : "";
+  const sym = CURRENCY_SYMBOLS[code] ?? code;
+  if (PREFIX_CURRENCIES.has(code)) {
+    return `${sign}${sym}${formatted}`;
+  }
+  return `${sign}${formatted} ${sym}`;
+}
+
 export function normalizeStageType(value: unknown): CrmStageType {
   if (typeof value === "string" && CRM_STAGE_TYPES.includes(value as CrmStageType)) {
     return value as CrmStageType;

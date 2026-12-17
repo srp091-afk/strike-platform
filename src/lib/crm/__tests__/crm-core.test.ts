@@ -23,6 +23,7 @@ import {
   computeStageStatsAndKpi,
   computeStageTransition,
   escapeCrmIlikeTerm,
+  formatMoney,
   normalizeEmail,
   normalizePhone,
 } from "@/lib/crm/normalize";
@@ -680,6 +681,19 @@ async function runTests() {
     });
     assert.deepEqual(afterReopen.counts, { open: 4, won: 0, lost: 0 });
     pass("filters closed deals accurately and reopens won/lost deals with activity logging");
+  }
+
+  // 7. formatMoney always renders currency even for zero / fallback inputs
+  {
+    assert.equal(formatMoney(0), "$0");
+    assert.equal(formatMoney(0, ""), "$0");
+    assert.equal(formatMoney(0, null), "$0");
+    assert.equal(formatMoney(0, "RUB"), "0 ₽");
+    assert.equal(formatMoney(0, "EUR"), "€0");
+    assert.equal(formatMoney(1500, "USD").replace(/\s+/g, " "), "$1 500");
+    assert.equal(formatMoney(-50, "USD"), "-$50");
+    assert.equal(formatMoney(Number.NaN, "USD"), "$0");
+    pass("formats amounts with explicit currency symbols including zero and NaN");
   }
 
   console.log(`\nALL ${passed} CRM CORE TESTS PASSED`);

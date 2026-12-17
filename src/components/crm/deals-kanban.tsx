@@ -191,7 +191,7 @@ function KanbanColumn({
             </span>
           </div>
           <p className="mt-0.5 text-[11.5px] font-medium text-zinc-500">
-            <span>{totalAmount > 0 ? formatMoney(totalAmount, currency) : "0"}</span>
+            <span>{formatMoney(totalAmount, currency)}</span>
           </p>
         </div>
         <button

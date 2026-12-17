@@ -6,7 +6,6 @@ import {
   ChevronDown,
   Download,
   Loader2,
-  Plug,
   Plus,
   Settings2,
   Upload,
@@ -301,21 +300,6 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             >
               <BarChart3 className="h-3.5 w-3.5" />
               <span>Аналитика</span>
-            </button>
-          ) : null}
-
-          {canManageSettings ? (
-            <button
-              type="button"
-              disabled={!activePipelineId}
-              onClick={() => {
-                setSettingsInitialTab("integrations");
-                setSettingsOpen(true);
-              }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
-            >
-              <Plug className="h-3.5 w-3.5 text-[#cf0234]" />
-              <span>Интеграции</span>
             </button>
           ) : null}
 

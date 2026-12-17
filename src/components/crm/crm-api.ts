@@ -67,24 +67,7 @@ export async function crmDownloadCsv(url: string, filename: string): Promise<voi
   URL.revokeObjectURL(objectUrl);
 }
 
-const CURRENCY_SYMBOLS: Record<string, string> = {
-  USD: "$",
-  EUR: "€",
-  RUB: "₽",
-  KZT: "₸",
-  BYN: "Br",
-  GEL: "₾",
-};
-
-export function formatMoney(amount: number, currency = "USD"): string {
-  const safe = Number.isFinite(amount) ? amount : 0;
-  const formatted = safe.toLocaleString("ru-RU", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  });
-  const sym = CURRENCY_SYMBOLS[currency] ?? currency;
-  return `${formatted} ${sym}`;
-}
+export { formatMoney } from "@/lib/crm/normalize";
 
 export function formatWhen(iso: string, nowMs: number | null): string {
   const date = new Date(iso);
