@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Lock, Unlock } from "lucide-react";
 
+import { InlineEditableText } from "@/components/sites/inline-editable-text";
 import { getSiteDictionary, getSiteDirection, type SiteLanguage } from "@/lib/sites/i18n";
 import type { ComputedQuizResult } from "@/lib/sites/quiz-calculator";
 import type { ThemeConfig } from "@/lib/sites/quiz-schema";
@@ -42,6 +43,9 @@ export function ResultPreviewCard({
   unlocked = false,
   compact = false,
   onBack,
+  editable = false,
+  rawPreview,
+  onPreviewTextChange,
 }: {
   result: ComputedQuizResult;
   theme: ThemeConfig;
@@ -50,10 +54,24 @@ export function ResultPreviewCard({
   unlocked?: boolean;
   compact?: boolean;
   onBack?: () => void;
+  editable?: boolean;
+  rawPreview?: {
+    eyebrow: string;
+    defaultHeadline: string;
+    defaultDescription: string;
+    footnote: string;
+  };
+  onPreviewTextChange?: (patch: Partial<{
+    eyebrow: string;
+    defaultHeadline: string;
+    defaultDescription: string;
+    footnote: string;
+  }>) => void;
 }) {
   const dict = getSiteDictionary(language);
   const arrow = getSiteDirection(language) === "rtl" ? "→" : "←";
   const surface = kpiSurface(theme.preset);
+  const canEdit = Boolean(editable && rawPreview && onPreviewTextChange);
   return (
     <section className="grid gap-4">
       <div className="flex items-center justify-between gap-3">
@@ -72,12 +90,52 @@ export function ResultPreviewCard({
         )}
       </div>
       <p className="text-[11px] font-semibold tracking-[0.16em]" style={{ color: palette.accent }}>
-        <span>{result.eyebrow.toUpperCase()}</span>
+        {canEdit ? (
+          <InlineEditableText
+            inline
+            editable
+            value={rawPreview!.eyebrow}
+            placeholder="Надзаголовок результата..."
+            ariaLabel="Надзаголовок результата"
+            renderDisplay={() => result.eyebrow.toUpperCase()}
+            onChange={(eyebrow) => onPreviewTextChange!({ eyebrow })}
+          />
+        ) : (
+          <span>{result.eyebrow.toUpperCase()}</span>
+        )}
       </p>
       <h2 className="text-[1.7rem] font-semibold leading-tight tracking-tight">
-        <span>{result.headline}</span>
+        {canEdit ? (
+          <InlineEditableText
+            multiline
+            editable
+            value={rawPreview!.defaultHeadline}
+            placeholder="Заголовок результата..."
+            ariaLabel="Заголовок результата"
+            renderDisplay={() => result.headline}
+            onChange={(defaultHeadline) => onPreviewTextChange!({ defaultHeadline })}
+          />
+        ) : (
+          <span>{result.headline}</span>
+        )}
       </h2>
-      {result.description ? <p className="text-sm leading-6" style={{ color: palette.muted }}><span>{result.description}</span></p> : null}
+      {result.description || canEdit ? (
+        <p className="text-sm leading-6" style={{ color: palette.muted }}>
+          {canEdit ? (
+            <InlineEditableText
+              multiline
+              editable
+              value={rawPreview!.defaultDescription}
+              placeholder="Добавить описание результата..."
+              ariaLabel="Описание результата"
+              renderDisplay={() => result.description}
+              onChange={(defaultDescription) => onPreviewTextChange!({ defaultDescription })}
+            />
+          ) : (
+            <span>{result.description}</span>
+          )}
+        </p>
+      ) : null}
       {result.template === "diagnostic_audit" && result.audit ? <AuditBlock result={result} theme={theme} palette={palette} unlocked={unlocked} /> : null}
       {result.template === "curated_match" && result.matches ? <MatchBlock result={result} theme={theme} palette={palette} unlocked={unlocked} /> : null}
       {result.template !== "curated_match" && result.template !== "diagnostic_audit" && result.kpis.length > 0 ? (
@@ -93,7 +151,23 @@ export function ResultPreviewCard({
         </div>
       ) : null}
       {result.table ? <ResultTable result={result} theme={theme} palette={palette} unlocked={unlocked} compact={compact} /> : null}
-      {result.footnote ? <p className="mt-3 text-[12px] leading-relaxed opacity-45"><span>{result.footnote}</span></p> : null}
+      {result.footnote || canEdit ? (
+        <p className="mt-3 text-[12px] leading-relaxed opacity-45">
+          {canEdit ? (
+            <InlineEditableText
+              multiline
+              editable
+              value={rawPreview!.footnote}
+              placeholder="Добавить сноску..."
+              ariaLabel="Сноска результата"
+              renderDisplay={() => result.footnote}
+              onChange={(footnote) => onPreviewTextChange!({ footnote })}
+            />
+          ) : (
+            <span>{result.footnote}</span>
+          )}
+        </p>
+      ) : null}
     </section>
   );
 }

@@ -369,6 +369,31 @@ body:has(.portal) .theme-dark {
   color: var(--quiz-title, inherit);
 }
 
+/* Inline-редактирование текстов на центральном холсте редактора квиза. */
+.quiz-inline-editable {
+  cursor: text;
+  border-radius: 6px;
+  outline: 1px dashed transparent;
+  outline-offset: 2px;
+  transition: outline-color 140ms ease, background-color 140ms ease;
+}
+
+.quiz-inline-editable:hover {
+  outline-color: color-mix(in srgb, currentColor 42%, transparent);
+  background-color: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.quiz-inline-editable-empty {
+  outline-color: color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.quiz-inline-editing {
+  border-radius: 6px;
+  outline: 1.5px solid color-mix(in srgb, currentColor 55%, transparent);
+  outline-offset: 2px;
+  background-color: color-mix(in srgb, currentColor 9%, transparent);
+}
+
 /* Бегунок тумблера студии. Внутри .portal --color-white тёмный, а стили кнопок
    не должны красить или растягивать внутренний span. */
 button[role="switch"] > span[aria-hidden="true"] {

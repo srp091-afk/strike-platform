@@ -4,6 +4,7 @@ import { ArrowUpRight, Check, CheckCircle2, Clock, Download, Home, Lock, Mail, M
 import type { CSSProperties, ReactNode } from "react";
 
 import { QuizCtaButton } from "@/components/sites/cta-button";
+import { InlineEditableText } from "@/components/sites/inline-editable-text";
 import { focalPointToObjectPosition } from "@/lib/media/media-library";
 import { TRUST_PORTRAITS } from "@/lib/sites/ai-avatars";
 import { formatStepsLeft, getSiteDictionary, normalizeSiteLanguage, replaceMicroQuestionCount, type SiteLanguage } from "@/lib/sites/i18n";
@@ -25,6 +26,7 @@ export function StartScreen({
   framed = false,
   pinnedSplit = false,
   onStart,
+  onSchemaChange,
 }: {
   schema: QuizSchema;
   theme: ThemeConfig;
@@ -35,13 +37,18 @@ export function StartScreen({
   /** Студия в режиме Desktop: всегда две колонки, без стопки из-за узкого холста. */
   pinnedSplit?: boolean;
   onStart: () => void;
+  onSchemaChange?: (updater: QuizSchema | ((current: QuizSchema) => QuizSchema)) => void;
 }) {
+  const editable = Boolean(onSchemaChange);
   const fill = framed ? "min-h-full" : "min-h-[100svh]";
   const palette = quizPalette(theme);
   const start = schema.startScreen;
   const frame = heroFrame(theme, start.heroContrastMode);
   const gifts = schema.giftsConfig.showOnStart ? schema.giftsConfig.items : [];
   const tone = startInk(frame);
+  const onBrandNameChange = onSchemaChange
+    ? (name: string) => onSchemaChange((current) => ({ ...current, startScreen: { ...current.startScreen, brand: { ...current.startScreen.brand, name } } }))
+    : undefined;
   const copy = (
     <Copy
       schema={schema}
@@ -53,6 +60,7 @@ export function StartScreen({
       compact={compact}
       align={start.layout === "spotlight_center" ? "center" : "left"}
       onStart={onStart}
+      onSchemaChange={onSchemaChange}
     />
   );
   const editorialCopy = (
@@ -66,12 +74,13 @@ export function StartScreen({
       compact={compact}
       align="left"
       onStart={onStart}
+      onSchemaChange={onSchemaChange}
     />
   );
 
   if (start.layout === "editorial_split") {
-    if (compact) return <EditorialMobile palette={palette} theme={frame} start={start} siteTitle={siteTitle} fill={fill} content={editorialCopy} />;
-    if (pinnedSplit) return <EditorialDesktop palette={palette} theme={frame} start={start} siteTitle={siteTitle} fill={fill} framed content={editorialCopy} />;
+    if (compact) return <EditorialMobile palette={palette} theme={frame} start={start} siteTitle={siteTitle} fill={fill} content={editorialCopy} editable={editable} onBrandNameChange={onBrandNameChange} />;
+    if (pinnedSplit) return <EditorialDesktop palette={palette} theme={frame} start={start} siteTitle={siteTitle} fill={fill} framed content={editorialCopy} editable={editable} onBrandNameChange={onBrandNameChange} />;
     return (
       <div className="@container/stage w-full">
         <div className="@min-[760px]/stage:hidden">
@@ -81,6 +90,8 @@ export function StartScreen({
             start={start}
             siteTitle={siteTitle}
             fill={fill}
+            editable={editable}
+            onBrandNameChange={onBrandNameChange}
             content={(
               <Copy
                 schema={schema}
@@ -92,11 +103,12 @@ export function StartScreen({
                 compact
                 align="left"
                 onStart={onStart}
+                onSchemaChange={onSchemaChange}
               />
             )}
           />
         </div>
-        <div className="hidden @min-[760px]/stage:block"><EditorialDesktop palette={palette} theme={frame} start={start} siteTitle={siteTitle} fill={fill} framed={framed} content={editorialCopy} /></div>
+        <div className="hidden @min-[760px]/stage:block"><EditorialDesktop palette={palette} theme={frame} start={start} siteTitle={siteTitle} fill={fill} framed={framed} content={editorialCopy} editable={editable} onBrandNameChange={onBrandNameChange} /></div>
       </div>
     );
   }
@@ -135,6 +147,8 @@ function EditorialDesktop({
   fill,
   framed = false,
   content,
+  editable = false,
+  onBrandNameChange,
 }: {
   palette: QuizPalette;
   theme: ThemeConfig;
@@ -143,6 +157,8 @@ function EditorialDesktop({
   fill: string;
   framed?: boolean;
   content: ReactNode;
+  editable?: boolean;
+  onBrandNameChange?: (name: string) => void;
 }) {
   return (
     <div className={`@container/stage grid ${fill} w-full grid-cols-2 overflow-hidden`} style={{ background: architectural(theme), color: startInk(theme).fg, fontFamily: palette.font }}>
@@ -153,7 +169,7 @@ function EditorialDesktop({
       </div>
       <div className="relative min-h-0 min-w-0 overflow-hidden">
         <Media start={start} theme={theme} />
-        <BrandMark start={start} theme={theme} siteTitle={siteTitle} className="left-5 top-5" light />
+        <BrandMark start={start} theme={theme} siteTitle={siteTitle} className="left-5 top-5" light editable={editable} onNameChange={onBrandNameChange} />
       </div>
     </div>
   );
@@ -166,6 +182,8 @@ function EditorialMobile({
   siteTitle,
   fill,
   content,
+  editable = false,
+  onBrandNameChange,
 }: {
   palette: QuizPalette;
   theme: ThemeConfig;
@@ -173,12 +191,14 @@ function EditorialMobile({
   siteTitle: string;
   fill: string;
   content: ReactNode;
+  editable?: boolean;
+  onBrandNameChange?: (name: string) => void;
 }) {
   return (
     <div className={`relative flex ${fill} w-full flex-col overflow-hidden`} style={{ background: architectural(theme), color: startInk(theme).fg, fontFamily: palette.font }}>
       <div className="relative h-[168px] shrink-0 overflow-hidden">
         <Media start={start} theme={theme} />
-        <BrandMark start={start} theme={theme} siteTitle={siteTitle} className="left-4 top-4" light />
+        <BrandMark start={start} theme={theme} siteTitle={siteTitle} className="left-4 top-4" light editable={editable} onNameChange={onBrandNameChange} />
         <div className="absolute inset-x-0 bottom-0 h-16" style={{ background: `linear-gradient(180deg, transparent, ${surfaceBase(theme)})` }} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
@@ -269,6 +289,7 @@ function Copy({
   compact,
   align,
   onStart,
+  onSchemaChange,
 }: {
   schema: QuizSchema;
   theme: ThemeConfig;
@@ -279,7 +300,9 @@ function Copy({
   compact: boolean;
   align: "left" | "center";
   onStart: () => void;
+  onSchemaChange?: (updater: QuizSchema | ((current: QuizSchema) => QuizSchema)) => void;
 }) {
+  const editable = Boolean(onSchemaChange);
   const start = schema.startScreen;
   const lang = normalizeSiteLanguage(schema.language);
   const dict = getSiteDictionary(lang);
@@ -295,16 +318,42 @@ function Copy({
     : editorial
       ? "mt-3 text-[clamp(1.35rem,3.4cqw,3.5rem)] leading-[1.15]"
       : "mt-3 text-[28px] leading-[1.15] @min-[640px]/quiz:text-5xl";
-  const trust = trustVisible(start) ? <TrustBadge start={start} theme={theme} /> : null;
+
+  function patchStart(updater: (current: QuizSchema["startScreen"]) => QuizSchema["startScreen"]) {
+    onSchemaChange?.((current) => ({ ...current, startScreen: updater(current.startScreen) }));
+  }
+
+  function patchGifts(updater: (current: QuizSchema["giftsConfig"]) => QuizSchema["giftsConfig"]) {
+    onSchemaChange?.((current) => ({ ...current, giftsConfig: updater(current.giftsConfig) }));
+  }
+
+  const trust = trustVisible(start, editable) ? (
+    <TrustBadge
+      start={start}
+      theme={theme}
+      editable={editable}
+      onPrimaryChange={(primaryText) => patchStart((s) => ({ ...s, trustBadge: { ...s.trustBadge, primaryText } }))}
+      onSecondaryChange={(secondaryText) => patchStart((s) => ({ ...s, trustBadge: { ...s.trustBadge, secondaryText } }))}
+      onRatingChange={(trustBadgeRating) => patchStart((s) => ({ ...s, trustBadgeRating }))}
+    />
+  ) : null;
   const trustOnTop = start.trustBadgePosition === "top_header";
   const brandInCopy = start.layout !== "editorial_split";
   const brandName = stripMarkers(start.brand.name || siteTitle);
-  const brandVisible = brandInCopy && start.brand.show && Boolean(brandName || start.brand.logoUrl || theme.logoUrl);
+  const brandVisible = brandInCopy && start.brand.show && (Boolean(brandName || start.brand.logoUrl || theme.logoUrl) || editable);
   return (
     <div className={`min-w-0 max-w-full ${centered ? "text-center" : "text-left"}`} style={{ color: tone.fg }}>
       {brandVisible || (trust && trustOnTop) ? (
         <div className={`mb-4 flex flex-wrap items-center gap-3 ${centered ? "justify-center" : ""}`}>
-          {brandVisible ? <BrandMark start={start} theme={theme} siteTitle={siteTitle} /> : null}
+          {brandVisible ? (
+            <BrandMark
+              start={start}
+              theme={theme}
+              siteTitle={siteTitle}
+              editable={editable}
+              onNameChange={(name) => patchStart((s) => ({ ...s, brand: { ...s.brand, name } }))}
+            />
+          ) : null}
           {trust && trustOnTop ? (
             <>
               {brandVisible ? <span className="h-3 w-px shrink-0" style={{ background: tone.line }} aria-hidden /> : null}
@@ -313,17 +362,41 @@ function Copy({
           ) : null}
         </div>
       ) : null}
-      {start.eyebrow.show && start.eyebrow.text ? (
+      {start.eyebrow.show && (start.eyebrow.text || editable) ? (
         <p className="inline-flex max-w-full rounded-full px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.16em]" style={{ color: tone.fg, border: `1px solid ${tone.line}` }}>
-          <span className="min-w-0 break-words">{start.eyebrow.text}</span>
+          <InlineEditableText
+            inline
+            editable={editable}
+            value={start.eyebrow.text}
+            placeholder="Надзаголовок..."
+            ariaLabel="Надзаголовок"
+            onChange={(text) => patchStart((s) => ({ ...s, eyebrow: { ...s.eyebrow, text } }))}
+            className="min-w-0 break-words"
+          />
         </p>
       ) : null}
       <h1 className={`max-w-full break-words font-semibold tracking-[-0.03em] ${headlineLead} ${headlineSize}`} style={{ color: tone.headline, lineHeight: badgeLead ? "calc(1.36em + 8px)" : 1.15 }}>
-        <Headline text={tightenHeadline(start.headline)} style={start.highlightStyle} accent={palette.accent} ink={ink} />
+        <InlineEditableText
+          multiline
+          editable={editable}
+          value={start.headline}
+          placeholder="Главный заголовок..."
+          ariaLabel="Главный заголовок"
+          renderDisplay={(val) => <Headline text={tightenHeadline(val)} style={start.highlightStyle} accent={palette.accent} ink={ink} />}
+          onChange={(headline) => patchStart((s) => ({ ...s, headline }))}
+        />
       </h1>
-      {start.subheadline.show && start.subheadline.text ? (
+      {start.subheadline.show && (start.subheadline.text || editable) ? (
         <p className={`mt-3 max-w-xl break-words text-sm leading-6 ${centered ? "mx-auto" : ""} ${compact ? "" : editorial ? "@min-[1200px]/stage:text-base" : "md:text-base"}`} style={{ color: tone.muted }}>
-          <Marks text={start.subheadline.text} />
+          <InlineEditableText
+            multiline
+            editable={editable}
+            value={start.subheadline.text}
+            placeholder="Добавить подзаголовок..."
+            ariaLabel="Подзаголовок"
+            renderDisplay={(val) => <Marks text={val} />}
+            onChange={(text) => patchStart((s) => ({ ...s, subheadline: { ...s.subheadline, text } }))}
+          />
         </p>
       ) : null}
       {start.bullets.show && start.bullets.items.length > 0 ? (
@@ -331,7 +404,24 @@ function Copy({
           {start.bullets.items.map((item, index) => (
             <li key={item.id} className="flex min-w-0 items-start gap-2 text-[13px] leading-5">
               <BulletMark item={item} index={index} style={start.bullets.iconStyle} accent={palette.accent} />
-              <span className="min-w-0 break-words"><Marks text={item.text} /></span>
+              <InlineEditableText
+                multiline
+                editable={editable}
+                value={item.text}
+                placeholder="Пункт списка..."
+                ariaLabel="Пункт списка"
+                renderDisplay={(val) => <Marks text={val} />}
+                onChange={(text) =>
+                  patchStart((s) => ({
+                    ...s,
+                    bullets: {
+                      ...s.bullets,
+                      items: s.bullets.items.map((entry) => (entry.id === item.id ? { ...entry, text } : entry)),
+                    },
+                  }))
+                }
+                className="min-w-0 flex-1 break-words"
+              />
             </li>
           ))}
         </ul>
@@ -339,6 +429,9 @@ function Copy({
       <div className={ctaRow(sideBySide, centered, compact, editorial)}>
         <QuizCtaButton
           label={start.ctaText || dict.startCta}
+          rawLabel={start.ctaText}
+          editable={editable}
+          onLabelChange={(ctaText) => patchStart((s) => ({ ...s, ctaText }))}
           accent={palette.accent}
           radius={palette.radius}
           animation={start.ctaAnimation}
@@ -347,16 +440,58 @@ function Copy({
           onClick={onStart}
         />
         {gifts.length === 1 && !centered ? (
-          <GiftCard gift={gifts[0]!} dark={tone.dark} locked label={schema.giftsConfig.sectionLabel} width={compact ? "full" : "aside"} language={lang} />
+          <GiftCard
+            gift={gifts[0]!}
+            dark={tone.dark}
+            locked
+            label={schema.giftsConfig.sectionLabel}
+            width={compact ? "full" : "aside"}
+            language={lang}
+            editable={editable}
+            onLabelChange={(sectionLabel) => patchGifts((g) => ({ ...g, sectionLabel }))}
+            onGiftChange={(patch) =>
+              patchGifts((g) => ({
+                ...g,
+                items: g.items.map((entry) => (entry.id === gifts[0]!.id ? { ...entry, ...patch } : entry)),
+              }))
+            }
+          />
         ) : null}
       </div>
-      {start.ctaMicroText.show && start.ctaMicroText.text ? (
-        <p className="mt-2 break-words text-[11px]" style={{ color: tone.muted }}><span>{liveMicro(start.ctaMicroText.text, schema.steps.length, lang)}</span></p>
+      {start.ctaMicroText.show && (start.ctaMicroText.text || editable) ? (
+        <p className="mt-2 break-words text-[11px]" style={{ color: tone.muted }}>
+          <InlineEditableText
+            inline
+            editable={editable}
+            value={start.ctaMicroText.text}
+            placeholder="Подпись под кнопкой..."
+            ariaLabel="Подпись под кнопкой"
+            renderDisplay={(val) => liveMicro(val, schema.steps.length, lang)}
+            onChange={(text) => patchStart((s) => ({ ...s, ctaMicroText: { ...s.ctaMicroText, text } }))}
+          />
+        </p>
       ) : null}
       {trust && !trustOnTop ? <div className={`mt-5 flex ${centered ? "justify-center" : ""}`}>{trust}</div> : null}
       {gifts.length > 1 || (gifts.length === 1 && centered) ? (
         <div className={`mt-3 min-w-0 ${compact || editorial ? "grid gap-2 @min-[1200px]/stage:grid-cols-2" : gifts.length > 2 ? "grid grid-cols-3 gap-2" : "grid grid-cols-2 gap-2"}`}>
-          {gifts.map((gift) => <GiftCard key={gift.id} gift={gift} dark={tone.dark} locked label={schema.giftsConfig.sectionLabel} language={lang} />)}
+          {gifts.map((gift) => (
+            <GiftCard
+              key={gift.id}
+              gift={gift}
+              dark={tone.dark}
+              locked
+              label={schema.giftsConfig.sectionLabel}
+              language={lang}
+              editable={editable}
+              onLabelChange={(sectionLabel) => patchGifts((g) => ({ ...g, sectionLabel }))}
+              onGiftChange={(patch) =>
+                patchGifts((g) => ({
+                  ...g,
+                  items: g.items.map((entry) => (entry.id === gift.id ? { ...entry, ...patch } : entry)),
+                }))
+              }
+            />
+          ))}
         </div>
       ) : null}
     </div>
@@ -369,36 +504,64 @@ function BrandMark({
   siteTitle,
   className,
   light,
+  editable = false,
+  onNameChange,
 }: {
   start: QuizSchema["startScreen"];
   theme: ThemeConfig;
   siteTitle: string;
   className?: string;
   light?: boolean;
+  editable?: boolean;
+  onNameChange?: (name: string) => void;
 }) {
   if (!start.brand.show) return null;
   const logo = start.brand.logoUrl || theme.logoUrl;
   const name = stripMarkers(start.brand.name || siteTitle);
-  if (!logo && !name) return null;
+  if (!logo && !name && !editable) return null;
   return (
     <div className={`flex max-w-full items-center ${className ?? ""} ${light ? "absolute" : ""}`}>
       {logo ? (
         <img src={logo} alt={name || "Logo"} className="max-h-8 w-auto max-w-full object-contain sm:max-h-9" />
       ) : (
-        <span className="text-xs font-medium tracking-wide" style={light ? { color: "#F4F4F5" } : undefined}>{name}</span>
+        <InlineEditableText
+          inline
+          editable={editable && Boolean(onNameChange)}
+          value={start.brand.name ?? siteTitle}
+          placeholder="Название бренда"
+          ariaLabel="Название бренда"
+          renderDisplay={(val) => stripMarkers(val || siteTitle)}
+          onChange={onNameChange}
+          className="text-xs font-medium tracking-wide"
+          style={light ? { color: "#F4F4F5" } : undefined}
+        />
       )}
     </div>
   );
 }
 
-function trustVisible(start: QuizSchema["startScreen"]) {
-  return start.trustBadge.show && Boolean(start.trustBadge.primaryText);
+function trustVisible(start: QuizSchema["startScreen"], editable = false) {
+  return start.trustBadge.show && (Boolean(start.trustBadge.primaryText) || editable);
 }
 
-function TrustBadge({ start, theme }: { start: QuizSchema["startScreen"]; theme: ThemeConfig }) {
+function TrustBadge({
+  start,
+  theme,
+  editable = false,
+  onPrimaryChange,
+  onSecondaryChange,
+  onRatingChange,
+}: {
+  start: QuizSchema["startScreen"];
+  theme: ThemeConfig;
+  editable?: boolean;
+  onPrimaryChange?: (next: string) => void;
+  onSecondaryChange?: (next: string) => void;
+  onRatingChange?: (next: string) => void;
+}) {
   const tone = startInk(theme);
   const variant = start.trustBadgeVariant;
-  const secondary = start.trustBadge.secondaryText;
+  const secondary = start.trustBadge.secondaryText ?? "";
   return (
     <div className="inline-flex max-w-full items-center gap-2.5">
       {variant === "avatars" || variant === "brands" ? <FaceStack start={start} theme={theme} kind={variant} /> : null}
@@ -406,12 +569,39 @@ function TrustBadge({ start, theme }: { start: QuizSchema["startScreen"]; theme:
       {variant === "dot" ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: "#34D399", boxShadow: "0 0 0 4px rgba(52,211,153,0.22)" }} /> : null}
       <span className="min-w-0 text-left">
         <span className="block text-[13px] font-medium leading-4" style={{ color: tone.fg }}>
-          {variant === "rating" ? <span className="mr-1.5 font-semibold">{start.trustBadgeRating || "4.9"}</span> : null}
-          <Marks text={start.trustBadge.primaryText} />
+          {variant === "rating" ? (
+            <InlineEditableText
+              inline
+              editable={editable}
+              value={start.trustBadgeRating || "4.9"}
+              maxLength={8}
+              placeholder="4.9"
+              ariaLabel="Рейтинг"
+              onChange={onRatingChange}
+              className="mr-1.5 font-semibold"
+            />
+          ) : null}
+          <InlineEditableText
+            inline
+            editable={editable}
+            value={start.trustBadge.primaryText}
+            placeholder="Основная строка бейджа..."
+            ariaLabel="Основная строка бейджа доверия"
+            renderDisplay={(val) => <Marks text={val} />}
+            onChange={onPrimaryChange}
+          />
         </span>
-        {secondary ? (
+        {secondary || editable ? (
           <span className="mt-0.5 block text-[12px] leading-4" style={{ color: tone.fg, opacity: 0.65 }}>
-            <Marks text={secondary} />
+            <InlineEditableText
+              inline
+              editable={editable}
+              value={secondary}
+              placeholder="Вторая строка..."
+              ariaLabel="Вторая строка бейджа доверия"
+              renderDisplay={(val) => <Marks text={val} />}
+              onChange={onSecondaryChange}
+            />
           </span>
         ) : null}
       </span>
@@ -463,17 +653,77 @@ function FaceStack({ start, theme, kind }: { start: QuizSchema["startScreen"]; t
 
 const BRAND_MARKS = ["A", "N", "S", "K"];
 
-export function GiftCard({ gift, dark, locked, action, label, channel = "page", width = "full", language = "ru" }: { gift: QuizGift; dark: boolean; locked?: boolean; action?: boolean; label?: string; channel?: DeliveryChannel; width?: "full" | "aside"; language?: SiteLanguage }) {
+export function GiftCard({
+  gift,
+  dark,
+  locked,
+  action,
+  label,
+  channel = "page",
+  width = "full",
+  language = "ru",
+  editable = false,
+  onLabelChange,
+  onGiftChange,
+}: {
+  gift: QuizGift;
+  dark: boolean;
+  locked?: boolean;
+  action?: boolean;
+  label?: string;
+  channel?: DeliveryChannel;
+  width?: "full" | "aside";
+  language?: SiteLanguage;
+  editable?: boolean;
+  onLabelChange?: (next: string) => void;
+  onGiftChange?: (patch: Partial<QuizGift>) => void;
+}) {
   const direct = action && channel === "page";
   const aside = width === "aside";
   return (
     <div className={aside ? "inline-flex w-full min-w-0 max-w-full items-center gap-3.5 rounded-2xl px-4 py-2.5 backdrop-blur-md sm:w-fit sm:max-w-[340px]" : "flex min-w-0 items-center gap-3 rounded-2xl px-3 py-2 backdrop-blur-md"} style={glass(dark)}>
       <Cover gift={gift} dark={dark} />
       <div className={aside ? "min-w-0" : "min-w-0 flex-1"}>
-        {label ? <p className="mb-1 text-[10px] uppercase tracking-[0.08em] opacity-55"><span>{label}</span></p> : null}
-        <p className="truncate text-xs font-medium"><span>{gift.title}</span></p>
-        {gift.subtitle ? <p className="truncate text-[11px] opacity-70"><span>{gift.subtitle}</span></p> : null}
-        {direct ? <GiftAction gift={gift} language={language} /> : null}
+        {label || (editable && onLabelChange) ? (
+          <p className="mb-1 text-[10px] uppercase tracking-[0.08em] opacity-55">
+            <InlineEditableText
+              inline
+              editable={editable && Boolean(onLabelChange)}
+              value={label ?? ""}
+              placeholder="Заголовок бонуса..."
+              ariaLabel="Заголовок блока бонусов"
+              onChange={onLabelChange}
+            />
+          </p>
+        ) : null}
+        <p className={`${editable ? "" : "truncate "}text-xs font-medium`}>
+          <InlineEditableText
+            editable={editable && Boolean(onGiftChange)}
+            value={gift.title}
+            placeholder="Название бонуса..."
+            ariaLabel="Название бонуса"
+            onChange={(title) => onGiftChange?.({ title })}
+          />
+        </p>
+        {gift.subtitle || (editable && onGiftChange) ? (
+          <p className={`${editable ? "" : "truncate "}text-[11px] opacity-70`}>
+            <InlineEditableText
+              editable={editable && Boolean(onGiftChange)}
+              value={gift.subtitle}
+              placeholder="Короткое описание..."
+              ariaLabel="Описание бонуса"
+              onChange={(subtitle) => onGiftChange?.({ subtitle })}
+            />
+          </p>
+        ) : null}
+        {direct ? (
+          <GiftAction
+            gift={gift}
+            language={language}
+            editable={editable && Boolean(onGiftChange)}
+            onActionLabelChange={(actionLabel) => onGiftChange?.({ actionLabel })}
+          />
+        ) : null}
       </div>
       {locked ? <Lock size={13} strokeWidth={1.5} className="shrink-0 opacity-70" /> : <GiftMark gift={gift} channel={channel} />}
     </div>
@@ -491,9 +741,34 @@ function Cover({ gift, dark }: { gift: QuizGift; dark: boolean }) {
   );
 }
 
-function GiftAction({ gift, language }: { gift: QuizGift; language: SiteLanguage }) {
+function GiftAction({
+  gift,
+  language,
+  editable = false,
+  onActionLabelChange,
+}: {
+  gift: QuizGift;
+  language: SiteLanguage;
+  editable?: boolean;
+  onActionLabelChange?: (next: string) => void;
+}) {
   const dict = getSiteDictionary(language);
   if (gift.type === "file" && gift.fileUrl) {
+    if (editable && onActionLabelChange) {
+      return (
+        <span className="mt-1 inline-flex text-[11px] font-medium underline underline-offset-2">
+          <InlineEditableText
+            inline
+            editable
+            value={gift.actionLabel}
+            placeholder={dict.downloadFile}
+            ariaLabel="Текст кнопки файла"
+            renderDisplay={(val) => val || dict.downloadFile}
+            onChange={onActionLabelChange}
+          />
+        </span>
+      );
+    }
     return (
       <a className="mt-1 inline-flex text-[11px] font-medium underline underline-offset-2" href={gift.fileUrl} download={gift.fileName || undefined} target="_blank" rel="noreferrer">
         <span>{gift.actionLabel || dict.downloadFile}</span>
@@ -501,6 +776,21 @@ function GiftAction({ gift, language }: { gift: QuizGift; language: SiteLanguage
     );
   }
   if (gift.type === "link" && gift.actionUrl) {
+    if (editable && onActionLabelChange) {
+      return (
+        <span className="mt-1 inline-flex text-[11px] font-medium underline underline-offset-2">
+          <InlineEditableText
+            inline
+            editable
+            value={gift.actionLabel}
+            placeholder={dict.openCatalog}
+            ariaLabel="Текст кнопки ссылки"
+            renderDisplay={(val) => val || dict.openCatalog}
+            onChange={onActionLabelChange}
+          />
+        </span>
+      );
+    }
     return (
       <a className="mt-1 inline-flex text-[11px] font-medium underline underline-offset-2" href={gift.actionUrl} target="_blank" rel="noreferrer">
         <span>{gift.actionLabel || dict.openCatalog}</span>
@@ -510,7 +800,16 @@ function GiftAction({ gift, language }: { gift: QuizGift; language: SiteLanguage
   return null;
 }
 
-export function UnlockedGifts({ schema, palette }: { schema: QuizSchema; palette: QuizPalette }) {
+export function UnlockedGifts({
+  schema,
+  palette,
+  onSchemaChange,
+}: {
+  schema: QuizSchema;
+  palette: QuizPalette;
+  onSchemaChange?: (updater: QuizSchema | ((current: QuizSchema) => QuizSchema)) => void;
+}) {
+  const editable = Boolean(onSchemaChange);
   const lang = normalizeSiteLanguage(schema.language);
   const dict = getSiteDictionary(lang);
   const config = schema.giftsConfig;
@@ -531,7 +830,21 @@ export function UnlockedGifts({ schema, palette }: { schema: QuizSchema; palette
       </p>
       {channel === "email" ? (
         <p className="mb-3 rounded-2xl px-3 py-3 text-sm leading-6" style={glass(dark)}>
-          <span>{config.emailNote?.trim() || dict.deliveryEmailFallback}</span>
+          <InlineEditableText
+            multiline
+            editable={editable}
+            maxLength={180}
+            value={config.emailNote ?? ""}
+            placeholder={dict.deliveryEmailFallback}
+            ariaLabel="Текст уведомления на email"
+            renderDisplay={(val) => val.trim() || dict.deliveryEmailFallback}
+            onChange={(val) =>
+              onSchemaChange?.((current) => ({
+                ...current,
+                giftsConfig: { ...current.giftsConfig, emailNote: val.slice(0, 180) || null },
+              }))
+            }
+          />
         </p>
       ) : null}
       {channel === "messenger" && !messenger ? (
@@ -541,11 +854,40 @@ export function UnlockedGifts({ schema, palette }: { schema: QuizSchema; palette
       ) : null}
       {gifts.length > 0 ? (
         <div className="grid gap-2">
-          {gifts.map((gift) => <GiftCard key={gift.id} gift={gift} dark={dark} channel={channel} action={channel === "page"} language={lang} />)}
+          {gifts.map((gift) => (
+            <GiftCard
+              key={gift.id}
+              gift={gift}
+              dark={dark}
+              channel={channel}
+              action={channel === "page"}
+              language={lang}
+              editable={editable}
+              onGiftChange={
+                onSchemaChange
+                  ? (patch) =>
+                      onSchemaChange((current) => ({
+                        ...current,
+                        giftsConfig: {
+                          ...current.giftsConfig,
+                          items: current.giftsConfig.items.map((entry) => (entry.id === gift.id ? { ...entry, ...patch } : entry)),
+                        },
+                      }))
+                  : undefined
+              }
+            />
+          ))}
         </div>
       ) : null}
       {channel === "messenger" && messenger ? (
-        <a className="mt-3 inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold text-[#fff]" href={messenger} target="_blank" rel="noreferrer" style={{ background: palette.accent }}>
+        <a
+          className="mt-3 inline-flex h-11 items-center gap-2 rounded-xl px-4 text-sm font-semibold text-[#fff]"
+          href={messenger}
+          target="_blank"
+          rel="noreferrer"
+          style={{ background: palette.accent }}
+          onClick={editable ? (event) => event.preventDefault() : undefined}
+        >
           <span>{dict.openMessenger}</span>
           <ArrowUpRight size={16} strokeWidth={1.75} />
         </a>

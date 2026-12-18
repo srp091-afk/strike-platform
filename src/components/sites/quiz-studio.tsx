@@ -671,6 +671,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
                     compact={device === "mobile"}
                     embedded
                     calcPreview={screen === "lead" && !walk ? calcPreview : 0}
+                    onSchemaChange={walk ? undefined : setDraft}
                   />
                 </div>
               </div>

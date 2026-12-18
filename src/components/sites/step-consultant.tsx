@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Pause, Play, Volume2, VolumeX, X } from "lucide-react";
 
+import { InlineEditableText } from "@/components/sites/inline-editable-text";
 import { AI_AVATARS, consultantPortrait, findAvatar } from "@/lib/sites/ai-avatars";
 import { getSiteDictionary, type SiteLanguage } from "@/lib/sites/i18n";
 import type { ConsultantMode, QuizConsultant, QuizStep, StepHelper, ThemePreset } from "@/lib/sites/quiz-schema";
@@ -93,6 +94,11 @@ export function ConsultantHost({
   variant,
   tone,
   language = "ru",
+  editable = false,
+  maxTextLength = 180,
+  onTextChange,
+  onNameChange,
+  onRoleChange,
 }: {
   resolved: ResolvedConsultant;
   palette: QuizPalette;
@@ -102,12 +108,32 @@ export function ConsultantHost({
   variant: "card" | "bubble";
   tone: NoteTone;
   language?: SiteLanguage;
+  editable?: boolean;
+  maxTextLength?: number;
+  onTextChange?: (next: string) => void;
+  onNameChange?: (next: string) => void;
+  onRoleChange?: (next: string) => void;
 }) {
   if (variant === "bubble") {
     if (resolved.mode !== "video") return null;
     return <VideoBubble resolved={resolved} palette={palette} framed={framed} stepId={stepId} language={language} />;
   }
-  return <StepConsultantWidget resolved={resolved} palette={palette} compact={compact} framed={framed} stepId={stepId} tone={tone} language={language} />;
+  return (
+    <StepConsultantWidget
+      resolved={resolved}
+      palette={palette}
+      compact={compact}
+      framed={framed}
+      stepId={stepId}
+      tone={tone}
+      language={language}
+      editable={editable}
+      maxTextLength={maxTextLength}
+      onTextChange={onTextChange}
+      onNameChange={onNameChange}
+      onRoleChange={onRoleChange}
+    />
+  );
 }
 
 export function StepConsultantWidget({
@@ -118,6 +144,11 @@ export function StepConsultantWidget({
   stepId,
   tone,
   language = "ru",
+  editable = false,
+  maxTextLength = 180,
+  onTextChange,
+  onNameChange,
+  onRoleChange,
 }: {
   resolved: ResolvedConsultant;
   palette: QuizPalette;
@@ -126,30 +157,122 @@ export function StepConsultantWidget({
   stepId: string;
   tone: NoteTone;
   language?: SiteLanguage;
+  editable?: boolean;
+  maxTextLength?: number;
+  onTextChange?: (next: string) => void;
+  onNameChange?: (next: string) => void;
+  onRoleChange?: (next: string) => void;
 }) {
   void framed;
-  return <Editorial resolved={resolved} palette={palette} compact={compact} stepId={stepId} tone={tone} language={language} />;
+  return (
+    <Editorial
+      resolved={resolved}
+      palette={palette}
+      compact={compact}
+      stepId={stepId}
+      tone={tone}
+      language={language}
+      editable={editable}
+      maxTextLength={maxTextLength}
+      onTextChange={onTextChange}
+      onNameChange={onNameChange}
+      onRoleChange={onRoleChange}
+    />
+  );
 }
 
-export function ExpertSign({ consultant, palette }: { consultant: QuizConsultant; palette: QuizPalette }) {
+export function ExpertSign({
+  consultant,
+  palette,
+  editable = false,
+  onNameChange,
+  onRoleChange,
+}: {
+  consultant: QuizConsultant;
+  palette: QuizPalette;
+  editable?: boolean;
+  onNameChange?: (next: string) => void;
+  onRoleChange?: (next: string) => void;
+}) {
   const name = consultant.name.trim();
   const role = consultant.role.trim();
-  if (!consultant.enabled || !consultant.showOnLeadScreen || (!name && !role)) return null;
+  if (!consultant.enabled || !consultant.showOnLeadScreen || (!name && !role && !editable)) return null;
   return (
     <div className="mt-6 flex items-center gap-3">
       <Face name={name || role} src={consultantPortrait(consultant)} size={32} palette={palette} />
-      <p className="min-w-0 text-[13px] leading-4">
-        {name ? <span className="block font-medium">{name}</span> : null}
-        {role ? <span className={`${name ? "mt-0.5 " : ""}block text-[11px]`} style={{ color: palette.muted }}>{role}</span> : null}
+      <p className="min-w-0 flex-1 text-[13px] leading-4">
+        {name || (editable && onNameChange) ? (
+          <InlineEditableText
+            editable={editable && Boolean(onNameChange)}
+            value={consultant.name}
+            maxLength={60}
+            placeholder="Имя эксперта"
+            ariaLabel="Имя эксперта"
+            onChange={onNameChange}
+            className="block font-medium"
+          />
+        ) : null}
+        {role || (editable && onRoleChange) ? (
+          <InlineEditableText
+            editable={editable && Boolean(onRoleChange)}
+            value={consultant.role}
+            maxLength={80}
+            placeholder="Должность / подпись"
+            ariaLabel="Должность эксперта"
+            onChange={onRoleChange}
+            className={`${name || (editable && onNameChange) ? "mt-0.5 " : ""}block text-[11px]`}
+            style={{ color: palette.muted }}
+          />
+        ) : null}
       </p>
     </div>
   );
 }
 
-function Editorial({ resolved, palette, compact, stepId, tone, language }: { resolved: ResolvedConsultant; palette: QuizPalette; compact: boolean; stepId: string; tone: NoteTone; language: SiteLanguage }) {
+function Editorial({
+  resolved,
+  palette,
+  compact,
+  stepId,
+  tone,
+  language,
+  editable = false,
+  maxTextLength = 180,
+  onTextChange,
+  onNameChange,
+  onRoleChange,
+}: {
+  resolved: ResolvedConsultant;
+  palette: QuizPalette;
+  compact: boolean;
+  stepId: string;
+  tone: NoteTone;
+  language: SiteLanguage;
+  editable?: boolean;
+  maxTextLength?: number;
+  onTextChange?: (next: string) => void;
+  onNameChange?: (next: string) => void;
+  onRoleChange?: (next: string) => void;
+}) {
   const dict = getSiteDictionary(language);
   const ink = NOTES[tone];
-  const copy = (
+  const canEditText = editable && Boolean(onTextChange);
+  const copy = canEditText ? (
+    <div key={stepId} className={compact ? "mt-2" : "mt-2 lg:mt-0"} style={{ animation: "quiz-note-in 220ms ease-out" }}>
+      <p className="break-words text-[14px] leading-[1.65]" style={{ color: ink.body }}>
+        <InlineEditableText
+          multiline
+          editable
+          value={resolved.text}
+          maxLength={maxTextLength}
+          placeholder={dict.consultantPlaceholder}
+          ariaLabel="Подсказка эксперта"
+          renderDisplay={(val) => <Rich text={val} body={ink.body} strong={ink.strong} />}
+          onChange={onTextChange}
+        />
+      </p>
+    </div>
+  ) : (
     <div key={stepId} className={compact ? "mt-2" : "mt-2 lg:mt-0"} style={{ animation: "quiz-note-in 220ms ease-out" }}>
       {resolved.placeholder ? (
         <p className="break-words text-[14px] italic leading-[1.65]" style={{ color: ink.placeholder }}><span>{dict.consultantPlaceholder}</span></p>
@@ -161,34 +284,83 @@ function Editorial({ resolved, palette, compact, stepId, tone, language }: { res
   const video = resolved.mode === "video" ? (
     <PortraitVideo src={resolved.videoUrl} poster={resolved.poster} stepId={stepId} language={language} className={compact ? "mt-3 aspect-video w-full max-w-[160px]" : "mt-3 aspect-video w-full max-w-[160px] lg:mb-5 lg:mt-0 lg:aspect-[4/5] lg:max-w-[220px]"} />
   ) : null;
+  const showByline = Boolean(resolved.portrait || resolved.name || resolved.role || (editable && (onNameChange || onRoleChange)));
   return (
     <aside className={`flex min-w-0 flex-col ${compact ? "" : "lg:border-l lg:py-1 lg:pl-7"}`} style={compact ? undefined : { borderColor: ink.line }}>
       <p className={`mb-3 text-[10.5px] font-medium uppercase tracking-[0.14em] ${compact ? "hidden" : "hidden lg:block"}`} style={{ color: ink.label }}><span>{dict.consultantLabel}</span></p>
       {video}
-      {resolved.placeholder || resolved.text ? copy : null}
-      {resolved.portrait || resolved.name || resolved.role ? (
+      {canEditText || resolved.placeholder || resolved.text ? copy : null}
+      {showByline ? (
         <div className={compact ? "order-first" : "order-first lg:order-none"}>
-          <Byline resolved={resolved} palette={palette} ink={ink} compact={compact} />
+          <Byline
+            resolved={resolved}
+            palette={palette}
+            ink={ink}
+            compact={compact}
+            editable={editable}
+            onNameChange={onNameChange}
+            onRoleChange={onRoleChange}
+          />
         </div>
       ) : null}
     </aside>
   );
 }
 
-function Byline({ resolved, palette, ink, compact }: { resolved: ResolvedConsultant; palette: QuizPalette; ink: (typeof NOTES)["dark"]; compact: boolean }) {
+function Byline({
+  resolved,
+  palette,
+  ink,
+  compact,
+  editable = false,
+  onNameChange,
+  onRoleChange,
+}: {
+  resolved: ResolvedConsultant;
+  palette: QuizPalette;
+  ink: (typeof NOTES)["dark"];
+  compact: boolean;
+  editable?: boolean;
+  onNameChange?: (next: string) => void;
+  onRoleChange?: (next: string) => void;
+}) {
   const name = resolved.name.trim();
   const role = resolved.role.trim();
-  if (!resolved.portrait && !name && !role) return null;
+  const canEditName = editable && Boolean(onNameChange);
+  const canEditRole = editable && Boolean(onRoleChange);
+  if (!resolved.portrait && !name && !role && !canEditName && !canEditRole) return null;
   return (
     <div className={compact ? "flex items-center gap-2.5" : "flex items-center gap-2.5 lg:mt-5 lg:gap-3"}>
       <span className={`relative block shrink-0 ${compact ? "h-7 w-7" : "h-7 w-7 lg:h-10 lg:w-10"}`}>
         <Face name={name || role} src={resolved.portrait} size={28} palette={palette} ring={ink.ring} fill />
         <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500" style={{ boxShadow: `0 0 0 2px ${palette.bg}` }} />
       </span>
-      {name || role ? (
-        <p className="min-w-0">
-          {name ? <span className="block truncate text-[13px] font-medium leading-4" style={{ color: ink.name }}>{name}</span> : null}
-          {role ? <span className={`${name ? "mt-0.5 " : ""}block truncate text-[11.5px] leading-4`} style={{ color: ink.role }}>{role}</span> : null}
+      {name || role || canEditName || canEditRole ? (
+        <p className="min-w-0 flex-1">
+          {name || canEditName ? (
+            <InlineEditableText
+              editable={canEditName}
+              value={resolved.name}
+              maxLength={60}
+              placeholder="Имя эксперта"
+              ariaLabel="Имя эксперта"
+              onChange={onNameChange}
+              className={`block text-[13px] font-medium leading-4 ${canEditName ? "" : "truncate"}`}
+              style={{ color: ink.name }}
+            />
+          ) : null}
+          {role || canEditRole ? (
+            <InlineEditableText
+              editable={canEditRole}
+              value={resolved.role}
+              maxLength={80}
+              placeholder="Должность / подпись"
+              ariaLabel="Должность эксперта"
+              onChange={onRoleChange}
+              className={`${name || canEditName ? "mt-0.5 " : ""}block text-[11.5px] leading-4 ${canEditRole ? "" : "truncate"}`}
+              style={{ color: ink.role }}
+            />
+          ) : null}
         </p>
       ) : null}
     </div>

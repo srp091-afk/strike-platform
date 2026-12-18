@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import { adaptContactCta, resolveMessengerOptions } from "@/lib/sites/contact-channels";
+import { adaptContactCta, defaultMessengerOptions, resolveMessengerOptions, sameMessengerOptions } from "@/lib/sites/contact-channels";
 import {
   formatLocalizedBytes,
   formatLocalizedDate,
@@ -14,7 +14,7 @@ import {
   type SiteLanguage,
 } from "@/lib/sites/i18n";
 import { contrastInk, quizPalette } from "@/lib/sites/theme";
-import { resolveCalculating, stepAllowsMultiple, stepShowsCards, type FileAccept, type QuizSchema, type QuizStep, type ThemeConfig } from "@/lib/sites/quiz-schema";
+import { resolveCalculating, stepAllowsMultiple, stepShowsCards, type FileAccept, type QuizConsultant, type QuizGift, type QuizSchema, type QuizStep, type ThemeConfig } from "@/lib/sites/quiz-schema";
 import { computeQuizResult } from "@/lib/sites/quiz-calculator";
 import { CalculationLoader, ResultPreviewCard } from "@/components/sites/result-preview";
 import { ConsultantHost, ExpertSign, noteTone, resolveConsultant } from "@/components/sites/step-consultant";
@@ -22,6 +22,7 @@ import { answerAcceptAttribute, answerFileSpec, answerFormatLine, ANSWER_FILE_LI
 import { ArrowLeft, Calendar, Check, FileText, Gift, Loader2, Lock, UploadCloud, X } from "lucide-react";
 
 import { QuizCtaButton } from "@/components/sites/cta-button";
+import { InlineEditableText } from "@/components/sites/inline-editable-text";
 import { QuizSiteFooter } from "@/components/sites/quiz-footer";
 import { StartScreen, UnlockedGifts } from "@/components/sites/start-screen";
 
@@ -40,6 +41,7 @@ export function QuizRunner({
   compact = false,
   embedded = false,
   calcPreview = 0,
+  onSchemaChange,
 }: {
   schema: QuizSchema;
   theme: ThemeConfig;
@@ -52,7 +54,9 @@ export function QuizRunner({
   compact?: boolean;
   embedded?: boolean;
   calcPreview?: number;
+  onSchemaChange?: (updater: QuizSchema | ((current: QuizSchema) => QuizSchema)) => void;
 }) {
+  const editable = Boolean(onSchemaChange);
   const language = normalizeSiteLanguage(schema.language);
   const dir = getSiteDirection(language);
   const dict = getSiteDictionary(language);
@@ -216,27 +220,97 @@ export function QuizRunner({
     setPhase("thanks");
   }
 
+  function patchStep(stepId: string, updater: (currentStep: QuizStep) => QuizStep) {
+    onSchemaChange?.((current) => ({
+      ...current,
+      steps: current.steps.map((item) => (item.id === stepId ? updater(item) : item)),
+    }));
+  }
+
+  function patchConsultant(patch: Partial<QuizConsultant>) {
+    onSchemaChange?.((current) => ({
+      ...current,
+      consultant: { ...current.consultant, ...patch },
+    }));
+  }
+
+  function patchLead(patch: Partial<QuizSchema["leadScreen"]>) {
+    onSchemaChange?.((current) => ({
+      ...current,
+      leadScreen: { ...current.leadScreen, ...patch },
+    }));
+  }
+
+  function patchThanks(patch: Partial<QuizSchema["thankYouScreen"]>) {
+    onSchemaChange?.((current) => ({
+      ...current,
+      thankYouScreen: { ...current.thankYouScreen, ...patch },
+    }));
+  }
+
+  function patchGift(giftId: string, patch: Partial<QuizGift>) {
+    onSchemaChange?.((current) => ({
+      ...current,
+      giftsConfig: {
+        ...current.giftsConfig,
+        items: current.giftsConfig.items.map((item) => (item.id === giftId ? { ...item, ...patch } : item)),
+      },
+    }));
+  }
+
+  function patchChannelLabel(channelId: string, label: string) {
+    onSchemaChange?.((current) => {
+      const lang = normalizeSiteLanguage(current.language);
+      const currentOptions = resolveMessengerOptions(current.leadScreen, lang);
+      const nextOptions = currentOptions.map((item) =>
+        item.id === channelId ? { ...item, label: label.slice(0, 32) } : item,
+      );
+      const defaults = defaultMessengerOptions(lang);
+      const channelUpdate = sameMessengerOptions(nextOptions, defaults)
+        ? { messengerOptions: undefined, messengers: defaults.map((item) => item.id) }
+        : { messengerOptions: nextOptions, messengers: nextOptions.map((item) => item.id) };
+      return {
+        ...current,
+        leadScreen: { ...current.leadScreen, ...channelUpdate },
+      };
+    });
+  }
+
   const resolved = shownPhase === "step" && step ? resolveConsultant(schema.consultant, step, !live) : null;
   const tone = noteTone(theme.preset);
   const shellClass = `${embedded ? "relative flex min-h-full min-w-0 flex-1 flex-col overflow-x-clip" : "relative flex min-h-[100svh] flex-col overflow-x-clip"} quiz-canvas`;
   const canvas = canvasStyle(theme, palette);
   const foot = <QuizSiteFooter schema={schema} theme={theme} phase={shownPhase} embedded={embedded} hideBadge={hideBadge} siteSlug={siteSlug} />;
   const hasCustomFooter = schema.footer?.enabled === true;
-  function stage(screen: ReactNode) {
-    if (!embedded) return <div lang={language} dir={dir} className="@container/quiz overflow-x-clip">{screen}{hasCustomFooter || shownPhase === "start" ? foot : null}</div>;
+  function stage(screenNode: ReactNode) {
+    if (!embedded) return <div lang={language} dir={dir} className="@container/quiz overflow-x-clip">{screenNode}{hasCustomFooter || shownPhase === "start" ? foot : null}</div>;
     return (
       <div lang={language} dir={dir} className="@container/quiz relative h-full min-h-0 overflow-x-clip overflow-y-auto">
-        <div className="flex min-h-full flex-col">{screen}{hasCustomFooter || shownPhase === "start" ? foot : null}</div>
+        <div className="flex min-h-full flex-col">{screenNode}{hasCustomFooter || shownPhase === "start" ? foot : null}</div>
       </div>
     );
   }
   if (shownPhase === "start") {
     return stage(
       <div className={shellClass} style={canvas}>
-        <StartScreen schema={schema} theme={theme} siteTitle={siteTitle} compact={compact} framed={embedded} pinnedSplit={embedded && !compact} onStart={() => { setPhase("step"); if (live && siteId) void sendEvent(siteId, "quiz_start"); }} />
+        <StartScreen
+          schema={schema}
+          theme={theme}
+          siteTitle={siteTitle}
+          compact={compact}
+          framed={embedded}
+          pinnedSplit={embedded && !compact}
+          onStart={() => { setPhase("step"); if (live && siteId) void sendEvent(siteId, "quiz_start"); }}
+          onSchemaChange={onSchemaChange}
+        />
       </div>,
     );
   }
+
+  const firstGift = schema.giftsConfig.items[0];
+  const bonusTitle = schema.giftsConfig.showInProgress
+    ? schema.giftsConfig.items.map((item) => item.title.trim()).find(Boolean) ?? null
+    : null;
 
   const shell = (
     <div className={shellClass} style={canvas}>
@@ -253,7 +327,8 @@ export function QuizRunner({
             total={total}
             answer={answers[step.id]}
             palette={palette}
-            bonusTitle={schema.giftsConfig.showInProgress ? schema.giftsConfig.items.map((item) => item.title.trim()).find(Boolean) ?? null : null}
+            bonusTitle={bonusTitle}
+            onBonusTitleChange={editable && firstGift ? (nextTitle) => patchGift(firstGift.id, { title: nextTitle }) : undefined}
             onChoose={choose}
             siteId={siteId}
             dark={theme.preset === "dark_premium"}
@@ -269,6 +344,9 @@ export function QuizRunner({
             stepId={step.id}
             tone={tone}
             compact={compact}
+            editable={editable}
+            onStepChange={(updater) => patchStep(step.id, updater)}
+            onConsultantChange={patchConsultant}
           />
         ) : null}
         {shownPhase === "lead" && calculating ? (
@@ -289,6 +367,7 @@ export function QuizRunner({
             palette={palette}
             result={computed}
             compact={compact}
+            editable={editable}
             name={name}
             phone={phone}
             email={email}
@@ -301,10 +380,32 @@ export function QuizRunner({
             onMessenger={(value) => { channelPicked.current = true; setMessenger(value); }}
             onBack={() => { setCalculating(false); setPhase("step"); setIndex(Math.max(0, schema.steps.length - 1)); }}
             onSubmit={() => void submit()}
+            onLeadChange={patchLead}
+            onConsultantChange={patchConsultant}
+            onGiftChange={patchGift}
+            onChannelLabelChange={patchChannelLabel}
+            onPreviewTextChange={(patch) =>
+              onSchemaChange?.((current) => ({
+                ...current,
+                resultPreview: { ...current.resultPreview, ...patch },
+              }))
+            }
           />
           </div>
         ) : null}
-        {shownPhase === "thanks" ? <Thanks schema={schema} language={language} theme={theme} palette={palette} result={computed} compact={compact} /> : null}
+        {shownPhase === "thanks" ? (
+          <Thanks
+            schema={schema}
+            language={language}
+            theme={theme}
+            palette={palette}
+            result={computed}
+            compact={compact}
+            editable={editable}
+            onThanksChange={patchThanks}
+            onSchemaChange={onSchemaChange}
+          />
+        ) : null}
       </div>
       {!hasCustomFooter ? foot : null}
     </div>
@@ -318,7 +419,25 @@ const RAIL = {
   warm: { line: "rgba(28,25,23,0.09)", quiet: "rgba(28,25,23,0.55)", strong: "rgba(28,25,23,0.90)", chip: "rgba(28,25,23,0.04)", chipLine: "rgba(28,25,23,0.10)", track: "rgba(28,25,23,0.15)" },
 } as const;
 
-function StepRail({ index, total, bonusTitle, palette, tone, language }: { index: number; total: number; bonusTitle: string | null; palette: ReturnType<typeof quizPalette>; tone: ReturnType<typeof noteTone>; language: SiteLanguage }) {
+function StepRail({
+  index,
+  total,
+  bonusTitle,
+  palette,
+  tone,
+  language,
+  editable = false,
+  onBonusTitleChange,
+}: {
+  index: number;
+  total: number;
+  bonusTitle: string | null;
+  palette: ReturnType<typeof quizPalette>;
+  tone: ReturnType<typeof noteTone>;
+  language: SiteLanguage;
+  editable?: boolean;
+  onBonusTitleChange?: (next: string) => void;
+}) {
   const dict = getSiteDictionary(language);
   const ink = RAIL[tone];
   const last = index >= total - 1;
@@ -341,7 +460,16 @@ function StepRail({ index, total, bonusTitle, palette, tone, language }: { index
           <Icon size={13} strokeWidth={1.75} className="shrink-0" color={palette.accent} style={{ opacity: last ? 1 : 0.8 }} />
           <p className="min-w-0 break-words text-[12px] leading-4">
             <span style={{ color: ink.quiet }}>{prefix}</span>
-            <span className="font-medium" style={{ color: ink.strong }}>{bonusTitle}</span>
+            <InlineEditableText
+              inline
+              editable={editable && Boolean(onBonusTitleChange)}
+              value={bonusTitle}
+              placeholder="Название бонуса..."
+              ariaLabel="Название бонуса"
+              onChange={onBonusTitleChange}
+              className="font-medium"
+              style={{ color: ink.strong }}
+            />
           </p>
           <span className="hidden h-1 w-8 shrink-0 overflow-hidden rounded-full @min-[640px]/quiz:block" aria-hidden="true" style={{ background: ink.track }}>
             <span className="block h-full rounded-full" style={{ width: `${done}%`, background: palette.accent }} />
@@ -360,6 +488,7 @@ function Question(props: {
   answer?: Answer;
   palette: ReturnType<typeof quizPalette>;
   bonusTitle: string | null;
+  onBonusTitleChange?: (next: string) => void;
   siteId?: string;
   dark: boolean;
   onChoose: (id: string, advance: boolean) => void;
@@ -375,8 +504,12 @@ function Question(props: {
   stepId: string;
   tone: ReturnType<typeof noteTone>;
   compact: boolean;
+  editable?: boolean;
+  onStepChange?: (updater: (currentStep: QuizStep) => QuizStep) => void;
+  onConsultantChange?: (patch: Partial<QuizConsultant>) => void;
 }) {
   const { step, palette, language } = props;
+  const editable = Boolean(props.editable && props.onStepChange);
   const dict = getSiteDictionary(language);
   const selected = new Set(props.answer?.optionIds ?? []);
   const multiple = stepAllowsMultiple(step);
@@ -386,43 +519,176 @@ function Question(props: {
   const filled = step.type === "file" ? Boolean(props.answer?.file?.url) : step.type === "date" ? dateComplete(step, props.answer) : false;
   const skip = manual && !step.required && !filled;
   const note = props.consultant ? (
-    <ConsultantHost resolved={props.consultant} palette={palette} compact={props.compact} framed={props.framed} stepId={props.stepId} variant="card" tone={props.tone} language={language} />
+    <ConsultantHost
+      resolved={props.consultant}
+      palette={palette}
+      compact={props.compact}
+      framed={props.framed}
+      stepId={props.stepId}
+      variant="card"
+      tone={props.tone}
+      language={language}
+      editable={editable}
+      maxTextLength={step.helper.mode === "ai_avatar" ? 500 : 180}
+      onNameChange={props.onConsultantChange ? (name) => props.onConsultantChange!({ name: name.slice(0, 60) }) : undefined}
+      onRoleChange={props.onConsultantChange ? (role) => props.onConsultantChange!({ role: role.slice(0, 80) }) : undefined}
+      onTextChange={
+        props.onStepChange
+          ? (next) =>
+              props.onStepChange!((currentStep) => {
+                if (currentStep.helper.mode === "ai_avatar") {
+                  return {
+                    ...currentStep,
+                    helper: {
+                      ...currentStep.helper,
+                      aiAvatar: { ...currentStep.helper.aiAvatar, script: next.slice(0, 500) },
+                    },
+                  };
+                }
+                const value = next.slice(0, 180);
+                const follows =
+                  !currentStep.helper.aiAvatar.script.trim() ||
+                  currentStep.helper.aiAvatar.script === currentStep.helper.text ||
+                  currentStep.helper.aiAvatar.script.trim() === currentStep.helper.text.trim();
+                return {
+                  ...currentStep,
+                  expertTip: value,
+                  helper: {
+                    ...currentStep.helper,
+                    text: value,
+                    aiAvatar: {
+                      ...currentStep.helper.aiAvatar,
+                      script: follows ? value : currentStep.helper.aiAvatar.script,
+                    },
+                  },
+                };
+              })
+          : undefined
+      }
+    />
   ) : null;
   const wide = Boolean(note) && !props.compact;
   return (
     <div className="flex min-w-0 flex-1 flex-col">
-      <StepRail index={props.index} total={props.total} bonusTitle={props.bonusTitle} palette={palette} tone={props.tone} language={language} />
+      <StepRail
+        index={props.index}
+        total={props.total}
+        bonusTitle={props.bonusTitle}
+        palette={palette}
+        tone={props.tone}
+        language={language}
+        editable={editable}
+        onBonusTitleChange={props.onBonusTitleChange}
+      />
       <div className={wide ? "flex min-w-0 flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(220px,300px)] lg:items-start lg:gap-x-6" : "flex min-w-0 flex-col"}>
       <div className={wide ? "min-w-0 lg:col-start-1 lg:row-start-1" : "min-w-0"}>
-      <h2 className="break-words text-[26px] font-semibold tracking-tight @min-[640px]/quiz:text-3xl" style={{ lineHeight: 1.2 }}><span>{step.title}</span></h2>
-      {step.subtitle ? <p className="mt-3 break-words leading-6" style={{ color: palette.muted }}><span>{step.subtitle}</span></p> : null}
+      <h2 className="break-words text-[26px] font-semibold tracking-tight @min-[640px]/quiz:text-3xl" style={{ lineHeight: 1.2 }}>
+        <InlineEditableText
+          multiline
+          editable={editable}
+          value={step.title}
+          placeholder="Введите вопрос..."
+          ariaLabel="Заголовок вопроса"
+          onChange={(title) => props.onStepChange?.((currentStep) => ({ ...currentStep, title }))}
+        />
+      </h2>
+      {step.subtitle || editable ? (
+        <p className="mt-3 break-words leading-6" style={{ color: palette.muted }}>
+          <InlineEditableText
+            multiline
+            editable={editable}
+            value={step.subtitle}
+            placeholder="Добавить пояснение..."
+            ariaLabel="Пояснение к вопросу"
+            onChange={(subtitle) => props.onStepChange?.((currentStep) => ({ ...currentStep, subtitle }))}
+          />
+        </p>
+      ) : null}
       {multiple ? <p className="mt-2 text-xs font-medium" style={{ color: palette.muted }}><span>{dict.selectMultipleHint}</span></p> : null}
       </div>
       {note ? <div className={wide ? "mt-5 min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0" : "mt-5 min-w-0"}>{note}</div> : null}
       <div className={wide ? "min-w-0 lg:col-start-1 lg:row-start-2" : "min-w-0"}>
       <div className={note && !wide ? "mt-6" : "mt-8"}>
         {step.type === "text_input" ? (
-          <input value={props.answer?.text ?? ""} placeholder={step.placeholder} onChange={(event) => props.onText(event.target.value)} className="h-12 w-full border bg-transparent px-4 text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={{ borderColor: palette.line, borderRadius: palette.radius, color: palette.fg }} />
+          editable ? (
+            <div className="flex min-h-12 w-full items-center border px-4 text-[16px] @min-[640px]/quiz:text-[15px]" style={{ borderColor: palette.line, borderRadius: palette.radius, color: palette.fg }}>
+              <InlineEditableText
+                editable
+                value={step.placeholder}
+                placeholder="Плейсхолдер поля ввода..."
+                ariaLabel="Плейсхолдер поля ввода"
+                onChange={(placeholder) => props.onStepChange?.((currentStep) => ({ ...currentStep, placeholder }))}
+                className="w-full opacity-55"
+              />
+            </div>
+          ) : (
+            <input value={props.answer?.text ?? ""} placeholder={step.placeholder} onChange={(event) => props.onText(event.target.value)} className="h-12 w-full border bg-transparent px-4 text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={{ borderColor: palette.line, borderRadius: palette.radius, color: palette.fg }} />
+          )
         ) : null}
         {step.type === "range_slider" ? (
-          <label className="grid gap-3">
-            <span className="text-2xl font-semibold">{`${props.answer?.value ?? step.sliderConfig.defaultValue} ${step.sliderConfig.unit}`}</span>
-            <QuizRange
-              min={step.sliderConfig.min}
-              max={step.sliderConfig.max}
-              step={step.sliderConfig.step}
-              value={props.answer?.value ?? step.sliderConfig.defaultValue}
-              color={step.sliderColor || palette.accent}
-              track={palette.bg.toLowerCase() === "#0a0a0c" ? "rgba(255,255,255,0.15)" : "rgba(24,24,27,0.12)"}
-              onChange={props.onSlide}
-            />
-          </label>
+          editable ? (
+            <div className="grid gap-3">
+              <span className="inline-flex flex-wrap items-baseline gap-1.5 text-2xl font-semibold">
+                <span>{props.answer?.value ?? step.sliderConfig.defaultValue}</span>
+                <InlineEditableText
+                  inline
+                  editable
+                  value={step.sliderConfig.unit}
+                  placeholder="ед."
+                  ariaLabel="Единица измерения ползунка"
+                  onChange={(unit) =>
+                    props.onStepChange?.((currentStep) => ({
+                      ...currentStep,
+                      sliderConfig: { ...currentStep.sliderConfig, unit },
+                    }))
+                  }
+                />
+              </span>
+              <QuizRange
+                min={step.sliderConfig.min}
+                max={step.sliderConfig.max}
+                step={step.sliderConfig.step}
+                value={props.answer?.value ?? step.sliderConfig.defaultValue}
+                color={step.sliderColor || palette.accent}
+                track={palette.bg.toLowerCase() === "#0a0a0c" ? "rgba(255,255,255,0.15)" : "rgba(24,24,27,0.12)"}
+                onChange={props.onSlide}
+              />
+            </div>
+          ) : (
+            <label className="grid gap-3">
+              <span className="text-2xl font-semibold">{`${props.answer?.value ?? step.sliderConfig.defaultValue} ${step.sliderConfig.unit}`}</span>
+              <QuizRange
+                min={step.sliderConfig.min}
+                max={step.sliderConfig.max}
+                step={step.sliderConfig.step}
+                value={props.answer?.value ?? step.sliderConfig.defaultValue}
+                color={step.sliderColor || palette.accent}
+                track={palette.bg.toLowerCase() === "#0a0a0c" ? "rgba(255,255,255,0.15)" : "rgba(24,24,27,0.12)"}
+                onChange={props.onSlide}
+              />
+            </label>
+          )
         ) : null}
         {cards ? (
           <div className="@container/options">
             <div className={`grid grid-cols-2 gap-2.5 @min-[640px]/quiz:gap-3 ${props.consultant || props.compact ? "" : "@min-[680px]/options:grid-cols-3"}`}>
               {step.options.map((option) => (
-                <OptionCard key={option.id} label={option.label} imageUrl={option.imageUrl} active={selected.has(option.id)} multiple={multiple} palette={palette} onChoose={() => props.onChoose(option.id, !multiple)} />
+                <OptionCard
+                  key={option.id}
+                  label={option.label}
+                  imageUrl={option.imageUrl}
+                  active={selected.has(option.id)}
+                  multiple={multiple}
+                  palette={palette}
+                  onChoose={() => props.onChoose(option.id, !multiple)}
+                  editable={editable}
+                  onLabelChange={(label) =>
+                    props.onStepChange?.((currentStep) => ({
+                      ...currentStep,
+                      options: currentStep.options.map((entry) => (entry.id === option.id ? { ...entry, label } : entry)),
+                    }))
+                  }
+                />
               ))}
             </div>
           </div>
@@ -437,6 +703,17 @@ function Question(props: {
             dark={props.dark}
             onFile={props.onFile}
             onClear={props.onClearFile}
+            editable={editable}
+            onHintChange={(next) =>
+              props.onStepChange?.((currentStep) => {
+                if (!next.trim()) {
+                  const rest = { ...currentStep };
+                  delete rest.fileHint;
+                  return rest;
+                }
+                return { ...currentStep, fileHint: next };
+              })
+            }
           />
         ) : null}
         {step.type === "date" ? (
@@ -446,8 +723,49 @@ function Question(props: {
           <div className="grid gap-3">
             {step.options.map((option) => {
               const active = selected.has(option.id);
+              const optionStyle = { borderColor: active ? palette.accent : palette.line, background: active ? palette.card : "transparent", borderRadius: palette.radius };
+              if (editable) {
+                return (
+                  <div key={option.id} className="flex items-start gap-3 border px-4 py-4 text-left transition-colors" style={optionStyle}>
+                    <PickMark multiple={multiple} active={active} accent={palette.accent} line={palette.line} />
+                    <span className="min-w-0 flex-1">
+                      <InlineEditableText
+                        multiline
+                        editable
+                        value={option.label}
+                        placeholder="Вариант ответа..."
+                        ariaLabel="Вариант ответа"
+                        onChange={(label) =>
+                          props.onStepChange?.((currentStep) => ({
+                            ...currentStep,
+                            options: currentStep.options.map((entry) => (entry.id === option.id ? { ...entry, label } : entry)),
+                          }))
+                        }
+                        className="block break-words text-base font-medium"
+                      />
+                      {option.description ? (
+                        <InlineEditableText
+                          multiline
+                          editable
+                          value={option.description}
+                          placeholder="Описание варианта..."
+                          ariaLabel="Описание варианта"
+                          onChange={(description) =>
+                            props.onStepChange?.((currentStep) => ({
+                              ...currentStep,
+                              options: currentStep.options.map((entry) => (entry.id === option.id ? { ...entry, description } : entry)),
+                            }))
+                          }
+                          className="mt-1 block text-sm"
+                          style={{ color: palette.muted }}
+                        />
+                      ) : null}
+                    </span>
+                  </div>
+                );
+              }
               return (
-                <button key={option.id} type="button" onClick={() => props.onChoose(option.id, !multiple)} className="flex items-start gap-3 border px-4 py-4 text-left transition-colors" style={{ borderColor: active ? palette.accent : palette.line, background: active ? palette.card : "transparent", borderRadius: palette.radius }}>
+                <button key={option.id} type="button" onClick={() => props.onChoose(option.id, !multiple)} className="flex items-start gap-3 border px-4 py-4 text-left transition-colors" style={optionStyle}>
                   <PickMark multiple={multiple} active={active} accent={palette.accent} line={palette.line} />
                   <span className="min-w-0">
                     <span className="block break-words text-base font-medium">{option.label}</span>
@@ -459,7 +777,25 @@ function Question(props: {
           </div>
         ) : null}
       </div>
-      {props.consultant ? null : step.expertTip ? <p className="mt-4 text-sm" style={{ color: palette.muted }}><span>{step.expertTip}</span></p> : null}
+      {props.consultant ? null : step.expertTip ? (
+        <p className="mt-4 text-sm" style={{ color: palette.muted }}>
+          <InlineEditableText
+            multiline
+            editable={editable}
+            value={step.expertTip}
+            maxLength={180}
+            placeholder="Подсказка эксперта..."
+            ariaLabel="Подсказка эксперта"
+            onChange={(expertTip) =>
+              props.onStepChange?.((currentStep) => ({
+                ...currentStep,
+                expertTip,
+                helper: { ...currentStep.helper, text: expertTip },
+              }))
+            }
+          />
+        </p>
+      ) : null}
       {props.canBack || needsNext || manual ? (
         <div className={`mt-4 flex items-center gap-3 ${props.canBack && (needsNext || manual) ? "justify-between" : props.canBack ? "justify-start" : "justify-end"}`}>
           {props.canBack ? <QuietBack color={palette.fg} label={dict.back} onClick={props.onBack} /> : null}
@@ -530,6 +866,8 @@ function FileDrop({
   dark,
   onFile,
   onClear,
+  editable = false,
+  onHintChange,
 }: {
   step: QuizStep;
   language: SiteLanguage;
@@ -539,6 +877,8 @@ function FileDrop({
   dark: boolean;
   onFile: (file: AnswerFile) => void;
   onClear: () => void;
+  editable?: boolean;
+  onHintChange?: (next: string) => void;
 }) {
   const dict = getSiteDictionary(language);
   const [busy, setBusy] = useState(false);
@@ -590,6 +930,35 @@ function FileDrop({
         <button type="button" aria-label={dict.fileRemoveAria} className="grid h-8 w-8 shrink-0 place-items-center rounded-full opacity-60 transition-opacity hover:opacity-100" style={{ color: palette.fg }} onClick={onClear}>
           <X className="h-4 w-4" />
         </button>
+      </div>
+    );
+  }
+
+  if (editable && onHintChange) {
+    return (
+      <div>
+        <div
+          className="flex flex-col items-center justify-center rounded-2xl border border-dashed px-6 py-10 text-center transition-colors"
+          style={{
+            borderColor: dark ? "rgba(255,255,255,0.22)" : "rgba(24,24,27,0.18)",
+            background: "transparent",
+          }}
+        >
+          <UploadCloud className="h-6 w-6" style={{ color: palette.muted }} />
+          <span className="mt-3 max-w-sm text-sm font-medium leading-5">
+            <InlineEditableText
+              multiline
+              editable
+              value={step.fileHint ?? ""}
+              placeholder={dict.fileDropHint}
+              ariaLabel="Подпись в зоне загрузки"
+              renderDisplay={(val) => val.trim() || dict.fileDropHint}
+              onChange={onHintChange}
+              className="text-center"
+            />
+          </span>
+          <span className="mt-1.5 text-xs" style={{ color: palette.muted }}>{answerFormatLine(accept, language)}</span>
+        </div>
       </div>
     );
   }
@@ -759,6 +1128,8 @@ function OptionCard({
   multiple,
   palette,
   onChoose,
+  editable = false,
+  onLabelChange,
 }: {
   label: string;
   imageUrl: string;
@@ -766,9 +1137,38 @@ function OptionCard({
   multiple: boolean;
   palette: ReturnType<typeof quizPalette>;
   onChoose: () => void;
+  editable?: boolean;
+  onLabelChange?: (next: string) => void;
 }) {
+  const cardStyle = {
+    background: palette.card,
+    borderRadius: palette.radius,
+    border: `1.5px solid ${active ? palette.accent : palette.line}`,
+    boxShadow: active ? `0 0 0 3px color-mix(in srgb, ${palette.accent} 18%, transparent)` : undefined,
+  };
+  if (editable && onLabelChange) {
+    return (
+      <div className="group overflow-hidden text-left transition-colors" style={cardStyle}>
+        <span className="relative block aspect-[4/3] w-full overflow-hidden" style={{ background: palette.line }}>
+          {imageUrl.trim() ? <img src={imageUrl} alt="" className="h-full w-full object-cover" /> : null}
+        </span>
+        <span className="flex items-start gap-2 px-3 py-3">
+          <PickMark multiple={multiple} active={active} accent={palette.accent} line={palette.line} />
+          <InlineEditableText
+            multiline
+            editable
+            value={label}
+            placeholder="Название варианта..."
+            ariaLabel="Название варианта"
+            onChange={onLabelChange}
+            className="min-w-0 flex-1 break-words text-[14px] font-medium leading-snug"
+          />
+        </span>
+      </div>
+    );
+  }
   return (
-    <button type="button" onClick={onChoose} className="group overflow-hidden text-left transition-colors" style={{ background: palette.card, borderRadius: palette.radius, border: `1.5px solid ${active ? palette.accent : palette.line}`, boxShadow: active ? `0 0 0 3px color-mix(in srgb, ${palette.accent} 18%, transparent)` : undefined }}>
+    <button type="button" onClick={onChoose} className="group overflow-hidden text-left transition-colors" style={cardStyle}>
       <span className="relative block aspect-[4/3] w-full overflow-hidden" style={{ background: palette.line }}>
         {imageUrl.trim() ? <img src={imageUrl} alt="" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" /> : null}
       </span>
@@ -809,48 +1209,141 @@ function Lead(props: {
   error: string;
   sending: boolean;
   compact?: boolean;
+  editable?: boolean;
   onName: (value: string) => void;
   onPhone: (value: string) => void;
   onEmail: (value: string) => void;
   onMessenger: (value: string) => void;
   onBack: () => void;
   onSubmit: () => void;
+  onLeadChange?: (patch: Partial<QuizSchema["leadScreen"]>) => void;
+  onConsultantChange?: (patch: Partial<QuizConsultant>) => void;
+  onGiftChange?: (giftId: string, patch: Partial<QuizGift>) => void;
+  onChannelLabelChange?: (channelId: string, label: string) => void;
+  onPreviewTextChange?: (patch: Partial<{ eyebrow: string; defaultHeadline: string; defaultDescription: string; footnote: string }>) => void;
 }) {
+  const editable = Boolean(props.editable && props.onLeadChange);
   const dict = getSiteDictionary(props.language);
   const lead = props.schema.leadScreen;
   const channels = resolveMessengerOptions(lead, props.language);
   const selected = channels.find((item) => item.id === props.messenger) ?? channels[0];
   const preview = props.schema.resultPreview.enabled;
   const dark = props.theme.preset === "dark_premium";
-  const bonus = props.schema.giftsConfig.showInProgress ? props.schema.giftsConfig.items.map((item) => item.title).filter(Boolean).join(", ") : "";
+  const bonusItems = props.schema.giftsConfig.showInProgress
+    ? props.schema.giftsConfig.items.filter((item) => item.title.trim())
+    : [];
   const cta = lead.askMessenger ? adaptContactCta(lead.ctaText, selected?.label ?? "", channels) : lead.ctaText;
   const field = { height: 48, border: `1px solid ${props.palette.line}`, borderRadius: props.palette.radius, background: "transparent", color: props.palette.fg, padding: "0 16px", width: "100%" };
   return (
-    <form className="flex flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); props.onSubmit(); }}>
-      {preview ? <ResultPreviewCard result={props.result} theme={props.theme} palette={props.palette} language={props.language} compact={props.compact} onBack={props.onBack} /> : null}
+    <form className="flex flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); if (!editable) props.onSubmit(); }}>
+      {preview ? (
+        <ResultPreviewCard
+          result={props.result}
+          theme={props.theme}
+          palette={props.palette}
+          language={props.language}
+          compact={props.compact}
+          onBack={props.onBack}
+          editable={editable}
+          rawPreview={props.schema.resultPreview}
+          onPreviewTextChange={props.onPreviewTextChange}
+        />
+      ) : null}
       <div className={preview ? `mt-7 border-t pt-7 ${dark ? "border-white/10" : "border-black/[0.08]"}` : ""}>
-      {preview ? null : <h2 className="break-words text-[26px] font-semibold tracking-tight @min-[640px]/quiz:text-3xl" style={{ lineHeight: 1.2 }}><span>{lead.headline}</span></h2>}
-      {preview ? <h3 className="break-words text-xl font-semibold tracking-tight"><span>{lead.headline}</span></h3> : null}
-      {lead.subheadline.trim() ? <p className="mt-3 leading-6" style={{ color: props.palette.muted }}><span>{lead.subheadline}</span></p> : null}
-      {bonus ? (
+      {preview ? null : (
+        <h2 className="break-words text-[26px] font-semibold tracking-tight @min-[640px]/quiz:text-3xl" style={{ lineHeight: 1.2 }}>
+          <InlineEditableText
+            multiline
+            editable={editable}
+            value={lead.headline}
+            placeholder="Заголовок экрана контакта..."
+            ariaLabel="Заголовок экрана контакта"
+            onChange={(headline) => props.onLeadChange?.({ headline })}
+          />
+        </h2>
+      )}
+      {preview ? (
+        <h3 className="break-words text-xl font-semibold tracking-tight">
+          <InlineEditableText
+            multiline
+            editable={editable}
+            value={lead.headline}
+            placeholder="Заголовок экрана контакта..."
+            ariaLabel="Заголовок экрана контакта"
+            onChange={(headline) => props.onLeadChange?.({ headline })}
+          />
+        </h3>
+      ) : null}
+      {lead.subheadline.trim() || editable ? (
+        <p className="mt-3 leading-6" style={{ color: props.palette.muted }}>
+          <InlineEditableText
+            multiline
+            editable={editable}
+            value={lead.subheadline}
+            placeholder="Добавить подзаголовок..."
+            ariaLabel="Подзаголовок экрана контакта"
+            onChange={(subheadline) => props.onLeadChange?.({ subheadline })}
+          />
+        </p>
+      ) : null}
+      {bonusItems.length > 0 ? (
         <p className="mb-5 mt-1.5 text-[13px] leading-5" style={{ color: props.palette.muted }}>
           <Gift size={14} color={props.palette.accent} className="mr-1.5 inline align-[-2px]" />
           <span>{dict.leadBonusPrefix}</span>
-          <span className="font-medium" style={{ color: dark ? "#FFFFFF" : "#18181B" }}>{bonus}</span>
+          <span className="font-medium" style={{ color: dark ? "#FFFFFF" : "#18181B" }}>
+            {bonusItems.map((item, idx) => (
+              <span key={item.id}>
+                {idx > 0 ? ", " : null}
+                <InlineEditableText
+                  inline
+                  editable={editable && Boolean(props.onGiftChange)}
+                  value={item.title}
+                  placeholder="Название бонуса..."
+                  ariaLabel="Название бонуса"
+                  onChange={(title) => props.onGiftChange?.(item.id, { title })}
+                />
+              </span>
+            ))}
+          </span>
         </p>
       ) : null}
-      <ExpertSign consultant={props.schema.consultant} palette={props.palette} />
+      <ExpertSign
+        consultant={props.schema.consultant}
+        palette={props.palette}
+        editable={editable}
+        onNameChange={props.onConsultantChange ? (name) => props.onConsultantChange!({ name: name.slice(0, 60) }) : undefined}
+        onRoleChange={props.onConsultantChange ? (role) => props.onConsultantChange!({ role: role.slice(0, 80) }) : undefined}
+      />
       <div className="mt-4 grid gap-3">
         {lead.askName ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderName} value={props.name} onChange={(event) => props.onName(event.target.value)} /> : null}
         {lead.askPhone ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderPhone} value={props.phone} onChange={(event) => props.onPhone(event.target.value)} /> : null}
         {lead.askEmail ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderEmail} value={props.email} onChange={(event) => props.onEmail(event.target.value)} /> : null}
         {lead.askMessenger ? (
           <div className="grid grid-cols-2 gap-2 @min-[420px]/quiz:grid-cols-3">
-            {channels.map((item) => (
-              <button key={item.id} type="button" className="min-h-11 border px-2 text-[15px]" style={{ borderColor: props.messenger === item.id ? props.palette.accent : props.palette.line, borderRadius: props.palette.radius }} onClick={() => props.onMessenger(item.id)}>
-                <span className="break-words">{item.label}</span>
-              </button>
-            ))}
+            {channels.map((item) =>
+              editable && props.onChannelLabelChange ? (
+                <div
+                  key={item.id}
+                  className="flex min-h-11 items-center justify-center border px-2 text-center text-[15px]"
+                  style={{ borderColor: props.messenger === item.id ? props.palette.accent : props.palette.line, borderRadius: props.palette.radius }}
+                >
+                  <InlineEditableText
+                    inline
+                    editable
+                    maxLength={32}
+                    value={item.label}
+                    placeholder="Способ связи"
+                    ariaLabel={`Название способа связи: ${item.label}`}
+                    onChange={(label) => props.onChannelLabelChange?.(item.id, label)}
+                    className="break-words"
+                  />
+                </div>
+              ) : (
+                <button key={item.id} type="button" className="min-h-11 border px-2 text-[15px]" style={{ borderColor: props.messenger === item.id ? props.palette.accent : props.palette.line, borderRadius: props.palette.radius }} onClick={() => props.onMessenger(item.id)}>
+                  <span className="break-words">{item.label}</span>
+                </button>
+              ),
+            )}
           </div>
         ) : null}
       </div>
@@ -862,19 +1355,54 @@ function Lead(props: {
           fluid
           disabled={props.sending}
           label={props.sending ? dict.submitting : cta}
+          rawLabel={lead.ctaText}
+          editable={editable}
+          onLabelChange={(ctaText) => props.onLeadChange?.({ ctaText })}
           accent={props.palette.accent}
           radius={props.palette.radius}
           animation={props.schema.startScreen.ctaAnimation}
           className="min-w-0 flex-1"
         />
       </div>
-      {lead.privacyText.trim() ? <p className="mt-3 text-[12px] leading-relaxed" style={{ color: props.palette.muted }}><span>{lead.privacyText}</span></p> : null}
+      {lead.privacyText.trim() || editable ? (
+        <p className="mt-3 text-[12px] leading-relaxed" style={{ color: props.palette.muted }}>
+          <InlineEditableText
+            multiline
+            editable={editable}
+            value={lead.privacyText}
+            placeholder="Добавить текст согласия..."
+            ariaLabel="Текст согласия"
+            onChange={(privacyText) => props.onLeadChange?.({ privacyText })}
+          />
+        </p>
+      ) : null}
       </div>
     </form>
   );
 }
 
-function Thanks({ schema, language, theme, palette, result, compact = false }: { schema: QuizSchema; language: SiteLanguage; theme: ThemeConfig; palette: ReturnType<typeof quizPalette>; result: ReturnType<typeof computeQuizResult>; compact?: boolean }) {
+function Thanks({
+  schema,
+  language,
+  theme,
+  palette,
+  result,
+  compact = false,
+  editable = false,
+  onThanksChange,
+  onSchemaChange,
+}: {
+  schema: QuizSchema;
+  language: SiteLanguage;
+  theme: ThemeConfig;
+  palette: ReturnType<typeof quizPalette>;
+  result: ReturnType<typeof computeQuizResult>;
+  compact?: boolean;
+  editable?: boolean;
+  onThanksChange?: (patch: Partial<QuizSchema["thankYouScreen"]>) => void;
+  onSchemaChange?: (updater: QuizSchema | ((current: QuizSchema) => QuizSchema)) => void;
+}) {
+  const canEdit = Boolean(editable && onThanksChange);
   const dict = getSiteDictionary(language);
   const action = schema.thankYouScreen.primaryAction;
   const channel = schema.giftsConfig.deliveryChannel;
@@ -890,13 +1418,47 @@ function Thanks({ schema, language, theme, palette, result, compact = false }: {
     <div className="flex flex-1 flex-col">
       {reveal ? <ResultPreviewCard result={result} theme={theme} palette={palette} language={language} compact={compact} unlocked /> : null}
       {held ? <p className="text-sm font-medium" style={{ color: palette.fg }}><span>{held}</span></p> : null}
-      <h2 className={`${reveal || schema.resultPreview.enabled ? "mt-6" : ""} break-words text-[28px] font-semibold tracking-tight @min-[640px]/quiz:text-4xl`} style={{ lineHeight: 1.15 }}><span>{schema.thankYouScreen.headline}</span></h2>
-      <p className="mt-4 text-lg leading-7" style={{ color: palette.muted }}><span>{schema.thankYouScreen.subheadline}</span></p>
-      <UnlockedGifts schema={schema} palette={palette} />
+      <h2 className={`${reveal || schema.resultPreview.enabled ? "mt-6" : ""} break-words text-[28px] font-semibold tracking-tight @min-[640px]/quiz:text-4xl`} style={{ lineHeight: 1.15 }}>
+        <InlineEditableText
+          multiline
+          editable={canEdit}
+          value={schema.thankYouScreen.headline}
+          placeholder="Заголовок экрана «Спасибо»..."
+          ariaLabel="Заголовок экрана «Спасибо»"
+          onChange={(headline) => onThanksChange?.({ headline })}
+        />
+      </h2>
+      {schema.thankYouScreen.subheadline.trim() || canEdit ? (
+        <p className="mt-4 text-lg leading-7" style={{ color: palette.muted }}>
+          <InlineEditableText
+            multiline
+            editable={canEdit}
+            value={schema.thankYouScreen.subheadline}
+            placeholder="Добавить текст..."
+            ariaLabel="Текст экрана «Спасибо»"
+            onChange={(subheadline) => onThanksChange?.({ subheadline })}
+          />
+        </p>
+      ) : null}
+      <UnlockedGifts schema={schema} palette={palette} onSchemaChange={onSchemaChange} />
       {channel === "page" && action.type !== "none" && action.url ? (
-        <a href={action.url} className="mt-8 inline-flex h-12 items-center justify-center px-6 text-sm font-semibold text-[#fff]" style={{ background: palette.accent, borderRadius: palette.radius }}>
-          <span>{action.label || dict.openAction}</span>
-        </a>
+        canEdit ? (
+          <div className="mt-8 inline-flex h-12 items-center justify-center px-6 text-sm font-semibold text-[#fff]" style={{ background: palette.accent, borderRadius: palette.radius }}>
+            <InlineEditableText
+              inline
+              editable
+              value={action.label}
+              placeholder={dict.openAction}
+              ariaLabel="Текст кнопки действия"
+              renderDisplay={(val) => val || dict.openAction}
+              onChange={(label) => onThanksChange?.({ primaryAction: { ...action, label } })}
+            />
+          </div>
+        ) : (
+          <a href={action.url} className="mt-8 inline-flex h-12 items-center justify-center px-6 text-sm font-semibold text-[#fff]" style={{ background: palette.accent, borderRadius: palette.radius }}>
+            <span>{action.label || dict.openAction}</span>
+          </a>
+        )
       ) : null}
     </div>
   );
