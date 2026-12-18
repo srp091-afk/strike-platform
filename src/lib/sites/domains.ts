@@ -1,4 +1,4 @@
-import { getPublicSiteUrl } from "@/lib/sites/public-url";
+import { getPublicSiteUrl, getRootDomain, isLocalHost } from "@/lib/sites/public-url";
 
 export const RESERVED_SUBDOMAINS = [
   "www",
@@ -28,8 +28,6 @@ export const RESERVED_SUBDOMAINS = [
 const RESERVED = new Set<string>(RESERVED_SUBDOMAINS);
 const SUBDOMAIN = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
 
-const APP_HOSTS = new Set(["strikeplatform.io", "www.strikeplatform.io", "localhost", "127.0.0.1"]);
-
 const TRANSLIT: Record<string, string> = {
   а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y",
   к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f",
@@ -37,17 +35,26 @@ const TRANSLIT: Record<string, string> = {
 };
 
 export function hostName(value: string) {
-  return value.split(":")[0]?.trim().toLowerCase() ?? "";
+  const first = value.split(",")[0] ?? "";
+  return first.split(":")[0]?.trim().toLowerCase() ?? "";
 }
 
 export function isAppHost(host: string) {
   const name = hostName(host);
-  return APP_HOSTS.has(name) || name.endsWith(".vercel.app") || name.endsWith(".localhost");
+  const root = getRootDomain();
+  return (
+    name === root ||
+    name === `www.${root}` ||
+    name === "strikeplatform.io" ||
+    name === "www.strikeplatform.io" ||
+    isLocalHost(name) ||
+    name.endsWith(".vercel.app")
+  );
 }
 
 export function subdomainFromHost(host: string) {
   const name = hostName(host);
-  const suffix = ".strikeplatform.io";
+  const suffix = `.${getRootDomain()}`;
   if (!name.endsWith(suffix)) return null;
   const sub = name.slice(0, -suffix.length);
   if (!sub || sub.includes(".") || RESERVED.has(sub)) return null;
@@ -56,7 +63,8 @@ export function subdomainFromHost(host: string) {
 
 export function isCustomSiteHost(host: string) {
   const name = hostName(host);
-  if (!name || isAppHost(name) || name.endsWith(".strikeplatform.io")) return false;
+  const root = getRootDomain();
+  if (!name || isAppHost(name) || name.endsWith(`.${root}`) || name.endsWith(".strikeplatform.io")) return false;
   return name.includes(".");
 }
 
@@ -98,14 +106,15 @@ export function normalizeCustomDomain(raw: string): { ok: true; domain: string }
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(domain)) {
     return { ok: false, reason: "Укажите домен без протокола, например myagency.com." };
   }
-  if (domain === "strikeplatform.io" || domain.endsWith(".strikeplatform.io")) {
+  const root = getRootDomain();
+  if (domain === root || domain.endsWith(`.${root}`) || domain === "strikeplatform.io" || domain.endsWith(".strikeplatform.io")) {
     return { ok: false, reason: "Для адресов STRIKE используйте субдомен." };
   }
   return { ok: true, domain };
 }
 
 export function brandHost(subdomain: string) {
-  return `${subdomain}.strikeplatform.io`;
+  return `${subdomain}.${getRootDomain()}`;
 }
 
 export function publicSiteUrl(subdomain: string, path = "") {

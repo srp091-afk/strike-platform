@@ -41,7 +41,7 @@ import { toast as appToast } from "@/components/ui/toaster";
 import { canHideStrikeBadge, canTransferSite, canUseCustomDomain, type SitesPlanId } from "@/lib/billing/sites-plans";
 import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
 import { getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
-import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
+import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl, getRootDomain } from "@/lib/sites/public-url";
 import { defaultMessengerOptions, messengerPresets, resolveMessengerOptions, sameMessengerOptions, type MessengerOption } from "@/lib/sites/contact-channels";
 import { emptyFooter, newStep, resolveCalculating, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
 import { duplicateQuizStep, reorderQuizSteps } from "@/lib/sites/quiz-steps";
@@ -138,8 +138,9 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
   }, [snapshot, savedSnapshot, site.id]);
 
   const step = draft.steps.find((item) => item.id === screen) ?? null;
+  const rootDomain = getRootDomain();
   const liveHost = normalizeSubdomain(subdomain);
-  const hostLabel = !subdomain.trim() ? "strikeplatform.io/s/имя" : liveHost.ok ? getPublicSiteDisplayUrl(liveHost.slug) : liveHost.reason;
+  const hostLabel = !subdomain.trim() ? `https://имя.${rootDomain}` : liveHost.ok ? getPublicSiteDisplayUrl(liveHost.slug) : liveHost.reason;
   const publicUrl = liveHost.ok ? getPublicSiteUrl(liveHost.slug) : "";
   const unpublished = status !== "published" || snapshot !== baseline;
   const publishLabel = publishing ? "Публикуем…" : status === "published" && !unpublished ? "Опубликовано ✓" : status === "published" ? "Опубликовать изменения" : "Опубликовать";
@@ -465,8 +466,8 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
           <div
             className={`h-8 shrink-0 items-center overflow-hidden rounded-full border border-neutral-200 bg-white pl-2.5 ${
               panel === "settings"
-                ? "hidden min-w-[148px] max-w-[200px] md:flex"
-                : "hidden w-[156px] xl:flex min-[1440px]:w-[168px] 2xl:w-[196px]"
+                ? "hidden min-w-[168px] max-w-[260px] md:flex"
+                : "hidden w-[180px] xl:flex min-[1440px]:w-[210px] 2xl:w-[248px]"
             }`}
           >
             {liveHost.ok ? (
@@ -474,7 +475,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
                 href={publicUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                title={status === "draft" ? "Сначала нажмите «Опубликовать»" : hostLabel}
+                title={status === "draft" ? "Сначала нажмите «Опубликовать»" : publicUrl}
                 className="inline-flex min-w-0 flex-1 items-center gap-1 whitespace-nowrap text-[11px] text-neutral-900"
               >
                 <span className="min-w-0 truncate">{hostLabel}</span>
@@ -848,10 +849,11 @@ function Settings(props: {
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
   const toggleRow = (key: string) => setOpenRows((current) => ({ ...current, [key]: !current[key] }));
 
+  const rootDomain = getRootDomain();
   const check = normalizeSubdomain(props.subdomain);
   const domain = normalizeCustomDomain(props.customDomain);
   const openUrl = check.ok ? getPublicSiteUrl(check.slug) : "";
-  const domainSummary = domain.ok && props.customDomain.trim() ? domain.domain : check.ok ? check.slug : "Не задан";
+  const domainSummary = domain.ok && props.customDomain.trim() ? domain.domain : check.ok ? `${check.slug}.${rootDomain}` : "Не задан";
 
   const languageOptions = getSiteLanguageOptions();
   const targetConfig = getSiteLanguageConfig(props.language);
@@ -905,18 +907,19 @@ function Settings(props: {
               <span className={settingsLabelClass}>Адрес сайта (субдомен)</span>
               <div className="flex items-center gap-2">
                 <div className="flex h-10 min-w-0 flex-1 items-center overflow-hidden rounded-xl border border-neutral-200 bg-white transition focus-within:border-neutral-400 focus-within:ring-2 focus-within:ring-neutral-900/5">
-                  <span className="shrink-0 border-r border-neutral-100 bg-neutral-50 px-3 text-xs text-neutral-400">
-                    strikeplatform.io/s/
-                  </span>
                   <input
                     className="studio-plain h-full min-w-0 flex-1 bg-transparent px-3 text-[13.5px] text-neutral-900 outline-none"
                     value={props.subdomain}
                     onChange={(event) => props.onSubdomain(event.target.value)}
                   />
+                  <span className="flex h-full shrink-0 items-center border-l border-neutral-100 bg-neutral-50 px-3 text-xs text-neutral-500">
+                    .{rootDomain}
+                  </span>
                 </div>
                 <button
                   type="button"
-                  aria-label="Копировать"
+                  title="Копировать ссылку"
+                  aria-label="Копировать ссылку"
                   disabled={!check.ok}
                   className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-xl border border-neutral-200 bg-white text-neutral-600 transition-colors hover:bg-neutral-50 hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-40"
                   onClick={() => { if (check.ok) props.onCopy(check.slug); }}
@@ -925,7 +928,8 @@ function Settings(props: {
                 </button>
                 {openUrl ? (
                   <a
-                    aria-label="Открыть"
+                    title={openUrl || "Открыть сайт"}
+                    aria-label="Открыть сайт"
                     href={openUrl}
                     target="_blank"
                     rel="noopener noreferrer"

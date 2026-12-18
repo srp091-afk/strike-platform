@@ -5,7 +5,8 @@ import { hostName, isCustomSiteHost, subdomainFromHost } from "@/lib/sites/domai
 
 /** Платформенный подвал остаётся на портале и маркетинге. На домене клиента его нет. */
 export async function SiteFooterGate() {
-  const host = hostName((await headers()).get("host") ?? "");
+  const requestHeaders = await headers();
+  const host = hostName(requestHeaders.get("x-forwarded-host")?.trim() || requestHeaders.get("host") || "");
   if (subdomainFromHost(host) || isCustomSiteHost(host)) return null;
   return <SiteFooter />;
 }

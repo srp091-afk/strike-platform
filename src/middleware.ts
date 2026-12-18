@@ -11,17 +11,23 @@ export async function middleware(request: NextRequest) {
   });
 
   const { pathname } = request.nextUrl;
-  const host = hostName(request.headers.get("host") ?? "");
+  const rawHost = request.headers.get("x-forwarded-host")?.trim() || request.headers.get("host") || "";
+  const host = hostName(rawHost);
   if (
     host &&
     !isAppHost(host) &&
     !pathname.startsWith("/_next") &&
     !pathname.startsWith("/api") &&
-    pathname !== "/favicon.ico" &&
-    !pathname.startsWith("/s-host/")
+    pathname !== "/favicon.ico"
   ) {
     const sub = subdomainFromHost(host);
-    if (sub || isCustomSiteHost(host)) {
+    if (sub) {
+      if (!pathname.startsWith("/s/")) {
+        const url = request.nextUrl.clone();
+        url.pathname = internalSitePath(sub, pathname);
+        return NextResponse.rewrite(url);
+      }
+    } else if (isCustomSiteHost(host) && !pathname.startsWith("/s-host/")) {
       const url = request.nextUrl.clone();
       const suffix = pathname === "/" ? "" : pathname;
       url.pathname = `/s-host/${host}${suffix}`;

@@ -63,7 +63,7 @@ export const SITES_PLANS: Record<SitesPlanId, SitesPlanSpec> = {
     features: [
       { ru: "До 2 сайтов в кабинете (1 опубликованный)", en: "Up to 2 websites (1 published)" },
       { ru: "10 бесплатных заявок с открытыми контактами", en: "10 free leads with unlocked contacts" },
-      { ru: "Субдомен на strikeplatform.io/s/...", en: "Subdomain on strikeplatform.io/s/..." },
+      { ru: "Субдомен вида имя.strikeplatform.io", en: "Subdomain like name.strikeplatform.io" },
       { ru: "AI-сборка квиза и встроенная CRM", en: "AI quiz builder & built-in CRM" },
       { ru: "Стартовый баланс SC для теста AI", en: "Starter SC balance for AI testing" },
       { ru: "Бейдж Powered by STRIKE", en: "Powered by STRIKE badge" },
