@@ -1,6 +1,5 @@
 import type { LandingRecord } from "@/lib/landing-types";
 import { getSiteLanguageConfig, replaceMicroQuestionCount, type SiteLanguage } from "@/lib/sites/i18n";
-import { clampAccent } from "@/lib/sites/quiz-polish";
 import { parseQuizSchema, type QuizSchema, type SeoConfig } from "@/lib/sites/quiz-schema";
 
 const INVARIANT_CHANNEL_LABELS = new Set(["whatsapp", "telegram", "viber", "wechat", "line"]);
@@ -203,7 +202,7 @@ export function applyQuizTranslations(
 
   const orig = input.draft;
   const rawHeadline = pick("startScreen.headline", orig.startScreen.headline);
-  const headline = rawHeadline.includes("==") ? clampAccent(rawHeadline) : rawHeadline;
+  const headline = rawHeadline;
   const rawMicro = pick("startScreen.ctaMicroText", orig.startScreen.ctaMicroText.text);
   const microText = rawMicro ? replaceMicroQuestionCount(rawMicro, orig.steps.length, targetLanguage) : "";
 

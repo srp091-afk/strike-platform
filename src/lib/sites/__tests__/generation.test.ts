@@ -5,7 +5,7 @@ import { landingPaletteForPreset, resolveLandingTheme } from "@/lib/landing-type
 import { detectCurrency } from "@/lib/sites/currency";
 import { finalizeFluxCardPrompt, finalizeFluxHeroPrompt } from "@/lib/sites/image-prompts";
 import { generateLandingDraftPayload, validateGeneratedLanding } from "@/lib/sites/landing-generation";
-import { polishGeneratedQuiz } from "@/lib/sites/quiz-polish";
+import { clampAccent, polishGeneratedQuiz, stripMarkers, tightenHeadline } from "@/lib/sites/quiz-polish";
 import {
   extractBriefConstraints,
   generateQuizDraftPayload,
@@ -292,6 +292,14 @@ async function runTests() {
     assert.equal(polished.schema.startScreen.ctaMicroText.text, "4 otázky · zaberie 45 sek");
     assert.equal(detectCurrency("Школа робототехники в Варшаве", "pl").symbol, "zł");
     assert.equal(detectCurrency("Химчистка ковров в Тбилиси", "ru").symbol, "₾");
+
+    const longAccentHeadline = "==REKONŠTRUKCIA KÚPEĽNE V BRATISLAVE:== ZISTITE CENU A TERMÍN ZA 45 SEKÚND";
+    const clamped = clampAccent(longAccentHeadline);
+    assert.ok(clamped.includes("BRATISLAVE:"));
+    assert.equal(stripMarkers(clamped), stripMarkers(longAccentHeadline));
+    const multiAccent = "==Rýchla== kalkulácia ==v Bratislave==";
+    assert.equal(tightenHeadline(multiAccent), multiAccent);
+
     pass("polishGeneratedQuiz preserves niche steps cleanly and applies city currency");
   }
 

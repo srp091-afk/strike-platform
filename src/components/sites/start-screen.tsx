@@ -9,7 +9,7 @@ import { focalPointToObjectPosition } from "@/lib/media/media-library";
 import { TRUST_PORTRAITS } from "@/lib/sites/ai-avatars";
 import { formatStepsLeft, getSiteDictionary, normalizeSiteLanguage, replaceMicroQuestionCount, type SiteLanguage } from "@/lib/sites/i18n";
 import type { DeliveryChannel, HeroContrastMode, QuizGift, QuizSchema, StartBullet, ThemeConfig, ThemePreset } from "@/lib/sites/quiz-schema";
-import { stripMarkers, tightenHeadline } from "@/lib/sites/quiz-polish";
+import { stripMarkers } from "@/lib/sites/quiz-polish";
 import { contrastInk, quizPalette, type QuizPalette } from "@/lib/sites/theme";
 
 const ICONS = { check: Check, clock: Clock, home: Home, map: MapPin, shield: Shield, star: Star, wallet: Wallet };
@@ -382,7 +382,7 @@ function Copy({
           value={start.headline}
           placeholder="Главный заголовок..."
           ariaLabel="Главный заголовок"
-          renderDisplay={(val) => <Headline text={tightenHeadline(val)} style={start.highlightStyle} accent={palette.accent} ink={ink} />}
+          renderDisplay={(val) => <Headline text={val} style={start.highlightStyle} accent={palette.accent} ink={ink} />}
           onChange={(headline) => patchStart((s) => ({ ...s, headline }))}
         />
       </h1>
@@ -929,15 +929,35 @@ function BulletMark({ item, index, style, accent }: { item: StartBullet; index: 
 }
 
 function Headline({ text, style, accent, ink }: { text: string; style: QuizSchema["startScreen"]["highlightStyle"]; accent: string; ink: string }) {
-  const parts = text.split(/(==[^=]+==)/g).filter(Boolean);
+  const parts = text.split(/(==(?:(?!==)[\s\S])+==)/g).filter(Boolean);
   return (
     <>
       {parts.map((part, index) => {
         const marked = part.startsWith("==") && part.endsWith("==");
         const value = marked ? part.slice(2, -2) : part;
         if (!marked) return <span key={index}>{value}</span>;
-        if (style === "accent_text") return <span key={index} style={{ color: accent }}>{value}</span>;
-        if (style === "underline") return <span key={index} style={{ boxShadow: `inset 0 -0.12em 0 ${accent}` }}>{value}</span>;
+        if (style === "accent_text") {
+          return (
+            <span key={index} className="inline" style={{ color: accent }}>
+              {value}
+            </span>
+          );
+        }
+        if (style === "underline") {
+          return (
+            <span
+              key={index}
+              className="inline box-decoration-clone"
+              style={{
+                backgroundImage: `linear-gradient(to top, ${accent} 0.12em, transparent 0.12em)`,
+                boxDecorationBreak: "clone",
+                WebkitBoxDecorationBreak: "clone",
+              }}
+            >
+              {value}
+            </span>
+          );
+        }
         return (
           <span
             key={index}

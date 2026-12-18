@@ -35,7 +35,7 @@ export function slugifySeed(value: string, fallback = "quiz"): string {
 
 export function tightenHeadline(value: string) {
   const trimmed = value.trim();
-  if (trimmed.includes("==") && !/^==[\s\S]+==$/.test(trimmed)) return clampAccent(trimmed);
+  if (trimmed.includes("==") && !/^==[^=]+==$/.test(trimmed)) return clampAccent(trimmed);
   const inner = trimmed.replace(/^==/, "").replace(/==$/, "").trim();
   const words = inner.split(/\s+/).filter(Boolean);
   if (words.length <= 3) return words.join(" ");
@@ -44,17 +44,20 @@ export function tightenHeadline(value: string) {
   return clampAccent(`${words.slice(0, start).join(" ")} ==${words.slice(start).join(" ")}==`);
 }
 
-/** Акцент внутри == == — строго 1–3 слова и не длиннее 24 символов. */
+/** Ограничивает AI-акцент внутри == == до 1–3 слов / 24 символов, не удаляя остальные слова заголовка. */
 export function clampAccent(value: string) {
   return value.replace(/==([^=]+)==/g, (_, raw: string) => {
-    const words = String(raw).replace(/\s+/g, " ").trim().split(" ").filter(Boolean).slice(0, ACCENT_WORDS);
-    if (words.length === 0) return "";
-    let accent = words.join(" ");
-    if (accent.length > ACCENT_CHARS) {
-      const cut = accent.slice(0, ACCENT_CHARS).replace(/\s+\S*$/, "").trim();
-      accent = cut || words[0]!.slice(0, ACCENT_CHARS);
+    const allWords = String(raw).replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+    if (allWords.length === 0) return "";
+    const kept: string[] = [];
+    for (const word of allWords) {
+      if (kept.length >= ACCENT_WORDS) break;
+      const candidate = kept.length === 0 ? word : `${kept.join(" ")} ${word}`;
+      if (kept.length > 0 && candidate.length > ACCENT_CHARS) break;
+      kept.push(word);
     }
-    return `==${accent}==`;
+    const rest = allWords.slice(kept.length);
+    return rest.length > 0 ? `==${kept.join(" ")}== ${rest.join(" ")}` : `==${kept.join(" ")}==`;
   });
 }
 
