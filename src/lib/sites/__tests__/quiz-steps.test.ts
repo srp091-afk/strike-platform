@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { blankQuiz, MAX_STEP_OPTIONS, MIN_STEP_OPTIONS, parseQuizSchema, type QuizStep } from "@/lib/sites/quiz-schema";
+import { blankQuiz, MAX_OPTION_DESCRIPTION_LENGTH, MAX_STEP_OPTIONS, MIN_STEP_OPTIONS, parseQuizSchema, type QuizStep } from "@/lib/sites/quiz-schema";
 import { addStepOption, duplicateQuizStep, nextUniqueVariableKey, removeStepOption, reorderQuizSteps } from "@/lib/sites/quiz-steps";
 
 function runTests() {
@@ -149,6 +149,42 @@ function runTests() {
     const parsedMany = parseQuizSchema({ language: "ru", steps: [full] }, "ru");
     assert.equal(parsedMany.steps[0]?.options.length, MAX_STEP_OPTIONS);
     pass("addStepOption, removeStepOption, and parseQuizSchema preserve up to 20 options and enforce minimum 2");
+  }
+
+  // 5. Option description preserves full text up to MAX_OPTION_DESCRIPTION_LENGTH and clears cleanly
+  {
+    const sampleDesc = "Elegantné a čisté línie s minimalistickým dizajnom.";
+    const longDesc = "Kompletná rekonštrukcia kúpeľne na kľúč vrátane demontáže pôvodného jadra, hydroizolácie, pokládky veľkoformátových obkladov, montáže sanity a revízie elektroinštalácie v rámci Bratislavy."; // 193 chars
+    assert.ok(longDesc.length > 140 && longDesc.length <= MAX_OPTION_DESCRIPTION_LENGTH);
+
+    const added = addStepOption(richSteps[0]!, "sk");
+    assert.ok(added);
+    assert.equal(added.option.description, "");
+
+    const parsed = parseQuizSchema(
+      {
+        language: "sk",
+        steps: [
+          {
+            ...richSteps[0]!,
+            type: "single_choice",
+            options: [
+              { id: "o1", label: "Malá (do 4 m²)", description: sampleDesc },
+              { id: "o2", label: "Štandard", description: longDesc },
+              { id: "o3", label: "Klasický", description: "" },
+              { id: "o4", label: "Rustikálny", description: "   " },
+            ],
+          },
+        ],
+      },
+      "sk",
+    );
+    const parsedOptions = parsed.steps[0]?.options ?? [];
+    assert.equal(parsedOptions[0]?.description, sampleDesc);
+    assert.equal(parsedOptions[1]?.description, longDesc);
+    assert.equal(parsedOptions[2]?.description, "");
+    assert.equal(parsedOptions[3]?.description, "");
+    pass("parseQuizSchema preserves full option descriptions up to 200 chars and clears empty/whitespace values");
   }
 
   console.log(`\nALL ${passed} QUIZ STEPS TESTS PASSED`);

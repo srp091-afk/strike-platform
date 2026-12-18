@@ -43,7 +43,7 @@ import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
 import { getSiteDictionary, getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl, getRootDomain } from "@/lib/sites/public-url";
 import { defaultMessengerOptions, messengerPresets, resolveMessengerOptions, sameMessengerOptions, type MessengerOption } from "@/lib/sites/contact-channels";
-import { emptyFooter, MAX_STEP_OPTIONS, MIN_STEP_OPTIONS, newStep, resolveCalculating, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
+import { emptyFooter, MAX_OPTION_DESCRIPTION_LENGTH, MAX_STEP_OPTIONS, MIN_STEP_OPTIONS, newStep, resolveCalculating, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
 import { addStepOption, duplicateQuizStep, removeStepOption, reorderQuizSteps } from "@/lib/sites/quiz-steps";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
@@ -67,6 +67,7 @@ type Panel = "flow" | "design" | "settings";
 type Screen = "start" | "lead" | "thanks" | string;
 
 const field = "h-11 w-full min-w-0 max-w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-sm text-[#09090b] outline-none";
+const compactField = "h-9 w-full min-w-0 max-w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-xs text-[#09090b] outline-none";
 const LEFT_KEY = "strike_studio_left_panel";
 const RIGHT_KEY = "strike_studio_right_panel";
 
@@ -1520,6 +1521,42 @@ function StepInspector({ siteId, title, language, preset, nicheHint, accentColor
               <Trash2 className="h-3.5 w-3.5" />
             </button>
           </div>
+          {format === "list" ? (
+            <label className="grid gap-1 text-xs text-[#52525b]">
+              <span>Описание</span>
+              <div className="relative flex items-center">
+                <input
+                  className={`${compactField} ${option.description ? "pr-8" : ""}`}
+                  aria-label="Описание варианта"
+                  placeholder="Необязательно — пояснение под вариантом"
+                  maxLength={MAX_OPTION_DESCRIPTION_LENGTH}
+                  value={option.description}
+                  onChange={(event) => {
+                    const nextDescription = event.target.value;
+                    patchOptions(step.options.map((item) => item.id === option.id ? { ...item, description: nextDescription } : item));
+                  }}
+                  onBlur={() => {
+                    if (option.description && !option.description.trim()) {
+                      patchOptions(step.options.map((item) => item.id === option.id ? { ...item, description: "" } : item));
+                    }
+                  }}
+                />
+                {option.description ? (
+                  <button
+                    type="button"
+                    aria-label="Очистить описание"
+                    title="Очистить описание"
+                    onClick={() => {
+                      patchOptions(step.options.map((item) => item.id === option.id ? { ...item, description: "" } : item));
+                    }}
+                    className="absolute right-1.5 grid h-6 w-6 cursor-pointer place-items-center rounded-md text-[#71717a] transition hover:bg-[#f4f4f5] hover:text-[#09090b]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
+              </div>
+            </label>
+          ) : null}
           {format === "cards" ? (
             <OptionImage
               siteId={siteId}

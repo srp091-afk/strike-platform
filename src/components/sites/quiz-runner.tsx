@@ -14,7 +14,7 @@ import {
   type SiteLanguage,
 } from "@/lib/sites/i18n";
 import { contrastInk, quizPalette } from "@/lib/sites/theme";
-import { resolveCalculating, stepAllowsMultiple, stepShowsCards, type FileAccept, type QuizConsultant, type QuizGift, type QuizSchema, type QuizStep, type ThemeConfig } from "@/lib/sites/quiz-schema";
+import { MAX_OPTION_DESCRIPTION_LENGTH, resolveCalculating, stepAllowsMultiple, stepShowsCards, type FileAccept, type QuizConsultant, type QuizGift, type QuizSchema, type QuizStep, type ThemeConfig } from "@/lib/sites/quiz-schema";
 import { computeQuizResult } from "@/lib/sites/quiz-calculator";
 import { CalculationLoader, ResultPreviewCard } from "@/components/sites/result-preview";
 import { ConsultantHost, ExpertSign, noteTone, resolveConsultant } from "@/components/sites/step-consultant";
@@ -743,11 +743,12 @@ function Question(props: {
                         }
                         className="block break-words text-base font-medium"
                       />
-                      {option.description ? (
+                      {option.description.trim() ? (
                         <InlineEditableText
                           multiline
                           editable
                           value={option.description}
+                          maxLength={MAX_OPTION_DESCRIPTION_LENGTH}
                           placeholder="Описание варианта..."
                           ariaLabel="Описание варианта"
                           onChange={(description) =>
@@ -756,7 +757,7 @@ function Question(props: {
                               options: currentStep.options.map((entry) => (entry.id === option.id ? { ...entry, description } : entry)),
                             }))
                           }
-                          className="mt-1 block text-sm"
+                          className="mt-1 block break-words text-sm"
                           style={{ color: palette.muted }}
                         />
                       ) : null}
@@ -769,7 +770,7 @@ function Question(props: {
                   <PickMark multiple={multiple} active={active} accent={palette.accent} line={palette.line} />
                   <span className="min-w-0">
                     <span className="block break-words text-base font-medium">{option.label}</span>
-                    {option.description ? <span className="mt-1 block text-sm" style={{ color: palette.muted }}>{option.description}</span> : null}
+                    {option.description.trim() ? <span className="mt-1 block break-words text-sm" style={{ color: palette.muted }}>{option.description}</span> : null}
                   </span>
                 </button>
               );

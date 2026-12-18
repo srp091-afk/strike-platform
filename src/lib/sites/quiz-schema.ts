@@ -452,6 +452,7 @@ function gift(id: string, type: GiftType, title: string, subtitle: string, actio
 
 export const MIN_STEP_OPTIONS = 2;
 export const MAX_STEP_OPTIONS = 20;
+export const MAX_OPTION_DESCRIPTION_LENGTH = 200;
 
 export function newStep(order: number, language: SiteLanguage = "ru"): QuizStep {
   const dict = getSiteDictionary(language);
@@ -810,7 +811,7 @@ function readOption(value: unknown): QuizOption | null {
   return {
     id: (text(record.id, "") || `o-${Math.random().toString(36).slice(2, 7)}`).slice(0, 40),
     label: label.slice(0, 80),
-    description: text(record.description, "").slice(0, 140),
+    description: text(record.description, "").slice(0, MAX_OPTION_DESCRIPTION_LENGTH),
     imageUrl: text(record.imageUrl, ""),
     nextStepId: typeof record.nextStepId === "string" && record.nextStepId ? record.nextStepId.slice(0, 40) : null,
     priceImpact: number(record.priceImpact, 0),
