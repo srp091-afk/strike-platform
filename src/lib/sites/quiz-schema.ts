@@ -450,6 +450,9 @@ function gift(id: string, type: GiftType, title: string, subtitle: string, actio
   return { id, type, title, subtitle, coverUrl: null, coverFileName: null, fileUrl: null, fileName: null, actionUrl: null, actionLabel };
 }
 
+export const MIN_STEP_OPTIONS = 2;
+export const MAX_STEP_OPTIONS = 20;
+
 export function newStep(order: number, language: SiteLanguage = "ru"): QuizStep {
   const dict = getSiteDictionary(language);
   const id = `q-${Math.random().toString(36).slice(2, 8)}`;
@@ -714,7 +717,7 @@ function readStep(value: unknown, language: SiteLanguage = "ru"): QuizStep | nul
   const title = text(record.title, text(record.question, ""));
   if (!title) return null;
   const type = readStepType(record.type);
-  const options = Array.isArray(record.options) ? record.options.map(readOption).filter((item): item is QuizOption => item !== null).slice(0, 8) : [];
+  const options = Array.isArray(record.options) ? record.options.map(readOption).filter((item): item is QuizOption => item !== null).slice(0, MAX_STEP_OPTIONS) : [];
   const plain = type === "multi_choice" || type === "range_slider" || type === "text_input" || type === "file" || type === "date";
   const allowMultiple = record.allowMultiple === true && !plain;
   const id = text(record.id, "") || `q-${Math.random().toString(36).slice(2, 8)}`;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
-import { blankQuiz } from "@/lib/sites/quiz-schema";
-import { duplicateQuizStep, nextUniqueVariableKey, reorderQuizSteps } from "@/lib/sites/quiz-steps";
+import { blankQuiz, MAX_STEP_OPTIONS, MIN_STEP_OPTIONS, parseQuizSchema, type QuizStep } from "@/lib/sites/quiz-schema";
+import { addStepOption, duplicateQuizStep, nextUniqueVariableKey, removeStepOption, reorderQuizSteps } from "@/lib/sites/quiz-steps";
 
 function runTests() {
   let passed = 0;
@@ -117,6 +117,38 @@ function runTests() {
     assert.equal(reorderQuizSteps(richSteps, "step-1", "step-1"), null);
     assert.equal(reorderQuizSteps(richSteps, "step-1", "missing"), null);
     pass("reorderQuizSteps updates order cleanly for drag-and-drop moves");
+  }
+
+  // 4. addStepOption / removeStepOption enforce unique IDs, min/max bounds, and parseQuizSchema preserves >8 options
+  {
+    const step: QuizStep = richSteps[1]!; // 2 options initially
+    assert.equal(step.options.length, MIN_STEP_OPTIONS);
+    assert.equal(removeStepOption(step, step.options[0]!.id), null, "Cannot delete below MIN_STEP_OPTIONS");
+
+    const added = addStepOption(step, "ru");
+    assert.ok(added);
+    assert.equal(added.step.options.length, 3);
+    assert.equal(added.option.label, "Вариант 3");
+    assert.equal(added.option.nextStepId, null);
+    assert.equal(added.option.priceImpact, 0);
+    assert.equal(new Set(added.step.options.map((o) => o.id)).size, 3);
+
+    const removed = removeStepOption(added.step, "opt-b");
+    assert.ok(removed);
+    assert.deepEqual(removed.options.map((o) => o.id), ["opt-a", added.option.id]);
+
+    let full: QuizStep = step;
+    while (full.options.length < MAX_STEP_OPTIONS) {
+      const next = addStepOption(full, "sk");
+      assert.ok(next);
+      full = next.step;
+    }
+    assert.equal(full.options.length, MAX_STEP_OPTIONS);
+    assert.equal(addStepOption(full, "sk"), null, "Cannot exceed MAX_STEP_OPTIONS");
+
+    const parsedMany = parseQuizSchema({ language: "ru", steps: [full] }, "ru");
+    assert.equal(parsedMany.steps[0]?.options.length, MAX_STEP_OPTIONS);
+    pass("addStepOption, removeStepOption, and parseQuizSchema preserve up to 20 options and enforce minimum 2");
   }
 
   console.log(`\nALL ${passed} QUIZ STEPS TESTS PASSED`);

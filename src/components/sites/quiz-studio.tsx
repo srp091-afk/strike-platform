@@ -40,11 +40,11 @@ import { saveQuiz } from "@/app/funnels/site-actions";
 import { toast as appToast } from "@/components/ui/toaster";
 import { canHideStrikeBadge, canTransferSite, canUseCustomDomain, type SitesPlanId } from "@/lib/billing/sites-plans";
 import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
-import { getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
+import { getSiteDictionary, getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl, getRootDomain } from "@/lib/sites/public-url";
 import { defaultMessengerOptions, messengerPresets, resolveMessengerOptions, sameMessengerOptions, type MessengerOption } from "@/lib/sites/contact-channels";
-import { emptyFooter, newStep, resolveCalculating, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
-import { duplicateQuizStep, reorderQuizSteps } from "@/lib/sites/quiz-steps";
+import { emptyFooter, MAX_STEP_OPTIONS, MIN_STEP_OPTIONS, newStep, resolveCalculating, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
+import { addStepOption, duplicateQuizStep, removeStepOption, reorderQuizSteps } from "@/lib/sites/quiz-steps";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { THEME_LABEL } from "@/lib/sites/theme";
@@ -1292,13 +1292,27 @@ function StepInspector({ siteId, title, language, preset, nicheHint, accentColor
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [batch, setBatch] = useState<{ done: number; total: number } | null>(null);
+  const [pendingFocusOptionId, setPendingFocusOptionId] = useState<string | null>(null);
   const stepRef = useRef(step);
+  const optionInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   useEffect(() => {
     stepRef.current = step;
   }, [step]);
+  useEffect(() => {
+    if (!pendingFocusOptionId) return;
+    const input = optionInputRefs.current.get(pendingFocusOptionId);
+    if (!input) return;
+    input.focus();
+    input.select();
+    input.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    setPendingFocusOptionId(null);
+  }, [pendingFocusOptionId, step.options]);
+  const dict = getSiteDictionary(language);
   const format = stepFormat(step);
   const multiple = stepAllowsMultiple(step);
   const choice = format === "cards" || format === "list";
+  const canAddOption = step.options.length < MAX_STEP_OPTIONS;
+  const canDeleteOption = step.options.length > MIN_STEP_OPTIONS;
   const missingPhotos = step.options.filter((option) => !option.imageUrl.trim());
   function setFormat(next: StepFormat) {
     const type: QuizSchema["steps"][number]["type"] = next === "list"
@@ -1317,14 +1331,14 @@ function StepInspector({ siteId, title, language, preset, nicheHint, accentColor
     if (wasAttachment && !nowAttachment) rest.required = true;
     onChange(rest);
   }
-  async function generatePhoto(option: QuizSchema["steps"][number]["options"][number], index: number) {
+  async function generatePhoto(option: QuizSchema["steps"][number]["options"][number]) {
     if (!option.label.trim() || batch) return;
     setBusy(`ai:${option.id}`);
     setError("");
     try {
       const url = await requestOptionImage({ siteId, siteTitle: title, nicheHint, questionTitle: step.title, optionLabel: option.label, theme: preset });
       const current = stepRef.current;
-      onChange({ ...current, options: current.options.map((item, itemIndex) => itemIndex === index ? { ...item, imageUrl: url } : item) });
+      onChange({ ...current, options: current.options.map((item) => item.id === option.id ? { ...item, imageUrl: url } : item) });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Не удалось сгенерировать фото.");
     } finally {
@@ -1333,20 +1347,22 @@ function StepInspector({ siteId, title, language, preset, nicheHint, accentColor
   }
   async function generateEmpty() {
     const current = stepRef.current;
-    const queue = current.options.map((option, index) => ({ option, index })).filter((item) => !item.option.imageUrl.trim() && item.option.label.trim());
+    const queue = current.options.filter((option) => !option.imageUrl.trim() && option.label.trim());
     if (queue.length === 0) {
       setError("Сначала введите название варианта");
       return;
     }
     setError("");
-    let options = current.options;
     for (let index = 0; index < queue.length; index += 1) {
-      const item = queue[index]!;
+      const target = queue[index]!;
       setBatch({ done: index + 1, total: queue.length });
       try {
-        const url = await requestOptionImage({ siteId, siteTitle: title, nicheHint, questionTitle: stepRef.current.title, optionLabel: item.option.label, theme: preset });
-        options = options.map((option, optionIndex) => optionIndex === item.index ? { ...option, imageUrl: url } : option);
-        onChange({ ...stepRef.current, options });
+        const url = await requestOptionImage({ siteId, siteTitle: title, nicheHint, questionTitle: stepRef.current.title, optionLabel: target.label, theme: preset });
+        const latest = stepRef.current;
+        onChange({
+          ...latest,
+          options: latest.options.map((item) => item.id === target.id ? { ...item, imageUrl: url } : item),
+        });
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : "Не удалось сгенерировать фото.");
         break;
@@ -1368,6 +1384,17 @@ function StepInspector({ siteId, title, language, preset, nicheHint, accentColor
   }
   function patchOptions(options: QuizSchema["steps"][number]["options"]) {
     onChange({ ...step, options });
+  }
+  function handleAddOption() {
+    const result = addStepOption(step, language);
+    if (!result) return;
+    onChange(result.step);
+    setPendingFocusOptionId(result.option.id);
+  }
+  function handleRemoveOption(optionId: string) {
+    const nextStep = removeStepOption(step, optionId);
+    if (!nextStep) return;
+    onChange(nextStep);
   }
   return (
     <div className="grid gap-3">
@@ -1468,9 +1495,31 @@ function StepInspector({ siteId, title, language, preset, nicheHint, accentColor
       ) : null}
       {choice ? step.options.map((option, index) => (
         <div key={option.id} className="grid gap-2 rounded-xl border border-[#e4e4e7] p-3">
-          <input className={field} aria-label="Название варианта" value={option.label} onChange={(event) => {
-            patchOptions(step.options.map((item, itemIndex) => itemIndex === index ? { ...item, label: event.target.value } : item));
-          }} />
+          <div className="flex items-center gap-1.5">
+            <input
+              ref={(node) => {
+                if (node) optionInputRefs.current.set(option.id, node);
+                else optionInputRefs.current.delete(option.id);
+              }}
+              className={`${field} flex-1`}
+              aria-label="Название варианта"
+              placeholder={`${dict.optionPlaceholderPrefix} ${index + 1}`}
+              value={option.label}
+              onChange={(event) => {
+                patchOptions(step.options.map((item) => item.id === option.id ? { ...item, label: event.target.value } : item));
+              }}
+            />
+            <button
+              type="button"
+              aria-label="Удалить вариант"
+              title={canDeleteOption ? "Удалить вариант" : `Минимум ${MIN_STEP_OPTIONS} варианта ответа`}
+              disabled={!canDeleteOption || batch !== null || busy === option.id || busy === `ai:${option.id}`}
+              onClick={() => handleRemoveOption(option.id)}
+              className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-lg border border-transparent text-[#71717a] transition hover:border-[#fecaca] hover:bg-[#fef2f2] hover:text-[#cf0234] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-transparent disabled:hover:bg-transparent disabled:hover:text-[#71717a]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
           {format === "cards" ? (
             <OptionImage
               siteId={siteId}
@@ -1479,9 +1528,9 @@ function StepInspector({ siteId, title, language, preset, nicheHint, accentColor
               generating={busy === `ai:${option.id}`}
               locked={batch !== null}
               onBusy={(value) => setBusy(value ? option.id : "")}
-              onGenerate={() => void generatePhoto(option, index)}
+              onGenerate={() => void generatePhoto(option)}
               onError={setError}
-              onChange={(imageUrl) => patchOptions(step.options.map((item, itemIndex) => itemIndex === index ? { ...item, imageUrl } : item))}
+              onChange={(imageUrl) => patchOptions(step.options.map((item) => item.id === option.id ? { ...item, imageUrl } : item))}
             />
           ) : null}
           {choice ? (
@@ -1490,8 +1539,8 @@ function StepInspector({ siteId, title, language, preset, nicheHint, accentColor
               <input className={field} inputMode="decimal" value={option.numericValue ?? ""} placeholder="6000000" onChange={(event) => {
                 const raw = event.target.value.trim();
                 const numericValue = raw === "" ? undefined : Number(raw.replace(",", "."));
-                patchOptions(step.options.map((item, itemIndex) => {
-                  if (itemIndex !== index) return item;
+                patchOptions(step.options.map((item) => {
+                  if (item.id !== option.id) return item;
                   if (numericValue === undefined || !Number.isFinite(numericValue)) {
                     const rest = { ...item };
                     delete rest.numericValue;
@@ -1503,10 +1552,22 @@ function StepInspector({ siteId, title, language, preset, nicheHint, accentColor
             </label>
           ) : null}
           <StudioSelect ariaLabel="Следующий шаг" value={option.nextStepId ?? ""} onChange={(next) => {
-            patchOptions(step.options.map((item, itemIndex) => itemIndex === index ? { ...item, nextStepId: next || null } : item));
+            patchOptions(step.options.map((item) => item.id === option.id ? { ...item, nextStepId: next || null } : item));
           }} options={[{ value: "", label: "Дальше по порядку" }, ...steps.filter((item) => item.id !== step.id).map((item) => ({ value: item.id, label: item.title }))]} />
         </div>
       )) : null}
+      {choice ? (
+        <button
+          type="button"
+          onClick={handleAddOption}
+          disabled={!canAddOption || batch !== null}
+          title={canAddOption ? "Добавить вариант ответа" : `Максимум ${MAX_STEP_OPTIONS} вариантов`}
+          className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 bg-transparent px-3 text-[12.5px] font-medium text-zinc-600 transition hover:border-[#cf0234]/50 hover:bg-[#fff5f7] hover:text-[#cf0234] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-zinc-300 disabled:hover:bg-transparent disabled:hover:text-zinc-600"
+        >
+          <Plus className="h-3.5 w-3.5 shrink-0" />
+          <span>Добавить вариант</span>
+        </button>
+      ) : null}
       <details key={`${step.id}-${calculatorOpen ? "on" : "off"}`} className="rounded-xl border border-[#e4e4e7] p-3" open={calculatorOpen || undefined}>
         <summary className="cursor-pointer text-sm"><span>Для калькулятора</span></summary>
         <div className="mt-3 grid gap-2">

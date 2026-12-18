@@ -1,4 +1,5 @@
-import type { QuizStep } from "@/lib/sites/quiz-schema";
+import { getSiteDictionary, type SiteLanguage } from "@/lib/sites/i18n";
+import { MAX_STEP_OPTIONS, MIN_STEP_OPTIONS, type QuizOption, type QuizStep } from "@/lib/sites/quiz-schema";
 
 const MAX_VAR_KEY_LENGTH = 32;
 
@@ -93,4 +94,35 @@ export function reorderQuizSteps(steps: QuizStep[], activeId: string, overId: st
   if (!moved) return null;
   next.splice(toIndex, 0, moved);
   return next.map((entry, order) => ({ ...entry, order }));
+}
+
+/** Добавляет новый вариант ответа с уникальным ID и локализованной подписью (до MAX_STEP_OPTIONS). */
+export function addStepOption(
+  step: QuizStep,
+  language: SiteLanguage = "ru",
+): { step: QuizStep; option: QuizOption } | null {
+  if (step.options.length >= MAX_STEP_OPTIONS) return null;
+  const dict = getSiteDictionary(language);
+  const usedIds = new Set(step.options.map((item) => item.id));
+  const id = uniqueOptionId(step.id, step.options.length, usedIds);
+  const option: QuizOption = {
+    id,
+    label: `${dict.optionPlaceholderPrefix} ${step.options.length + 1}`,
+    description: "",
+    imageUrl: "",
+    nextStepId: null,
+    priceImpact: 0,
+  };
+  return {
+    step: { ...step, options: [...step.options, option] },
+    option,
+  };
+}
+
+/** Удаляет вариант ответа по ID, сохраняя минимум MIN_STEP_OPTIONS вариантов. */
+export function removeStepOption(step: QuizStep, optionId: string): QuizStep | null {
+  if (step.options.length <= MIN_STEP_OPTIONS) return null;
+  const nextOptions = step.options.filter((item) => item.id !== optionId);
+  if (nextOptions.length === step.options.length) return null;
+  return { ...step, options: nextOptions };
 }
