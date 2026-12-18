@@ -35,7 +35,6 @@ const PORTAL_PREFIXES = [
   "/agents",
   "/funnels",
   "/crm",
-  "/sites",
   "/ads",
   "/leads",
   "/chats",

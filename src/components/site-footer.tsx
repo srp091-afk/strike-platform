@@ -6,7 +6,7 @@ import { LegalLinks } from "@/components/legal-links";
 
 const HIDDEN_PREFIXES = ["/l/", "/widget/", "/demo", "/s/", "/s-host/"];
 // Эти страницы рисуют собственный подвал с юридическими ссылками.
-const HIDDEN_EXACT = ["/", "/login", "/pricing", "/privacy", "/terms", "/refund"];
+const HIDDEN_EXACT = ["/", "/login", "/pricing", "/privacy", "/terms", "/refund", "/sites"];
 
 export function SiteFooter() {
   const pathname = usePathname();

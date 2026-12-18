@@ -5,7 +5,7 @@ import { SitesLanding } from "@/components/sites/sites-landing";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 
 export const metadata: Metadata = {
-  title: "Создать AI-квиз и калькулятор для сайта — STRIKE",
+  title: "Создать AI-квиз и калькулятор для сайта",
   description:
     "Соберите AI-квиз с живым калькулятором и встроенной CRM за 60 секунд. Первые 10 заявок бесплатно без карты.",
 };

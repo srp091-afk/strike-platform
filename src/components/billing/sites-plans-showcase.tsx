@@ -149,7 +149,7 @@ export function SitesPlansShowcase({
           aria-label="Период оплаты"
           className={cn(
             "inline-flex items-center gap-1 rounded-full border p-1",
-            isDark ? "border-white/10 bg-white/5" : "border-zinc-200 bg-zinc-100/90",
+            isDark ? "border-white/10 bg-white/[0.05]" : "border-zinc-200 bg-zinc-100/90",
           )}
         >
           <button
@@ -205,7 +205,7 @@ export function SitesPlansShowcase({
             className={cn(
               "flex h-full flex-col rounded-2xl border p-6 transition-transform duration-300 hover:-translate-y-0.5",
               isDark
-                ? "border-white/10 bg-[#0b0b0e]/90 text-zinc-100"
+                ? "border-white/10 bg-[#0b0b0f] text-zinc-100"
                 : "studio-ink border-zinc-200 bg-white text-zinc-900 shadow-xs",
             )}
           >
@@ -229,9 +229,9 @@ export function SitesPlansShowcase({
               <span className={cn("text-4xl font-semibold tracking-tight tabular-nums", isDark ? "text-white" : "text-zinc-950")}>
                 $0
               </span>
-              <span className={cn("text-xs", isDark ? "text-zinc-500" : "text-zinc-400")}>/ навсегда</span>
+              <span className={cn("text-xs", isDark ? "text-zinc-400" : "text-zinc-400")}>/ навсегда</span>
             </div>
-            <p className={cn("mt-1.5 min-h-[18px] text-xs", isDark ? "text-zinc-500" : "text-zinc-400")}>
+            <p className={cn("mt-1.5 min-h-[18px] text-xs", isDark ? "text-zinc-400" : "text-zinc-400")}>
               <span>10 бесплатных заявок включены</span>
             </p>
             <button
@@ -240,7 +240,7 @@ export function SitesPlansShowcase({
               className={cn(
                 "mt-5 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition",
                 isDark
-                  ? "border-white/15 bg-white/5 text-white hover:border-white/30 hover:bg-white/10"
+                  ? "border-white/15 bg-white/[0.04] text-white hover:border-white/30 hover:bg-white/10"
                   : "border-zinc-200 bg-white text-zinc-900 hover:bg-zinc-50",
               )}
             >
@@ -250,7 +250,7 @@ export function SitesPlansShowcase({
             <ul className={cn("mt-6 grid gap-2.5 border-t pt-5 text-[13px]", isDark ? "border-white/10" : "border-zinc-100")}>
               {SITES_PLANS.free.features.map((feature) => (
                 <li key={feature.ru} className={cn("flex items-start gap-2.5", isDark ? "text-zinc-300" : "text-zinc-700")}>
-                  <span className={cn("mt-0.5 grid size-4 shrink-0 place-items-center rounded-full", isDark ? "bg-white/10 text-zinc-300" : "bg-zinc-100 text-zinc-600")}>
+                  <span className={cn("mt-0.5 grid size-4 shrink-0 place-items-center rounded-full", isDark ? "bg-white/10 text-zinc-200" : "bg-zinc-100 text-zinc-600")}>
                     <Check className="size-2.5" strokeWidth={3} />
                   </span>
                   <span>{feature[lang]}</span>
@@ -275,7 +275,7 @@ export function SitesPlansShowcase({
                 "relative flex h-full flex-col rounded-2xl p-px transition-transform duration-300 hover:-translate-y-0.5",
                 hot
                   ? isDark
-                    ? "bg-gradient-to-b from-rose-400/70 via-white/25 to-white/10 shadow-[0_0_64px_-22px_rgba(207,2,52,0.55)]"
+                    ? "bg-gradient-to-b from-[#cf0234]/80 via-[#cf0234]/35 to-white/10 shadow-[0_0_64px_-22px_rgba(207,2,52,0.5)]"
                     : "bg-[#cf0234] shadow-[0_18px_40px_-24px_rgba(207,2,52,0.45)]"
                   : isDark
                     ? "bg-white/10"
@@ -332,9 +332,9 @@ export function SitesPlansShowcase({
                         ? "border border-emerald-400/30 bg-emerald-500/10 text-emerald-300"
                         : "border border-emerald-200 bg-emerald-50 text-emerald-700"
                       : hot
-                        ? "bg-[#cf0234] text-white shadow-[0_6px_22px_-8px_rgba(207,2,52,0.7)] hover:bg-[#b8022e]"
+                        ? "bg-[#cf0234] text-white shadow-[0_6px_22px_-8px_rgba(207,2,52,0.7)] hover:brightness-110"
                         : isDark
-                          ? "border border-white/15 bg-white/5 text-white hover:border-white/30 hover:bg-white/10"
+                          ? "border border-white/15 bg-white/[0.04] text-white hover:border-white/30 hover:bg-white/10"
                           : "bg-zinc-900 text-white hover:bg-zinc-800",
                     !isCurrent && "disabled:opacity-60",
                   )}
@@ -379,11 +379,11 @@ export function SitesPlansShowcase({
         className={cn(
           "flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-center text-xs",
           isDark
-            ? "border-white/10 bg-white/[0.03] text-zinc-400"
+            ? "border-white/10 bg-white/[0.03] text-zinc-300"
             : "border-zinc-200/80 bg-zinc-50 text-zinc-600",
         )}
       >
-        <ShieldCheck className={cn("h-4 w-4 shrink-0", isDark ? "text-zinc-400" : "text-zinc-500")} />
+        <ShieldCheck className={cn("h-4 w-4 shrink-0", isDark ? "text-zinc-300" : "text-zinc-500")} />
         <span>{SITES_SHARED_BASE_FEATURES[lang]}</span>
       </div>
 
