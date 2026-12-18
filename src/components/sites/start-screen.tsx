@@ -344,7 +344,7 @@ function Copy({
   return (
     <div className={`min-w-0 max-w-full ${centered ? "text-center" : "text-left"}`} style={{ color: tone.fg }}>
       {brandVisible || (trust && trustOnTop) ? (
-        <div className={`mb-4 flex flex-wrap items-center gap-3 ${centered ? "justify-center" : ""}`}>
+        <div className={`mb-4 flex min-w-0 max-w-full flex-wrap items-center gap-3 ${centered ? "justify-center" : ""}`}>
           {brandVisible ? (
             <BrandMark
               start={start}
@@ -471,7 +471,7 @@ function Copy({
           />
         </p>
       ) : null}
-      {trust && !trustOnTop ? <div className={`mt-5 flex ${centered ? "justify-center" : ""}`}>{trust}</div> : null}
+      {trust && !trustOnTop ? <div className={`mt-5 flex min-w-0 max-w-full ${centered ? "justify-center" : ""}`}>{trust}</div> : null}
       {gifts.length > 1 || (gifts.length === 1 && centered) ? (
         <div className={`mt-3 min-w-0 ${compact || editorial ? "grid gap-2 @min-[1200px]/stage:grid-cols-2" : gifts.length > 2 ? "grid grid-cols-3 gap-2" : "grid grid-cols-2 gap-2"}`}>
           {gifts.map((gift) => (
@@ -563,12 +563,12 @@ function TrustBadge({
   const variant = start.trustBadgeVariant;
   const secondary = start.trustBadge.secondaryText ?? "";
   return (
-    <div className="inline-flex max-w-full items-center gap-2.5">
+    <div className="inline-flex min-w-0 max-w-full items-center gap-2.5">
       {variant === "avatars" || variant === "brands" ? <FaceStack start={start} theme={theme} kind={variant} /> : null}
       {variant === "rating" ? <RatingStars /> : null}
       {variant === "dot" ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: "#34D399", boxShadow: "0 0 0 4px rgba(52,211,153,0.22)" }} /> : null}
-      <span className="min-w-0 text-left">
-        <span className="block text-[13px] font-medium leading-4" style={{ color: tone.fg }}>
+      <span className="min-w-0 break-words text-left">
+        <span className="block break-words text-[13px] font-medium leading-[1.35]" style={{ color: tone.fg }}>
           {variant === "rating" ? (
             <InlineEditableText
               inline
@@ -592,7 +592,7 @@ function TrustBadge({
           />
         </span>
         {secondary || editable ? (
-          <span className="mt-0.5 block text-[12px] leading-4" style={{ color: tone.fg, opacity: 0.65 }}>
+          <span className="mt-0.5 block break-words text-[12px] leading-4" style={{ color: tone.fg, opacity: 0.65 }}>
             <InlineEditableText
               inline
               editable={editable}

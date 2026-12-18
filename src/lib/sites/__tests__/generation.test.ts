@@ -300,6 +300,22 @@ async function runTests() {
     const multiAccent = "==Rýchla== kalkulácia ==v Bratislave==";
     assert.equal(tightenHeadline(multiAccent), multiAccent);
 
+    const longPrimaryTrust = "Viac než 200 zrekonštruovaných kúpeľní v Bratislave";
+    const longSecondaryTrust = "Stály tím majstrov · Bratislava a okolie · záruka 5 rokov";
+    const parsedLongTrust = parseQuizSchema(
+      {
+        language: "sk",
+        startScreen: {
+          headline: "Cena renovácie ==kúpeľne==",
+          trustBadge: { show: true, primaryText: longPrimaryTrust, secondaryText: longSecondaryTrust },
+        },
+        steps: validBathroomQuizJson().steps,
+      },
+      "sk",
+    );
+    assert.equal(parsedLongTrust.startScreen.trustBadge.primaryText, longPrimaryTrust);
+    assert.equal(parsedLongTrust.startScreen.trustBadge.secondaryText, longSecondaryTrust);
+
     pass("polishGeneratedQuiz preserves niche steps cleanly and applies city currency");
   }
 

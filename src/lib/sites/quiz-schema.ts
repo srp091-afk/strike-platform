@@ -595,8 +595,8 @@ function readToggleText(value: unknown, fallbackText: string): { show: boolean; 
 
 function readTrust(value: unknown, trustLine: string, subtext = ""): StartScreen["trustBadge"] {
   const record = asRecord(value);
-  const primary = text(record.primaryText, trustLine).slice(0, 48);
-  const secondary = text(record.secondaryText, subtext).slice(0, 48);
+  const primary = text(record.primaryText, trustLine).slice(0, 200);
+  const secondary = text(record.secondaryText, subtext).slice(0, 200);
   const hasObject = Object.keys(record).length > 0;
   return {
     show: hasObject ? record.show !== false && primary.length > 0 : primary.length > 0,
