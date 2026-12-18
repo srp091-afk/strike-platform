@@ -1,6 +1,7 @@
+import type { ContactChannelIconKey } from "@/lib/sites/contact-channel-icons";
 import { SITE_DICTIONARIES, getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 
-export type MessengerOption = { id: string; label: string };
+export type MessengerOption = { id: string; label: string; icon?: ContactChannelIconKey };
 
 export const DEFAULT_MESSENGER_OPTIONS: MessengerOption[] = [
   { id: "whatsapp", label: "WhatsApp" },
@@ -74,7 +75,15 @@ export function resolveMessengerOptions(lead: { messengerOptions?: MessengerOpti
 }
 
 export function sameMessengerOptions(left: MessengerOption[], right: MessengerOption[]) {
-  return left.length === right.length && left.every((item, index) => item.id === right[index]?.id && item.label === right[index]?.label);
+  return (
+    left.length === right.length &&
+    left.every(
+      (item, index) =>
+        item.id === right[index]?.id &&
+        item.label === right[index]?.label &&
+        (item.icon ?? undefined) === (right[index]?.icon ?? undefined),
+    )
+  );
 }
 
 export function adaptContactCta(cta: string, label: string, options: MessengerOption[]) {

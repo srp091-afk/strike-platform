@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
-import { ArrowDown, ArrowLeft, ArrowRightLeft, ArrowUp, BarChart3, Bot, Check, CheckCircle2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Lock, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Shield, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRightLeft, ArrowUp, Ban, BarChart3, Bot, Check, CheckCircle2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Lock, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Shield, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
 import {
   DndContext,
   DragOverlay,
@@ -42,6 +43,9 @@ import { canHideStrikeBadge, canTransferSite, canUseCustomDomain, type SitesPlan
 import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
 import { getSiteDictionary, getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl, getRootDomain } from "@/lib/sites/public-url";
+import { ContactChannelIcon } from "@/components/sites/contact-channel-icon";
+import { CountryDefaultPicker } from "@/components/sites/phone-mask-input";
+import { CONTACT_CHANNEL_ICON_OPTIONS, resolveContactChannelIcon, type ContactChannelIconKey } from "@/lib/sites/contact-channel-icons";
 import { defaultMessengerOptions, messengerPresets, resolveMessengerOptions, sameMessengerOptions, type MessengerOption } from "@/lib/sites/contact-channels";
 import { emptyFooter, MAX_OPTION_DESCRIPTION_LENGTH, MAX_STEP_OPTIONS, MIN_STEP_OPTIONS, newStep, resolveCalculating, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
 import { addStepOption, duplicateQuizStep, removeStepOption, reorderQuizSteps } from "@/lib/sites/quiz-steps";
@@ -1837,11 +1841,35 @@ function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: 
         <StudioToggle label="Имя" checked={lead.askName} onChange={(askName) => patch({ askName })} />
         {lead.askName ? <StudioToggle label="Имя обязательно" checked={lead.nameRequired} onChange={(nameRequired) => patch({ nameRequired })} /> : null}
         <StudioToggle label="Телефон" checked={lead.askPhone} onChange={(askPhone) => patch({ askPhone })} />
-        {lead.askPhone ? <StudioToggle label="Телефон обязательно" checked={lead.phoneRequired} onChange={(phoneRequired) => patch({ phoneRequired })} /> : null}
+        {lead.askPhone ? (
+          <>
+            <StudioToggle label="Телефон обязательно" checked={lead.phoneRequired} onChange={(phoneRequired) => patch({ phoneRequired })} />
+            <StudioToggle label="Адаптивная маска телефона" checked={lead.phoneMaskEnabled === true} onChange={(phoneMaskEnabled) => patch({ phoneMaskEnabled })} />
+            {lead.phoneMaskEnabled ? (
+              <CountryDefaultPicker
+                value={lead.phoneDefaultCountry}
+                language={language}
+                onChange={(phoneDefaultCountry) => patch({ phoneDefaultCountry })}
+              />
+            ) : null}
+          </>
+        ) : null}
         <StudioToggle label="Email" checked={lead.askEmail} onChange={(askEmail) => patch({ askEmail })} />
         {lead.askEmail ? <StudioToggle label="Email обязательно" checked={lead.emailRequired} onChange={(emailRequired) => patch({ emailRequired })} /> : null}
         <StudioToggle label="Выбор способа связи" checked={lead.askMessenger} onChange={(askMessenger) => patch({ askMessenger })} />
-        {lead.askMessenger ? <ChannelOptions lead={lead} language={language} focusId={channelFocus} onFocus={setChannelFocus} onChange={(messengerOptions) => patch(messengerPatch(lead, messengerOptions, language))} /> : null}
+        {lead.askMessenger ? (
+          <>
+            <StudioToggle label="Иконки способов связи" checked={lead.contactChannelIconsEnabled === true} onChange={(contactChannelIconsEnabled) => patch({ contactChannelIconsEnabled })} />
+            <ChannelOptions
+              lead={lead}
+              language={language}
+              iconsEnabled={lead.contactChannelIconsEnabled === true}
+              focusId={channelFocus}
+              onFocus={setChannelFocus}
+              onChange={(messengerOptions) => patch(messengerPatch(lead, messengerOptions, language))}
+            />
+          </>
+        ) : null}
       </div>
       <div className="grid grid-cols-1 min-w-0 gap-3 rounded-xl border border-[#e4e4e7] p-3">
         <StudioToggle label="Предзагрузка (расчёт)" checked={calc?.enabled === true} onChange={(enabled) => setCalc({
@@ -1896,7 +1924,21 @@ function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: 
   );
 }
 
-function ChannelOptions({ lead, language, focusId, onFocus, onChange }: { lead: QuizSchema["leadScreen"]; language: SiteLanguage; focusId: string; onFocus: (id: string) => void; onChange: (next: MessengerOption[]) => void }) {
+function ChannelOptions({
+  lead,
+  language,
+  iconsEnabled,
+  focusId,
+  onFocus,
+  onChange,
+}: {
+  lead: QuizSchema["leadScreen"];
+  language: SiteLanguage;
+  iconsEnabled: boolean;
+  focusId: string;
+  onFocus: (id: string) => void;
+  onChange: (next: MessengerOption[]) => void;
+}) {
   const options = resolveMessengerOptions(lead, language);
   const presets = messengerPresets(language);
   const taken = new Set(options.map((item) => item.label.trim().toLowerCase()));
@@ -1912,10 +1954,29 @@ function ChannelOptions({ lead, language, focusId, onFocus, onChange }: { lead: 
     next.splice(target, 0, item);
     update(next);
   }
+  function setChannelIcon(channelId: string, nextIcon: ContactChannelIconKey | undefined) {
+    update(
+      options.map((entry) => {
+        if (entry.id !== channelId) return entry;
+        if (!nextIcon) {
+          const rest = { ...entry };
+          delete rest.icon;
+          return rest;
+        }
+        return { ...entry, icon: nextIcon };
+      }),
+    );
+  }
   return (
     <div className="grid gap-2 pt-1">
       {options.map((item, index) => (
         <div key={item.id} className="flex items-center gap-1">
+          {iconsEnabled ? (
+            <ChannelIconPicker
+              option={item}
+              onChange={(nextIcon) => setChannelIcon(item.id, nextIcon)}
+            />
+          ) : null}
           <input
             className="h-8 min-w-0 flex-1 rounded-lg border border-[#e4e4e7] bg-[#fff] px-2 text-[12.5px] text-[#09090b] outline-none"
             aria-label={`Название способа связи ${index + 1}`}
@@ -1956,6 +2017,122 @@ function ChannelOptions({ lead, language, focusId, onFocus, onChange }: { lead: 
         </div>
       ) : null}
     </div>
+  );
+}
+
+function ChannelIconPicker({
+  option,
+  onChange,
+}: {
+  option: MessengerOption;
+  onChange: (next: ContactChannelIconKey | undefined) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const resolved = resolveContactChannelIcon(option);
+
+  useEffect(() => {
+    if (!open) return;
+    function syncPosition() {
+      if (!triggerRef.current) return;
+      const rect = triggerRef.current.getBoundingClientRect();
+      const width = 188;
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+      const openAbove = window.innerHeight - rect.bottom < 260 && rect.top > 260;
+      const top = openAbove ? Math.max(8, rect.top - 266) : rect.bottom + 4;
+      setPos({ top, left });
+    }
+    syncPosition();
+    function onDocMouseDown(event: MouseEvent) {
+      const target = event.target as Node;
+      if (triggerRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
+      setOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    window.addEventListener("resize", syncPosition);
+    window.addEventListener("scroll", syncPosition, true);
+    document.addEventListener("mousedown", onDocMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("resize", syncPosition);
+      window.removeEventListener("scroll", syncPosition, true);
+      document.removeEventListener("mousedown", onDocMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label={`Иконка для ${option.label || "способа связи"}`}
+        title="Выбрать иконку"
+        onClick={() => setOpen((prev) => !prev)}
+        className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-[#e4e4e7] bg-[#fff] text-[#18181b] transition hover:border-[#d4d4d8] hover:bg-[#fafafa]"
+      >
+        {resolved === "none" ? (
+          <Ban className="h-3.5 w-3.5 text-[#a1a1aa]" />
+        ) : (
+          <ContactChannelIcon icon={resolved} size={14} />
+        )}
+      </button>
+      {open && pos && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              ref={menuRef}
+              className="fixed z-[9999] max-h-64 w-[188px] overflow-y-auto rounded-xl border border-[#e4e4e7] bg-[#ffffff] p-1 text-[#09090b] shadow-[0_14px_32px_-12px_rgba(0,0,0,0.22)]"
+              style={{ top: pos.top, left: pos.left }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  onChange(undefined);
+                  setOpen(false);
+                }}
+                className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs ${
+                  option.icon === undefined ? "bg-[#f4f4f5] font-medium text-[#09090b]" : "text-[#3f3f46] hover:bg-[#fafafa]"
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#71717a]" />
+                <span className="min-w-0 flex-1 truncate">Авто</span>
+                {option.icon === undefined ? <Check className="h-3.5 w-3.5 shrink-0 text-[#09090b]" /> : null}
+              </button>
+              <div className="my-1 border-t border-[#f4f4f5]" />
+              {CONTACT_CHANNEL_ICON_OPTIONS.map((entry) => {
+                const selected = option.icon === entry.key;
+                return (
+                  <button
+                    key={entry.key}
+                    type="button"
+                    onClick={() => {
+                      onChange(entry.key);
+                      setOpen(false);
+                    }}
+                    className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs ${
+                      selected ? "bg-[#f4f4f5] font-medium text-[#09090b]" : "text-[#3f3f46] hover:bg-[#fafafa]"
+                    }`}
+                  >
+                    {entry.key === "none" ? (
+                      <Ban className="h-3.5 w-3.5 shrink-0 text-[#a1a1aa]" />
+                    ) : (
+                      <ContactChannelIcon icon={entry.key} size={14} className="shrink-0 text-[#18181b]" />
+                    )}
+                    <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+                    {selected ? <Check className="h-3.5 w-3.5 shrink-0 text-[#09090b]" /> : null}
+                  </button>
+                );
+              })}
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
   );
 }
 

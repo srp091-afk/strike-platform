@@ -1,6 +1,8 @@
 import type { MessengerOption } from "@/lib/sites/contact-channels";
+import { isContactChannelIconKey } from "@/lib/sites/contact-channel-icons";
 import { normalizeFocalPoint, type FocalPoint } from "@/lib/media/media-library";
 import { formatQuizMicroText, getSiteDictionary, getSiteLanguageConfig, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
+import { normalizePhoneCountryIso } from "@/lib/sites/phone-mask";
 import type { GoogleSheetsMode } from "@/lib/sites/sheets-apps-script";
 
 export type { MessengerOption, SiteLanguage };
@@ -264,9 +266,12 @@ export type QuizSchema = {
     nameRequired: boolean;
     askPhone: boolean;
     phoneRequired: boolean;
+    phoneMaskEnabled?: boolean;
+    phoneDefaultCountry?: string;
     askEmail: boolean;
     emailRequired: boolean;
     askMessenger: boolean;
+    contactChannelIconsEnabled?: boolean;
     messengers: string[];
     /** Свой набор способов связи. Нет массива — на форме WhatsApp, Telegram и Звонок. */
     messengerOptions?: MessengerOption[];
@@ -402,9 +407,11 @@ export function blankQuiz(title?: string, language: SiteLanguage = "ru"): QuizSc
       nameRequired: false,
       askPhone: true,
       phoneRequired: true,
+      phoneMaskEnabled: false,
       askEmail: false,
       emailRequired: false,
       askMessenger: true,
+      contactChannelIconsEnabled: false,
       messengers: ["whatsapp", "telegram", "phone"],
       privacyText: dict.privacyDefault,
     },
@@ -850,6 +857,7 @@ function readLead(value: unknown, fallback: QuizSchema["leadScreen"]): QuizSchem
     ? record.messengers.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim().slice(0, 40)).slice(0, 6)
     : fallback.messengers;
   const messengerOptions = readMessengerOptions(record.messengerOptions);
+  const phoneDefaultCountry = normalizePhoneCountryIso(record.phoneDefaultCountry);
   return {
     headline: text(record.headline, fallback.headline).slice(0, 140),
     subheadline: copyOrDefault(record.subheadline !== undefined ? record.subheadline : record.subtitle, fallback.subheadline, 220),
@@ -859,9 +867,12 @@ function readLead(value: unknown, fallback: QuizSchema["leadScreen"]): QuizSchem
     nameRequired: record.nameRequired === true,
     askPhone: record.askPhone !== false,
     phoneRequired: record.phoneRequired !== false,
+    phoneMaskEnabled: record.phoneMaskEnabled === true,
+    ...(phoneDefaultCountry ? { phoneDefaultCountry } : {}),
     askEmail: record.askEmail === true,
     emailRequired: record.emailRequired === true,
     askMessenger: record.askMessenger !== false,
+    contactChannelIconsEnabled: record.contactChannelIconsEnabled === true,
     messengers: messengers.length > 0 ? messengers : fallback.messengers,
     ...(messengerOptions ? { messengerOptions } : {}),
     privacyText: copyOrDefault(record.privacyText !== undefined ? record.privacyText : record.consentText, fallback.privacyText, 220),
@@ -874,8 +885,15 @@ function readMessengerOptions(value: unknown) {
     const record = asRecord(item);
     const label = text(record.label, "").slice(0, 32);
     const id = text(record.id, "").replace(/[^\w-]/g, "").slice(0, 40);
+    const icon = isContactChannelIconKey(record.icon) ? record.icon : undefined;
     if (!id && !label) return [];
-    return [{ id: id || `custom-${label.toLowerCase().replace(/\s+/g, "-").slice(0, 24)}`, label }];
+    return [
+      {
+        id: id || `custom-${label.toLowerCase().replace(/\s+/g, "-").slice(0, 24)}`,
+        label,
+        ...(icon ? { icon } : {}),
+      },
+    ];
   }).slice(0, 6);
   return options.length > 0 ? options : undefined;
 }

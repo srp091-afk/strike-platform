@@ -21,6 +21,10 @@ import { ConsultantHost, ExpertSign, noteTone, resolveConsultant } from "@/compo
 import { answerAcceptAttribute, answerFileSpec, answerFormatLine, ANSWER_FILE_LIMIT } from "@/lib/sites/answer-files";
 import { ArrowLeft, Calendar, Check, FileText, Gift, Loader2, Lock, UploadCloud, X } from "lucide-react";
 
+import { resolveContactChannelIcon } from "@/lib/sites/contact-channel-icons";
+import { ContactChannelIcon } from "@/components/sites/contact-channel-icon";
+import { PhoneMaskInput } from "@/components/sites/phone-mask-input";
+import { getPhoneCountryByIso, isValidPhoneForCountry, normalizePhoneForSubmit, resolveDefaultPhoneCountry, type PhoneCountry } from "@/lib/sites/phone-mask";
 import { QuizCtaButton } from "@/components/sites/cta-button";
 import { InlineEditableText } from "@/components/sites/inline-editable-text";
 import { QuizSiteFooter } from "@/components/sites/quiz-footer";
@@ -67,6 +71,28 @@ export function QuizRunner({
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  const defaultPhoneCountry = useMemo(
+    () => resolveDefaultPhoneCountry(schema.leadScreen.phoneDefaultCountry, language),
+    [schema.leadScreen.phoneDefaultCountry, language],
+  );
+  const [pickedPhoneCountry, setPickedPhoneCountry] = useState<{ iso: string; defaultIso: string; lang: SiteLanguage } | null>(null);
+  const phoneCountry = useMemo(() => {
+    if (
+      pickedPhoneCountry &&
+      pickedPhoneCountry.defaultIso === (schema.leadScreen.phoneDefaultCountry ?? "") &&
+      pickedPhoneCountry.lang === language
+    ) {
+      return getPhoneCountryByIso(pickedPhoneCountry.iso) ?? defaultPhoneCountry;
+    }
+    return defaultPhoneCountry;
+  }, [pickedPhoneCountry, schema.leadScreen.phoneDefaultCountry, language, defaultPhoneCountry]);
+  function handlePhoneCountryChange(nextCountry: PhoneCountry) {
+    setPickedPhoneCountry({
+      iso: nextCountry.iso,
+      defaultIso: schema.leadScreen.phoneDefaultCountry ?? "",
+      lang: language,
+    });
+  }
   const channels = useMemo(() => resolveMessengerOptions(schema.leadScreen, language), [schema.leadScreen, language]);
   const channelPicked = useRef(false);
   const [messenger, setMessenger] = useState(channels[0]?.id ?? "");
@@ -171,9 +197,17 @@ export function QuizRunner({
       setError(dict.validationNameRequired);
       return;
     }
-    if (lead.askPhone && lead.phoneRequired && phone.trim().length < 6) {
-      setError(dict.validationPhoneRequired);
-      return;
+    if (lead.askPhone) {
+      if (lead.phoneMaskEnabled) {
+        const hasPhoneInput = phone.replace(/\D/g, "").length > 0;
+        if ((lead.phoneRequired || hasPhoneInput) && !isValidPhoneForCountry(phone, phoneCountry)) {
+          setError(dict.validationPhoneRequired);
+          return;
+        }
+      } else if (lead.phoneRequired && phone.trim().length < 6) {
+        setError(dict.validationPhoneRequired);
+        return;
+      }
     }
     if (lead.askEmail && lead.emailRequired && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setError(dict.validationEmailRequired);
@@ -185,10 +219,13 @@ export function QuizRunner({
     }
     setSending(true);
     setError("");
+    const submittedPhone = lead.askPhone && lead.phoneMaskEnabled
+      ? normalizePhoneForSubmit(phone, phoneCountry)
+      : phone;
     const payload = {
       siteId,
       name,
-      phone,
+      phone: submittedPhone,
       email,
       messenger: lead.askMessenger ? channels.find((item) => item.id === messenger)?.label ?? "" : "",
       answers: schema.steps.map((item) => {
@@ -370,12 +407,14 @@ export function QuizRunner({
             editable={editable}
             name={name}
             phone={phone}
+            phoneCountry={phoneCountry}
             email={email}
             messenger={messenger}
             error={error}
             sending={sending}
             onName={setName}
             onPhone={setPhone}
+            onPhoneCountryChange={handlePhoneCountryChange}
             onEmail={setEmail}
             onMessenger={(value) => { channelPicked.current = true; setMessenger(value); }}
             onBack={() => { setCalculating(false); setPhase("step"); setIndex(Math.max(0, schema.steps.length - 1)); }}
@@ -1205,6 +1244,7 @@ function Lead(props: {
   result: ReturnType<typeof computeQuizResult>;
   name: string;
   phone: string;
+  phoneCountry: PhoneCountry;
   email: string;
   messenger: string;
   error: string;
@@ -1213,6 +1253,7 @@ function Lead(props: {
   editable?: boolean;
   onName: (value: string) => void;
   onPhone: (value: string) => void;
+  onPhoneCountryChange: (country: PhoneCountry) => void;
   onEmail: (value: string) => void;
   onMessenger: (value: string) => void;
   onBack: () => void;
@@ -1317,34 +1358,65 @@ function Lead(props: {
       />
       <div className="mt-4 grid gap-3">
         {lead.askName ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderName} value={props.name} onChange={(event) => props.onName(event.target.value)} /> : null}
-        {lead.askPhone ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderPhone} value={props.phone} onChange={(event) => props.onPhone(event.target.value)} /> : null}
+        {lead.askPhone ? (
+          lead.phoneMaskEnabled ? (
+            <PhoneMaskInput
+              value={props.phone}
+              country={props.phoneCountry}
+              language={props.language}
+              placeholder={dict.placeholderPhone}
+              preset={props.theme.preset}
+              accent={props.palette.accent}
+              line={props.palette.line}
+              fg={props.palette.fg}
+              radius={props.palette.radius}
+              onChange={props.onPhone}
+              onCountryChange={props.onPhoneCountryChange}
+            />
+          ) : (
+            <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderPhone} value={props.phone} onChange={(event) => props.onPhone(event.target.value)} />
+          )
+        ) : null}
         {lead.askEmail ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderEmail} value={props.email} onChange={(event) => props.onEmail(event.target.value)} /> : null}
         {lead.askMessenger ? (
           <div className="grid grid-cols-2 gap-2 @min-[420px]/quiz:grid-cols-3">
-            {channels.map((item) =>
-              editable && props.onChannelLabelChange ? (
-                <div
+            {channels.map((item) => {
+              const iconKey = lead.contactChannelIconsEnabled ? resolveContactChannelIcon(item) : "none";
+              const showIcon = iconKey !== "none";
+              if (editable && props.onChannelLabelChange) {
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex min-h-11 items-center justify-center border px-2 text-center text-[15px] ${showIcon ? "gap-2 px-2.5" : ""}`}
+                    style={{ borderColor: props.messenger === item.id ? props.palette.accent : props.palette.line, borderRadius: props.palette.radius }}
+                  >
+                    {showIcon ? <ContactChannelIcon icon={iconKey} size={16} className="shrink-0 opacity-90" /> : null}
+                    <InlineEditableText
+                      inline
+                      editable
+                      maxLength={32}
+                      value={item.label}
+                      placeholder="Способ связи"
+                      ariaLabel={`Название способа связи: ${item.label}`}
+                      onChange={(label) => props.onChannelLabelChange?.(item.id, label)}
+                      className="min-w-0 break-words"
+                    />
+                  </div>
+                );
+              }
+              return (
+                <button
                   key={item.id}
-                  className="flex min-h-11 items-center justify-center border px-2 text-center text-[15px]"
+                  type="button"
+                  className={`min-h-11 border text-[15px] ${showIcon ? "inline-flex items-center justify-center gap-2 px-2.5" : "px-2"}`}
                   style={{ borderColor: props.messenger === item.id ? props.palette.accent : props.palette.line, borderRadius: props.palette.radius }}
+                  onClick={() => props.onMessenger(item.id)}
                 >
-                  <InlineEditableText
-                    inline
-                    editable
-                    maxLength={32}
-                    value={item.label}
-                    placeholder="Способ связи"
-                    ariaLabel={`Название способа связи: ${item.label}`}
-                    onChange={(label) => props.onChannelLabelChange?.(item.id, label)}
-                    className="break-words"
-                  />
-                </div>
-              ) : (
-                <button key={item.id} type="button" className="min-h-11 border px-2 text-[15px]" style={{ borderColor: props.messenger === item.id ? props.palette.accent : props.palette.line, borderRadius: props.palette.radius }} onClick={() => props.onMessenger(item.id)}>
-                  <span className="break-words">{item.label}</span>
+                  {showIcon ? <ContactChannelIcon icon={iconKey} size={16} className="shrink-0 opacity-90" /> : null}
+                  <span className="min-w-0 break-words">{item.label}</span>
                 </button>
-              ),
-            )}
+              );
+            })}
           </div>
         ) : null}
       </div>
