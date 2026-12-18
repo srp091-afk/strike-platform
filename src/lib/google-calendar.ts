@@ -2,8 +2,9 @@ import "server-only";
 
 import { google } from "googleapis";
 
-import { currentDateLabel, formatClock, isCalendarTimezone, zonedInstant } from "@/lib/calendar-timezones";
 import { getEffectiveUserId } from "@/lib/account-context";
+import { resolveAuthOrigin } from "@/lib/auth-redirect";
+import { currentDateLabel, formatClock, isCalendarTimezone, zonedInstant } from "@/lib/calendar-timezones";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 const SCOPES = [
@@ -24,9 +25,7 @@ type CalendarAgent = {
 export function calendarRedirectUri(request: Request) {
   const configured = process.env.GOOGLE_REDIRECT_URI?.trim();
   if (configured) return configured;
-  const site = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/$/, "");
-  if (site) return `${site}/api/agents/calendar/callback`;
-  return `${new URL(request.url).origin}/api/agents/calendar/callback`;
+  return `${resolveAuthOrigin(request)}/api/agents/calendar/callback`;
 }
 
 export function googleAuthUrl(request: Request, agentId: string) {

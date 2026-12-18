@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { resolveAuthOrigin, safeNextPath } from "@/lib/auth-redirect";
 import { apexSiteSlug, hostName, internalSitePath, isAppHost, isCustomSiteHost, subdomainFromHost } from "@/lib/sites/domains";
 
 export async function middleware(request: NextRequest) {
@@ -44,12 +45,35 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  // Supabase при неразрешённом redirectTo возвращает на Site URL (/) с ?code=...: доводим вход до конца в /auth/callback,
-  // иначе пользователь оказывается на лендинге без сессии.
+  // Supabase при неразрешённом redirectTo возвращает на Site URL (/) с ?code=... или ?token_hash=...&type=...:
+  // доводим вход до конца в /auth/callback или /auth/confirm, иначе пользователь оказывается на лендинге без сессии.
   if (pathname === "/" && request.nextUrl.searchParams.has("code")) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/auth/callback";
-    url.searchParams.set("next", "/");
+    const origin = resolveAuthOrigin(request);
+    const url = new URL("/auth/callback", origin);
+    url.search = request.nextUrl.search;
+    const safeNext = safeNextPath(
+      request.nextUrl.searchParams.get("next") ?? request.nextUrl.searchParams.get("redirect_to"),
+      origin,
+      "/",
+    );
+    url.searchParams.set("next", safeNext);
+    return NextResponse.redirect(url);
+  }
+
+  if (
+    pathname === "/" &&
+    request.nextUrl.searchParams.has("token_hash") &&
+    request.nextUrl.searchParams.has("type")
+  ) {
+    const origin = resolveAuthOrigin(request);
+    const url = new URL("/auth/confirm", origin);
+    url.search = request.nextUrl.search;
+    const safeNext = safeNextPath(
+      request.nextUrl.searchParams.get("next") ?? request.nextUrl.searchParams.get("redirect_to"),
+      origin,
+      "/",
+    );
+    url.searchParams.set("next", safeNext);
     return NextResponse.redirect(url);
   }
 
@@ -139,11 +163,9 @@ export async function middleware(request: NextRequest) {
 
   // Если пользователь уже залогинен и идет на /login -> на безопасный ?next или на /agents
   if (user && pathname === "/login") {
-    const rawNext = request.nextUrl.searchParams.get("next");
-    const safeNext = rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : null;
-    const url = safeNext ? new URL(safeNext, request.url) : request.nextUrl.clone();
-    if (!safeNext) url.pathname = "/agents";
-    return NextResponse.redirect(url);
+    const origin = resolveAuthOrigin(request);
+    const safeNext = safeNextPath(request.nextUrl.searchParams.get("next"), origin, "/agents");
+    return NextResponse.redirect(new URL(safeNext, origin));
   }
 
   // Залогиненный пользователь с лендинга уходит сразу в дашборд.

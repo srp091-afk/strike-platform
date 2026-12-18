@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { resolveAuthOrigin } from "@/lib/auth-redirect";
 import { createState, INSTAGRAM_SCOPES, metaApp, OAUTH_COOKIE, OAUTH_COOKIE_PATH, redirectUri } from "@/lib/instagram";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
@@ -8,7 +9,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
 
 /** Старт OAuth: GET /api/auth/instagram/connect?agentId=... → редирект на Facebook Login. */
 export async function GET(request: NextRequest) {
-  const origin = request.nextUrl.origin;
+  const origin = resolveAuthOrigin(request);
   const agentId = request.nextUrl.searchParams.get("agentId") ?? "";
   const back = (query: string) => NextResponse.redirect(new URL(`/agents${UUID_PATTERN.test(agentId) ? `/${agentId}` : ""}?${query}`, origin));
 

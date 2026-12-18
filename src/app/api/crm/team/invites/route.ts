@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 
+import { resolveAuthOrigin } from "@/lib/auth-redirect";
 import { requireCrmContext } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { readTeamSettingsCore } from "@/lib/crm/phase3";
@@ -15,13 +16,7 @@ import {
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function resolveRequestOrigin(request: Request): string {
-  const envOrigin = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/$/, "");
-  if (envOrigin) return envOrigin;
-  try {
-    return new URL(request.url).origin;
-  } catch {
-    return "";
-  }
+  return resolveAuthOrigin(request);
 }
 
 export async function GET() {

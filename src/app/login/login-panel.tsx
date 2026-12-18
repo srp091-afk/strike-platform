@@ -8,6 +8,7 @@ import { GoogleSignInButton } from "@/app/login/google-sign-in";
 import { ConsentCheckbox } from "@/components/consent-checkbox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { formatAuthErrorMessage, safeNextPath } from "@/lib/auth-redirect";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -21,7 +22,8 @@ export function LoginPanel() {
   const callbackError = searchParams.get("error");
   const authCode = searchParams.get("code");
   const rawNext = searchParams.get("next");
-  const nextPath = rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/";
+  const nextPath = safeNextPath(rawNext);
+  const formattedCallbackError = formatAuthErrorMessage(callbackError);
 
   // Если Supabase вернул code на /login — передаём его в обработчик, чтобы не зависать на экране входа.
   useEffect(() => {
@@ -94,11 +96,9 @@ export function LoginPanel() {
 
   return (
     <div className="space-y-5">
-      {callbackError ? (
+      {formattedCallbackError ? (
         <p className="rounded-xl border border-red-900/60 bg-red-950/50 px-4 py-3 text-sm text-red-200">
-          {callbackError === "no_code" || callbackError === "no_token"
-            ? "Ссылка недействительна или устарела. Запросите новую."
-            : callbackError}
+          {formattedCallbackError}
         </p>
       ) : null}
 

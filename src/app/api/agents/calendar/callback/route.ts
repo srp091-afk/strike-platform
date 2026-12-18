@@ -1,12 +1,14 @@
 import { connection } from "next/server";
 
+import { resolveAuthOrigin } from "@/lib/auth-redirect";
 import { exchangeCalendarCode, ownedAgent, saveCalendarToken } from "@/lib/google-calendar";
 
 export async function GET(request: Request) {
   await connection();
+  const origin = resolveAuthOrigin(request);
   const url = new URL(request.url);
   const agentId = url.searchParams.get("state") ?? "";
-  const back = new URL(agentId ? `/agents/${agentId}` : "/agents", request.url);
+  const back = new URL(agentId ? `/agents/${agentId}` : "/agents", origin);
   const googleError = url.searchParams.get("error");
   if (googleError) {
     back.searchParams.set("calendar", "error");
@@ -37,7 +39,7 @@ export async function GET(request: Request) {
     return Response.redirect(back);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Не удалось сохранить календарь.";
-    if (message.includes("Нужно войти")) return Response.redirect(new URL("/login", request.url));
+    if (message.includes("Нужно войти")) return Response.redirect(new URL("/login", origin));
     back.searchParams.set("calendar", "error");
     back.searchParams.set(
       "message",

@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getEffectiveUserId } from "@/lib/account-context";
+import { resolveAuthOrigin } from "@/lib/auth-redirect";
 import { getAuthenticatedUserId } from "@/lib/auth-user";
 import { GRAPH, graphJson, readState } from "@/lib/instagram";
 import {
@@ -24,7 +25,7 @@ type TokenResponse = { access_token: string };
 /** Возврат с Facebook Login: код → long-lived токен → страницы → подписка или выбор. */
 export async function GET(request: NextRequest) {
   await connection();
-  const origin = request.nextUrl.origin;
+  const origin = resolveAuthOrigin(request);
   const params = request.nextUrl.searchParams;
   let agentId = "";
 

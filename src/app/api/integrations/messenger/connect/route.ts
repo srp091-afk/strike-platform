@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getEffectiveUserId } from "@/lib/account-context";
+import { resolveAuthOrigin } from "@/lib/auth-redirect";
 import { getAuthenticatedUserId } from "@/lib/auth-user";
 import { createState } from "@/lib/instagram";
 import { MESSENGER_OAUTH_COOKIE, MESSENGER_OAUTH_PATH, MESSENGER_SCOPES, messengerApp, messengerLoginConfigId, messengerRedirectUri } from "@/lib/messenger";
@@ -12,7 +13,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
 /** Старт OAuth: выбрать Facebook-страницу и выдать доступ к сообщениям. */
 export async function GET(request: NextRequest) {
   await connection();
-  const origin = request.nextUrl.origin;
+  const origin = resolveAuthOrigin(request);
   const agentId = request.nextUrl.searchParams.get("agentId") ?? "";
   const back = (query: string) => NextResponse.redirect(new URL(`/agents${UUID_PATTERN.test(agentId) ? `/${agentId}` : ""}?${query}`, origin));
 

@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { readActiveChannels } from "@/lib/agent-models";
+import { resolveAuthOrigin } from "@/lib/auth-redirect";
 import { GRAPH, graphJson, metaApp, OAUTH_COOKIE, OAUTH_COOKIE_PATH, readState, redirectUri } from "@/lib/instagram";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
@@ -20,7 +21,7 @@ const IG_FIELDS = "instagram_business_account{id,username,profile_picture_url},c
 
 /** Возврат с Facebook Login: код → long-lived токен → токен страницы + Instagram Business аккаунт → agents. */
 export async function GET(request: NextRequest) {
-  const origin = request.nextUrl.origin;
+  const origin = resolveAuthOrigin(request);
   const params = request.nextUrl.searchParams;
   let agentId = "";
 
