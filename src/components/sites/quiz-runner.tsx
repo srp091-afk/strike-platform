@@ -710,7 +710,7 @@ function Question(props: {
         ) : null}
         {cards ? (
           <div className="@container/options">
-            <div className={`grid grid-cols-2 gap-2.5 @min-[640px]/quiz:gap-3 ${props.consultant || props.compact ? "" : "@min-[680px]/options:grid-cols-3"}`}>
+            <div className={`grid grid-cols-2 items-stretch gap-2.5 @min-[640px]/quiz:gap-3 ${props.consultant || props.compact ? "" : "@min-[680px]/options:grid-cols-3"}`}>
               {step.options.map((option) => (
                 <OptionCard
                   key={option.id}
@@ -1188,11 +1188,11 @@ function OptionCard({
   };
   if (editable && onLabelChange) {
     return (
-      <div className="group overflow-hidden text-left transition-colors" style={cardStyle}>
-        <span className="relative block aspect-[4/3] w-full overflow-hidden" style={{ background: palette.line }}>
-          {imageUrl.trim() ? <img src={imageUrl} alt="" className="h-full w-full object-cover" /> : null}
+      <div className="group flex h-full w-full min-w-0 flex-col items-stretch justify-start overflow-hidden text-left transition-colors" style={cardStyle}>
+        <span className="relative block aspect-[4/3] w-full shrink-0 overflow-hidden" style={{ background: palette.line }}>
+          {imageUrl.trim() ? <img src={imageUrl} alt="" className="block h-full w-full object-cover" /> : null}
         </span>
-        <span className="flex items-start gap-2 px-3 py-3">
+        <span className="flex w-full flex-1 items-start gap-2 px-3 py-3">
           <PickMark multiple={multiple} active={active} accent={palette.accent} line={palette.line} />
           <InlineEditableText
             multiline
@@ -1208,13 +1208,13 @@ function OptionCard({
     );
   }
   return (
-    <button type="button" onClick={onChoose} className="group overflow-hidden text-left transition-colors" style={cardStyle}>
-      <span className="relative block aspect-[4/3] w-full overflow-hidden" style={{ background: palette.line }}>
-        {imageUrl.trim() ? <img src={imageUrl} alt="" className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" /> : null}
+    <button type="button" onClick={onChoose} className="group flex h-full w-full min-w-0 cursor-pointer flex-col items-stretch justify-start overflow-hidden text-left transition-colors" style={cardStyle}>
+      <span className="relative block aspect-[4/3] w-full shrink-0 overflow-hidden" style={{ background: palette.line }}>
+        {imageUrl.trim() ? <img src={imageUrl} alt="" className="block h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" /> : null}
       </span>
-      <span className="flex items-start gap-2 px-3 py-3">
+      <span className="flex w-full flex-1 items-start gap-2 px-3 py-3">
         <PickMark multiple={multiple} active={active} accent={palette.accent} line={palette.line} />
-        <span className="min-w-0 break-words text-[14px] font-medium leading-snug">{label}</span>
+        <span className="min-w-0 flex-1 break-words text-[14px] font-medium leading-snug">{label}</span>
       </span>
     </button>
   );
