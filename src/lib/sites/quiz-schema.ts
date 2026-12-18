@@ -105,6 +105,7 @@ export type QuizGift = {
   title: string;
   subtitle: string;
   coverUrl: string | null;
+  coverFileName?: string | null;
   fileUrl: string | null;
   fileName: string | null;
   actionUrl: string | null;
@@ -446,7 +447,7 @@ function bullet(id: string, textValue: string): StartBullet {
 }
 
 function gift(id: string, type: GiftType, title: string, subtitle: string, actionLabel: string): QuizGift {
-  return { id, type, title, subtitle, coverUrl: null, fileUrl: null, fileName: null, actionUrl: null, actionLabel };
+  return { id, type, title, subtitle, coverUrl: null, coverFileName: null, fileUrl: null, fileName: null, actionUrl: null, actionLabel };
 }
 
 export function newStep(order: number, language: SiteLanguage = "ru"): QuizStep {
@@ -699,6 +700,7 @@ function readGift(value: unknown, language: SiteLanguage = "ru"): QuizGift | nul
     title: title.slice(0, 120),
     subtitle: text(record.subtitle, "").slice(0, 80),
     coverUrl: text(record.coverUrl, "") || null,
+    coverFileName: text(record.coverFileName, "").slice(0, 180) || null,
     fileUrl: text(record.fileUrl, "") || null,
     fileName: text(record.fileName, "") || null,
     actionUrl: text(record.actionUrl, "") || null,

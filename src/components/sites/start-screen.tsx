@@ -681,7 +681,7 @@ export function GiftCard({
   const direct = action && channel === "page";
   const aside = width === "aside";
   return (
-    <div className={aside ? "inline-flex w-full min-w-0 max-w-full items-center gap-3.5 rounded-2xl px-4 py-2.5 backdrop-blur-md sm:w-fit sm:max-w-[340px]" : "flex min-w-0 items-center gap-3 rounded-2xl px-3 py-2 backdrop-blur-md"} style={glass(dark)}>
+    <div className={aside ? "inline-flex w-full min-w-0 max-w-full items-center gap-3.5 rounded-2xl px-4 py-2.5 backdrop-blur-md sm:w-fit sm:max-w-[360px]" : "flex min-w-0 items-center gap-3.5 rounded-2xl px-3.5 py-2.5 backdrop-blur-md"} style={glass(dark)}>
       <Cover gift={gift} dark={dark} />
       <div className={aside ? "min-w-0" : "min-w-0 flex-1"}>
         {label || (editable && onLabelChange) ? (
@@ -731,7 +731,20 @@ export function GiftCard({
 }
 
 function Cover({ gift, dark }: { gift: QuizGift; dark: boolean }) {
-  if (gift.coverUrl) return <img src={gift.coverUrl} alt="" className="h-12 w-9 shrink-0 rounded-sm object-cover" />;
+  if (gift.coverUrl) {
+    return (
+      <img
+        src={gift.coverUrl}
+        alt={gift.title || ""}
+        decoding="async"
+        className={`h-12 w-auto max-w-[64px] shrink-0 object-contain sm:h-14 ${
+          dark
+            ? "drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
+            : "drop-shadow-[0_4px_10px_rgba(0,0,0,0.16)]"
+        }`}
+      />
+    );
+  }
   return (
     <div className="relative h-12 w-9 shrink-0 overflow-hidden rounded-sm" style={{ background: dark ? "#1A1A1E" : "#F4F1EA", border: dark ? "1px solid rgba(255,255,255,0.12)" : "1px solid rgba(9,9,11,0.10)" }}>
       <div className="absolute inset-x-1.5 top-2 h-px" style={{ background: dark ? "rgba(255,255,255,0.35)" : "rgba(9,9,11,0.25)" }} />

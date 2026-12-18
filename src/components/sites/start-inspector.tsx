@@ -160,6 +160,7 @@ export function StartInspector({
             fileUrl: draft.giftsConfig.items[index]?.fileUrl ?? null,
             fileName: draft.giftsConfig.items[index]?.fileName ?? null,
             coverUrl: draft.giftsConfig.items[index]?.coverUrl ?? null,
+            coverFileName: draft.giftsConfig.items[index]?.coverFileName ?? null,
             actionUrl: item.type === "link" ? item.actionUrl : draft.giftsConfig.items[index]?.actionUrl ?? null,
           })),
         },
@@ -595,27 +596,95 @@ function GiftsEditor({
       <StudioToggle label="Выдавать на экране «Спасибо»" checked={gifts.showOnThankYou} onChange={(showOnThankYou) => patch({ showOnThankYou })} />
       <DeliveryFields gifts={gifts} onChange={patch} />
       <input className={field} value={gifts.sectionLabel} onChange={(event) => patch({ sectionLabel: event.target.value })} />
-      {gifts.items.map((item) => (
-        <div key={item.id} className="grid grid-cols-1 min-w-0 gap-2 rounded-xl border border-[#e4e4e7] p-3">
-          <StudioSelect ariaLabel="Тип бонуса" value={item.type} onChange={(type) => update(item.id, { type: type as GiftType })} options={[{ value: "file", label: "Файл / PDF" }, { value: "link", label: "Ссылка / Каталог" }, { value: "discount", label: "Скидка / Расчёт" }]} />
-          <input className={field} placeholder="Название" value={item.title} onChange={(event) => update(item.id, { title: event.target.value })} />
-          <input className={field} placeholder="Короткое описание" value={item.subtitle} onChange={(event) => update(item.id, { subtitle: event.target.value })} />
-          {item.type === "link" ? <input className={field} placeholder="https://" value={item.actionUrl ?? ""} onChange={(event) => update(item.id, { actionUrl: event.target.value || null })} /> : null}
-          <input className={field} placeholder="Текст кнопки на экране «Спасибо»" value={item.actionLabel} onChange={(event) => update(item.id, { actionLabel: event.target.value })} />
-          {item.type === "file" ? (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <UploadButton icon="file" label={busy === `file-${item.id}` ? "Загрузка" : item.fileName ? "Заменить файл" : "Загрузить файл"} busy={busy === `file-${item.id}`} onFile={(file) => void upload(siteId, "gift_file", file, setBusy, setError, (asset) => update(item.id, { fileUrl: asset.url, fileName: asset.fileName }), `file-${item.id}`)} />
-              {item.fileName ? <span className="truncate text-[#52525b]">{item.fileName}</span> : null}
-            </div>
-          ) : null}
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <UploadButton icon="image" label={busy === `cover-${item.id}` ? "Загрузка" : "Обложка"} busy={busy === `cover-${item.id}`} onFile={(file) => void upload(siteId, "gift_cover", file, setBusy, setError, (asset) => update(item.id, { coverUrl: asset.url }), `cover-${item.id}`)} />
-            {item.coverUrl ? <button type="button" className="text-[#71717a]" onClick={() => update(item.id, { coverUrl: null })}><span>Убрать обложку</span></button> : <span className="text-[#71717a]">Без обложки нарисуется карточка документа</span>}
+      {gifts.items.map((item) => {
+        const coverBusy = busy === `cover-${item.id}`;
+        const coverName = resolveCoverFileName(item);
+        const coverAccept = "image/png,image/webp,image/jpeg,image/svg+xml,image/avif";
+        return (
+          <div key={item.id} className="grid grid-cols-1 min-w-0 gap-2 rounded-xl border border-[#e4e4e7] p-3">
+            <StudioSelect ariaLabel="Тип бонуса" value={item.type} onChange={(type) => update(item.id, { type: type as GiftType })} options={[{ value: "file", label: "Файл / PDF" }, { value: "link", label: "Ссылка / Каталог" }, { value: "discount", label: "Скидка / Расчёт" }]} />
+            <input className={field} placeholder="Название" value={item.title} onChange={(event) => update(item.id, { title: event.target.value })} />
+            <input className={field} placeholder="Короткое описание" value={item.subtitle} onChange={(event) => update(item.id, { subtitle: event.target.value })} />
+            {item.type === "link" ? <input className={field} placeholder="https://" value={item.actionUrl ?? ""} onChange={(event) => update(item.id, { actionUrl: event.target.value || null })} /> : null}
+            <input className={field} placeholder="Текст кнопки на экране «Спасибо»" value={item.actionLabel} onChange={(event) => update(item.id, { actionLabel: event.target.value })} />
+            {item.type === "file" ? (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <UploadButton icon="file" label={busy === `file-${item.id}` ? "Загрузка" : item.fileName ? "Заменить файл" : "Загрузить файл"} busy={busy === `file-${item.id}`} onFile={(file) => void upload(siteId, "gift_file", file, setBusy, setError, (asset) => update(item.id, { fileUrl: asset.url, fileName: asset.fileName }), `file-${item.id}`)} />
+                {item.fileName ? <span className="truncate text-[#52525b]">{item.fileName}</span> : null}
+              </div>
+            ) : null}
+            {item.coverUrl ? (
+              <div className="rounded-xl border border-[#e4e4e7] bg-[#fafafa] p-2.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[#e4e4e7] bg-[repeating-conic-gradient(#e4e4e7_0%_25%,#ffffff_0%_50%)] bg-[length:8px_8px] p-1">
+                    <img src={item.coverUrl} alt="" className="h-full w-full object-contain" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+                      <span>Обложка загружена</span>
+                    </span>
+                    <p className="mt-0.5 truncate text-[11.5px] text-[#52525b]" title={coverName}>
+                      <span>{coverName}</span>
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-[#e4e4e7]/80 pt-2 text-xs">
+                  <UploadButton
+                    icon="image"
+                    compact
+                    accept={coverAccept}
+                    label={coverBusy ? "Загрузка…" : "Заменить"}
+                    busy={coverBusy}
+                    onFile={(file) =>
+                      void upload(
+                        siteId,
+                        "gift_cover",
+                        file,
+                        setBusy,
+                        setError,
+                        (asset) => update(item.id, { coverUrl: asset.url, coverFileName: asset.fileName || file.name }),
+                        `cover-${item.id}`,
+                      )
+                    }
+                  />
+                  <button
+                    type="button"
+                    onClick={() => update(item.id, { coverUrl: null, coverFileName: null })}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[#71717a] transition hover:bg-[#e4e4e7]/60 hover:text-[#cf0234]"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>Убрать</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <UploadButton
+                  icon="image"
+                  accept={coverAccept}
+                  label={coverBusy ? "Загрузка…" : "Загрузить обложку"}
+                  busy={coverBusy}
+                  onFile={(file) =>
+                    void upload(
+                      siteId,
+                      "gift_cover",
+                      file,
+                      setBusy,
+                      setError,
+                      (asset) => update(item.id, { coverUrl: asset.url, coverFileName: asset.fileName || file.name }),
+                      `cover-${item.id}`,
+                    )
+                  }
+                />
+                <span className="text-[#71717a]">Без обложки нарисуется карточка документа</span>
+              </div>
+            )}
           </div>
-        </div>
-      ))}
+        );
+      })}
       {gifts.items.length < 3 ? (
-        <button type="button" className="text-left text-xs text-[#cf0234]" onClick={() => patch({ items: [...gifts.items, { id: `g-${Math.random().toString(36).slice(2, 7)}`, type: "file", title: "Новый бонус", subtitle: "", coverUrl: null, fileUrl: null, fileName: null, actionUrl: null, actionLabel: "Скачать PDF" }] })}>
+        <button type="button" className="text-left text-xs text-[#cf0234]" onClick={() => patch({ items: [...gifts.items, { id: `g-${Math.random().toString(36).slice(2, 7)}`, type: "file", title: "Новый бонус", subtitle: "", coverUrl: null, coverFileName: null, fileUrl: null, fileName: null, actionUrl: null, actionLabel: "Скачать PDF" }] })}>
           <span>+ Добавить бонус</span>
         </button>
       ) : null}
@@ -668,13 +737,44 @@ function LayoutGlyph({ layout }: { layout: StartLayout }) {
   return <span className="relative grid h-8 items-center bg-[#18181b] px-1"><span className="h-1 w-7 bg-[#fff]" /></span>;
 }
 
-function UploadButton({ label, busy, onFile, icon }: { label: string; busy: boolean; onFile: (file: File) => void; icon?: "upload" | "file" | "image" }) {
+function resolveCoverFileName(item: QuizGift): string {
+  if (item.coverFileName?.trim()) return item.coverFileName.trim();
+  if (!item.coverUrl) return "";
+  try {
+    const clean = item.coverUrl.split(/[?#]/)[0] ?? "";
+    const last = clean.split("/").pop() ?? "";
+    const decoded = decodeURIComponent(last).replace(/^\d{10,}-/, "").trim();
+    return decoded || "Файл загружен";
+  } catch {
+    return "Файл загружен";
+  }
+}
+
+function UploadButton({
+  label,
+  busy,
+  onFile,
+  icon,
+  accept,
+  compact = false,
+}: {
+  label: string;
+  busy: boolean;
+  onFile: (file: File) => void;
+  icon?: "upload" | "file" | "image";
+  accept?: string;
+  compact?: boolean;
+}) {
   const Icon = icon === "file" ? FileUp : icon === "image" ? ImagePlus : Upload;
   return (
-    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#e4e4e7] bg-[#fafafa] px-2.5 py-1.5 text-xs text-[#09090b] hover:bg-[#f4f4f5]">
-      <Icon className="h-3.5 w-3.5" />
+    <label
+      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#e4e4e7] text-[#09090b] transition hover:bg-[#f4f4f5] ${
+        compact ? "bg-white px-2.5 py-1 text-[11px] font-medium" : "bg-[#fafafa] px-2.5 py-1.5 text-xs"
+      } ${busy ? "pointer-events-none opacity-60" : ""}`}
+    >
+      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
       <span>{label}</span>
-      <input className="hidden" type="file" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) onFile(file); event.target.value = ""; }} />
+      <input className="hidden" type="file" accept={accept} disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) onFile(file); event.target.value = ""; }} />
     </label>
   );
 }
