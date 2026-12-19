@@ -239,6 +239,12 @@ export async function publishQuiz(id: string) {
       published_schema: current.draft,
       status: "published",
       published_at: new Date().toISOString(),
+      analytics_config: {
+        ...current.analytics,
+        headCode: "",
+        customHeadCode: current.draft.customHeadCode ?? "",
+        customFooterCode: current.draft.customFooterCode ?? "",
+      },
       seo_config: { ...current.seo, title: current.seo.title || current.title },
     })
     .eq("id", id)
@@ -248,6 +254,7 @@ export async function publishQuiz(id: string) {
   return {
     status: "published" as const,
     subdomain,
+    customDomain: current.customDomain,
     publicUrl: getPublicSiteUrl(subdomain),
   };
 }

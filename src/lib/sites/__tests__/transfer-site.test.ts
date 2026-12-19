@@ -142,6 +142,8 @@ function runTests() {
       companyName: "Novak Studio s.r.o.",
       links: [{ id: "doc-1", label: "Privacy", mode: "modal", content: "Policy text" }],
     };
+    schema.customHeadCode = '<meta name="facebook-domain-verification" content="verify123" />';
+    schema.customFooterCode = '<script>console.log("footer")</script>';
     schema.integrations = {
       telegram: { enabled: true, chatId: "-100999111", template: "New lead {{name}}" },
       email: { enabled: true, recipients: "owner@agency.com", subject: "Lead", template: "Body" },
@@ -185,6 +187,8 @@ function runTests() {
         yandexMetrikaId: "99887766",
         tiktokPixelId: "TT-123",
         headCode: "<script>console.log(1)</script>",
+        customHeadCode: '<meta name="facebook-domain-verification" content="verify123" />',
+        customFooterCode: '<script>console.log("footer")</script>',
         syncLeads: true,
         whatsapp: "+421900111222",
         telegram: "@novak",
@@ -324,12 +328,16 @@ function runTests() {
       mode: "new_sheet",
       sheetName: "",
     });
+    assert.equal(draft.customHeadCode, undefined);
+    assert.equal(draft.customFooterCode, undefined);
     assert.deepEqual(cloned.analytics_config, {
       metaPixelId: "",
       ga4Id: "",
       yandexMetrikaId: "",
       tiktokPixelId: "",
       headCode: "",
+      customHeadCode: "",
+      customFooterCode: "",
       syncLeads: true,
       whatsapp: "",
       telegram: "",
@@ -360,6 +368,8 @@ function runTests() {
     assert.equal((cloned.analytics_config as { metaPixelId: string }).metaPixelId, "1234567890");
     assert.equal((cloned.analytics_config as { ga4Id: string }).ga4Id, "G-TEST1234");
     assert.equal((cloned.analytics_config as { yandexMetrikaId: string }).yandexMetrikaId, "99887766");
+    assert.equal(draft.customHeadCode, '<meta name="facebook-domain-verification" content="verify123" />');
+    assert.equal(draft.customFooterCode, '<script>console.log("footer")</script>');
     pass("buildClonedSitePayload(includeIntegrations=true) preserves Telegram, Email, and Analytics while still resetting agent_id, Google Sheets, domain, status, and counters");
   }
 

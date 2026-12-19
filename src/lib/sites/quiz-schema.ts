@@ -1,3 +1,4 @@
+import { MAX_CUSTOM_CODE_LENGTH } from "@/lib/sites/custom-code";
 import type { MessengerOption } from "@/lib/sites/contact-channels";
 import { isContactChannelIconKey } from "@/lib/sites/contact-channel-icons";
 import { normalizeFocalPoint, type FocalPoint } from "@/lib/media/media-library";
@@ -5,6 +6,7 @@ import { formatQuizMicroText, getSiteDictionary, getSiteLanguageConfig, normaliz
 import { normalizePhoneCountryIso } from "@/lib/sites/phone-mask";
 import type { GoogleSheetsMode } from "@/lib/sites/sheets-apps-script";
 
+export { MAX_CUSTOM_CODE_LENGTH };
 export type { MessengerOption, SiteLanguage };
 
 export type ThemePreset = "dark_premium" | "light_minimal" | "editorial_warm";
@@ -290,6 +292,10 @@ export type QuizSchema = {
   footer: QuizFooterConfig;
   /** Уведомления о заявке. Нет объекта — старые квизы просто сохраняют лид в CRM. */
   integrations?: QuizIntegrations;
+  /** Произвольный HTML/JS/CSS-код для вставки в `<head>` опубликованной страницы. */
+  customHeadCode?: string;
+  /** Произвольный HTML/JS-код для вставки перед `</body>` опубликованной страницы. */
+  customFooterCode?: string;
 };
 
 export type QuizIntegrations = {
@@ -312,6 +318,8 @@ export type AnalyticsConfig = {
   yandexMetrikaId: string;
   tiktokPixelId: string;
   headCode: string;
+  customHeadCode?: string;
+  customFooterCode?: string;
   syncLeads: boolean;
   whatsapp: string;
   telegram: string;
@@ -343,6 +351,8 @@ export function emptyAnalytics(): AnalyticsConfig {
     yandexMetrikaId: "",
     tiktokPixelId: "",
     headCode: "",
+    customHeadCode: "",
+    customFooterCode: "",
     syncLeads: true,
     whatsapp: "",
     telegram: "",
@@ -496,6 +506,8 @@ export function parseQuizSchema(value: unknown, fallbackLanguage?: SiteLanguage)
     hideStrikeBadge: record.hideBranding === true || record.hideStrikeBadge === true,
     footer: readFooter(record.footer, language),
     ...optionalIntegrations(record.integrations),
+    ...optionalCustomCode("customHeadCode", record.customHeadCode),
+    ...optionalCustomCode("customFooterCode", record.customFooterCode),
   };
 }
 
@@ -1208,17 +1220,32 @@ export function parseTheme(value: unknown): ThemeConfig {
 
 export function parseAnalytics(value: unknown): AnalyticsConfig {
   const record = asRecord(value);
-  const empty = emptyAnalytics();
   return {
     metaPixelId: text(record.metaPixelId, "").slice(0, 40),
     ga4Id: text(record.ga4Id, "").slice(0, 40),
     yandexMetrikaId: text(record.yandexMetrikaId, "").slice(0, 20),
     tiktokPixelId: text(record.tiktokPixelId, "").slice(0, 40),
-    headCode: text(record.headCode, "").slice(0, 2000),
+    headCode: readCustomCode(record.headCode),
+    customHeadCode: readCustomCode(record.customHeadCode),
+    customFooterCode: readCustomCode(record.customFooterCode),
     syncLeads: record.syncLeads !== false,
     whatsapp: text(record.whatsapp, "").slice(0, 20),
     telegram: text(record.telegram, "").slice(0, 40),
   };
+}
+
+function readCustomCode(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, MAX_CUSTOM_CODE_LENGTH) : "";
+}
+
+function optionalCustomCode<K extends "customHeadCode" | "customFooterCode">(
+  key: K,
+  value: unknown,
+): Partial<Record<K, string>> {
+  const code = readCustomCode(value);
+  return code ? ({ [key]: code } as Partial<Record<K, string>>) : {};
 }
 
 export function parseSeo(value: unknown, title = ""): SeoConfig {

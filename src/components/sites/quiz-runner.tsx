@@ -98,6 +98,8 @@ export function QuizRunner({
   const [messenger, setMessenger] = useState(channels[0]?.id ?? "");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
+  const submittingRef = useRef(false);
+  const leadTrackedRef = useRef(false);
   const [calculating, setCalculating] = useState(false);
   const forced = screen === "start" || screen === "lead" || screen === "thanks" ? screen : screen ? "step" : null;
   const shownPhase = forced ?? phase;
@@ -217,6 +219,8 @@ export function QuizRunner({
       setPhase("thanks");
       return;
     }
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSending(true);
     setError("");
     const submittedPhone = lead.askPhone && lead.phoneMaskEnabled
@@ -247,13 +251,25 @@ export function QuizRunner({
       device: window.innerWidth < 768 ? "mobile" : "desktop",
       sessionId: sessionId(),
     };
-    const response = await fetch("/api/sites/submit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
-    setSending(false);
-    if (!response.ok) {
+    let response: Response;
+    try {
+      response = await fetch("/api/sites/submit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+    } catch {
+      submittingRef.current = false;
+      setSending(false);
       setError(dict.submitError);
       return;
     }
-    trackLead();
+    setSending(false);
+    if (!response.ok) {
+      submittingRef.current = false;
+      setError(dict.submitError);
+      return;
+    }
+    if (!leadTrackedRef.current) {
+      leadTrackedRef.current = true;
+      trackLead();
+    }
     setPhase("thanks");
   }
 
@@ -1645,8 +1661,23 @@ function sendEvent(siteId: string, eventType: string, stepId?: string) {
 
 function trackLead() {
   const win = window as Window & { fbq?: (...args: unknown[]) => void; gtag?: (...args: unknown[]) => void; ym?: (...args: unknown[]) => void };
-  win.fbq?.("track", "Lead");
-  win.gtag?.("event", "generate_lead");
-  const metrika = document.querySelector("script[data-metrika]")?.getAttribute("data-metrika");
-  if (metrika) win.ym?.(Number(metrika), "reachGoal", "quiz_lead");
+  try {
+    win.fbq?.("track", "Lead");
+  } catch {
+    // Ошибка стороннего пикселя не должна блокировать переход на экран «Спасибо».
+  }
+  try {
+    win.gtag?.("event", "generate_lead");
+  } catch {
+    // noop
+  }
+  try {
+    const metrika = document.querySelector("script[data-metrika]")?.getAttribute("data-metrika");
+    const metrikaId = metrika ? Number(metrika) : NaN;
+    if (Number.isFinite(metrikaId) && metrikaId > 0) {
+      win.ym?.(metrikaId, "reachGoal", "quiz_lead");
+    }
+  } catch {
+    // noop
+  }
 }

@@ -338,6 +338,11 @@ function sanitizeDraftIntegrations(schema: unknown, includeIntegrations: boolean
     };
   }
 
+  if (!includeIntegrations) {
+    delete next.customHeadCode;
+    delete next.customFooterCode;
+  }
+
   return next;
 }
 

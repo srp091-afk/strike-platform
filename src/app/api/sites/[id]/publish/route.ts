@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { connection } from "next/server";
 
 import { guardModuleRoute } from "@/lib/access";
@@ -35,6 +36,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       });
     }
     const published = await publishQuiz(id);
+    revalidatePath("/funnels");
+    revalidatePath(`/funnels/${id}`);
+    revalidatePath(`/s/${published.subdomain}`);
+    if (published.customDomain) {
+      revalidatePath(`/s-host/${published.customDomain}`);
+    }
     return Response.json({
       ok: true,
       status: published.status,

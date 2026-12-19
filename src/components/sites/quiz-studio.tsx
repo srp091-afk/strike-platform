@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { ArrowDown, ArrowLeft, ArrowRightLeft, ArrowUp, Ban, BarChart3, Bot, Check, CheckCircle2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Lock, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Shield, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRightLeft, ArrowUp, Ban, BarChart3, Bot, Check, CheckCircle2, Code2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Lock, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Shield, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
 import {
   DndContext,
   DragOverlay,
@@ -47,7 +47,8 @@ import { ContactChannelIcon } from "@/components/sites/contact-channel-icon";
 import { CountryDefaultPicker } from "@/components/sites/phone-mask-input";
 import { CONTACT_CHANNEL_ICON_OPTIONS, resolveContactChannelIcon, type ContactChannelIconKey } from "@/lib/sites/contact-channel-icons";
 import { defaultMessengerOptions, messengerPresets, resolveMessengerOptions, sameMessengerOptions, type MessengerOption } from "@/lib/sites/contact-channels";
-import { emptyFooter, MAX_OPTION_DESCRIPTION_LENGTH, MAX_STEP_OPTIONS, MIN_STEP_OPTIONS, newStep, resolveCalculating, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
+import { sanitizeMetaPixelId } from "@/lib/sites/custom-code";
+import { emptyFooter, MAX_CUSTOM_CODE_LENGTH, MAX_OPTION_DESCRIPTION_LENGTH, MAX_STEP_OPTIONS, MIN_STEP_OPTIONS, newStep, resolveCalculating, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
 import { addStepOption, duplicateQuizStep, removeStepOption, reorderQuizSteps } from "@/lib/sites/quiz-steps";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
@@ -77,7 +78,18 @@ const RIGHT_KEY = "strike_studio_right_panel";
 
 export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "free" }: { site: StudioSite; agents: { id: string; name: string }[]; initialPanel?: Panel; sitesPlan?: SitesPlanId }) {
   const [title, setTitle] = useState(stripMarkers(site.title));
-  const [draft, setDraft] = useState(site.draft);
+  const [draft, setDraft] = useState<QuizSchema>(() => {
+    const legacyHead = site.analytics.customHeadCode || site.analytics.headCode || "";
+    const legacyFooter = site.analytics.customFooterCode || "";
+    const needsHeadFallback = site.draft.customHeadCode === undefined && Boolean(legacyHead);
+    const needsFooterFallback = site.draft.customFooterCode === undefined && Boolean(legacyFooter);
+    if (!needsHeadFallback && !needsFooterFallback) return site.draft;
+    return {
+      ...site.draft,
+      ...(needsHeadFallback ? { customHeadCode: legacyHead } : {}),
+      ...(needsFooterFallback ? { customFooterCode: legacyFooter } : {}),
+    };
+  });
   const [theme, setTheme] = useState(site.theme);
   const [analytics, setAnalytics] = useState(site.analytics);
   const [seo, setSeo] = useState(site.seo);
@@ -344,6 +356,10 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
       agents={agents}
       agentId={agentId}
       analytics={analytics}
+      customHeadCode={draft.customHeadCode ?? ""}
+      customFooterCode={draft.customFooterCode ?? ""}
+      onCustomHeadCode={(customHeadCode) => setDraft((current) => ({ ...current, customHeadCode }))}
+      onCustomFooterCode={(customFooterCode) => setDraft((current) => ({ ...current, customFooterCode }))}
       seo={seo}
       domainNote={domainNote}
       onSubdomain={setSubdomain}
@@ -835,6 +851,10 @@ function Settings(props: {
   agents: { id: string; name: string }[];
   agentId: string;
   analytics: AnalyticsConfig;
+  customHeadCode: string;
+  customFooterCode: string;
+  onCustomHeadCode: (value: string) => void;
+  onCustomFooterCode: (value: string) => void;
   seo: SeoConfig;
   domainNote: string;
   footer: QuizSchema["footer"];
@@ -870,6 +890,9 @@ function Settings(props: {
     props.analytics.ga4Id,
     props.analytics.yandexMetrikaId,
   ].filter((value) => value.trim().length > 0).length;
+  const metaPixelInvalid =
+    props.analytics.metaPixelId.trim().length > 0 && !sanitizeMetaPixelId(props.analytics.metaPixelId);
+  const hasCustomCode = Boolean(props.customHeadCode.trim() || props.customFooterCode.trim());
   const seoFilled = Boolean(props.seo.title.trim() || props.seo.description.trim());
 
   return (
@@ -1146,6 +1169,102 @@ function Settings(props: {
                 onChange={(event) => props.onAnalytics({ ...props.analytics, yandexMetrikaId: event.target.value })}
               />
             </label>
+          </div>
+          {metaPixelInvalid ? (
+            <p className="mt-2.5 text-xs leading-5 text-[#b91c1c]">
+              <span>Meta Pixel ID должен содержать только цифры (например, 123456789012345). HTML/JS-код вставьте в блок «Код в Head и Footer» ниже.</span>
+            </p>
+          ) : null}
+          <p className="mt-3 text-xs leading-5 text-neutral-500">
+            <span>Для базового Meta Pixel достаточно указать ID — платформа сама подключит скрипт и отправит события PageView и Lead. Для ручного кода, подтверждения домена или GTM используйте блок «Код в Head и Footer» ниже.</span>
+          </p>
+        </SettingsAccordionRow>
+
+        <SettingsAccordionRow
+          icon={
+            <SettingsIcon tone="bg-violet-50 text-violet-600">
+              <Code2 className="h-4 w-4" aria-hidden />
+            </SettingsIcon>
+          }
+          title="Код в Head и Footer"
+          description="Вставка произвольного HTML/JS-кода: Meta Pixel, верификация домена, GTM, виджеты"
+          open={Boolean(openRows.customCode)}
+          onToggleOpen={() => toggleRow("customCode")}
+          badge={
+            <SettingsStatusPill
+              label={hasCustomCode ? "Настроено" : "Не настроено"}
+              active={hasCustomCode}
+            />
+          }
+        >
+          <div className="space-y-5">
+            <label className="block">
+              <span className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-neutral-600">Код в &lt;head&gt; (Хедер)</span>
+                <span className="flex items-center gap-2.5">
+                  <span className="text-[11px] tabular-nums text-neutral-400">
+                    {props.customHeadCode.length} / {MAX_CUSTOM_CODE_LENGTH}
+                  </span>
+                  {props.customHeadCode ? (
+                    <button
+                      type="button"
+                      className="cursor-pointer text-[11px] font-medium text-neutral-500 hover:text-neutral-900"
+                      onClick={() => props.onCustomHeadCode("")}
+                    >
+                      <span>Очистить</span>
+                    </button>
+                  ) : null}
+                </span>
+              </span>
+              <textarea
+                rows={7}
+                spellCheck={false}
+                maxLength={MAX_CUSTOM_CODE_LENGTH}
+                className={`${settingsTextareaClass} resize-y font-mono text-xs leading-5`}
+                value={props.customHeadCode}
+                placeholder={'<meta name="facebook-domain-verification" content="..." />\n<script>\n  /* Ваш код Meta Pixel, GTM или TikTok Pixel */\n</script>'}
+                onChange={(event) => props.onCustomHeadCode(event.target.value)}
+              />
+              <p className="mt-1.5 text-xs leading-snug text-neutral-400">
+                <span>Вставляется внутрь &lt;head&gt; опубликованной страницы. Мета-теги верификации домена выводятся сразу в исходном HTML.</span>
+              </p>
+            </label>
+
+            <label className="block">
+              <span className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-neutral-600">Код перед &lt;/body&gt; (Футер)</span>
+                <span className="flex items-center gap-2.5">
+                  <span className="text-[11px] tabular-nums text-neutral-400">
+                    {props.customFooterCode.length} / {MAX_CUSTOM_CODE_LENGTH}
+                  </span>
+                  {props.customFooterCode ? (
+                    <button
+                      type="button"
+                      className="cursor-pointer text-[11px] font-medium text-neutral-500 hover:text-neutral-900"
+                      onClick={() => props.onCustomFooterCode("")}
+                    >
+                      <span>Очистить</span>
+                    </button>
+                  ) : null}
+                </span>
+              </span>
+              <textarea
+                rows={6}
+                spellCheck={false}
+                maxLength={MAX_CUSTOM_CODE_LENGTH}
+                className={`${settingsTextareaClass} resize-y font-mono text-xs leading-5`}
+                value={props.customFooterCode}
+                placeholder={'<script>\n  /* Чат-виджеты, счётчики или кастомные события */\n</script>'}
+                onChange={(event) => props.onCustomFooterCode(event.target.value)}
+              />
+              <p className="mt-1.5 text-xs leading-snug text-neutral-400">
+                <span>Вставляется в конец &lt;body&gt; опубликованной страницы.</span>
+              </p>
+            </label>
+
+            <div className="rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs leading-5 text-neutral-500">
+              <span>Код выполняется только на опубликованном сайте и не запускается в редакторе. Не забудьте нажать «Опубликовать изменения».</span>
+            </div>
           </div>
         </SettingsAccordionRow>
 
