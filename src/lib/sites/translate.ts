@@ -96,6 +96,17 @@ export function extractQuizTranslatableFields(input: {
   addIfText(map, "thankYouScreen.headline", draft.thankYouScreen.headline);
   addIfText(map, "thankYouScreen.subheadline", draft.thankYouScreen.subheadline);
   addIfText(map, "thankYouScreen.primaryAction.label", draft.thankYouScreen.primaryAction.label);
+  (draft.thankYouScreen.actions ?? []).forEach((item, index) => {
+    addIfText(map, `thankYouScreen.actions.${index}.label`, item.label);
+    addIfText(map, `thankYouScreen.actions.${index}.whatsappMessage`, item.whatsappMessage);
+  });
+  addIfText(map, "thankYouScreen.nextStepsTitle", draft.thankYouScreen.nextStepsTitle);
+  (draft.thankYouScreen.nextSteps ?? []).forEach((item, index) => {
+    addIfText(map, `thankYouScreen.nextSteps.${index}`, item);
+  });
+  addIfText(map, "thankYouScreen.channelHintTemplate", draft.thankYouScreen.channelHintTemplate);
+  addIfText(map, "thankYouScreen.expertMessage", draft.thankYouScreen.expertMessage);
+  addIfText(map, "thankYouScreen.socialLinksTitle", draft.thankYouScreen.socialLinksTitle);
 
   const preview = draft.resultPreview;
   addIfText(map, "resultPreview.eyebrow", preview.eyebrow);
@@ -311,6 +322,24 @@ export function applyQuizTranslations(
         ...orig.thankYouScreen.primaryAction,
         label: pick("thankYouScreen.primaryAction.label", orig.thankYouScreen.primaryAction.label),
       },
+      ...(orig.thankYouScreen.actions
+        ? {
+            actions: orig.thankYouScreen.actions.map((item, index) => ({
+              ...item,
+              label: pick(`thankYouScreen.actions.${index}.label`, item.label),
+              ...(item.whatsappMessage ? { whatsappMessage: pick(`thankYouScreen.actions.${index}.whatsappMessage`, item.whatsappMessage) } : {}),
+            })),
+          }
+        : {}),
+      ...(orig.thankYouScreen.nextStepsTitle ? { nextStepsTitle: pick("thankYouScreen.nextStepsTitle", orig.thankYouScreen.nextStepsTitle) } : {}),
+      ...(orig.thankYouScreen.nextSteps
+        ? { nextSteps: orig.thankYouScreen.nextSteps.map((item, index) => pick(`thankYouScreen.nextSteps.${index}`, item)) }
+        : {}),
+      ...(orig.thankYouScreen.channelHintTemplate
+        ? { channelHintTemplate: pick("thankYouScreen.channelHintTemplate", orig.thankYouScreen.channelHintTemplate) }
+        : {}),
+      ...(orig.thankYouScreen.expertMessage ? { expertMessage: pick("thankYouScreen.expertMessage", orig.thankYouScreen.expertMessage) } : {}),
+      ...(orig.thankYouScreen.socialLinksTitle ? { socialLinksTitle: pick("thankYouScreen.socialLinksTitle", orig.thankYouScreen.socialLinksTitle) } : {}),
     },
     resultPreview: {
       ...orig.resultPreview,

@@ -1,4 +1,17 @@
 import { MAX_CUSTOM_CODE_LENGTH } from "@/lib/sites/custom-code";
+import {
+  MAX_THANK_YOU_ACTIONS,
+  MAX_THANK_YOU_NEXT_STEPS,
+  MAX_THANK_YOU_SOCIAL_LINKS,
+  THANK_YOU_SOCIAL_NETWORKS,
+  clampAutoRedirectDelay,
+  isThankYouActionIconKey,
+  type ThankYouAction,
+  type ThankYouActionStyle,
+  type ThankYouActionType,
+  type ThankYouAlignment,
+  type ThankYouSocialLink,
+} from "@/lib/sites/thank-you";
 import type { MessengerOption } from "@/lib/sites/contact-channels";
 import { isContactChannelIconKey } from "@/lib/sites/contact-channel-icons";
 import { normalizeFocalPoint, type FocalPoint } from "@/lib/media/media-library";
@@ -284,6 +297,22 @@ export type QuizSchema = {
     subheadline: string;
     showSummary: boolean;
     primaryAction: { label: string; url: string; type: "whatsapp" | "telegram" | "link" | "none" };
+    showSuccessBadge?: boolean;
+    alignment?: ThankYouAlignment;
+    actions?: ThankYouAction[];
+    nextStepsEnabled?: boolean;
+    nextStepsTitle?: string;
+    nextSteps?: string[];
+    channelHintEnabled?: boolean;
+    channelHintTemplate?: string;
+    showExpert?: boolean;
+    expertMessage?: string;
+    socialLinksEnabled?: boolean;
+    socialLinksTitle?: string;
+    socialLinks?: ThankYouSocialLink[];
+    autoRedirectEnabled?: boolean;
+    autoRedirectUrl?: string;
+    autoRedirectDelaySec?: number;
   };
   resultPreview: ResultPreview;
   consultant: QuizConsultant;
@@ -430,6 +459,8 @@ export function blankQuiz(title?: string, language: SiteLanguage = "ru"): QuizSc
       subheadline: dict.thanksDefaultSubheadline,
       showSummary: true,
       primaryAction: { label: "", url: "", type: "none" },
+      showSuccessBadge: true,
+      alignment: "center",
     },
     hideBranding: false,
     hideStrikeBadge: false,
@@ -942,6 +973,84 @@ function readThanks(value: unknown, fallback: QuizSchema["thankYouScreen"]): Qui
     subheadline: text(record.subheadline, fallback.subheadline).slice(0, 240),
     showSummary: record.showSummary !== false,
     primaryAction: { label: text(action.label, "").slice(0, 40), url: text(action.url, "").slice(0, 300), type },
+    ...readThanksExtras(record),
+  };
+}
+
+const ACTION_TYPES: readonly ThankYouActionType[] = ["whatsapp", "telegram", "instagram", "website", "custom"];
+
+function readThanksExtras(record: Record<string, unknown>): Partial<QuizSchema["thankYouScreen"]> {
+  const out: Partial<QuizSchema["thankYouScreen"]> = {};
+  if (typeof record.showSuccessBadge === "boolean") out.showSuccessBadge = record.showSuccessBadge;
+  if (record.alignment === "left" || record.alignment === "center") out.alignment = record.alignment;
+
+  if (Array.isArray(record.actions)) {
+    const actions = record.actions.map(readThankYouAction).filter((item): item is ThankYouAction => item !== null).slice(0, MAX_THANK_YOU_ACTIONS);
+    if (actions.length > 0) out.actions = actions;
+  }
+
+  if (typeof record.nextStepsEnabled === "boolean") out.nextStepsEnabled = record.nextStepsEnabled;
+  const stepsTitle = text(record.nextStepsTitle, "").slice(0, 80);
+  if (stepsTitle) out.nextStepsTitle = stepsTitle;
+  if (Array.isArray(record.nextSteps)) {
+    const steps = record.nextSteps
+      .filter((item): item is string => typeof item === "string")
+      .map((item) => item.trim().slice(0, 160))
+      .filter(Boolean)
+      .slice(0, MAX_THANK_YOU_NEXT_STEPS);
+    if (steps.length > 0) out.nextSteps = steps;
+  }
+
+  if (typeof record.channelHintEnabled === "boolean") out.channelHintEnabled = record.channelHintEnabled;
+  const hint = text(record.channelHintTemplate, "").slice(0, 180);
+  if (hint) out.channelHintTemplate = hint;
+
+  if (typeof record.showExpert === "boolean") out.showExpert = record.showExpert;
+  const expertMessage = text(record.expertMessage, "").slice(0, 280);
+  if (expertMessage) out.expertMessage = expertMessage;
+
+  if (typeof record.socialLinksEnabled === "boolean") out.socialLinksEnabled = record.socialLinksEnabled;
+  const socialTitle = text(record.socialLinksTitle, "").slice(0, 80);
+  if (socialTitle) out.socialLinksTitle = socialTitle;
+  if (Array.isArray(record.socialLinks)) {
+    const links = record.socialLinks
+      .map((item): ThankYouSocialLink | null => {
+        const entry = asRecord(item);
+        const network = THANK_YOU_SOCIAL_NETWORKS.find((candidate) => candidate === entry.network);
+        if (!network) return null;
+        return { id: (text(entry.id, "") || `sl-${Math.random().toString(36).slice(2, 7)}`).slice(0, 40), network, url: text(entry.url, "").slice(0, 300) };
+      })
+      .filter((item): item is ThankYouSocialLink => item !== null)
+      .slice(0, MAX_THANK_YOU_SOCIAL_LINKS);
+    if (links.length > 0) out.socialLinks = links;
+  }
+
+  if (typeof record.autoRedirectEnabled === "boolean") out.autoRedirectEnabled = record.autoRedirectEnabled;
+  const redirectUrl = text(record.autoRedirectUrl, "").slice(0, 400);
+  if (redirectUrl) out.autoRedirectUrl = redirectUrl;
+  if (record.autoRedirectDelaySec !== undefined) out.autoRedirectDelaySec = clampAutoRedirectDelay(record.autoRedirectDelaySec);
+  return out;
+}
+
+function readThankYouAction(value: unknown): ThankYouAction | null {
+  const record = asRecord(value);
+  const type = ACTION_TYPES.find((candidate) => candidate === record.type);
+  if (!type) return null;
+  const style: ThankYouActionStyle = record.style === "secondary" ? "secondary" : "primary";
+  const url = text(record.url, "").slice(0, 400);
+  const phone = text(record.whatsappPhone, "").slice(0, 120);
+  const message = text(record.whatsappMessage, "").slice(0, 300);
+  const username = text(record.telegramUsername, "").slice(0, 120);
+  return {
+    id: (text(record.id, "") || `ty-${Math.random().toString(36).slice(2, 7)}`).slice(0, 40),
+    type,
+    label: text(record.label, "").slice(0, 60),
+    style,
+    ...(isThankYouActionIconKey(record.icon) ? { icon: record.icon } : {}),
+    ...(url ? { url } : {}),
+    ...(phone ? { whatsappPhone: phone } : {}),
+    ...(message ? { whatsappMessage: message } : {}),
+    ...(username ? { telegramUsername: username } : {}),
   };
 }
 

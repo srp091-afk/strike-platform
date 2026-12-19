@@ -21,7 +21,20 @@ import { ConsultantHost, ExpertSign, noteTone, resolveConsultant } from "@/compo
 import { answerAcceptAttribute, answerFileSpec, answerFormatLine, ANSWER_FILE_LIMIT } from "@/lib/sites/answer-files";
 import { ArrowLeft, Calendar, Check, FileText, Gift, Loader2, Lock, UploadCloud, X } from "lucide-react";
 
-import { resolveContactChannelIcon } from "@/lib/sites/contact-channel-icons";
+import { resolveContactChannelIcon, type ContactChannelIconKey } from "@/lib/sites/contact-channel-icons";
+import { consultantPortrait } from "@/lib/sites/ai-avatars";
+import { ThankYouIcon } from "@/components/sites/thank-you-icon";
+import {
+  buildSocialLinkHref,
+  buildThankYouActionHref,
+  clampAutoRedirectDelay,
+  formatChannelHintText,
+  formatRedirectCountdown,
+  formatRedirectEditorPreview,
+  getThankYouStrings,
+  sanitizeExternalUrl,
+  type ThankYouActionIconKey,
+} from "@/lib/sites/thank-you";
 import { ContactChannelIcon } from "@/components/sites/contact-channel-icon";
 import { PhoneMaskInput } from "@/components/sites/phone-mask-input";
 import { getPhoneCountryByIso, isValidPhoneForCountry, normalizePhoneForSubmit, resolveDefaultPhoneCountry, type PhoneCountry } from "@/lib/sites/phone-mask";
@@ -457,6 +470,8 @@ export function QuizRunner({
             result={computed}
             compact={compact}
             editable={editable}
+            live={live}
+            hintChannel={live ? (schema.leadScreen.askMessenger ? channels.find((item) => item.id === messenger) ?? null : null) : (schema.leadScreen.askMessenger ? channels.find((item) => item.id === messenger) ?? channels[0] ?? null : null)}
             onThanksChange={patchThanks}
             onSchemaChange={onSchemaChange}
           />
@@ -1478,6 +1493,8 @@ function Thanks({
   result,
   compact = false,
   editable = false,
+  live = false,
+  hintChannel = null,
   onThanksChange,
   onSchemaChange,
 }: {
@@ -1488,13 +1505,18 @@ function Thanks({
   result: ReturnType<typeof computeQuizResult>;
   compact?: boolean;
   editable?: boolean;
+  live?: boolean;
+  hintChannel?: { id: string; label: string; icon?: ContactChannelIconKey } | null;
   onThanksChange?: (patch: Partial<QuizSchema["thankYouScreen"]>) => void;
   onSchemaChange?: (updater: QuizSchema | ((current: QuizSchema) => QuizSchema)) => void;
 }) {
   const canEdit = Boolean(editable && onThanksChange);
   const dict = getSiteDictionary(language);
-  const action = schema.thankYouScreen.primaryAction;
+  const strings = getThankYouStrings(language);
+  const thanks = schema.thankYouScreen;
+  const action = thanks.primaryAction;
   const channel = schema.giftsConfig.deliveryChannel;
+  const centered = thanks.alignment === "center";
   const reveal = channel === "page" && schema.resultPreview.enabled && schema.resultPreview.revealFullResultOnThankYou;
   const held = schema.resultPreview.enabled && !reveal
     ? channel === "messenger"
@@ -1503,34 +1525,104 @@ function Thanks({
         ? dict.thanksHeldEmail
         : dict.thanksHeldPage
     : "";
+  const ink = RAIL[noteTone(theme.preset)];
+  const accentInk = contrastInk(palette.accent);
+  const customHint = thanks.channelHintTemplate?.trim() ?? "";
+  const showHint = thanks.channelHintEnabled === true && (Boolean(hintChannel) || (customHint !== "" && !/\{channel\}/i.test(customHint)));
+  const actions = (thanks.actions ?? []).map((item) => ({ item, href: buildThankYouActionHref(item) }));
+  const visibleActions = canEdit ? actions : actions.filter((entry) => entry.href);
+  const steps = (thanks.nextSteps ?? []).filter((item) => item.trim());
+  const socials = (thanks.socialLinks ?? []).map((item) => ({ item, href: buildSocialLinkHref(item) })).filter((entry) => canEdit || entry.href);
+  const consultant = schema.consultant;
+  const expertName = consultant.name.trim();
+  const expertRole = consultant.role.trim();
+  const showExpert = thanks.showExpert === true && (expertName || expertRole || (thanks.expertMessage ?? "").trim());
+  const portrait = consultantPortrait(consultant);
+  const redirectUrl = thanks.autoRedirectEnabled ? sanitizeExternalUrl(thanks.autoRedirectUrl) : null;
+  const redirectDelay = clampAutoRedirectDelay(thanks.autoRedirectDelaySec);
+  const align = centered ? "items-center text-center" : "items-start text-left";
+  const card = { background: palette.card, border: `1px solid ${palette.line}`, borderRadius: Math.min(palette.radius, 20) } as const;
   return (
-    <div className="flex flex-1 flex-col">
+    <div className={`mx-auto flex w-full max-w-2xl flex-1 flex-col ${align}`}>
       {reveal ? <ResultPreviewCard result={result} theme={theme} palette={palette} language={language} compact={compact} unlocked /> : null}
       {held ? <p className="text-sm font-medium" style={{ color: palette.fg }}><span>{held}</span></p> : null}
-      <h2 className={`${reveal || schema.resultPreview.enabled ? "mt-6" : ""} break-words text-[28px] font-semibold tracking-tight @min-[640px]/quiz:text-4xl`} style={{ lineHeight: 1.15 }}>
+      {thanks.showSuccessBadge === true ? (
+        <span
+          role="img"
+          aria-label={strings.successBadgeAria}
+          className={`${reveal || schema.resultPreview.enabled ? "mt-6" : ""} mb-5 grid h-12 w-12 place-items-center rounded-full`}
+          style={{ background: `color-mix(in srgb, ${palette.accent} 14%, transparent)`, color: palette.accent, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${palette.accent} 30%, transparent)` }}
+        >
+          <Check size={22} strokeWidth={2.2} />
+        </span>
+      ) : null}
+      <h2 className={`${thanks.showSuccessBadge !== true && (reveal || schema.resultPreview.enabled) ? "mt-6" : ""} break-words text-[28px] font-semibold tracking-tight @min-[640px]/quiz:text-4xl`} style={{ lineHeight: 1.15 }}>
         <InlineEditableText
           multiline
           editable={canEdit}
-          value={schema.thankYouScreen.headline}
+          value={thanks.headline}
           placeholder="Заголовок экрана «Спасибо»..."
           ariaLabel="Заголовок экрана «Спасибо»"
           onChange={(headline) => onThanksChange?.({ headline })}
         />
       </h2>
-      {schema.thankYouScreen.subheadline.trim() || canEdit ? (
+      {thanks.subheadline.trim() || canEdit ? (
         <p className="mt-4 text-lg leading-7" style={{ color: palette.muted }}>
           <InlineEditableText
             multiline
             editable={canEdit}
-            value={schema.thankYouScreen.subheadline}
+            value={thanks.subheadline}
             placeholder="Добавить текст..."
             ariaLabel="Текст экрана «Спасибо»"
             onChange={(subheadline) => onThanksChange?.({ subheadline })}
           />
         </p>
       ) : null}
-      <UnlockedGifts schema={schema} palette={palette} onSchemaChange={onSchemaChange} />
-      {channel === "page" && action.type !== "none" && action.url ? (
+      {showHint ? (
+        <p className="mt-5 inline-flex max-w-full items-center gap-2 rounded-full px-3.5 py-2 text-[13px] font-medium" style={{ background: ink.chip, border: `1px solid ${ink.chipLine}`, color: palette.fg }}>
+          {hintChannel ? <ContactChannelIcon icon={resolveContactChannelIcon(hintChannel)} size={15} className="shrink-0" /> : null}
+          <span className="min-w-0 break-words">{formatChannelHintText(thanks.channelHintTemplate, hintChannel?.label, language)}</span>
+        </p>
+      ) : null}
+      <div className="w-full max-w-xl text-left">
+        <UnlockedGifts schema={schema} palette={palette} onSchemaChange={onSchemaChange} />
+      </div>
+      {visibleActions.length > 0 ? (
+        <div className={`mt-8 flex w-full flex-col gap-2.5 @min-[480px]/quiz:flex-row @min-[480px]/quiz:flex-wrap ${centered ? "@min-[480px]/quiz:justify-center" : ""}`}>
+          {visibleActions.map(({ item, href }) => {
+            const primary = item.style === "primary";
+            const style = primary
+              ? { background: palette.accent, color: accentInk, borderRadius: palette.radius, border: "1px solid transparent" }
+              : { background: palette.card, color: palette.fg, borderRadius: palette.radius, border: `1px solid ${palette.line}` };
+            const className = "inline-flex h-12 w-full items-center justify-center gap-2 px-6 text-sm font-semibold @min-[480px]/quiz:w-auto";
+            const content = (
+              <>
+                {item.icon && item.icon !== "none" ? <ThankYouIcon icon={item.icon} size={17} className="shrink-0" /> : null}
+                {canEdit ? (
+                  <InlineEditableText
+                    inline
+                    editable
+                    value={item.label}
+                    placeholder={dict.openAction}
+                    ariaLabel="Текст кнопки действия"
+                    renderDisplay={(val) => val || dict.openAction}
+                    onChange={(label) =>
+                      onThanksChange?.({ actions: (thanks.actions ?? []).map((entry) => (entry.id === item.id ? { ...entry, label } : entry)) })
+                    }
+                  />
+                ) : (
+                  <span>{item.label || dict.openAction}</span>
+                )}
+              </>
+            );
+            return canEdit || !href ? (
+              <div key={item.id} className={className} style={style}>{content}</div>
+            ) : (
+              <a key={item.id} href={href} target="_blank" rel="noopener noreferrer" className={className} style={style}>{content}</a>
+            );
+          })}
+        </div>
+      ) : channel === "page" && action.type !== "none" && action.url ? (
         canEdit ? (
           <div className="mt-8 inline-flex h-12 items-center justify-center px-6 text-sm font-semibold text-[#fff]" style={{ background: palette.accent, borderRadius: palette.radius }}>
             <InlineEditableText
@@ -1549,7 +1641,134 @@ function Thanks({
           </a>
         )
       ) : null}
+      {thanks.nextStepsEnabled === true && steps.length > 0 ? (
+        <div className="mt-8 w-full max-w-xl p-5 text-left" style={card}>
+          <p className="mb-3 text-[11px] font-medium uppercase tracking-[0.14em]" style={{ color: ink.quiet }}>
+            <span>{thanks.nextStepsTitle?.trim() || strings.nextStepsDefaultTitle}</span>
+          </p>
+          <ol className="grid gap-3">
+            {steps.map((step, index) => (
+              <li key={index} className="flex items-start gap-3 text-sm leading-6">
+                <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold" style={{ background: palette.accent, color: accentInk }}>{index + 1}</span>
+                <span className="min-w-0 break-words">{step}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+      {showExpert ? (
+        <div className="mt-6 w-full max-w-xl p-4 text-left" style={card}>
+          <div className="flex items-center gap-3">
+            {portrait ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={portrait} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
+            ) : (
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-xs font-medium" style={{ background: ink.chip, border: `1px solid ${ink.chipLine}` }}>
+                <span>{(expertName || expertRole || "A").split(/\s+/).slice(0, 2).map((part) => part[0] ?? "").join("").toUpperCase()}</span>
+              </span>
+            )}
+            <p className="min-w-0 flex-1 text-[13px] leading-4">
+              {expertName ? <span className="block font-medium">{expertName}</span> : null}
+              {expertRole ? <span className="mt-0.5 block text-[11px]" style={{ color: palette.muted }}>{expertRole}</span> : null}
+            </p>
+          </div>
+          {(thanks.expertMessage ?? "").trim() || canEdit ? (
+            <p className="mt-3 break-words text-sm leading-6" style={{ color: palette.muted }}>
+              <InlineEditableText
+                multiline
+                editable={canEdit}
+                maxLength={280}
+                value={thanks.expertMessage ?? ""}
+                placeholder="Реплика эксперта..."
+                ariaLabel="Реплика эксперта"
+                onChange={(expertMessage) => onThanksChange?.({ expertMessage })}
+              />
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {thanks.socialLinksEnabled === true && socials.length > 0 ? (
+        <div className={`mt-8 flex w-full flex-col gap-3 ${centered ? "items-center" : "items-start"}`}>
+          <p className="text-[12px]" style={{ color: ink.quiet }}><span>{thanks.socialLinksTitle?.trim() || strings.socialDefaultTitle}</span></p>
+          <div className="flex flex-wrap gap-2">
+            {socials.map(({ item, href }) => {
+              const icon: ThankYouActionIconKey = item.network === "website" ? "globe" : item.network;
+              const className = "grid h-10 w-10 place-items-center rounded-full";
+              const style = { background: ink.chip, border: `1px solid ${ink.chipLine}`, color: palette.fg };
+              return canEdit || !href ? (
+                <span key={item.id} className={className} style={style}><ThankYouIcon icon={icon} size={17} /></span>
+              ) : (
+                <a key={item.id} href={href} target="_blank" rel="noopener noreferrer" aria-label={item.network} className={className} style={style}>
+                  <ThankYouIcon icon={icon} size={17} />
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+      {thanks.autoRedirectEnabled === true ? (
+        <AutoRedirectNotice
+          url={redirectUrl}
+          delaySec={redirectDelay}
+          active={live && !canEdit}
+          language={language}
+          color={ink.quiet}
+        />
+      ) : null}
     </div>
+  );
+}
+
+function AutoRedirectNotice({
+  url,
+  delaySec,
+  active,
+  language,
+  color,
+}: {
+  url: string | null;
+  delaySec: number;
+  active: boolean;
+  language: SiteLanguage;
+  color: string;
+}) {
+  const strings = getThankYouStrings(language);
+  const running = active && Boolean(url);
+  const [left, setLeft] = useState(delaySec);
+  const [cancelled, setCancelled] = useState(false);
+
+  useEffect(() => {
+    if (!running || cancelled || !url) return;
+    const timer = window.setInterval(() => {
+      setLeft((value) => {
+        if (value <= 1) {
+          window.clearInterval(timer);
+          window.location.assign(url);
+          return 0;
+        }
+        return value - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [running, cancelled, url]);
+
+  if (!url) {
+    return active ? null : (
+      <p className="mt-6 text-[12px]" style={{ color }}><span>{formatRedirectEditorPreview(delaySec, "", language)}</span></p>
+    );
+  }
+  if (!running) {
+    return <p className="mt-6 text-[12px]" style={{ color }}><span>{formatRedirectEditorPreview(delaySec, url, language)}</span></p>;
+  }
+  if (cancelled) return null;
+  return (
+    <p className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]" style={{ color }} aria-live="polite">
+      <span>{formatRedirectCountdown(left, language)}</span>
+      <a href={url} className="font-medium underline underline-offset-2"><span>{strings.redirectOpenNow}</span></a>
+      <button type="button" className="cursor-pointer font-medium underline underline-offset-2" onClick={() => setCancelled(true)}>
+        <span>{strings.redirectCancel}</span>
+      </button>
+    </p>
   );
 }
 

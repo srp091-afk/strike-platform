@@ -829,6 +829,7 @@ export function UnlockedGifts({
   const channel = config.deliveryChannel;
   const gifts = config.showOnThankYou ? config.items : [];
   const hasResult = schema.resultPreview.enabled;
+  if (!config.showOnThankYou && (!hasResult || channel === "page")) return null;
   if (gifts.length === 0 && channel === "page" && !hasResult) return null;
   if (gifts.length === 0 && !hasResult) return null;
   const dark = palette.bg === "#0A0A0C";

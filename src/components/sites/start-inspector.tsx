@@ -15,6 +15,7 @@ import {
   type UserMediaAsset,
 } from "@/lib/media/media-library";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
+import { shouldShowDeliveryFields } from "@/lib/sites/thank-you";
 
 import { resolveCtaAnimation, type CtaAnimation, type DeliveryChannel, type GiftType, type HeroContrastMode, type QuizGift, type QuizSchema, type StartLayout, type ThemePreset, type TrustBadgePosition, type TrustBadgeVariant } from "@/lib/sites/quiz-schema";
 
@@ -594,7 +595,7 @@ function GiftsEditor({
       <StudioToggle label="Показывать на старте" checked={gifts.showOnStart} onChange={(showOnStart) => patch({ showOnStart })} />
       <StudioToggle label="Напоминать на шагах" checked={gifts.showInProgress} onChange={(showInProgress) => patch({ showInProgress })} />
       <StudioToggle label="Выдавать на экране «Спасибо»" checked={gifts.showOnThankYou} onChange={(showOnThankYou) => patch({ showOnThankYou })} />
-      <DeliveryFields gifts={gifts} onChange={patch} />
+      {shouldShowDeliveryFields(gifts) ? <DeliveryFields gifts={gifts} onChange={patch} /> : null}
       <input className={field} value={gifts.sectionLabel} onChange={(event) => patch({ sectionLabel: event.target.value })} />
       {gifts.items.map((item) => {
         const coverBusy = busy === `cover-${item.id}`;

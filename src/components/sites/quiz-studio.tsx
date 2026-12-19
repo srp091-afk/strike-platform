@@ -32,7 +32,8 @@ import {
   settingsTextareaClass,
 } from "@/components/sites/settings-accordion";
 import { QuizRunner } from "@/components/sites/quiz-runner";
-import { DeliveryFields, StartInspector } from "@/components/sites/start-inspector";
+import { StartInspector } from "@/components/sites/start-inspector";
+import { ThanksInspector } from "@/components/sites/thanks-inspector";
 import { ResultInspector } from "@/components/sites/result-inspector";
 import { ConsultantSettings, HelperInspector } from "@/components/sites/consultant-inspector";
 import { TransferSiteForm } from "@/components/sites/transfer-site";
@@ -703,7 +704,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
               {screen === "start" ? <StartInspector siteId={site.id} title={title} preset={theme.preset} draft={draft} onChange={setDraft} /> : null}
               {step ? <StepInspector siteId={site.id} title={title} language={currentLanguage} preset={theme.preset} nicheHint={stripMarkers(draft.startScreen.headline)} accentColor={theme.accentColor} step={step} steps={draft.steps} consultant={draft.consultant} calculatorOpen={draft.resultPreview.enabled} onChange={updateStep} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} onDuplicate={() => handleDuplicateStep(step.id)} onDelete={() => handleDeleteStep(step.id)} /> : null}
               {screen === "lead" ? <LeadInspector siteId={site.id} title={title} draft={draft} onChange={setDraft} onPreview={() => setCalcPreview((value) => value + 1)} /> : null}
-              {screen === "thanks" ? <ThanksInspector draft={draft} onChange={setDraft} /> : null}
+              {screen === "thanks" ? <ThanksInspector draft={draft} onChange={setDraft} onOpenDesign={() => setPanel("design")} /> : null}
             </aside>
           ) : null}
         </div>
@@ -2252,18 +2253,6 @@ function ChannelIconPicker({
           )
         : null}
     </>
-  );
-}
-
-function ThanksInspector({ draft, onChange }: { draft: QuizSchema; onChange: (draft: QuizSchema) => void }) {
-  const thanks = draft.thankYouScreen;
-  return (
-    <div className="grid gap-3">
-      <p className="text-sm font-semibold"><span>Спасибо</span></p>
-      <Text label="Заголовок" value={thanks.headline} onChange={(headline) => onChange({ ...draft, thankYouScreen: { ...thanks, headline } })} />
-      <Text label="Текст" value={thanks.subheadline} onChange={(subheadline) => onChange({ ...draft, thankYouScreen: { ...thanks, subheadline } })} />
-      <DeliveryFields gifts={draft.giftsConfig} onChange={(next) => onChange({ ...draft, giftsConfig: { ...draft.giftsConfig, ...next } })} />
-    </div>
   );
 }
 
