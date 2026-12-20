@@ -2088,9 +2088,9 @@ function ChannelOptions({
     );
   }
   return (
-    <div className="grid gap-2 pt-1">
+    <div className="grid w-full min-w-0 grid-cols-1 gap-2 pt-1">
       {options.map((item, index) => (
-        <div key={item.id} className="flex items-center gap-1">
+        <div key={item.id} className="flex w-full min-w-0 items-center gap-1.5">
           {iconsEnabled ? (
             <ChannelIconPicker
               option={item}
@@ -2098,26 +2098,26 @@ function ChannelOptions({
             />
           ) : null}
           <input
-            className="h-8 min-w-0 flex-1 rounded-lg border border-[#e4e4e7] bg-[#fff] px-2 text-[12.5px] text-[#09090b] outline-none"
+            className="h-8 w-0 min-w-0 flex-1 rounded-lg border border-[#e4e4e7] bg-[#fff] px-2 text-[12.5px] text-[#09090b] outline-none"
             aria-label={`Название способа связи ${index + 1}`}
             value={item.label}
             autoFocus={focusId === item.id}
             placeholder="Название"
             onChange={(event) => update(options.map((entry) => entry.id === item.id ? { ...entry, label: event.target.value.slice(0, 32) } : entry))}
           />
-          <button type="button" aria-label="Выше" disabled={index === 0} className="grid h-8 w-6 place-items-center text-[#71717a] disabled:opacity-30" onClick={() => move(index, -1)}>
+          <button type="button" aria-label="Выше" disabled={index === 0} className="grid h-8 w-5 shrink-0 place-items-center text-[#71717a] disabled:opacity-30" onClick={() => move(index, -1)}>
             <ArrowUp size={13} />
           </button>
-          <button type="button" aria-label="Ниже" disabled={index === options.length - 1} className="grid h-8 w-6 place-items-center text-[#71717a] disabled:opacity-30" onClick={() => move(index, 1)}>
+          <button type="button" aria-label="Ниже" disabled={index === options.length - 1} className="grid h-8 w-5 shrink-0 place-items-center text-[#71717a] disabled:opacity-30" onClick={() => move(index, 1)}>
             <ArrowDown size={13} />
           </button>
-          <button type="button" aria-label="Удалить" disabled={options.length === 1} className="grid h-8 w-6 place-items-center text-[#71717a] disabled:opacity-30" onClick={() => update(options.filter((entry) => entry.id !== item.id))}>
-            <X size={13} />
+          <button type="button" aria-label="Удалить" title={options.length <= 1 ? "Должен остаться хотя бы один вариант" : "Удалить вариант"} disabled={options.length <= 1} className="grid h-8 w-6 shrink-0 place-items-center rounded-md text-[#71717a] hover:text-[#cf0234] disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:text-[#71717a]" onClick={() => update(options.filter((entry) => entry.id !== item.id))}>
+            <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
       ))}
       {options.length < 6 ? (
-        <div className="flex flex-wrap gap-1">
+        <div className="flex min-w-0 flex-wrap gap-1.5">
           {presets.filter((preset) => !options.some((item) => item.id === preset.id) && !taken.has(preset.label.toLowerCase())).map((preset) => (
             <button key={preset.id} type="button" className="rounded-full border border-[#e4e4e7] bg-[#fff] px-2 py-1 text-[11px] text-[#3f3f46]" onClick={() => update([...options, preset])}>
               <span>+ {preset.label}</span>

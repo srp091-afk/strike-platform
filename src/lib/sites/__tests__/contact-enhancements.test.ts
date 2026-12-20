@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 import { inferContactChannelIcon, resolveContactChannelIcon } from "@/lib/sites/contact-channel-icons";
-import { sameMessengerOptions } from "@/lib/sites/contact-channels";
+import { defaultMessengerOptions, messengerPresets, resolveMessengerOptions, sameMessengerOptions } from "@/lib/sites/contact-channels";
 import {
   detectCountryByInput,
   filterPhoneCountries,
@@ -207,6 +207,24 @@ function runTests() {
     pass("applyQuizTranslations and buildClonedSitePayload preserve phone mask and channel icon settings");
   }
 
+  // 6. Reduced channel lists (delete in inspector): 2 and 1 options persist; removed presets return to quick-add; empty falls back to defaults
+  {
+    const two = parseQuizSchema({
+      language: "sk",
+      leadScreen: { askMessenger: true, messengerOptions: [{ id: "whatsapp", label: "WhatsApp" }, { id: "telegram", label: "Telegram" }] },
+      steps: [],
+    });
+    assert.deepEqual(resolveMessengerOptions(two.leadScreen, "sk").map((item) => item.id), ["whatsapp", "telegram"]);
+    const one = parseQuizSchema({ language: "sk", leadScreen: { askMessenger: true, messengerOptions: [{ id: "telegram", label: "Telegram" }] }, steps: [] });
+    assert.deepEqual(resolveMessengerOptions(one.leadScreen, "sk").map((item) => item.id), ["telegram"]);
+    assert.equal(sameMessengerOptions(resolveMessengerOptions(two.leadScreen, "sk"), defaultMessengerOptions("sk")), false);
+    const used = new Set(resolveMessengerOptions(two.leadScreen, "sk").map((item) => item.id));
+    const quickAdd = messengerPresets("sk").filter((preset) => !used.has(preset.id)).map((preset) => preset.id);
+    assert.ok(quickAdd.includes("phone") && quickAdd.includes("viber") && !quickAdd.includes("whatsapp"));
+    const emptied = parseQuizSchema({ language: "sk", leadScreen: { askMessenger: true, messengerOptions: [] }, steps: [] });
+    assert.equal(resolveMessengerOptions(emptied.leadScreen, "sk").length, defaultMessengerOptions("sk").length);
+    pass("Reduced messenger option lists (1-2) persist and removed presets are offered again");
+  }
   console.log(`\nALL ${passed} CONTACT ENHANCEMENTS TESTS PASSED`);
 }
 

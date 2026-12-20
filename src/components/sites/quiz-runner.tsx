@@ -1410,7 +1410,7 @@ function Lead(props: {
         ) : null}
         {lead.askEmail ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderEmail} value={props.email} onChange={(event) => props.onEmail(event.target.value)} /> : null}
         {lead.askMessenger ? (
-          <div className="grid grid-cols-2 gap-2 @min-[420px]/quiz:grid-cols-3">
+          <div className={`grid gap-2 ${channels.length === 1 ? "grid-cols-1" : channels.length === 2 ? "grid-cols-2" : "grid-cols-2 @min-[420px]/quiz:grid-cols-3"}`}>
             {channels.map((item) => {
               const iconKey = lead.contactChannelIconsEnabled ? resolveContactChannelIcon(item) : "none";
               const showIcon = iconKey !== "none";
