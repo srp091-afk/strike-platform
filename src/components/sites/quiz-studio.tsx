@@ -48,6 +48,15 @@ import { ContactChannelIcon } from "@/components/sites/contact-channel-icon";
 import { CountryDefaultPicker } from "@/components/sites/phone-mask-input";
 import { CONTACT_CHANNEL_ICON_OPTIONS, resolveContactChannelIcon, type ContactChannelIconKey } from "@/lib/sites/contact-channel-icons";
 import { defaultMessengerOptions, messengerPresets, resolveMessengerOptions, sameMessengerOptions, type MessengerOption } from "@/lib/sites/contact-channels";
+import {
+  CONTACT_BENEFITS_TEMPLATE_OPTIONS,
+  MAX_CONTACT_BENEFITS,
+  MAX_CONTACT_BENEFIT_LENGTH,
+  MAX_CONTACT_BENEFITS_TITLE_LENGTH,
+  getContactBenefitsTemplate,
+  type ContactBenefitsStyle,
+  type ContactBenefitsTemplateId,
+} from "@/lib/sites/contact-benefits";
 import { sanitizeMetaPixelId } from "@/lib/sites/custom-code";
 import { emptyFooter, MAX_CUSTOM_CODE_LENGTH, MAX_OPTION_DESCRIPTION_LENGTH, MAX_STEP_OPTIONS, MIN_STEP_OPTIONS, newStep, resolveCalculating, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
 import { addStepOption, duplicateQuizStep, removeStepOption, reorderQuizSteps } from "@/lib/sites/quiz-steps";
@@ -1943,8 +1952,26 @@ function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: 
   const calcOpen = calc?.enabled ? calc : null;
   const resolvedCalc = resolveCalculating(calc, language);
   const calcSteps = calc?.steps?.length ? calc.steps : resolvedCalc.steps;
+  const benefitsEnabled = lead.benefitsEnabled === true;
+  const benefitsStyle: ContactBenefitsStyle = lead.benefitsStyle === "card" ? "card" : "list";
+  const benefitItems = lead.benefits ?? [];
   function patch(next: Partial<QuizSchema["leadScreen"]>) {
     onChange({ ...draft, leadScreen: { ...lead, ...next } });
+  }
+  function applyBenefitsTemplate(templateId: ContactBenefitsTemplateId) {
+    const preset = getContactBenefitsTemplate(templateId, language);
+    patch({
+      benefitsEnabled: true,
+      benefitsTitle: preset.title,
+      benefits: preset.items,
+    });
+  }
+  function moveBenefit(index: number, delta: number) {
+    const target = index + delta;
+    if (target < 0 || target >= benefitItems.length) return;
+    const next = [...benefitItems];
+    [next[index], next[target]] = [next[target]!, next[index]!];
+    patch({ benefits: next });
   }
   function setCalc(next: NonNullable<QuizSchema["calculatingScreen"]>) {
     onChange({ ...draft, calculatingScreen: next });
@@ -1953,9 +1980,125 @@ function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: 
     <div className="grid grid-cols-1 min-w-0 gap-3">
       <p className="text-sm font-semibold"><span>Контакт</span></p>
       <Text label="Заголовок" value={lead.headline} onChange={(headline) => patch({ headline })} />
-      <Area label="Подзаголовок" value={lead.subheadline} placeholder="Например: Менеджер напишет с конкретным следующим шагом." onChange={(subheadline) => patch({ subheadline })} />
+      <Area
+        rows={3}
+        label="Подзаголовок"
+        value={lead.subheadline}
+        placeholder="Например: Менеджер напишет с конкретным следующим шагом."
+        hint="Enter — перенос, - или ✓ — список, **текст** — жирный"
+        onChange={(subheadline) => patch({ subheadline })}
+      />
       <Text label="Кнопка" value={lead.ctaText} onChange={(ctaText) => patch({ ctaText })} />
       <Area label="Текст согласия (под кнопкой)" value={lead.privacyText} placeholder="Нажимая кнопку, вы соглашаетесь на обработку контакта." hint="Оставьте пустым, чтобы скрыть" onChange={(privacyText) => patch({ privacyText })} />
+      <div className="grid grid-cols-1 min-w-0 gap-2.5 rounded-xl border border-[#e4e4e7] p-3">
+        <StudioToggle
+          label="Что вы получите"
+          checked={benefitsEnabled}
+          onChange={(enabled) => {
+            if (enabled && benefitItems.length === 0 && !(lead.benefitsTitle ?? "").trim()) {
+              applyBenefitsTemplate("estimate");
+              return;
+            }
+            patch({ benefitsEnabled: enabled });
+          }}
+        />
+        <div className="flex min-w-0 flex-wrap gap-1.5">
+          {CONTACT_BENEFITS_TEMPLATE_OPTIONS.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => applyBenefitsTemplate(tpl.id)}
+              className="inline-flex cursor-pointer items-center rounded-lg border border-[#e4e4e7] bg-[#fff] px-2 py-1 text-[11px] font-medium text-[#3f3f46] transition hover:bg-[#fafafa]"
+            >
+              <span>{tpl.label}</span>
+            </button>
+          ))}
+        </div>
+        {benefitsEnabled ? (
+          <>
+            <div className="grid gap-1">
+              <p className="text-[11px] font-medium text-[#52525b]"><span>Вид блока</span></p>
+              <div className="grid grid-cols-2 gap-1 rounded-lg bg-[#f4f4f5] p-0.5 text-[11px]">
+                {([["list", "Список"], ["card", "Карточка"]] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => patch({ benefitsStyle: value })}
+                    className={`cursor-pointer rounded-md px-1 py-1.5 ${benefitsStyle === value ? "bg-[#fff] font-medium text-[#09090b] shadow-[0_1px_2px_rgba(0,0,0,0.04)]" : "text-[#71717a]"}`}
+                  >
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="grid min-w-0 gap-1 text-xs text-[#52525b]">
+              <span>Подводка над списком</span>
+              <input
+                className={compactField}
+                maxLength={MAX_CONTACT_BENEFITS_TITLE_LENGTH}
+                placeholder={getContactBenefitsTemplate("estimate", language).title}
+                value={lead.benefitsTitle ?? ""}
+                onChange={(event) => patch({ benefitsTitle: event.target.value })}
+              />
+              <span className="text-[11px] text-[#71717a]"><span>Оставьте пустым, чтобы скрыть</span></span>
+            </label>
+            <div className="grid min-w-0 gap-1.5">
+              {benefitItems.map((item, index) => (
+                <div key={index} className="flex w-full min-w-0 items-center gap-1.5">
+                  <input
+                    className="h-8 w-0 min-w-0 flex-1 rounded-lg border border-[#e4e4e7] bg-[#fff] px-2 text-[12.5px] text-[#09090b] outline-none placeholder:text-[#a1a1aa]"
+                    aria-label={`Пункт выгоды ${index + 1}`}
+                    maxLength={MAX_CONTACT_BENEFIT_LENGTH}
+                    placeholder={`Пункт ${index + 1}`}
+                    value={item}
+                    onChange={(event) => {
+                      const next = benefitItems.map((entry, i) => (i === index ? event.target.value : entry));
+                      patch({ benefits: next });
+                    }}
+                  />
+                  <button
+                    type="button"
+                    aria-label="Выше"
+                    disabled={index === 0}
+                    className="grid h-8 w-5 shrink-0 cursor-pointer place-items-center text-[#71717a] disabled:cursor-not-allowed disabled:opacity-30"
+                    onClick={() => moveBenefit(index, -1)}
+                  >
+                    <ArrowUp size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Ниже"
+                    disabled={index === benefitItems.length - 1}
+                    className="grid h-8 w-5 shrink-0 cursor-pointer place-items-center text-[#71717a] disabled:cursor-not-allowed disabled:opacity-30"
+                    onClick={() => moveBenefit(index, 1)}
+                  >
+                    <ArrowDown size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Удалить пункт"
+                    className="grid h-8 w-6 shrink-0 cursor-pointer place-items-center rounded-md text-[#71717a] transition hover:text-[#cf0234]"
+                    onClick={() => patch({ benefits: benefitItems.filter((_, i) => i !== index) })}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+              <span className="text-[11px] text-[#71717a]"><span>**текст** — жирный акцент</span></span>
+              {benefitItems.length < MAX_CONTACT_BENEFITS ? (
+                <button
+                  type="button"
+                  onClick={() => patch({ benefits: [...benefitItems, ""] })}
+                  className="inline-flex w-fit cursor-pointer items-center gap-1 rounded-lg border border-[#e4e4e7] bg-[#fff] px-2.5 py-1.5 text-[11px] font-medium text-[#3f3f46] transition hover:bg-[#fafafa]"
+                >
+                  <Plus className="h-3 w-3 shrink-0" />
+                  <span>Добавить пункт</span>
+                </button>
+              ) : null}
+            </div>
+          </>
+        ) : null}
+      </div>
       <div className="grid grid-cols-1 min-w-0 gap-2 rounded-xl border border-[#e4e4e7] p-3">
         <p className="text-xs font-medium text-[#52525b]"><span>Поля формы контакта</span></p>
         <StudioToggle label="Имя" checked={lead.askName} onChange={(askName) => patch({ askName })} />
@@ -2256,11 +2399,11 @@ function ChannelIconPicker({
   );
 }
 
-function Area({ label, value, placeholder, hint, onChange }: { label: string; value: string; placeholder?: string; hint?: string; onChange: (value: string) => void }) {
+function Area({ label, value, placeholder, hint, rows = 2, onChange }: { label: string; value: string; placeholder?: string; hint?: string; rows?: number; onChange: (value: string) => void }) {
   return (
-    <label className="grid gap-1 text-xs text-[#52525b]">
+    <label className="grid min-w-0 gap-1 text-xs text-[#52525b]">
       <span>{label}</span>
-      <textarea rows={2} className="w-full resize-none rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 py-2 text-sm text-[#09090b] outline-none placeholder:text-[#a1a1aa]" placeholder={placeholder} value={value} onChange={(event) => onChange(event.target.value)} />
+      <textarea rows={rows} className="w-full min-w-0 max-w-full resize-y rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 py-2 text-sm text-[#09090b] outline-none placeholder:text-[#a1a1aa]" placeholder={placeholder} value={value} onChange={(event) => onChange(event.target.value)} />
       {hint ? <span className="text-[11px] text-[#71717a]">{hint}</span> : null}
     </label>
   );

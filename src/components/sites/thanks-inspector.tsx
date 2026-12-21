@@ -32,6 +32,7 @@ type Thanks = QuizSchema["thankYouScreen"];
 
 const field = "h-10 w-full min-w-0 max-w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-sm text-[#09090b] outline-none placeholder:text-[#a1a1aa]";
 const area = "w-full min-w-0 max-w-full resize-none rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 py-2 text-sm text-[#09090b] outline-none placeholder:text-[#a1a1aa]";
+const richArea = "w-full min-w-0 max-w-full resize-y rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 py-2 text-sm text-[#09090b] outline-none placeholder:text-[#a1a1aa]";
 const chip = "inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#e4e4e7] bg-[#fff] px-2 py-1 text-[11px] font-medium text-[#3f3f46] transition hover:bg-[#fafafa] disabled:cursor-not-allowed disabled:opacity-40";
 
 const PRESETS: { type: ThankYouActionType; label: string }[] = [
@@ -114,8 +115,8 @@ export function ThanksInspector({
       <Labeled label="Заголовок">
         <input className={field} value={thanks.headline} onChange={(event) => patch({ headline: event.target.value })} />
       </Labeled>
-      <Labeled label="Текст">
-        <input className={field} value={thanks.subheadline} onChange={(event) => patch({ subheadline: event.target.value })} />
+      <Labeled label="Текст" hint="Enter — перенос, - или ✓ — список, **текст** — жирный">
+        <textarea rows={3} className={richArea} value={thanks.subheadline} onChange={(event) => patch({ subheadline: event.target.value })} />
       </Labeled>
       <div className="grid gap-1">
         <p className="text-xs text-[#52525b]"><span>Выравнивание</span></p>

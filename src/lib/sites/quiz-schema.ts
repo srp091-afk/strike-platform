@@ -14,6 +14,12 @@ import {
 } from "@/lib/sites/thank-you";
 import type { MessengerOption } from "@/lib/sites/contact-channels";
 import { isContactChannelIconKey } from "@/lib/sites/contact-channel-icons";
+import {
+  MAX_CONTACT_BENEFITS,
+  MAX_CONTACT_BENEFIT_LENGTH,
+  MAX_CONTACT_BENEFITS_TITLE_LENGTH,
+  type ContactBenefitsStyle,
+} from "@/lib/sites/contact-benefits";
 import { normalizeFocalPoint, type FocalPoint } from "@/lib/media/media-library";
 import { formatQuizMicroText, getSiteDictionary, getSiteLanguageConfig, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { normalizePhoneCountryIso } from "@/lib/sites/phone-mask";
@@ -291,6 +297,10 @@ export type QuizSchema = {
     /** Свой набор способов связи. Нет массива — на форме WhatsApp, Telegram и Звонок. */
     messengerOptions?: MessengerOption[];
     privacyText: string;
+    benefitsEnabled?: boolean;
+    benefitsStyle?: ContactBenefitsStyle;
+    benefitsTitle?: string;
+    benefits?: string[];
   };
   thankYouScreen: {
     headline: string;
@@ -901,9 +911,21 @@ function readLead(value: unknown, fallback: QuizSchema["leadScreen"]): QuizSchem
     : fallback.messengers;
   const messengerOptions = readMessengerOptions(record.messengerOptions);
   const phoneDefaultCountry = normalizePhoneCountryIso(record.phoneDefaultCountry);
+  const benefitsTitle = text(record.benefitsTitle, "").slice(0, MAX_CONTACT_BENEFITS_TITLE_LENGTH);
+  const benefits = Array.isArray(record.benefits)
+    ? record.benefits
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim().slice(0, MAX_CONTACT_BENEFIT_LENGTH))
+        .filter(Boolean)
+        .slice(0, MAX_CONTACT_BENEFITS)
+    : [];
+  const benefitsStyle: ContactBenefitsStyle | undefined =
+    record.benefitsStyle === "list" || record.benefitsStyle === "card"
+      ? record.benefitsStyle
+      : undefined;
   return {
     headline: text(record.headline, fallback.headline).slice(0, 140),
-    subheadline: copyOrDefault(record.subheadline !== undefined ? record.subheadline : record.subtitle, fallback.subheadline, 220),
+    subheadline: copyOrDefault(record.subheadline !== undefined ? record.subheadline : record.subtitle, fallback.subheadline, 1000),
     bonusText: text(record.bonusText, "").slice(0, 140),
     ctaText: text(record.ctaText, fallback.ctaText).slice(0, 40),
     askName: record.askName !== false,
@@ -919,6 +941,10 @@ function readLead(value: unknown, fallback: QuizSchema["leadScreen"]): QuizSchem
     messengers: messengers.length > 0 ? messengers : fallback.messengers,
     ...(messengerOptions ? { messengerOptions } : {}),
     privacyText: copyOrDefault(record.privacyText !== undefined ? record.privacyText : record.consentText, fallback.privacyText, 220),
+    ...(typeof record.benefitsEnabled === "boolean" ? { benefitsEnabled: record.benefitsEnabled } : {}),
+    ...(benefitsStyle ? { benefitsStyle } : {}),
+    ...(benefitsTitle ? { benefitsTitle } : {}),
+    ...(benefits.length > 0 ? { benefits } : {}),
   };
 }
 
@@ -970,7 +996,7 @@ function readThanks(value: unknown, fallback: QuizSchema["thankYouScreen"]): Qui
   const type = action.type === "whatsapp" || action.type === "telegram" || action.type === "link" ? action.type : "none";
   return {
     headline: text(record.headline, fallback.headline).slice(0, 140),
-    subheadline: text(record.subheadline, fallback.subheadline).slice(0, 240),
+    subheadline: text(record.subheadline, fallback.subheadline).slice(0, 1000),
     showSummary: record.showSummary !== false,
     primaryAction: { label: text(action.label, "").slice(0, 40), url: text(action.url, "").slice(0, 300), type },
     ...readThanksExtras(record),

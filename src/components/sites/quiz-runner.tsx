@@ -40,8 +40,10 @@ import { PhoneMaskInput } from "@/components/sites/phone-mask-input";
 import { getPhoneCountryByIso, isValidPhoneForCountry, normalizePhoneForSubmit, resolveDefaultPhoneCountry, type PhoneCountry } from "@/lib/sites/phone-mask";
 import { QuizCtaButton } from "@/components/sites/cta-button";
 import { InlineEditableText } from "@/components/sites/inline-editable-text";
+import { RichInlineText, RichTextBlock, richStrongColor } from "@/components/sites/rich-text-block";
 import { QuizSiteFooter } from "@/components/sites/quiz-footer";
 import { StartScreen, UnlockedGifts } from "@/components/sites/start-screen";
+import { parseInlineSegments } from "@/lib/sites/rich-text";
 
 type AnswerFile = { url: string; name: string; size: number; mimeType: string };
 type Answer = { optionIds: string[]; text: string; value: number; file?: AnswerFile };
@@ -1348,17 +1350,32 @@ function Lead(props: {
         </h3>
       ) : null}
       {lead.subheadline.trim() || editable ? (
-        <p className="mt-3 leading-6" style={{ color: props.palette.muted }}>
+        <div className="mt-3 min-w-0 leading-6" style={{ color: props.palette.muted }}>
           <InlineEditableText
+            as="div"
             multiline
+            submitOnEnter={false}
             editable={editable}
             value={lead.subheadline}
             placeholder="Добавить подзаголовок..."
             ariaLabel="Подзаголовок экрана контакта"
             onChange={(subheadline) => props.onLeadChange?.({ subheadline })}
+            renderDisplay={(val) => (
+              <RichTextBlock
+                text={val}
+                preset={props.theme.preset}
+                accentColor={props.palette.accent}
+                align="left"
+              />
+            )}
           />
-        </p>
+        </div>
       ) : null}
+      <ContactBenefitsBlock
+        lead={lead}
+        preset={props.theme.preset}
+        palette={props.palette}
+      />
       {bonusItems.length > 0 ? (
         <p className="mb-5 mt-1.5 text-[13px] leading-5" style={{ color: props.palette.muted }}>
           <Gift size={14} color={props.palette.accent} className="mr-1.5 inline align-[-2px]" />
@@ -1567,16 +1584,26 @@ function Thanks({
         />
       </h2>
       {thanks.subheadline.trim() || canEdit ? (
-        <p className="mt-4 text-lg leading-7" style={{ color: palette.muted }}>
+        <div className={`mt-4 w-full min-w-0 text-lg leading-7 ${centered ? "text-center" : "text-start"}`} style={{ color: palette.muted }}>
           <InlineEditableText
+            as="div"
             multiline
+            submitOnEnter={false}
             editable={canEdit}
             value={thanks.subheadline}
             placeholder="Добавить текст..."
             ariaLabel="Текст экрана «Спасибо»"
             onChange={(subheadline) => onThanksChange?.({ subheadline })}
+            renderDisplay={(val) => (
+              <RichTextBlock
+                text={val}
+                preset={theme.preset}
+                accentColor={palette.accent}
+                align={centered ? "center" : "left"}
+              />
+            )}
           />
-        </p>
+        </div>
       ) : null}
       {showHint ? (
         <p className="mt-5 inline-flex max-w-full items-center gap-2 rounded-full px-3.5 py-2 text-[13px] font-medium" style={{ background: ink.chip, border: `1px solid ${ink.chipLine}`, color: palette.fg }}>
@@ -1714,6 +1741,81 @@ function Thanks({
           language={language}
           color={ink.quiet}
         />
+      ) : null}
+    </div>
+  );
+}
+
+function ContactBenefitsBlock({
+  lead,
+  preset,
+  palette,
+}: {
+  lead: QuizSchema["leadScreen"];
+  preset: ThemeConfig["preset"];
+  palette: ReturnType<typeof quizPalette>;
+}) {
+  if (lead.benefitsEnabled !== true) return null;
+  const title = (lead.benefitsTitle ?? "").trim();
+  const items = (lead.benefits ?? []).map((item) => item.trim()).filter(Boolean);
+  if (!title && items.length === 0) return null;
+
+  const isCard = lead.benefitsStyle === "card";
+  const strongColor = richStrongColor(preset);
+  const bodyColor =
+    preset === "dark_premium"
+      ? "rgba(255,255,255,0.82)"
+      : preset === "editorial_warm"
+        ? "#292524"
+        : "#27272A";
+  const cardSurface =
+    preset === "dark_premium"
+      ? { background: "rgba(255,255,255,0.035)", borderColor: "rgba(255,255,255,0.10)" }
+      : preset === "editorial_warm"
+        ? { background: "rgba(255,253,248,0.75)", borderColor: "rgba(28,25,23,0.12)" }
+        : { background: "rgba(9,9,11,0.025)", borderColor: "rgba(9,9,11,0.08)" };
+
+  return (
+    <div
+      className={
+        isCard
+          ? "mt-4 w-full min-w-0 rounded-2xl border px-4 py-3.5 text-start"
+          : "mt-4 w-full min-w-0 text-start"
+      }
+      style={isCard ? cardSurface : undefined}
+    >
+      {title ? (
+        <p
+          className={`${items.length > 0 ? "mb-2.5" : ""} break-words text-[13px] font-medium leading-5`}
+          style={{ color: palette.muted }}
+        >
+          <RichInlineText segments={parseInlineSegments(title)} strongColor={strongColor} />
+        </p>
+      ) : null}
+      {items.length > 0 ? (
+        <ul className="grid min-w-0 gap-2">
+          {items.map((item, index) => (
+            <li
+              key={index}
+              className="flex min-w-0 items-start gap-2.5 text-[14px] leading-5"
+              style={{ color: bodyColor }}
+            >
+              <span
+                className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full"
+                style={{
+                  background: `color-mix(in srgb, ${palette.accent} 14%, transparent)`,
+                  color: palette.accent,
+                }}
+                aria-hidden="true"
+              >
+                <Check size={11} strokeWidth={2.8} />
+              </span>
+              <span className="min-w-0 break-words">
+                <RichInlineText segments={parseInlineSegments(item)} strongColor={strongColor} />
+              </span>
+            </li>
+          ))}
+        </ul>
       ) : null}
     </div>
   );

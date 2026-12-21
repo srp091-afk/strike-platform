@@ -14,7 +14,7 @@ function isFormulaValue(value: string): boolean {
 
 function addIfText(map: Record<string, string>, key: string, value: string | undefined | null) {
   if (typeof value !== "string") return;
-  const trimmed = value.trim();
+  const trimmed = value.replace(/\r\n?/g, "\n").trim();
   if (!trimmed) return;
   map[key] = trimmed;
 }
@@ -87,6 +87,10 @@ export function extractQuizTranslatableFields(input: {
   addIfText(map, "leadScreen.bonusText", draft.leadScreen.bonusText);
   addIfText(map, "leadScreen.ctaText", draft.leadScreen.ctaText);
   addIfText(map, "leadScreen.privacyText", draft.leadScreen.privacyText);
+  addIfText(map, "leadScreen.benefitsTitle", draft.leadScreen.benefitsTitle);
+  (draft.leadScreen.benefits ?? []).forEach((item, index) => {
+    addIfText(map, `leadScreen.benefits.${index}`, item);
+  });
   (draft.leadScreen.messengerOptions ?? []).forEach((option, index) => {
     if (!INVARIANT_CHANNEL_LABELS.has(option.label.trim().toLowerCase())) {
       addIfText(map, `leadScreen.messengerOptions.${index}`, option.label);
@@ -305,6 +309,16 @@ export function applyQuizTranslations(
       bonusText: pick("leadScreen.bonusText", orig.leadScreen.bonusText),
       ctaText: pick("leadScreen.ctaText", orig.leadScreen.ctaText),
       privacyText: pick("leadScreen.privacyText", orig.leadScreen.privacyText),
+      ...(orig.leadScreen.benefitsTitle
+        ? { benefitsTitle: pick("leadScreen.benefitsTitle", orig.leadScreen.benefitsTitle) }
+        : {}),
+      ...(orig.leadScreen.benefits
+        ? {
+            benefits: orig.leadScreen.benefits.map((item, index) =>
+              pick(`leadScreen.benefits.${index}`, item),
+            ),
+          }
+        : {}),
       ...(orig.leadScreen.messengerOptions
         ? {
             messengerOptions: orig.leadScreen.messengerOptions.map((option, index) => ({
@@ -639,6 +653,7 @@ export function buildTranslationSystemPrompt(
     "- Write like a native marketing copywriter, NOT a literal word-for-word machine translator. Adapt idioms, value propositions, and calls to action so they sound effortless and compelling to native speakers.",
     "- Keep CTA buttons, badges, chips, question titles, and table headers concise so they fit cleanly in UI layouts without overflowing.",
     "- Preserve formatting markers EXACTLY where present: keep ==highlighted words== inside ==...== (1–3 concise words) and **bold spans** inside **...**.",
+    "- Preserve multi-line structure EXACTLY where present: keep line breaks (\\n), blank lines separating paragraphs (\\n\\n), and list item prefixes (- , • , * , ✓ , ✔ ) on their own lines — never collapse multi-line text or bullet lists into a single line.",
     "- Preserve template variables EXACTLY as written: never translate or alter {{variable}} tokens (e.g. {{budget}}, {{match_count}}) or {channel}.",
     "- NEVER translate or alter URLs, email addresses, phone numbers, domain names, technical IDs, currency symbols unless part of prose, or brand names" + (context.brandName ? ` (brand: "${context.brandName}")` : "") + ".",
     ...(lang.dir === "rtl"
