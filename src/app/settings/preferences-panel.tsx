@@ -7,6 +7,7 @@ import { TimeZoneField, useEffectiveTimeZone } from "@/components/outreach/timez
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import type { NotificationSettings } from "@/lib/auth-user";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 import { cardClass, SettingsStatus } from "./settings-ui";
 
@@ -19,6 +20,7 @@ export function PreferencesPanel({
   notifications: NotificationSettings;
   timezone: string | null;
 }) {
+  const { t } = useI18n();
   const detected = useEffectiveTimeZone(timezone, timezone == null);
   const [zone, setZone] = useState<string | null>(null);
   const [lowBalance, setLowBalance] = useState(notifications.lowBalance);
@@ -31,10 +33,10 @@ export function PreferencesPanel({
     <form action={action} className={cardClass}>
       <div>
         <p className="text-sm font-medium text-white">
-          <span>Уведомления</span>
+          <span>{t("settings.notifications.title")}</span>
         </p>
         <p className="mt-1 text-sm text-zinc-400">
-          <span>Переключатели включают оповещения в колокольчике кабинета. Письма не отправляются.</span>
+          <span>{t("settings.notifications.description")}</span>
         </p>
       </div>
       <input type="hidden" name="low_balance" value={lowBalance ? "on" : ""} />
@@ -42,33 +44,35 @@ export function PreferencesPanel({
       <input type="hidden" name="channel_alerts" value={channelAlerts ? "on" : ""} />
       <input type="hidden" name="timezone" value={selectedZone} />
       <Toggle
-        label="Низкий баланс"
-        hint="Колокольчик в шапке кабинета, когда на счёте меньше 100 SC, но баланс ещё больше нуля. Ссылка ведёт в биллинг."
+        label={t("settings.notifications.lowBalanceLabel")}
+        hint={t("settings.notifications.lowBalanceHint")}
         checked={lowBalance}
         onChange={setLowBalance}
       />
       <Toggle
-        label="Подписка"
-        hint="Колокольчик: окончание в ближайшие 5 дней, отмена, past due, активация или продление. Дата считается в часовом поясе ниже и открывается в биллинге."
+        label={t("settings.notifications.subscriptionLabel")}
+        hint={t("settings.notifications.subscriptionHint")}
         checked={subscription}
         onChange={setSubscription}
       />
       <Toggle
-        label="Каналы"
-        hint="Колокольчик, если WhatsApp, Instagram или виджет отключились или перешли в ошибку. Ссылка открывает агента."
+        label={t("settings.notifications.channelsLabel")}
+        hint={t("settings.notifications.channelsHint")}
         checked={channelAlerts}
         onChange={setChannelAlerts}
       />
       <div className="space-y-2">
-        <span className="block text-sm font-medium text-zinc-400">Часовой пояс</span>
+        <span className="block text-sm font-medium text-zinc-400">{t("settings.notifications.timezoneLabel")}</span>
         <TimeZoneField value={selectedZone} disabled={pending} onChange={setZone} />
         <p className="text-xs text-zinc-500">
-          <span>{timezone ? "Сохранённый пояс." : "Пока не сохранён: показан пояс браузера, иначе UTC."}</span>
+          <span>
+            {timezone ? t("settings.notifications.timezoneSavedHint") : t("settings.notifications.timezoneAutoHint")}
+          </span>
         </p>
       </div>
       <SettingsStatus error={state.error} notice={state.notice} />
       <Button type="submit" disabled={pending}>
-        <span>{pending ? "Сохранение" : "Сохранить"}</span>
+        <span>{pending ? t("settings.notifications.saving") : t("settings.notifications.save")}</span>
       </Button>
     </form>
   );

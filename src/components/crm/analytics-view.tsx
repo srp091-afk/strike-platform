@@ -3,17 +3,14 @@
 import { ArrowLeft, Loader2, PhoneCall } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { crmFetch, formatMoney } from "@/components/crm/crm-api";
+import { crmFetch, formatMoney, sourceAppearance } from "@/components/crm/crm-api";
 import type { CrmTeamMember } from "@/lib/crm/phase3-types";
 import type { CrmAnalyticsPeriod, CrmAnalyticsResponse } from "@/lib/crm/phase5-types";
 import type { CrmPipeline } from "@/lib/crm/types";
+import { localizeDefaultCrmLabel } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
-const PERIOD_OPTIONS: Array<{ id: CrmAnalyticsPeriod; label: string }> = [
-  { id: "7d", label: "7 дней" },
-  { id: "30d", label: "30 дней" },
-  { id: "90d", label: "90 дней" },
-  { id: "all", label: "Всё время" },
-];
+const PERIOD_IDS: CrmAnalyticsPeriod[] = ["7d", "30d", "90d", "all"];
 
 export function AnalyticsView({
   pipelines,
@@ -26,6 +23,7 @@ export function AnalyticsView({
   teamMembers: CrmTeamMember[];
   onBackToDeals: () => void;
 }) {
+  const { locale, t } = useI18n();
   const [pipelineId, setPipelineId] = useState(initialPipelineId || pipelines[0]?.id || "");
   const [period, setPeriod] = useState<CrmAnalyticsPeriod>("30d");
   const [ownerId, setOwnerId] = useState("");
@@ -50,12 +48,12 @@ export function AnalyticsView({
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        setError(err instanceof Error ? err.message : "Не удалось загрузить аналитику.");
+        setError(err instanceof Error ? err.message : t("crm.errors.loadAnalytics"));
         setLoading(false);
       });
 
     return () => controller.abort();
-  }, [pipelineId, period, ownerId]);
+  }, [pipelineId, period, ownerId, t]);
 
   const maxReached = Math.max(
     1,
@@ -77,7 +75,7 @@ export function AnalyticsView({
             className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>К сделкам</span>
+            <span>{t("crm.analytics.backToDeals")}</span>
           </button>
 
           <select
@@ -90,27 +88,27 @@ export function AnalyticsView({
           >
             {pipelines.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name}
+                {localizeDefaultCrmLabel(p.name, locale)}
               </option>
             ))}
           </select>
 
           <div className="flex rounded-xl border border-zinc-200 bg-white p-0.5">
-            {PERIOD_OPTIONS.map((opt) => (
+            {PERIOD_IDS.map((pid) => (
               <button
-                key={opt.id}
+                key={pid}
                 type="button"
                 onClick={() => {
                   setLoading(true);
-                  setPeriod(opt.id);
+                  setPeriod(pid);
                 }}
                 className={`rounded-lg px-2.5 py-1 text-[12px] transition-colors ${
-                  period === opt.id
+                  period === pid
                     ? "bg-zinc-900 font-medium text-white"
                     : "text-zinc-600 hover:text-zinc-950"
                 }`}
               >
-                <span>{opt.label}</span>
+                <span>{t(`crm.periods.${pid}` as "crm.periods.all")}</span>
               </button>
             ))}
           </div>
@@ -124,13 +122,13 @@ export function AnalyticsView({
               }}
               className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[12.5px] text-zinc-700 outline-none"
             >
-              <option value="">Вся команда</option>
+              <option value="">{t("crm.analytics.allTeam")}</option>
               {teamMembers.map((m) => (
                 <option key={m.userId} value={m.userId}>
                   {m.name}
                 </option>
               ))}
-              <option value="unassigned">Не назначен</option>
+              <option value="unassigned">{t("crm.deals.unassigned")}</option>
             </select>
           ) : null}
         </div>
@@ -139,7 +137,7 @@ export function AnalyticsView({
       {loading && !data ? (
         <div className="flex items-center gap-2 py-8 text-sm text-zinc-500">
           <Loader2 className="h-4 w-4 animate-spin" />
-          <span>Считаем показатели…</span>
+          <span>{t("crm.analytics.calculating")}</span>
         </div>
       ) : null}
 
@@ -150,30 +148,30 @@ export function AnalyticsView({
           {/* Верхний ряд KPI (5 карточек) */}
           <div className="grid grid-cols-2 gap-4 rounded-2xl border border-zinc-200/80 bg-white px-5 py-4 lg:grid-cols-5">
             <KpiMetric
-              label="Сделок создано"
+              label={t("crm.analytics.totalDeals")}
               value={String(data.summary.totalDeals)}
-              sub={`В работе: ${data.summary.openDeals}`}
+              sub={t("crm.analytics.openSub", { count: data.summary.openDeals })}
             />
             <KpiMetric
-              label="Выиграно"
+              label={t("crm.analytics.wonDeals")}
               value={String(data.summary.wonDeals)}
               sub={formatMoney(data.summary.wonAmount)}
               accent
             />
             <KpiMetric
-              label="Конверсия"
+              label={t("crm.analytics.conversion")}
               value={`${data.summary.conversionRate}%`}
-              sub={`Из закрытых: ${data.summary.wonVsClosedRate}%`}
+              sub={t("crm.analytics.wonVsClosedSub", { rate: data.summary.wonVsClosedRate })}
             />
             <KpiMetric
-              label="Средний чек"
+              label={t("crm.analytics.avgDeal")}
               value={formatMoney(data.summary.avgCheck)}
-              sub={`В воронке: ${formatMoney(data.summary.openAmount)}`}
+              sub={t("crm.analytics.inPipelineSub", { amount: formatMoney(data.summary.openAmount) })}
             />
             <KpiMetric
-              label="Средний цикл"
-              value={`${data.summary.avgCycleDays} дн.`}
-              sub={`Проиграно: ${data.summary.lostDeals}`}
+              label={t("crm.analytics.avgCycle")}
+              value={t("crm.analytics.daysShort", { count: data.summary.avgCycleDays })}
+              sub={t("crm.analytics.lostSub", { count: data.summary.lostDeals })}
             />
           </div>
 
@@ -181,18 +179,20 @@ export function AnalyticsView({
             <div className="flex flex-wrap items-center gap-6 rounded-2xl border border-zinc-200/80 bg-white px-5 py-3 text-[13px]">
               <div className="flex items-center gap-2 font-semibold text-zinc-900">
                 <PhoneCall className="h-4 w-4 text-[#cf0234]" />
-                <span>Телефония</span>
+                <span>{t("crm.analytics.telephonyTitle")}</span>
               </div>
               <span className="text-zinc-600">
-                Всего звонков: <strong className="text-zinc-950">{data.summary.callsTotal}</strong>
+                {t("crm.analytics.callsTotal")} <strong className="text-zinc-950">{data.summary.callsTotal}</strong>
               </span>
               <span className="text-zinc-600">
-                Пропущено:{" "}
+                {t("crm.analytics.callsMissed")}{" "}
                 <strong className="text-[#cf0234]">{data.summary.callsMissed}</strong>
               </span>
               <span className="text-zinc-600">
-                Средняя длительность:{" "}
-                <strong className="text-zinc-950">{data.summary.callsAvgDurationSec} сек</strong>
+                {t("crm.analytics.callsAvgDur")}{" "}
+                <strong className="text-zinc-950">
+                  {data.summary.callsAvgDurationSec} {t("crm.drawer.secShort")}
+                </strong>
               </span>
             </div>
           ) : null}
@@ -201,10 +201,10 @@ export function AnalyticsView({
             {/* Воронка по этапам */}
             <section className="rounded-2xl border border-zinc-200/80 bg-white p-5">
               <h3 className="text-[15px] font-semibold text-zinc-950">
-                <span>Воронка по этапам</span>
+                <span>{t("crm.analytics.funnelTitle")}</span>
               </h3>
               <p className="mt-0.5 text-[12px] text-zinc-500">
-                <span>Доходимость сделок и распределение сумм по шагам</span>
+                <span>{t("crm.analytics.funnelSubtitle")}</span>
               </p>
 
               <div className="mt-4 space-y-3">
@@ -221,7 +221,9 @@ export function AnalyticsView({
                             className="h-2 w-2 shrink-0 rounded-full"
                             style={{ backgroundColor: stage.color }}
                           />
-                          <span className="truncate font-medium text-zinc-900">{stage.name}</span>
+                          <span className="truncate font-medium text-zinc-900">
+                            {localizeDefaultCrmLabel(stage.name, locale)}
+                          </span>
                         </div>
                         <div className="flex shrink-0 items-center gap-3 text-[12px] text-zinc-500">
                           <span>
@@ -253,10 +255,10 @@ export function AnalyticsView({
               <div className="flex items-baseline justify-between gap-2">
                 <div>
                   <h3 className="text-[15px] font-semibold text-zinc-950">
-                    <span>Причины отказов</span>
+                    <span>{t("crm.analytics.lostReasonsTitle")}</span>
                   </h3>
                   <p className="mt-0.5 text-[12px] text-zinc-500">
-                    <span>Упущенная выручка и частота потерь</span>
+                    <span>{t("crm.analytics.lostReasonsSubtitle")}</span>
                   </p>
                 </div>
                 {data.summary.lostAmount > 0 ? (
@@ -268,7 +270,7 @@ export function AnalyticsView({
 
               {data.lostReasons.length === 0 ? (
                 <p className="mt-6 text-center text-[13px] text-zinc-400">
-                  <span>Проигранных сделок за выбранный период нет.</span>
+                  <span>{t("crm.analytics.noLostDeals")}</span>
                 </p>
               ) : (
                 <div className="mt-4 space-y-3">
@@ -277,7 +279,9 @@ export function AnalyticsView({
                     return (
                       <div key={item.reason} className="space-y-1">
                         <div className="flex items-baseline justify-between gap-2 text-[12.5px]">
-                          <span className="truncate font-medium text-zinc-900">{item.reason}</span>
+                          <span className="truncate font-medium text-zinc-900">
+                            {localizeDefaultCrmLabel(item.reason, locale)}
+                          </span>
                           <span className="shrink-0 text-[12px] text-zinc-500">
                             {item.count} ({item.sharePct}%) · {formatMoney(item.amount)}
                           </span>
@@ -300,26 +304,26 @@ export function AnalyticsView({
             {/* Источники лидов */}
             <section className="rounded-2xl border border-zinc-200/80 bg-white p-5">
               <h3 className="text-[15px] font-semibold text-zinc-950">
-                <span>Источники лидов</span>
+                <span>{t("crm.analytics.sourcesTitle")}</span>
               </h3>
               <div className="mt-3 overflow-x-auto">
                 <table className="w-full text-left text-[12.5px]">
                   <thead>
                     <tr className="border-b border-zinc-100 text-[11px] uppercase tracking-wider text-zinc-400">
                       <th className="py-2 font-medium">
-                        <span>Источник</span>
+                        <span>{t("crm.deals.colSource")}</span>
                       </th>
                       <th className="py-2 text-right font-medium">
-                        <span>Лиды</span>
+                        <span>{t("crm.analytics.colLeads")}</span>
                       </th>
                       <th className="py-2 text-right font-medium">
-                        <span>Продажи</span>
+                        <span>{t("crm.analytics.colSales")}</span>
                       </th>
                       <th className="py-2 text-right font-medium">
-                        <span>CR</span>
+                        <span>{t("crm.analytics.colCr")}</span>
                       </th>
                       <th className="py-2 text-right font-medium">
-                        <span>Выручка</span>
+                        <span>{t("crm.analytics.revenue")}</span>
                       </th>
                     </tr>
                   </thead>
@@ -327,14 +331,14 @@ export function AnalyticsView({
                     {data.bySource.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="py-6 text-center text-zinc-400">
-                          <span>Данных пока нет</span>
+                          <span>{t("crm.analytics.noData")}</span>
                         </td>
                       </tr>
                     ) : (
                       data.bySource.map((row) => (
                         <tr key={row.source}>
                           <td className="py-2 font-medium text-zinc-900">
-                            <span>{row.label}</span>
+                            <span>{sourceAppearance(row.source, locale).label}</span>
                           </td>
                           <td className="py-2 text-right text-zinc-600">{row.total}</td>
                           <td className="py-2 text-right text-zinc-600">{row.won}</td>
@@ -355,26 +359,26 @@ export function AnalyticsView({
             {/* Команда */}
             <section className="rounded-2xl border border-zinc-200/80 bg-white p-5">
               <h3 className="text-[15px] font-semibold text-zinc-950">
-                <span>Эффективность команды</span>
+                <span>{t("crm.analytics.managersTitle")}</span>
               </h3>
               <div className="mt-3 overflow-x-auto">
                 <table className="w-full text-left text-[12.5px]">
                   <thead>
                     <tr className="border-b border-zinc-100 text-[11px] uppercase tracking-wider text-zinc-400">
                       <th className="py-2 font-medium">
-                        <span>Менеджер</span>
+                        <span>{t("crm.analytics.colManager")}</span>
                       </th>
                       <th className="py-2 text-right font-medium">
-                        <span>В работе</span>
+                        <span>{t("crm.analytics.colInProgress")}</span>
                       </th>
                       <th className="py-2 text-right font-medium">
-                        <span>Выиграно</span>
+                        <span>{t("crm.analytics.colWon")}</span>
                       </th>
                       <th className="py-2 text-right font-medium">
-                        <span>Выручка</span>
+                        <span>{t("crm.analytics.revenue")}</span>
                       </th>
                       <th className="py-2 text-right font-medium">
-                        <span>Просроч. задач</span>
+                        <span>{t("crm.analytics.colOverdueTasks")}</span>
                       </th>
                     </tr>
                   </thead>
@@ -382,14 +386,14 @@ export function AnalyticsView({
                     {data.byOwner.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="py-6 text-center text-zinc-400">
-                          <span>Данных пока нет</span>
+                          <span>{t("crm.analytics.noData")}</span>
                         </td>
                       </tr>
                     ) : (
                       data.byOwner.map((row) => (
                         <tr key={row.ownerId ?? "unassigned"}>
                           <td className="py-2 font-medium text-zinc-900">
-                            <span>{row.ownerName}</span>
+                            <span>{row.ownerName || t("crm.deals.unassigned")}</span>
                           </td>
                           <td className="py-2 text-right text-zinc-600">{row.openCount}</td>
                           <td className="py-2 text-right text-zinc-600">{row.wonCount}</td>

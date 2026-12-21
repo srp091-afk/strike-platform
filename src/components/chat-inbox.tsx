@@ -33,6 +33,7 @@ import {
   mergeConversationPages,
 } from "@/lib/chats-core";
 import { generateChatHtml } from "@/lib/export-chat";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import { channelLabel } from "@/lib/integration-catalog";
 import { cn } from "@/lib/utils";
 
@@ -57,6 +58,7 @@ export function ChatInbox({
   initialSelectedId: string | null;
   loadError: string | null;
 }) {
+  const { locale, t } = useI18n();
   const [agentId, setAgentId] = useState(initialAgentId);
   const [threads, setThreads] = useState(initialThreads);
   const [hasMore, setHasMore] = useState(initialHasMore);
@@ -110,8 +112,8 @@ export function ChatInbox({
   }, [threads, selectedId, pinnedSelected]);
 
   const botStatus = useMemo(
-    () => (selected ? describeChatBotStatus(selected.botActive, selected.pausedReason) : null),
-    [selected],
+    () => (selected ? describeChatBotStatus(selected.botActive, selected.pausedReason, locale) : null),
+    [selected, locale],
   );
   const isSelectedBotSaving = Boolean(selected && savingBotIds.has(selected.id));
 
@@ -179,7 +181,7 @@ export function ChatInbox({
       })
       .catch((failure) => {
         if (controller.signal.aborted || isAbortError(failure)) return;
-        setError(failure instanceof Error ? failure.message : "Не удалось загрузить диалог.");
+        setError(failure instanceof Error ? failure.message : t("chats.errLoadDialog"));
       })
       .finally(() => {
         if (threadAbortRef.current === controller) threadAbortRef.current = null;
@@ -318,7 +320,7 @@ export function ChatInbox({
       })
       .catch((failure) => {
         if (controller.signal.aborted || isAbortError(failure)) return;
-        setError(failure instanceof Error ? failure.message : "Не удалось выполнить поиск.");
+        setError(failure instanceof Error ? failure.message : t("chats.errSearch"));
       })
       .finally(() => {
         if (searchAbortRef.current === controller) {
@@ -326,7 +328,7 @@ export function ChatInbox({
           setSearching(false);
         }
       });
-  }, [debouncedQuery]);
+  }, [debouncedQuery, t]);
 
   const loadMore = useCallback(async () => {
     if (loadingMoreRef.current || !hasMoreRef.current || nextOffsetRef.current === null) return;
@@ -363,7 +365,7 @@ export function ChatInbox({
       setError(null);
     } catch (failure) {
       if (controller.signal.aborted || isAbortError(failure)) return;
-      setError(failure instanceof Error ? failure.message : "Не удалось загрузить ещё диалоги.");
+      setError(failure instanceof Error ? failure.message : t("chats.errLoadMore"));
     } finally {
       if (loadMoreAbortRef.current === controller) {
         loadMoreAbortRef.current = null;
@@ -371,7 +373,7 @@ export function ChatInbox({
         setLoadingMore(false);
       }
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (!hasMore || loadingMore || searching) return;
@@ -428,7 +430,7 @@ export function ChatInbox({
         setError(null);
       } catch (failure) {
         if (cancelled || controller.signal.aborted || isAbortError(failure)) return;
-        setError(failure instanceof Error ? failure.message : "Не удалось обновить чат.");
+        setError(failure instanceof Error ? failure.message : t("chats.errRefresh"));
       } finally {
         if (pollAbortRef.current === controller) pollAbortRef.current = null;
         pollInFlightRef.current = false;
@@ -532,12 +534,12 @@ export function ChatInbox({
         setError(null);
       } catch (failure) {
         if (controller.signal.aborted || isAbortError(failure)) return;
-        setError(failure instanceof Error ? failure.message : "Не удалось загрузить диалоги.");
+        setError(failure instanceof Error ? failure.message : t("chats.errLoadDialog"));
       } finally {
         if (agentAbortRef.current === controller) agentAbortRef.current = null;
       }
     },
-    [threads, pinnedSelected],
+    [threads, pinnedSelected, t],
   );
 
   const openThread = useCallback(
@@ -564,12 +566,12 @@ export function ChatInbox({
         setError(null);
       } catch (failure) {
         if (controller.signal.aborted || isAbortError(failure)) return;
-        setError(failure instanceof Error ? failure.message : "Не удалось открыть диалог.");
+        setError(failure instanceof Error ? failure.message : t("chats.errOpenDialog"));
       } finally {
         if (threadAbortRef.current === controller) threadAbortRef.current = null;
       }
     },
-    [threads],
+    [threads, t],
   );
 
   async function toggleBot(active: boolean) {
@@ -611,7 +613,7 @@ export function ChatInbox({
       const rollbackPatch = { botActive: previous, pausedReason: previousReason };
       setThreads((current) => applyBotStateToList(current, conversationId, rollbackPatch));
       setPinnedSelected((current) => (current?.id === conversationId ? { ...current, ...rollbackPatch } : current));
-      setError(failure instanceof Error ? failure.message : "Не удалось переключить агента.");
+      setError(failure instanceof Error ? failure.message : t("chats.errToggleBot"));
     } finally {
       if (toggleSeqByIdRef.current.get(conversationId) === seq) {
         setSavingBotIds((current) => {
@@ -647,13 +649,13 @@ export function ChatInbox({
         );
         return true;
       } catch (failure) {
-        setError(failure instanceof Error ? failure.message : "Не удалось отправить ответ.");
+        setError(failure instanceof Error ? failure.message : t("chats.errSendReply"));
         return false;
       } finally {
         setSending(false);
       }
     },
-    [deleting],
+    [deleting, t],
   );
 
   function exportSelectedChat() {
@@ -707,18 +709,16 @@ export function ChatInbox({
             <Input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Поиск по номеру или имени..."
-              aria-label="Поиск по номеру или имени"
+              placeholder={t("chats.searchPlaceholder")}
+              aria-label={t("chats.searchAria")}
             />
           </div>
           <p className="px-5 py-3 text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
-            {searching ? "Поиск..." : "Входящие"}
+            {searching ? t("chats.searching") : t("chats.inbox")}
           </p>
           {threads.length === 0 ? (
             <p className="px-5 pb-6 text-sm leading-6 text-zinc-400">
-              {debouncedQuery
-                ? "Ничего не найдено."
-                : "Диалогов пока нет. Они появятся, когда клиент напишет в подключённый канал."}
+              {debouncedQuery ? t("chats.emptySearch") : t("chats.emptyList")}
             </p>
           ) : (
             <ul ref={listContainerRef} className="min-h-0 flex-1 overflow-y-auto">
@@ -740,7 +740,7 @@ export function ChatInbox({
                     disabled={loadingMore || searching}
                     className="w-full"
                   >
-                    {loadingMore ? "Загрузка..." : "Загрузить ещё"}
+                    {loadingMore ? t("chats.loadingMore") : t("chats.loadMore")}
                   </Button>
                 </li>
               ) : null}
@@ -758,7 +758,7 @@ export function ChatInbox({
                     <h2 className="truncate text-lg font-semibold">{selected.title}</h2>
                     <p className="truncate text-xs text-zinc-400">
                       {channelLabel(selected.provider)}
-                      {selected.provider === "widget" && selected.operatorName ? ` · Оператор: ${selected.operatorName}` : ""}
+                      {selected.provider === "widget" && selected.operatorName ? ` · ${t("chats.operatorPrefix", { name: selected.operatorName })}` : ""}
                       {selected.handle && selected.handle !== selected.title ? ` · ${selected.handle}` : ""}
                     </p>
                   </div>
@@ -786,29 +786,28 @@ export function ChatInbox({
                   </label>
                   <Button type="button" variant="outline" size="sm" onClick={exportSelectedChat} disabled={deleting}>
                     <Download className="size-4" strokeWidth={2} />
-                    Экспорт
+                    {t("chats.export")}
                   </Button>
                   <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
                     <AlertDialogTrigger asChild>
-                      <Button type="button" variant="ghost" className="text-red-500" aria-label="Удалить чат">
+                      <Button type="button" variant="ghost" className="text-red-500" aria-label={t("chats.deleteAria")}>
                         <Trash className="size-4" strokeWidth={2} />
                       </Button>
                     </AlertDialogTrigger>
                     <AlertDialogContent>
                       <AlertDialogHeader>
-                        <AlertDialogTitle>Удалить этот чат?</AlertDialogTitle>
+                        <AlertDialogTitle>{t("chats.deleteTitle")}</AlertDialogTitle>
                         <AlertDialogDescription>
-                          Вся история переписки будет стерта, и бот начнет общение с нуля при следующем сообщении. Это
-                          действие нельзя отменить.
+                          {t("chats.deleteDescription")}
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>
-                        <AlertDialogCancel disabled={deleting}>Отмена</AlertDialogCancel>
+                        <AlertDialogCancel disabled={deleting}>{t("common.cancel")}</AlertDialogCancel>
                         <AlertDialogAction disabled={deleting} onClick={(event) => {
                           event.preventDefault();
                           void removeSelected();
                         }}>
-                          {deleting ? "Удаление" : "Удалить"}
+                          {deleting ? t("common.deleting") : t("common.delete")}
                         </AlertDialogAction>
                       </AlertDialogFooter>
                     </AlertDialogContent>
@@ -818,11 +817,11 @@ export function ChatInbox({
               {!selected.botActive ? (
                 selected.pausedReason === "bot_detected" ? (
                   <p className="border-b border-amber-500/30 bg-amber-950/35 px-5 py-2 text-xs text-amber-200">
-                    Агент автоматически остановлен: похоже на бота (быстрые автоответы). Входящие сообщения сохраняются.
+                    {t("chats.pausedBotDetectedBanner")}
                   </p>
                 ) : (
                   <p className="border-b border-zinc-800 bg-zinc-900 px-5 py-2 text-xs text-zinc-300">
-                    Агент не отвечает в этом диалоге. Входящие сообщения сохраняются.
+                    {t("chats.pausedManualBanner")}
                   </p>
                 )
               ) : null}
@@ -848,7 +847,7 @@ export function ChatInbox({
             <div className="grid flex-1 place-items-center px-6 text-center">
               <div>
                 <MessagesSquare className="mx-auto size-6 text-zinc-600" strokeWidth={1.75} />
-                <p className="mt-3 text-sm text-zinc-400">Выберите диалог слева.</p>
+                <p className="mt-3 text-sm text-zinc-400">{t("chats.selectPrompt")}</p>
               </div>
             </div>
           )}
@@ -867,6 +866,7 @@ function AgentFilter({
   value: string;
   onChange: (agentId: string) => void;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const selected = agents.find((agent) => agent.id === value) ?? null;
@@ -895,7 +895,7 @@ function AgentFilter({
   return (
     <div className="border-b border-zinc-800 px-4 py-3">
       <span id="chat-agent-filter-label" className="mb-2 block text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
-        Агент
+        {t("chats.agentFilter")}
       </span>
       <div ref={rootRef} className="relative">
         <button
@@ -906,7 +906,7 @@ function AgentFilter({
           className="flex w-full items-center gap-2 rounded-xl border border-zinc-800 bg-black px-3 py-2.5 text-left text-sm text-white outline-none transition-colors hover:border-zinc-600 focus:border-white"
         >
           <span className="min-w-0 flex-1">
-            {selected ? <AgentOptionLabel agent={selected} /> : <span className="font-medium">Все агенты</span>}
+            {selected ? <AgentOptionLabel agent={selected} /> : <span className="font-medium">{t("chats.allAgents")}</span>}
           </span>
           <ChevronDown className={cn("size-4 shrink-0 text-zinc-400 transition-transform", open && "rotate-180")} />
         </button>
@@ -918,7 +918,7 @@ function AgentFilter({
           >
             <li>
               <FilterOption selected={value === "all"} onClick={() => choose("all")}>
-                Все агенты
+                {t("chats.allAgents")}
               </FilterOption>
             </li>
             {agents.map((agent) => (

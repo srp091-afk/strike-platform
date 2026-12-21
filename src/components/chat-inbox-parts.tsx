@@ -7,19 +7,13 @@ import { ChannelIcon } from "@/components/channel-icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { ChatMessage, ChatProvider, ChatThread } from "@/lib/chat-types";
+import { formatChatTimestamp, type AppLocale } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import { channelLabel } from "@/lib/integration-catalog";
 import { cn } from "@/lib/utils";
 
-const MONTHS = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
-
-export function formatChatStamp(value: string | null) {
-  if (!value) return "";
-  const time = Date.parse(value);
-  if (!Number.isFinite(time)) return "";
-  const dubai = new Date(time + 4 * 60 * 60 * 1000);
-  const hours = String(dubai.getUTCHours()).padStart(2, "0");
-  const minutes = String(dubai.getUTCMinutes()).padStart(2, "0");
-  return `${dubai.getUTCDate()} ${MONTHS[dubai.getUTCMonth()]}, ${hours}:${minutes}`;
+export function formatChatStamp(value: string | null, locale: AppLocale = "ru") {
+  return formatChatTimestamp(value, locale);
 }
 
 export const ProviderMark = memo(function ProviderMark({ provider }: { provider: ChatProvider }) {
@@ -47,7 +41,8 @@ export const ChatThreadRow = memo(function ChatThreadRow({
   active: boolean;
   onOpen: (id: string) => void;
 }) {
-  const stamp = useMemo(() => formatChatStamp(thread.lastMessageAt), [thread.lastMessageAt]);
+  const { locale, t } = useI18n();
+  const stamp = useMemo(() => formatChatStamp(thread.lastMessageAt, locale), [thread.lastMessageAt, locale]);
   const providerLabel = channelLabel(thread.provider);
 
   return (
@@ -68,7 +63,7 @@ export const ChatThreadRow = memo(function ChatThreadRow({
           </span>
           <span className="mt-0.5 block text-[11px] text-zinc-400">{providerLabel}</span>
           <span className="mt-1 block truncate text-sm text-zinc-400">
-            {thread.preview || "Нет сообщений"}
+            {thread.preview || t("chats.noMessages")}
           </span>
         </span>
       </button>
@@ -85,8 +80,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   showWidgetSender: boolean;
   widgetSenderName: string;
 }) {
+  const { locale } = useI18n();
   const outbound = message.role === "assistant";
-  const stamp = useMemo(() => formatChatStamp(message.createdAt), [message.createdAt]);
+  const stamp = useMemo(() => formatChatStamp(message.createdAt, locale), [message.createdAt, locale]);
 
   return (
     <article
@@ -124,12 +120,13 @@ export const ChatMessageList = memo(function ChatMessageList({
   operatorName: string | null;
   contactTitle: string;
 }) {
+  const { t } = useI18n();
   if (messages.length === 0) {
-    return <p className="text-sm text-zinc-400">В этом диалоге пока нет сообщений.</p>;
+    return <p className="text-sm text-zinc-400">{t("chats.emptyThread")}</p>;
   }
 
   const isWidget = provider === "widget";
-  const assistantName = operatorName || "Оператор";
+  const assistantName = operatorName || t("chats.operatorFallback");
 
   return (
     <>
@@ -156,6 +153,7 @@ export const ChatReplyComposer = memo(function ChatReplyComposer({
   sending: boolean;
   onSend: (conversationId: string, text: string) => Promise<boolean>;
 }) {
+  const { t } = useI18n();
   const [reply, setReply] = useState("");
 
   async function handleSubmit(event: FormEvent) {
@@ -175,12 +173,12 @@ export const ChatReplyComposer = memo(function ChatReplyComposer({
       <Input
         value={reply}
         onChange={(event) => setReply(event.target.value)}
-        placeholder="Ответ клиенту"
+        placeholder={t("chats.replyPlaceholder")}
         disabled={sending || disabled}
-        aria-label="Ответ клиенту"
+        aria-label={t("chats.replyAria")}
       />
       <Button type="submit" disabled={sending || disabled || !reply.trim()}>
-        {sending ? "Отправка" : "Отправить"}
+        {sending ? t("chats.sending") : t("chats.send")}
       </Button>
     </form>
   );

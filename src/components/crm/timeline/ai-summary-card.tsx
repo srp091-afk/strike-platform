@@ -4,6 +4,8 @@ import { ChevronDown, ChevronUp, Loader2, RefreshCw, Sparkles } from "lucide-rea
 import { useState } from "react";
 
 import type { CrmAiSummarySections } from "@/lib/crm/timeline-types";
+import { getIntlLocale } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 type AiSummaryCardProps = {
   summary: {
@@ -17,6 +19,7 @@ type AiSummaryCardProps = {
 };
 
 export function AiSummaryCard({ summary, generating, onRegenerate }: AiSummaryCardProps) {
+  const { locale, t } = useI18n();
   const [collapsed, setCollapsed] = useState(false);
 
   return (
@@ -28,9 +31,9 @@ export function AiSummaryCard({ summary, generating, onRegenerate }: AiSummaryCa
           className="flex min-w-0 items-center gap-2 text-left"
         >
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-zinc-700" />
-          <span className="text-[12.5px] font-semibold text-zinc-900">AI-сводка сделки</span>
+          <span className="text-[12.5px] font-semibold text-zinc-900">{t("crm.drawer.aiSummaryTitle")}</span>
           <span className="text-[11px] text-zinc-400">
-            {new Date(summary.createdAt).toLocaleString("ru-RU", {
+            {new Date(summary.createdAt).toLocaleString(getIntlLocale(locale), {
               day: "numeric",
               month: "short",
               hour: "2-digit",
@@ -55,16 +58,16 @@ export function AiSummaryCard({ summary, generating, onRegenerate }: AiSummaryCa
           ) : (
             <RefreshCw className="h-3 w-3" />
           )}
-          <span>Обновить</span>
+          <span>{t("crm.drawer.aiSummaryRefresh")}</span>
         </button>
       </div>
 
       {!collapsed ? (
         <div className="grid grid-cols-1 gap-2.5 border-t border-zinc-200/80 px-4 py-3 sm:grid-cols-2">
-          <SummaryCell title="Что хочет клиент" text={summary.sections.need} />
-          <SummaryCell title="Возражения и риски" text={summary.sections.objections} />
-          <SummaryCell title="Договорённости" text={summary.sections.agreements} />
-          <SummaryCell title="Следующий шаг" text={summary.sections.nextStep} highlight />
+          <SummaryCell title={t("crm.drawer.aiNeed")} text={summary.sections.need} />
+          <SummaryCell title={t("crm.drawer.aiObjections")} text={summary.sections.objections} />
+          <SummaryCell title={t("crm.drawer.aiAgreements")} text={summary.sections.agreements} />
+          <SummaryCell title={t("crm.drawer.aiNextStep")} text={summary.sections.nextStep} highlight />
         </div>
       ) : null}
     </section>

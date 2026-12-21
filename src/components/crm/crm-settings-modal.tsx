@@ -20,6 +20,8 @@ import {
   type CrmPipeline,
   type CrmStageType,
 } from "@/lib/crm/types";
+import { localizeDefaultCrmLabel } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 export type CrmSettingsTab = "pipelines" | "fields" | "team" | "integrations" | "triggers";
 
@@ -49,13 +51,7 @@ type CrmSettingsModalProps = {
   onTelephonyChanged?: () => void;
 };
 
-const FIELD_TYPE_LABELS: Array<{ id: CrmFieldType; label: string }> = [
-  { id: "text", label: "Текст" },
-  { id: "number", label: "Число" },
-  { id: "select", label: "Список (Select)" },
-  { id: "date", label: "Дата" },
-  { id: "checkbox", label: "Чекбокс (Да/Нет)" },
-];
+const FIELD_TYPE_IDS: CrmFieldType[] = ["text", "number", "select", "date", "checkbox"];
 
 function toEditableStages(pipeline: CrmPipeline): EditableStage[] {
   return [...pipeline.stages]
@@ -86,6 +82,21 @@ export function CrmSettingsModal({
   onMembersChanged,
   onTelephonyChanged,
 }: CrmSettingsModalProps) {
+  const { locale, t } = useI18n();
+  const fieldTypeLabel = (type: CrmFieldType): string => {
+    switch (type) {
+      case "text":
+        return t("crm.settingsModal.fieldTypeText");
+      case "number":
+        return t("crm.settingsModal.fieldTypeNumber");
+      case "select":
+        return t("crm.settingsModal.fieldTypeSelect");
+      case "date":
+        return t("crm.settingsModal.fieldTypeDate");
+      case "checkbox":
+        return t("crm.settingsModal.fieldTypeCheckbox");
+    }
+  };
   const ropOnlyTeam = !canManageSettings && canManageTeam;
   const [tab, setTab] = useState<CrmSettingsTab>(ropOnlyTeam ? "team" : initialTab);
 
@@ -162,7 +173,7 @@ export function CrmSettingsModal({
       if (err instanceof CrmApiError && err.code === "MOVE_TARGET_REQUIRED") {
         setNeedsMoveTarget(true);
       }
-      setError(err instanceof Error ? err.message : "Не удалось сохранить воронку.");
+      setError(err instanceof Error ? err.message : t("crm.settingsModal.errSavePipeline"));
     } finally {
       setSavingPipeline(false);
     }
@@ -184,7 +195,7 @@ export function CrmSettingsModal({
       onPipelinesChanged(nextList, res.pipeline.id);
       selectPipeline(res.pipeline);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось создать воронку.");
+      setError(err instanceof Error ? err.message : t("crm.settingsModal.errCreatePipeline"));
     } finally {
       setSavingPipeline(false);
     }
@@ -202,7 +213,7 @@ export function CrmSettingsModal({
       onPipelinesChanged(nextList, nextList[0]?.id);
       if (nextList[0]) selectPipeline(nextList[0]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось удалить воронку.");
+      setError(err instanceof Error ? err.message : t("crm.settingsModal.errDeletePipeline"));
     } finally {
       setDeletingPipeline(false);
     }
@@ -234,7 +245,7 @@ export function CrmSettingsModal({
       setNewFieldLabel("");
       setNewFieldOptions("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось создать поле.");
+      setError(err instanceof Error ? err.message : t("crm.settingsModal.errCreateField"));
     } finally {
       setSavingField(false);
     }
@@ -247,7 +258,7 @@ export function CrmSettingsModal({
       await crmFetch(`/api/crm/fields/${fieldId}`, { method: "DELETE" });
       onFieldsChanged(fields.filter((f) => f.id !== fieldId));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось удалить поле.");
+      setError(err instanceof Error ? err.message : t("crm.settingsModal.errDeleteField"));
     }
   }
 
@@ -269,7 +280,7 @@ export function CrmSettingsModal({
     const copy = [...stages];
     copy.splice(insertAt, 0, {
       key: `new-${Date.now()}-${Math.random()}`,
-      name: "Новый этап",
+      name: t("crm.settingsModal.newStageName"),
       color: CRM_STAGE_COLOR_PRESETS[stages.length % CRM_STAGE_COLOR_PRESETS.length] ?? "#2563eb",
       stageType: "active",
     });
@@ -283,7 +294,7 @@ export function CrmSettingsModal({
     <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
       <button
         type="button"
-        aria-label="Закрыть"
+        aria-label={t("common.close")}
         className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
         onClick={onClose}
       />
@@ -292,17 +303,17 @@ export function CrmSettingsModal({
         <header className="flex items-center justify-between border-b border-zinc-200/80 px-6 py-4">
           <div>
             <h2 className="text-[18px] font-semibold tracking-tight text-zinc-950">
-              <span>Настройки CRM</span>
+              <span>{t("crm.settingsModal.title")}</span>
             </h2>
             <div className="mt-2 flex flex-wrap gap-1 rounded-xl bg-zinc-100 p-1">
               {(ropOnlyTeam
-                ? ([["team", "Команда и распределение"]] as const)
+                ? ([["team", t("crm.settingsModal.tabTeam")]] as const)
                 : ([
-                    ["pipelines", "Воронки"],
-                    ["fields", "Кастомные поля"],
-                    ["team", "Команда и распределение"],
-                    ["integrations", "Интеграции"],
-                    ["triggers", "Автоматизация"],
+                    ["pipelines", t("crm.settingsModal.tabPipelines")],
+                    ["fields", t("crm.settingsModal.tabFields")],
+                    ["team", t("crm.settingsModal.tabTeam")],
+                    ["integrations", t("crm.settingsModal.tabIntegrations")],
+                    ["triggers", t("crm.settingsModal.tabTriggers")],
                   ] as const)
               ).map(([id, label]) => (
                 <button
@@ -336,10 +347,7 @@ export function CrmSettingsModal({
         {!canManageSettings && !ropOnlyTeam ? (
           <div className="mx-6 mt-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] text-amber-900">
             <ShieldAlert className="h-4 w-4 shrink-0" />
-            <span>
-              Вы работаете в режиме делегированного менеджера. Изменять структуру воронок, поля и
-              настройки команды может владелец аккаунта.
-            </span>
+            <span>{t("crm.settingsModal.delegatedWarning")}</span>
           </div>
         ) : null}
 
@@ -358,7 +366,7 @@ export function CrmSettingsModal({
                         : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
                     }`}
                   >
-                    <span>{p.name}</span>
+                    <span>{localizeDefaultCrmLabel(p.name, locale)}</span>
                   </button>
                 ))}
 
@@ -368,7 +376,7 @@ export function CrmSettingsModal({
                       <input
                         value={newPipelineName}
                         onChange={(e) => setNewPipelineName(e.target.value)}
-                        placeholder="Название воронки"
+                        placeholder={t("crm.settingsModal.pipelineNameLabel")}
                         className="h-8 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12.5px] outline-none"
                         autoFocus
                       />
@@ -377,14 +385,14 @@ export function CrmSettingsModal({
                         onClick={() => void handleCreatePipeline()}
                         className="h-8 rounded-lg bg-[#cf0234] px-3 text-[12px] font-medium text-white"
                       >
-                        Создать
+                        {t("common.create")}
                       </button>
                       <button
                         type="button"
                         onClick={() => setCreatingNew(false)}
                         className="h-8 px-2 text-[12px] text-zinc-500"
                       >
-                        Отмена
+                        {t("common.cancel")}
                       </button>
                     </div>
                   ) : (
@@ -394,7 +402,7 @@ export function CrmSettingsModal({
                       className="inline-flex h-8 items-center gap-1 rounded-xl border border-dashed border-zinc-300 bg-white px-3 text-[12.5px] font-medium text-zinc-600 hover:border-zinc-400"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      <span>Новая воронка</span>
+                      <span>{t("crm.settingsModal.newPipeline")}</span>
                     </button>
                   )
                 ) : null}
@@ -405,7 +413,7 @@ export function CrmSettingsModal({
                   <div className="flex flex-wrap items-end justify-between gap-3">
                     <div className="min-w-[240px] flex-1">
                       <label className="block text-[12px] font-medium text-zinc-600">
-                        Название воронки
+                        {t("crm.settingsModal.pipelineNameLabel")}
                       </label>
                       <input
                         value={name}
@@ -422,7 +430,7 @@ export function CrmSettingsModal({
                         className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-[12.5px] font-medium text-[#cf0234]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                        <span>Удалить воронку</span>
+                        <span>{t("crm.settingsModal.deletePipeline")}</span>
                       </button>
                     ) : null}
                   </div>
@@ -430,7 +438,7 @@ export function CrmSettingsModal({
                   <div>
                     <div className="flex items-center justify-between">
                       <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
-                        Этапы воронки
+                        {t("crm.settingsModal.stagesTitle")}
                       </h3>
                       {canManageSettings ? (
                         <button
@@ -439,7 +447,7 @@ export function CrmSettingsModal({
                           className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#cf0234] hover:underline"
                         >
                           <Plus className="h-3.5 w-3.5" />
-                          <span>Добавить этап</span>
+                          <span>{t("crm.settingsModal.addStage")}</span>
                         </button>
                       ) : null}
                     </div>
@@ -490,9 +498,9 @@ export function CrmSettingsModal({
                             }}
                             className="h-8 rounded-lg border border-zinc-200 bg-white px-2 text-[12px] outline-none"
                           >
-                            <option value="active">Активный</option>
-                            <option value="won">Успех (Won)</option>
-                            <option value="lost">Отказ (Lost)</option>
+                            <option value="active">{t("crm.settingsModal.stageTypeActive")}</option>
+                            <option value="won">{t("crm.settingsModal.stageTypeWon")}</option>
+                            <option value="lost">{t("crm.settingsModal.stageTypeLost")}</option>
                           </select>
 
                           {canManageSettings ? (
@@ -532,17 +540,17 @@ export function CrmSettingsModal({
                     {needsMoveTarget && keptExistingStages.length > 0 ? (
                       <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
                         <label className="block text-[12px] font-medium text-amber-900">
-                          Куда перенести сделки с удалённых этапов?
+                          {t("crm.settingsModal.moveDealsPrompt")}
                         </label>
                         <select
                           value={moveDealsToStageId}
                           onChange={(e) => setMoveDealsToStageId(e.target.value)}
                           className="mt-1.5 h-9 w-full rounded-lg border border-amber-300 bg-white px-2.5 text-[13px] outline-none"
                         >
-                          <option value="">Выберите этап для переноса…</option>
+                          <option value="">{t("crm.settingsModal.moveDealsPlaceholder")}</option>
                           {keptExistingStages.map((s) => (
                             <option key={s.key} value={s.id}>
-                              {s.name}
+                              {localizeDefaultCrmLabel(s.name, locale)}
                             </option>
                           ))}
                         </select>
@@ -552,7 +560,7 @@ export function CrmSettingsModal({
 
                   <div>
                     <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
-                      Причины отказа
+                      {t("crm.settingsModal.lostReasonsTitle")}
                     </h3>
                     <div className="mt-2.5 flex flex-wrap gap-1.5">
                       {lostReasons.map((reason) => (
@@ -560,7 +568,7 @@ export function CrmSettingsModal({
                           key={reason}
                           className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-[12.5px] text-zinc-800"
                         >
-                          <span>{reason}</span>
+                          <span>{localizeDefaultCrmLabel(reason, locale)}</span>
                           {canManageSettings ? (
                             <button
                               type="button"
@@ -580,7 +588,7 @@ export function CrmSettingsModal({
                         <input
                           value={reasonDraft}
                           onChange={(e) => setReasonDraft(e.target.value)}
-                          placeholder="Добавить причину отказа…"
+                          placeholder={t("crm.settingsModal.addReasonPlaceholder")}
                           className="h-9 flex-1 rounded-xl border border-zinc-200 px-3 text-[13px] outline-none"
                         />
                         <button
@@ -594,7 +602,7 @@ export function CrmSettingsModal({
                           }}
                           className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-700"
                         >
-                          Добавить
+                          {t("common.add")}
                         </button>
                       </div>
                     ) : null}
@@ -609,8 +617,8 @@ export function CrmSettingsModal({
               <div className="inline-flex rounded-xl bg-zinc-100 p-1 text-[12.5px]">
                 {(
                   [
-                    ["deal", "Поля сделок"],
-                    ["contact", "Поля контактов"],
+                    ["deal", t("crm.settingsModal.dealFields")],
+                    ["contact", t("crm.settingsModal.contactFields")],
                   ] as const
                 ).map(([id, label]) => (
                   <button
@@ -636,7 +644,7 @@ export function CrmSettingsModal({
                   <input
                     value={newFieldLabel}
                     onChange={(e) => setNewFieldLabel(e.target.value)}
-                    placeholder="Название поля (например: Город или Ниша)"
+                    placeholder={t("crm.settingsModal.fieldNamePlaceholder")}
                     className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] outline-none"
                   />
                   <select
@@ -644,9 +652,9 @@ export function CrmSettingsModal({
                     onChange={(e) => setNewFieldType(e.target.value as CrmFieldType)}
                     className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[12.5px] outline-none"
                   >
-                    {FIELD_TYPE_LABELS.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.label}
+                    {FIELD_TYPE_IDS.map((typeId) => (
+                      <option key={typeId} value={typeId}>
+                        {fieldTypeLabel(typeId)}
                       </option>
                     ))}
                   </select>
@@ -656,13 +664,13 @@ export function CrmSettingsModal({
                     className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-[#cf0234] px-3.5 text-[12.5px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
                   >
                     {savingField ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-                    <span>Добавить</span>
+                    <span>{t("common.add")}</span>
                   </button>
                   {newFieldType === "select" ? (
                     <input
                       value={newFieldOptions}
                       onChange={(e) => setNewFieldOptions(e.target.value)}
-                      placeholder="Варианты списка через запятую (Москва, Алматы, Тбилиси)"
+                      placeholder={t("crm.settingsModal.fieldOptionsPlaceholder")}
                       className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[12.5px] outline-none sm:col-span-3"
                     />
                   ) : null}
@@ -672,7 +680,7 @@ export function CrmSettingsModal({
               <div className="space-y-2">
                 {entityFields.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-zinc-200 py-8 text-center text-[13px] text-zinc-400">
-                    Кастомные поля пока не добавлены.
+                    {t("crm.settingsModal.fieldsEmpty")}
                   </p>
                 ) : (
                   entityFields.map((field) => (
@@ -688,7 +696,7 @@ export function CrmSettingsModal({
                           </span>
                         </p>
                         <p className="text-[12px] text-zinc-500">
-                          {FIELD_TYPE_LABELS.find((t) => t.id === field.fieldType)?.label ?? field.fieldType}
+                          {fieldTypeLabel(field.fieldType)}
                           {field.fieldType === "select" && field.options.length > 0
                             ? ` · ${field.options.join(", ")}`
                             : ""}
@@ -748,7 +756,7 @@ export function CrmSettingsModal({
             onClick={onClose}
             className="h-9 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-700"
           >
-            <span>Закрыть</span>
+            <span>{t("common.close")}</span>
           </button>
           {tab === "pipelines" && canManageSettings ? (
             <button
@@ -758,7 +766,7 @@ export function CrmSettingsModal({
               className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
             >
               {savingPipeline ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              <span>Сохранить воронку</span>
+              <span>{t("crm.settingsModal.savePipeline")}</span>
             </button>
           ) : null}
         </footer>

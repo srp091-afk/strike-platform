@@ -1,6 +1,7 @@
 "use client";
 
 import { activeAccountHeader } from "@/lib/active-account";
+import { formatRelativeDate, getDictionary, type AppLocale } from "@/lib/i18n";
 
 export class CrmApiError extends Error {
   readonly status: number;
@@ -69,21 +70,8 @@ export async function crmDownloadCsv(url: string, filename: string): Promise<voi
 
 export { formatMoney } from "@/lib/crm/normalize";
 
-export function formatWhen(iso: string, nowMs: number | null): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const time = date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-  if (nowMs !== null) {
-    const now = new Date(nowMs);
-    if (date.toDateString() === now.toDateString()) return `Сегодня, ${time}`;
-    const yesterday = new Date(now);
-    yesterday.setDate(now.getDate() - 1);
-    if (date.toDateString() === yesterday.toDateString()) return `Вчера, ${time}`;
-  }
-  const day = date
-    .toLocaleDateString("ru-RU", { day: "numeric", month: "short" })
-    .replace(".", "");
-  return `${day}, ${time}`;
+export function formatWhen(iso: string, nowMs: number | null, locale: AppLocale = "ru"): string {
+  return formatRelativeDate(iso, locale, nowMs, "past");
 }
 
 export function periodStartIso(period: string): string {
@@ -109,8 +97,32 @@ export const SOURCE_META: Record<string, { label: string; tone: string }> = {
   webhook: { label: "Вебхук", tone: "bg-emerald-50 text-emerald-700" },
 };
 
-export function sourceAppearance(source: string) {
-  return SOURCE_META[source] ?? { label: source || "Вручную", tone: "bg-zinc-100 text-zinc-600" };
+export function sourceAppearance(source: string, locale: AppLocale = "ru") {
+  const sources = getDictionary(locale).crm.sources;
+  const tones: Record<string, string> = {
+    site: "bg-zinc-100 text-zinc-700",
+    quiz: "bg-violet-50 text-violet-700",
+    voice_agent: "bg-rose-50 text-[#cf0234]",
+    chat_agent: "bg-sky-50 text-sky-700",
+    telephony: "bg-indigo-50 text-indigo-700",
+    import: "bg-amber-50 text-amber-800",
+    manual: "bg-zinc-100 text-zinc-600",
+    webhook: "bg-emerald-50 text-emerald-700",
+  };
+  const labelMap: Record<string, string> = {
+    site: sources.site,
+    quiz: sources.quiz,
+    voice_agent: sources.voice_agent,
+    chat_agent: sources.chat_agent,
+    telephony: sources.telephony,
+    import: sources.import,
+    manual: sources.manual,
+    webhook: sources.webhook,
+  };
+  return {
+    label: labelMap[source] ?? (source || sources.manual),
+    tone: tones[source] ?? "bg-zinc-100 text-zinc-600",
+  };
 }
 
 export const TASK_TYPE_LABELS: Record<string, string> = {
@@ -121,20 +133,29 @@ export const TASK_TYPE_LABELS: Record<string, string> = {
   other: "Другое",
 };
 
-export function taskTypeLabel(type: string): string {
-  return TASK_TYPE_LABELS[type] ?? "Задача";
+export function taskTypeLabel(type: string, locale: AppLocale = "ru"): string {
+  const types = getDictionary(locale).crm.taskTypes;
+  const map: Record<string, string> = {
+    call: types.call,
+    meeting: types.meeting,
+    proposal: types.proposal,
+    follow_up: types.follow_up,
+    other: types.other,
+  };
+  return map[type] ?? types.fallback;
 }
 
 export function trafficLightInfo(
   nextTaskAt: string | null,
   nowMs: number | null,
+  locale: AppLocale = "ru",
 ): { status: "overdue" | "no_task" | "scheduled"; dotClass: string; textClass: string; label: string } {
   if (!nextTaskAt) {
     return {
       status: "no_task",
       dotClass: "bg-amber-400",
       textClass: "text-amber-700",
-      label: "Без задачи",
+      label: getDictionary(locale).crm.taskStatus.noTask,
     };
   }
   const ts = Date.parse(nextTaskAt);
@@ -144,30 +165,19 @@ export function trafficLightInfo(
       status: "overdue",
       dotClass: "bg-[#cf0234]",
       textClass: "text-[#cf0234]",
-      label: formatTaskDueShort(nextTaskAt, nowMs),
+      label: formatTaskDueShort(nextTaskAt, nowMs, locale),
     };
   }
   return {
     status: "scheduled",
     dotClass: "bg-emerald-500",
     textClass: "text-emerald-700",
-    label: formatTaskDueShort(nextTaskAt, nowMs),
+    label: formatTaskDueShort(nextTaskAt, nowMs, locale),
   };
 }
 
-export function formatTaskDueShort(iso: string, nowMs: number | null): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const time = date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-  if (nowMs !== null) {
-    const now = new Date(nowMs);
-    if (date.toDateString() === now.toDateString()) return `Сегодня, ${time}`;
-    const tomorrow = new Date(now);
-    tomorrow.setDate(now.getDate() + 1);
-    if (date.toDateString() === tomorrow.toDateString()) return `Завтра, ${time}`;
-  }
-  const day = date.toLocaleDateString("ru-RU", { day: "numeric", month: "short" }).replace(".", "");
-  return `${day}, ${time}`;
+export function formatTaskDueShort(iso: string, nowMs: number | null, locale: AppLocale = "ru"): string {
+  return formatRelativeDate(iso, locale, nowMs, "future");
 }
 
 export function toLocalDateTimeInput(date: Date): string {

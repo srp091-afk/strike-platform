@@ -8,6 +8,7 @@ import { ChatInbox } from "@/components/chat-inbox";
 import { CreditsBanner } from "@/components/credits-banner";
 import { PageFrame } from "@/components/page-frame";
 import type { ChatAgentOption, ChatMessage, ChatThread } from "@/lib/chat-types";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import { jsonFetcher, useClientReady } from "@/lib/swr";
 
 type AgentsResponse = { agents: ChatAgentOption[] };
@@ -46,6 +47,7 @@ export function ChatsPageClient({
   creditsExhausted?: boolean;
   creditsBanner?: ReactNode;
 }) {
+  const { t } = useI18n();
   const ready = useClientReady();
   const params = useSearchParams();
   const requestedChat = params.get("chat");
@@ -92,9 +94,9 @@ export function ChatsPageClient({
 
   return (
     <PageFrame
-      eyebrow="Диалоги"
-      title="Чаты"
-      description="Живые переписки из подключённых каналов. Агента можно остановить в конкретном диалоге."
+      eyebrow={t("chats.eyebrow")}
+      title={t("chats.title")}
+      description={t("chats.description")}
     >
       {creditsBanner ?? <CreditsBanner show={creditsExhausted} />}
       {booting ? (

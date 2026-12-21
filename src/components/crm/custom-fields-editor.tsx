@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import type { CrmFieldDefinition } from "@/lib/crm/phase3-types";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 type CustomFieldsEditorProps = {
   definitions: CrmFieldDefinition[];
@@ -15,6 +16,7 @@ export function CustomFieldsEditor({
   values,
   onSavePatch,
 }: CustomFieldsEditorProps) {
+  const { t } = useI18n();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
 
   if (definitions.length === 0) return null;
@@ -22,7 +24,7 @@ export function CustomFieldsEditor({
   return (
     <section className="space-y-2.5">
       <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-        <span>Дополнительные поля</span>
+        <span>{t("crm.drawer.sectionCustomFields")}</span>
       </p>
 
       <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3">
@@ -61,7 +63,7 @@ export function CustomFieldsEditor({
                   }
                   className="mt-1 h-8 w-full rounded-lg border border-zinc-200 bg-white px-2 text-[12.5px] text-zinc-900 outline-none"
                 >
-                  <option value="">Не выбрано</option>
+                  <option value="">{t("crm.drawer.customFieldsEmpty")}</option>
                   {field.options.map((opt) => (
                     <option key={opt} value={opt}>
                       {opt}
@@ -106,7 +108,7 @@ export function CustomFieldsEditor({
               <input
                 value={currentText}
                 inputMode={field.fieldType === "number" ? "decimal" : "text"}
-                placeholder={field.fieldType === "number" ? "0" : "Введите значение…"}
+                placeholder={field.fieldType === "number" ? "0" : t("crm.drawer.customFieldsPlaceholder")}
                 onChange={(e) =>
                   setDrafts((prev) => ({ ...prev, [field.fieldKey]: e.target.value }))
                 }

@@ -2,7 +2,6 @@ import type { Metadata, Viewport } from "next";
 import { Anton, Bebas_Neue, Inter, Montserrat, Plus_Jakarta_Sans } from "next/font/google";
 import { Suspense } from "react";
 
-import { AppShell } from "@/components/app-shell";
 import { GoogleTranslatePatch } from "@/components/google-translate-patch";
 import { AppSidebarSkeleton } from "@/components/app-sidebar";
 import { CookieConsent } from "@/components/CookieConsent";
@@ -10,6 +9,7 @@ import { SiteFooterGate } from "@/components/site-footer-gate";
 import { SidebarData } from "@/components/sidebar-data";
 import { SupportWidgetLoader } from "@/components/support/support-widget-loader";
 import { Toaster } from "@/components/ui/toaster";
+import { LocaleShell } from "@/lib/i18n/locale-shell";
 
 import "./globals.css";
 
@@ -97,7 +97,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <GoogleTranslatePatch />
         {/* AppShell читает usePathname (светлый портал vs тёмные публичные страницы): без Suspense пререндер роутов падает. */}
         <Suspense fallback={null}>
-          <AppShell
+          <LocaleShell
             sidebar={
               <Suspense fallback={<AppSidebarSkeleton />}>
                 <SidebarData />
@@ -115,7 +115,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             }
           >
             {children}
-          </AppShell>
+          </LocaleShell>
         </Suspense>
         <Toaster />
         <Suspense fallback={null}>

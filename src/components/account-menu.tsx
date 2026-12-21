@@ -9,6 +9,7 @@ import { mutate } from "swr";
 import { switchAccount } from "@/app/settings/access-actions";
 import { setActiveAccountHeader, type ClientAccount } from "@/lib/active-account";
 import type { AccountProfile } from "@/lib/auth-user";
+import { clearLocaleCookieClient, useI18n } from "@/lib/i18n/locale-provider";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +36,7 @@ export function AccountMenu({
   activeAccountId?: string;
   isSeatOnly?: boolean;
 }) {
+  const { t } = useI18n();
   const router = useRouter();
   const rootRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -64,6 +66,7 @@ export function AccountMenu({
   async function signOut() {
     setPending(true);
     await switchAccount(account.id);
+    clearLocaleCookieClient();
     const supabase = createSupabaseBrowserClient();
     await supabase.auth.signOut();
     router.replace("/login");
@@ -114,7 +117,7 @@ export function AccountMenu({
           <span className="min-w-0 flex-1">
             <span className="block truncate font-heading text-sm font-semibold text-gray-900">{account.displayName}</span>
             <span className="block truncate text-xs text-gray-500">
-              {currentClient ? `Кабинет: ${currentClient.name}` : account.email}
+              {currentClient ? t("shell.account.workspaceLabel", { name: currentClient.name }) : account.email}
             </span>
           </span>
         )}
@@ -139,13 +142,13 @@ export function AccountMenu({
                 currentClient ? "text-gray-700" : "text-gray-900",
               )}
             >
-              Мой аккаунт
+              {t("shell.account.myAccount")}
             </button>
           ) : null}
           {clients.length > (isSeatOnly ? 1 : 0) ? (
             <div className="mt-1 border-t border-gray-100 pt-1">
               <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-gray-400">
-                {isSeatOnly ? "Команды" : "Клиенты"}
+                {isSeatOnly ? t("shell.account.teams") : t("shell.account.clients")}
               </p>
               {clients.map((client) => (
                 <button
@@ -172,7 +175,7 @@ export function AccountMenu({
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-gray-700 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-40"
           >
             <LogOut className="size-4" strokeWidth={2} />
-            Выйти
+            {t("shell.account.signOut")}
           </button>
         </div>
       ) : null}

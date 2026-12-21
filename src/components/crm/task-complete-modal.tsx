@@ -3,21 +3,14 @@
 import { CheckCircle2, Loader2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { crmFetch, presetDueDate, toLocalDateTimeInput } from "@/components/crm/crm-api";
+import { crmFetch, presetDueDate, taskTypeLabel, toLocalDateTimeInput } from "@/components/crm/crm-api";
 import {
   CRM_TASK_TYPES,
   type CrmTask,
   type CrmTaskType,
   type CrmTeamMember,
 } from "@/lib/crm/phase3-types";
-
-const TASK_TYPE_OPTIONS: Array<{ id: CrmTaskType; label: string }> = [
-  { id: "call", label: "Связаться" },
-  { id: "meeting", label: "Встреча" },
-  { id: "proposal", label: "Подготовить КП" },
-  { id: "follow_up", label: "Follow-up" },
-  { id: "other", label: "Другое" },
-];
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 type TaskCompleteModalProps = {
   task: CrmTask;
@@ -32,10 +25,11 @@ export function TaskCompleteModal({
   onClose,
   onCompleted,
 }: TaskCompleteModalProps) {
+  const { locale, t } = useI18n();
   const [resultNote, setResultNote] = useState("");
   const [scheduleNext, setScheduleNext] = useState(true);
   const [nextType, setNextType] = useState<CrmTaskType>("follow_up");
-  const [nextTitle, setNextTitle] = useState("Повторный контакт");
+  const [nextTitle, setNextTitle] = useState(() => t("crm.tasks.nextStepDefaultTitle"));
   const [nextDueLocal, setNextDueLocal] = useState(() =>
     toLocalDateTimeInput(presetDueDate("tomorrow10")),
   );
@@ -58,7 +52,7 @@ export function TaskCompleteModal({
 
     const nextAssignee = teamMembers.find((m) => m.userId === nextAssigneeId) ?? null;
     if (scheduleNext && !nextTitle.trim()) {
-      setError("Укажите заголовок следующего шага или снимите галочку.");
+      setError(t("crm.tasks.errNextTitleRequired"));
       return;
     }
 
@@ -70,7 +64,7 @@ export function TaskCompleteModal({
       if (scheduleNext) {
         const dueMs = Date.parse(nextDueLocal);
         if (!Number.isFinite(dueMs)) {
-          setError("Укажите корректный срок следующей задачи.");
+          setError(t("crm.tasks.errDueInvalid"));
           setSaving(false);
           return;
         }
@@ -93,7 +87,7 @@ export function TaskCompleteModal({
       });
       onCompleted(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось завершить задачу.");
+      setError(err instanceof Error ? err.message : t("crm.tasks.errComplete"));
     } finally {
       setSaving(false);
     }
@@ -103,7 +97,7 @@ export function TaskCompleteModal({
     <div className="fixed inset-0 z-[95] flex items-center justify-center p-4">
       <button
         type="button"
-        aria-label="Закрыть"
+        aria-label={t("common.close")}
         className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
         onClick={onClose}
       />
@@ -114,7 +108,7 @@ export function TaskCompleteModal({
             <div className="flex items-center gap-1.5 text-emerald-600">
               <CheckCircle2 className="h-4 w-4" />
               <span className="text-[12px] font-semibold uppercase tracking-wider">
-                Завершение задачи
+                {t("crm.tasks.completeHeader")}
               </span>
             </div>
             <h3 className="mt-1 truncate text-[16px] font-semibold text-zinc-950">
@@ -133,13 +127,13 @@ export function TaskCompleteModal({
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-4">
           <div>
             <label className="block text-[12px] font-medium text-zinc-600">
-              <span>Результат выполнения</span>
+              <span>{t("crm.tasks.resultLabel")}</span>
             </label>
             <textarea
               value={resultNote}
               rows={2}
               onChange={(e) => setResultNote(e.target.value)}
-              placeholder="Дозвонились, клиент просит отправить КП на почту…"
+              placeholder={t("crm.tasks.resultPlaceholder")}
               className="mt-1 w-full resize-none rounded-xl border border-zinc-200 px-3 py-2 text-[13px] outline-none"
               autoFocus
             />
@@ -148,7 +142,7 @@ export function TaskCompleteModal({
           <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/60 p-3.5">
             <label className="flex cursor-pointer items-center justify-between gap-2">
               <span className="text-[13px] font-semibold text-zinc-900">
-                Запланировать следующий шаг
+                {t("crm.tasks.scheduleNextStep")}
               </span>
               <input
                 type="checkbox"
@@ -166,16 +160,16 @@ export function TaskCompleteModal({
                     onChange={(e) => setNextType(e.target.value as CrmTaskType)}
                     className="h-9 rounded-lg border border-zinc-200 bg-white px-2 text-[12.5px] outline-none"
                   >
-                    {TASK_TYPE_OPTIONS.filter((o) => CRM_TASK_TYPES.includes(o.id)).map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
+                    {CRM_TASK_TYPES.map((taskTypeItem) => (
+                      <option key={taskTypeItem} value={taskTypeItem}>
+                        {taskTypeLabel(taskTypeItem, locale)}
                       </option>
                     ))}
                   </select>
                   <input
                     value={nextTitle}
                     onChange={(e) => setNextTitle(e.target.value)}
-                    placeholder="Что нужно сделать"
+                    placeholder={t("crm.tasks.nextStepPlaceholder")}
                     className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
                   />
                 </div>
@@ -183,9 +177,9 @@ export function TaskCompleteModal({
                 <div className="flex flex-wrap gap-1.5">
                   {(
                     [
-                      ["2h", "Через 2 часа"],
-                      ["tomorrow10", "Завтра 10:00"],
-                      ["3d", "Через 3 дня"],
+                      ["2h", t("crm.tasks.preset2h")],
+                      ["tomorrow10", t("crm.tasks.presetTomorrow10")],
+                      ["3d", t("crm.tasks.preset3d")],
                     ] as const
                   ).map(([preset, label]) => (
                     <button
@@ -212,7 +206,7 @@ export function TaskCompleteModal({
                       onChange={(e) => setNextAssigneeId(e.target.value)}
                       className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12.5px] outline-none"
                     >
-                      <option value="">Без исполнителя</option>
+                      <option value="">{t("crm.tasks.noAssignee")}</option>
                       {teamMembers.map((m) => (
                         <option key={m.userId} value={m.userId}>
                           {m.name}
@@ -233,7 +227,7 @@ export function TaskCompleteModal({
               onClick={onClose}
               className="h-9 rounded-xl border border-zinc-200 bg-white px-3.5 text-[13px] font-medium text-zinc-700"
             >
-              <span>Отмена</span>
+              <span>{t("common.cancel")}</span>
             </button>
             <button
               type="submit"
@@ -241,7 +235,7 @@ export function TaskCompleteModal({
               className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              <span>Выполнить</span>
+              <span>{t("crm.tasks.completeButton")}</span>
             </button>
           </div>
         </form>

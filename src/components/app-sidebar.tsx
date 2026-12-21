@@ -34,6 +34,8 @@ import { CREDITS_LOW_SC } from "@/lib/credits-policy";
 import type { CabinetNotice } from "@/lib/cabinet-notices";
 import type { AgentTier } from "@/lib/config/pricing";
 import { Logo } from "@/components/ui/Logo";
+import type { TranslationKey } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import { bottomNav, isNavActive, mainNav, type NavItem } from "@/lib/navigation";
 import { sectionForNavHref, type WorkspaceSection } from "@/lib/team-permissions";
 import { CRM_LEADS_SEEN_EVENT, countUnseenCrmLeads, readCrmLastSeen } from "@/lib/crm/seen";
@@ -56,6 +58,20 @@ const ICONS: Record<NavItem["icon"], LucideIcon> = {
 
 const COLLAPSE_KEY = "strike.sidebar.collapsed";
 
+const NAV_LABEL_KEYS: Record<NavItem["icon"], TranslationKey> = {
+  dashboard: "shell.nav.dashboard",
+  agents: "shell.nav.agents",
+  sites: "shell.nav.sites",
+  crm: "shell.nav.crm",
+  ads: "shell.nav.ads",
+  outreach: "shell.nav.leads",
+  smm: "shell.nav.smm",
+  chats: "shell.nav.chats",
+  tasks: "shell.nav.aiTasks",
+  billing: "shell.nav.billing",
+  settings: "shell.nav.settings",
+};
+
 function NavLink({
   item,
   pathname,
@@ -71,6 +87,8 @@ function NavLink({
   badge?: number;
   onNavigate?: () => void;
 }) {
+  const { t } = useI18n();
+  const label = t(NAV_LABEL_KEYS[item.icon]);
   const Icon = ICONS[item.icon];
   const count = locked ? 0 : badge;
   const active = !item.soon && !locked && isNavActive(pathname, item.href);
@@ -88,7 +106,7 @@ function NavLink({
       {item.beta && collapsed && !locked ? <span aria-hidden className="absolute right-2 top-2 size-1.5 rounded-full bg-strike" /> : null}
       {count > 0 && collapsed ? <span aria-hidden className={`absolute right-1.5 top-1.5 size-2 rounded-full ${item.href === "/crm" ? "bg-[#cf0234]" : "bg-strike"}`} /> : null}
       {locked && collapsed ? <Lock aria-hidden className="absolute right-1.5 top-1.5 size-3" strokeWidth={2.25} /> : null}
-      {collapsed ? null : <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+      {collapsed ? null : <span className="min-w-0 flex-1 truncate">{label}</span>}
       {item.beta && !collapsed && !locked ? (
         <span className="shrink-0 rounded-full bg-strike/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-wide text-strike ring-1 ring-inset ring-strike/20">
           Beta
@@ -102,7 +120,7 @@ function NavLink({
       ) : null}
       {item.soon && !collapsed ? (
         <span className="rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gray-500">
-          Скоро
+          {t("shell.soon")}
         </span>
       ) : null}
     </>
@@ -110,7 +128,7 @@ function NavLink({
 
   if (item.soon) {
     return (
-      <span aria-disabled="true" title={collapsed ? `${item.label} — скоро` : undefined} className={className}>
+      <span aria-disabled="true" title={collapsed ? `${label} — ${t("shell.soonSuffix")}` : undefined} className={className}>
         {content}
       </span>
     );
@@ -121,7 +139,7 @@ function NavLink({
       href={item.href}
       prefetch
       aria-current={active ? "page" : undefined}
-      title={collapsed ? (locked ? `${item.label} — недоступно` : item.beta ? `${item.label} (Beta)` : item.label) : undefined}
+      title={collapsed ? (locked ? `${label} — ${t("shell.unavailableSuffix")}` : item.beta ? `${label} (Beta)` : label) : undefined}
       onMouseEnter={() => preloadNavData(item.href)}
       onFocus={() => preloadNavData(item.href)}
       onClick={onNavigate}
@@ -204,6 +222,7 @@ function SidebarBody({
   onNavigate?: () => void;
   toggleIcon?: "collapse" | "close";
 }) {
+  const { t } = useI18n();
   const visibleMainNav = allowedSections
     ? mainNav.filter((item) => {
         const sec = sectionForNavHref(item.href);
@@ -236,7 +255,7 @@ function SidebarBody({
             <button
               type="button"
               onClick={onToggle}
-              aria-label={toggleIcon === "close" ? "Закрыть меню" : collapsed ? "Развернуть меню" : "Свернуть меню"}
+              aria-label={toggleIcon === "close" ? t("shell.closeMenu") : collapsed ? t("shell.expandMenu") : t("shell.collapseMenu")}
               className="grid size-8 place-items-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900"
             >
               {toggleIcon === "close" ? (
@@ -251,7 +270,7 @@ function SidebarBody({
         </div>
       </div>
 
-      <nav aria-label="Основное меню" className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-2">
+      <nav aria-label={t("shell.mainMenuAria")} className="flex flex-1 flex-col gap-1 overflow-y-auto px-3 py-2">
         {visibleMainNav.map((item) => (
           <NavLink
             key={item.href}
@@ -277,7 +296,7 @@ function SidebarBody({
             href="/admin/support"
             prefetch
             aria-current={isNavActive(pathname, "/admin/support") ? "page" : undefined}
-            title={collapsed ? "Поддержка (Админ)" : undefined}
+            title={collapsed ? t("shell.adminSupport") : undefined}
             onClick={onNavigate}
             className={cn(
               "relative flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors",
@@ -291,7 +310,7 @@ function SidebarBody({
               <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-strike" />
             ) : null}
             <ShieldCheck className="size-[18px] shrink-0" strokeWidth={1.75} />
-            {collapsed ? null : <span className="min-w-0 flex-1 truncate">Поддержка (Админ)</span>}
+            {collapsed ? null : <span className="min-w-0 flex-1 truncate">{t("shell.adminSupport")}</span>}
           </Link>
         ) : null}
         {account ? (
@@ -349,6 +368,7 @@ export function AppSidebar({
   crmCreatedAt?: readonly string[];
   isPlatformAdmin?: boolean;
 }) {
+  const { t } = useI18n();
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -443,7 +463,7 @@ export function AppSidebar({
         <button
           type="button"
           onClick={() => setMobileOpen(true)}
-          aria-label="Открыть меню"
+          aria-label={t("shell.openMenu")}
           aria-expanded={mobileOpen}
           className="grid size-9 place-items-center rounded-lg text-gray-700 transition-colors hover:bg-gray-100"
         >
@@ -466,7 +486,7 @@ export function AppSidebar({
         <div className="fixed inset-0 z-50 lg:hidden">
           <button
             type="button"
-            aria-label="Закрыть меню"
+            aria-label={t("shell.closeMenu")}
             onClick={() => setMobileOpen(false)}
             className="absolute inset-0 bg-gray-900/40"
           />

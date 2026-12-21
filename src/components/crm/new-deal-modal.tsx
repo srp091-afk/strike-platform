@@ -10,6 +10,8 @@ import {
   type CrmDeal,
   type CrmPipeline,
 } from "@/lib/crm/types";
+import { localizeDefaultCrmLabel } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 type NewDealModalProps = {
   pipelines: CrmPipeline[];
@@ -26,6 +28,7 @@ export function NewDealModal({
   onClose,
   onCreated,
 }: NewDealModalProps) {
+  const { locale, t } = useI18n();
   const [pipelineId, setPipelineId] = useState(initialPipelineId);
   const activePipeline =
     pipelines.find((p) => p.id === pipelineId) ?? pipelines[0] ?? null;
@@ -91,7 +94,7 @@ export function NewDealModal({
       : 0;
 
     if (contactMode === "existing" && !selectedContactId) {
-      setError("Выберите контакт из списка или переключитесь на создание нового.");
+      setError(t("crm.newDealModal.errSelectContact"));
       return;
     }
 
@@ -102,7 +105,7 @@ export function NewDealModal({
       !contactPhone.trim() &&
       !contactEmail.trim()
     ) {
-      setError("Укажите название сделки или хотя бы один контакт клиента.");
+      setError(t("crm.newDealModal.errRequired"));
       return;
     }
 
@@ -135,7 +138,7 @@ export function NewDealModal({
       });
       onCreated(res.deal);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось создать сделку.");
+      setError(err instanceof Error ? err.message : t("crm.newDealModal.errCreate"));
     } finally {
       setSaving(false);
     }
@@ -145,7 +148,7 @@ export function NewDealModal({
     <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
       <button
         type="button"
-        aria-label="Закрыть"
+        aria-label={t("common.close")}
         className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
         onClick={onClose}
       />
@@ -153,7 +156,7 @@ export function NewDealModal({
       <div className="studio-ink relative w-full max-w-[540px] rounded-2xl border border-zinc-200 bg-white p-6 text-zinc-950 shadow-2xl">
         <div className="flex items-center justify-between">
           <h2 className="text-[18px] font-semibold tracking-tight text-zinc-950">
-            <span>Новая сделка</span>
+            <span>{t("crm.newDealModal.title")}</span>
           </h2>
           <button
             type="button"
@@ -167,12 +170,12 @@ export function NewDealModal({
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-4">
           <div>
             <label className="block text-[12px] font-medium text-zinc-600">
-              <span>Название сделки</span>
+              <span>{t("crm.newDealModal.titleLabel")}</span>
             </label>
             <input
               value={title}
               onChange={(event) => setTitle(event.target.value)}
-              placeholder="Например: Внедрение ИИ-ассистента"
+              placeholder={t("crm.newDealModal.titlePlaceholder")}
               className="mt-1 h-10 w-full rounded-xl border border-zinc-200 px-3 text-[14px] text-zinc-950 outline-none"
               autoFocus
             />
@@ -181,7 +184,7 @@ export function NewDealModal({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="block text-[12px] font-medium text-zinc-600">
-                <span>Воронка</span>
+                <span>{t("crm.filters.pipelineLabel")}</span>
               </label>
               <select
                 value={pipelineId}
@@ -197,14 +200,14 @@ export function NewDealModal({
               >
                 {pipelines.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name}
+                    {localizeDefaultCrmLabel(p.name, locale)}
                   </option>
                 ))}
               </select>
             </div>
             <div>
               <label className="block text-[12px] font-medium text-zinc-600">
-                <span>Этап</span>
+                <span>{t("crm.newDealModal.stageLabel")}</span>
               </label>
               <select
                 value={stageId}
@@ -213,7 +216,7 @@ export function NewDealModal({
               >
                 {(activePipeline?.stages ?? []).map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name}
+                    {localizeDefaultCrmLabel(s.name, locale)}
                   </option>
                 ))}
               </select>
@@ -223,7 +226,7 @@ export function NewDealModal({
           <div className="grid grid-cols-[1fr_110px] gap-3">
             <div>
               <label className="block text-[12px] font-medium text-zinc-600">
-                <span>Бюджет</span>
+                <span>{t("crm.newDealModal.amountLabel")}</span>
               </label>
               <input
                 value={amount}
@@ -235,7 +238,7 @@ export function NewDealModal({
             </div>
             <div>
               <label className="block text-[12px] font-medium text-zinc-600">
-                <span>Валюта</span>
+                <span>{t("crm.newDealModal.currencyLabel")}</span>
               </label>
               <select
                 value={currency}
@@ -253,7 +256,7 @@ export function NewDealModal({
 
           <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/60 p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[12px] font-semibold text-zinc-700">Контакт</span>
+              <span className="text-[12px] font-semibold text-zinc-700">{t("crm.newDealModal.contactSection")}</span>
               <div className="inline-flex rounded-lg bg-zinc-200/70 p-0.5 text-[11.5px]">
                 <button
                   type="button"
@@ -262,7 +265,7 @@ export function NewDealModal({
                     contactMode === "new" ? "bg-white text-zinc-950 shadow-xs" : "text-zinc-600"
                   }`}
                 >
-                  <span>Новый</span>
+                  <span>{t("crm.newDealModal.contactModeNew")}</span>
                 </button>
                 <button
                   type="button"
@@ -271,7 +274,7 @@ export function NewDealModal({
                     contactMode === "existing" ? "bg-white text-zinc-950 shadow-xs" : "text-zinc-600"
                   }`}
                 >
-                  <span>Выбрать</span>
+                  <span>{t("crm.newDealModal.contactModeExisting")}</span>
                 </button>
               </div>
             </div>
@@ -281,25 +284,25 @@ export function NewDealModal({
                 <input
                   value={contactName}
                   onChange={(e) => setContactName(e.target.value)}
-                  placeholder="Имя клиента"
+                  placeholder={t("crm.newDealModal.contactNameLabel")}
                   className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
                 />
                 <input
                   value={contactPhone}
                   onChange={(e) => setContactPhone(e.target.value)}
-                  placeholder="Телефон"
+                  placeholder={t("crm.newDealModal.contactPhoneLabel")}
                   className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
                 />
                 <input
                   value={contactEmail}
                   onChange={(e) => setContactEmail(e.target.value)}
-                  placeholder="Email"
+                  placeholder={t("crm.newDealModal.contactEmailLabel")}
                   className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
                 />
                 <input
                   value={contactCompany}
                   onChange={(e) => setContactCompany(e.target.value)}
-                  placeholder="Компания"
+                  placeholder={t("crm.newDealModal.companyLabel")}
                   className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
                 />
               </div>
@@ -310,7 +313,7 @@ export function NewDealModal({
                   <input
                     value={contactSearch}
                     onChange={(e) => setContactSearch(e.target.value)}
-                    placeholder="Поиск контакта…"
+                    placeholder={t("crm.newDealModal.searchContactPlaceholder")}
                     className="h-9 w-full rounded-lg border border-zinc-200 bg-white pl-8 pr-2.5 text-[13px] outline-none"
                   />
                 </label>
@@ -319,7 +322,7 @@ export function NewDealModal({
                   onChange={(e) => setSelectedContactId(e.target.value)}
                   className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
                 >
-                  <option value="">Выберите контакт…</option>
+                  <option value="">{t("crm.newDealModal.selectContactPlaceholder")}</option>
                   {contactOptions.map((c) => (
                     <option key={c.id} value={c.id}>
                       {[c.name, c.phone || c.email, c.company].filter(Boolean).join(" · ")}
@@ -332,13 +335,13 @@ export function NewDealModal({
 
           <div>
             <label className="block text-[12px] font-medium text-zinc-600">
-              <span>Заметка</span>
+              <span>{t("crm.newDealModal.notesLabel")}</span>
             </label>
             <textarea
               value={notes}
               rows={2}
               onChange={(event) => setNotes(event.target.value)}
-              placeholder="Краткий комментарий…"
+              placeholder={t("crm.newDealModal.notesPlaceholder")}
               className="mt-1 w-full resize-none rounded-xl border border-zinc-200 px-3 py-2 text-[13px] text-zinc-950 outline-none"
             />
           </div>
@@ -351,7 +354,7 @@ export function NewDealModal({
               onClick={onClose}
               className="h-9 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-700 hover:bg-zinc-50"
             >
-              <span>Отмена</span>
+              <span>{t("common.cancel")}</span>
             </button>
             <button
               type="submit"
@@ -359,7 +362,7 @@ export function NewDealModal({
               className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              <span>Создать сделку</span>
+              <span>{saving ? t("crm.newDealModal.submitting") : t("crm.newDealModal.submit")}</span>
             </button>
           </div>
         </form>

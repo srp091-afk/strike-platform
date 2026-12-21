@@ -37,14 +37,16 @@ import {
   type CrmTasksPageResult,
   type CrmTeamMember,
 } from "@/lib/crm/phase3-types";
+import { getIntlLocale } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
-const BUCKETS: Array<{ id: CrmTaskBucket; label: string; key?: keyof CrmTaskCounts }> = [
-  { id: "overdue", label: "Просроченные", key: "overdue" },
-  { id: "today", label: "Сегодня", key: "today" },
-  { id: "tomorrow", label: "Завтра", key: "tomorrow" },
-  { id: "week", label: "На неделю", key: "week" },
-  { id: "all", label: "Все открытые", key: "allOpen" },
-  { id: "completed", label: "Выполненные" },
+const BUCKETS: Array<{ id: CrmTaskBucket; key?: keyof CrmTaskCounts }> = [
+  { id: "overdue", key: "overdue" },
+  { id: "today", key: "today" },
+  { id: "tomorrow", key: "tomorrow" },
+  { id: "week", key: "week" },
+  { id: "all", key: "allOpen" },
+  { id: "completed" },
 ];
 
 type TasksViewProps = {
@@ -63,7 +65,25 @@ export function TasksView({
   onOpenDeal,
   onCountsChanged,
 }: TasksViewProps) {
+  const { locale, t } = useI18n();
   const [mode, setMode] = useState<"list" | "day">("list");
+
+  const bucketLabel = (id: CrmTaskBucket): string => {
+    switch (id) {
+      case "overdue":
+        return t("crm.tasks.overdue");
+      case "today":
+        return t("crm.tasks.today");
+      case "tomorrow":
+        return t("crm.tasks.tomorrow");
+      case "week":
+        return t("crm.tasks.week");
+      case "all":
+        return t("crm.tasks.allOpen");
+      case "completed":
+        return t("crm.tasks.completed");
+    }
+  };
   const [bucket, setBucket] = useState<CrmTaskBucket>("today");
   const [dayDate, setDayDate] = useState(() => toDayIso(new Date()));
   const [assigneeId, setAssigneeId] = useState("");
@@ -120,11 +140,11 @@ export function TasksView({
       })
       .catch((err) => {
         if ((err as { name?: string }).name === "AbortError") return;
-        setError(err instanceof Error ? err.message : "Не удалось загрузить задачи.");
+        setError(err instanceof Error ? err.message : t("crm.errors.loadTasks"));
         setLoading(false);
       });
     return () => controller.abort();
-  }, [buildUrl, refreshNonce, onCountsChanged]);
+  }, [buildUrl, refreshNonce, onCountsChanged, t]);
 
   async function loadMore() {
     if (nextOffset === null || loadingMore) return;
@@ -135,7 +155,7 @@ export function TasksView({
       setHasMore(res.hasMore);
       setNextOffset(res.nextOffset);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить задачи.");
+      setError(err instanceof Error ? err.message : t("crm.errors.loadTasks"));
     } finally {
       setLoadingMore(false);
     }
@@ -143,13 +163,13 @@ export function TasksView({
 
   async function handleDelete(taskId: string) {
     const prev = tasks;
-    setTasks((curr) => curr.filter((t) => t.id !== taskId));
+    setTasks((curr) => curr.filter((tItem) => tItem.id !== taskId));
     try {
       await crmFetch(`/api/crm/tasks/${taskId}`, { method: "DELETE" });
       setRefreshNonce((n) => n + 1);
     } catch (err) {
       setTasks(prev);
-      setError(err instanceof Error ? err.message : "Не удалось удалить задачу.");
+      setError(err instanceof Error ? err.message : t("crm.tasks.errDelete"));
     }
   }
 
@@ -171,18 +191,18 @@ export function TasksView({
             className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#cf0234] px-3.5 text-[13px] font-medium text-white hover:bg-[#b5022d]"
           >
             <Plus className="h-4 w-4" />
-            <span>Новая задача</span>
+            <span>{t("crm.tasks.newTask")}</span>
           </button>
 
           {teamMembers.length > 1 ? (
             <select
-              aria-label="Исполнитель"
+              aria-label={t("crm.tasks.assigneeFilter")}
               value={assigneeId}
               onChange={(e) => setAssigneeId(e.target.value)}
               className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-800 outline-none"
             >
-              <option value="">Все менеджеры</option>
-              <option value="unassigned">Не назначен</option>
+              <option value="">{t("crm.filters.allManagers")}</option>
+              <option value="unassigned">{t("crm.deals.unassigned")}</option>
               {teamMembers.map((m) => (
                 <option key={m.userId} value={m.userId}>
                   {m.name}
@@ -192,15 +212,15 @@ export function TasksView({
           ) : null}
 
           <select
-            aria-label="Тип задачи"
+            aria-label={t("crm.tasks.typeFilter")}
             value={taskType}
             onChange={(e) => setTaskType(e.target.value)}
             className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-800 outline-none"
           >
-            <option value="">Все типы</option>
+            <option value="">{t("crm.tasks.allTypes")}</option>
             {CRM_TASK_TYPES.map((type) => (
               <option key={type} value={type}>
-                {taskTypeLabel(type)}
+                {taskTypeLabel(type, locale)}
               </option>
             ))}
           </select>
@@ -209,8 +229,8 @@ export function TasksView({
         <div className="inline-flex rounded-xl bg-zinc-100 p-0.5 text-[13px]">
           {(
             [
-              ["list", "Список"],
-              ["day", "День"],
+              ["list", t("crm.tasks.modeList")],
+              ["day", t("crm.tasks.modeDay")],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -252,7 +272,7 @@ export function TasksView({
                       : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
                 }`}
               >
-                <span>{item.label}</span>
+                <span>{bucketLabel(item.id)}</span>
                 {count !== null && count > 0 ? (
                   <span
                     className={`rounded-full px-1.5 py-0.2 text-[11px] ${
@@ -280,7 +300,7 @@ export function TasksView({
             onClick={() => setDayDate(toDayIso(new Date()))}
             className="h-8 rounded-lg border border-zinc-200 px-3 text-[12.5px] font-medium text-zinc-800 hover:bg-zinc-50"
           >
-            <span>Сегодня</span>
+            <span>{t("crm.tasks.today")}</span>
           </button>
           <button
             type="button"
@@ -303,7 +323,7 @@ export function TasksView({
       {loading && tasks.length === 0 ? (
         <div className="mt-8 flex items-center gap-2 text-sm text-zinc-500">
           <Loader2 className="h-4 w-4 animate-spin" />
-          <span>Загружаем задачи…</span>
+          <span>{t("common.loading")}</span>
         </div>
       ) : null}
 
@@ -312,9 +332,7 @@ export function TasksView({
           <ListChecks className="mx-auto h-5 w-5 text-zinc-400" />
           <p className="mt-3 text-sm text-zinc-500">
             <span>
-              {mode === "day"
-                ? "На выбранный день задач нет."
-                : "В этой категории задач пока нет."}
+              {mode === "day" ? t("crm.tasks.emptyDay") : t("crm.tasks.empty")}
             </span>
           </p>
         </div>
@@ -338,7 +356,7 @@ export function TasksView({
                   <button
                     type="button"
                     disabled={isCompleted}
-                    aria-label="Выполнить задачу"
+                    aria-label={t("crm.tasks.completeTitle")}
                     onClick={() => setCompleteTarget(task)}
                     className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border transition-colors ${
                       isCompleted
@@ -355,7 +373,7 @@ export function TasksView({
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="inline-flex items-center gap-1 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] font-medium text-zinc-600">
                         <TaskTypeIcon type={task.type} />
-                        <span>{taskTypeLabel(task.type)}</span>
+                        <span>{taskTypeLabel(task.type, locale)}</span>
                       </span>
                       <p
                         className={`text-[14px] font-medium ${
@@ -368,7 +386,7 @@ export function TasksView({
 
                     {task.resultNote ? (
                       <p className="mt-1 text-[12.5px] text-zinc-500">
-                        <span>Результат: {task.resultNote}</span>
+                        <span>{t("crm.tasks.resultPrefix", { note: task.resultNote })}</span>
                       </p>
                     ) : null}
 
@@ -417,17 +435,17 @@ export function TasksView({
                     <Clock className="h-3.5 w-3.5" />
                     <span>
                       {mode === "day"
-                        ? new Date(task.dueAt).toLocaleTimeString("ru-RU", {
+                        ? new Date(task.dueAt).toLocaleTimeString(getIntlLocale(locale), {
                             hour: "2-digit",
                             minute: "2-digit",
                           })
-                        : formatTaskDueShort(task.dueAt, nowMs)}
+                        : formatTaskDueShort(task.dueAt, nowMs, locale)}
                     </span>
                   </span>
 
                   <button
                     type="button"
-                    aria-label="Удалить задачу"
+                    aria-label={t("common.delete")}
                     onClick={() => void handleDelete(task.id)}
                     className="text-zinc-300 opacity-0 transition-opacity hover:text-[#cf0234] group-hover:opacity-100"
                   >
@@ -449,7 +467,7 @@ export function TasksView({
             className="inline-flex h-9 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50"
           >
             {loadingMore ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            <span>{loadingMore ? "Загружаем…" : "Загрузить ещё"}</span>
+            <span>{loadingMore ? t("common.loading") : t("crm.deals.loadMore")}</span>
           </button>
         </div>
       ) : null}
@@ -504,6 +522,7 @@ function NewTaskModal({
   onClose: () => void;
   onCreated: () => void;
 }) {
+  const { locale, t } = useI18n();
   const [type, setType] = useState<CrmTaskType>("call");
   const [title, setTitle] = useState("");
   const [dueLocal, setDueLocal] = useState(() =>
@@ -525,12 +544,12 @@ function NewTaskModal({
     event.preventDefault();
     if (saving) return;
     if (!title.trim()) {
-      setError("Введите название задачи.");
+      setError(t("crm.tasks.errTitleRequired"));
       return;
     }
     const dueMs = Date.parse(dueLocal);
     if (!Number.isFinite(dueMs)) {
-      setError("Укажите корректный срок.");
+      setError(t("crm.tasks.errDueInvalid"));
       return;
     }
 
@@ -550,7 +569,7 @@ function NewTaskModal({
       });
       onCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось создать задачу.");
+      setError(err instanceof Error ? err.message : t("crm.tasks.errCreate"));
     } finally {
       setSaving(false);
     }
@@ -560,7 +579,7 @@ function NewTaskModal({
     <div className="fixed inset-0 z-[95] flex items-center justify-center p-4">
       <button
         type="button"
-        aria-label="Закрыть"
+        aria-label={t("common.close")}
         className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
         onClick={onClose}
       />
@@ -568,7 +587,7 @@ function NewTaskModal({
       <div className="studio-ink relative w-full max-w-[460px] rounded-2xl border border-zinc-200 bg-white p-5 text-zinc-950 shadow-2xl">
         <div className="flex items-center justify-between">
           <h3 className="text-[17px] font-semibold">
-            <span>Новая задача</span>
+            <span>{t("crm.tasks.createTitle")}</span>
           </h3>
           <button
             type="button"
@@ -586,16 +605,16 @@ function NewTaskModal({
               onChange={(e) => setType(e.target.value as CrmTaskType)}
               className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
             >
-              {CRM_TASK_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {taskTypeLabel(t)}
+              {CRM_TASK_TYPES.map((taskTypeItem) => (
+                <option key={taskTypeItem} value={taskTypeItem}>
+                  {taskTypeLabel(taskTypeItem, locale)}
                 </option>
               ))}
             </select>
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Название задачи"
+              placeholder={t("crm.tasks.taskTitlePlaceholder")}
               className="h-9 rounded-xl border border-zinc-200 px-3 text-[13.5px] outline-none"
               autoFocus
             />
@@ -604,9 +623,9 @@ function NewTaskModal({
           <div className="flex flex-wrap gap-1.5">
             {(
               [
-                ["2h", "Через 2 часа"],
-                ["tomorrow10", "Завтра 10:00"],
-                ["3d", "Через 3 дня"],
+                ["2h", t("crm.tasks.preset2h")],
+                ["tomorrow10", t("crm.tasks.presetTomorrow10")],
+                ["3d", t("crm.tasks.preset3d")],
               ] as const
             ).map(([preset, label]) => (
               <button
@@ -632,7 +651,7 @@ function NewTaskModal({
               onChange={(e) => setAssigneeId(e.target.value)}
               className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[12.5px] outline-none"
             >
-              <option value="">Без исполнителя</option>
+              <option value="">{t("crm.tasks.noAssignee")}</option>
               {teamMembers.map((m) => (
                 <option key={m.userId} value={m.userId}>
                   {m.name}
@@ -649,7 +668,7 @@ function NewTaskModal({
               onClick={onClose}
               className="h-9 rounded-xl border border-zinc-200 bg-white px-3.5 text-[13px] font-medium text-zinc-700"
             >
-              <span>Отмена</span>
+              <span>{t("common.cancel")}</span>
             </button>
             <button
               type="submit"
@@ -657,7 +676,7 @@ function NewTaskModal({
               className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              <span>Создать</span>
+              <span>{t("common.create")}</span>
             </button>
           </div>
         </form>

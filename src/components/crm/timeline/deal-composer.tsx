@@ -29,6 +29,7 @@ import {
   type CrmTeamMember,
 } from "@/lib/crm/phase3-types";
 import type { CrmLinkedConversation, CrmTimelineTab } from "@/lib/crm/timeline-types";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 type ComposerMode = "note" | "task" | "voice" | "file" | "reply";
 
@@ -83,6 +84,9 @@ export function DealComposer({
   onSendChatReply,
   onLinkConversation,
 }: DealComposerProps) {
+  const { locale, t } = useI18n();
+  const providerLabel = (provider: string) =>
+    provider === "widget" ? t("crm.drawer.providerWidget") : PROVIDER_LABELS[provider] ?? provider;
   const [mode, setMode] = useState<ComposerMode>("note");
   const [noteText, setNoteText] = useState("");
   const [replyText, setReplyText] = useState("");
@@ -212,7 +216,7 @@ export function DealComposer({
   async function startRecording() {
     setMicError("");
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      setMicError("Запись с микрофона не поддерживается в этом браузере.");
+      setMicError(t("crm.drawer.composerMicUnsupported"));
       return;
     }
 
@@ -259,7 +263,7 @@ export function DealComposer({
       recorder.start(250);
       setRecording(true);
     } catch {
-      setMicError("Нет доступа к микрофону. Разрешите доступ в настройках браузера.");
+      setMicError(t("crm.drawer.composerMicDenied"));
     }
   }
 
@@ -283,11 +287,11 @@ export function DealComposer({
         <div className="flex items-center gap-1 rounded-xl bg-zinc-200/60 p-0.5 text-[12px]">
           {(
             [
-              ["note", "Заметка", StickyNote],
-              ["task", "Задача", ListChecks],
-              ["voice", "Голос", Mic],
-              ["file", "Файл", Paperclip],
-              ["reply", "Написать клиенту", MessageSquare],
+              ["note", t("crm.drawer.composerNote"), StickyNote],
+              ["task", t("crm.drawer.composerTask"), ListChecks],
+              ["voice", t("crm.drawer.composerVoice"), Mic],
+              ["file", t("crm.drawer.composerFile"), Paperclip],
+              ["reply", t("crm.drawer.composerReply"), MessageSquare],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
@@ -308,12 +312,10 @@ export function DealComposer({
 
         {linkedConversation ? (
           <div className="flex items-center gap-1.5 text-[11.5px] text-zinc-500">
-            <span>
-              {PROVIDER_LABELS[linkedConversation.provider] ?? linkedConversation.provider}
-            </span>
+            <span>{providerLabel(linkedConversation.provider)}</span>
             <button
               type="button"
-              title="Отвязать диалог"
+              title={t("crm.drawer.composerUnlinkChat")}
               onClick={() => void onLinkConversation(null)}
               className="text-zinc-400 hover:text-[#cf0234]"
             >
@@ -330,7 +332,7 @@ export function DealComposer({
             maxRows={5}
             value={noteText}
             onChange={(e) => setNoteText(e.target.value)}
-            placeholder="Напишите внутреннюю заметку по сделке… (Enter — сохранить)"
+            placeholder={t("crm.drawer.composerNotePlaceholder")}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -358,9 +360,9 @@ export function DealComposer({
               onChange={(e) => setTaskType(e.target.value as CrmTaskType)}
               className="h-9 rounded-lg border border-zinc-200 bg-white px-2 text-[12.5px] outline-none"
             >
-              {CRM_TASK_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {taskTypeLabel(t)}
+              {CRM_TASK_TYPES.map((taskTypeItem) => (
+                <option key={taskTypeItem} value={taskTypeItem}>
+                  {taskTypeLabel(taskTypeItem, locale)}
                 </option>
               ))}
             </select>
@@ -368,7 +370,7 @@ export function DealComposer({
               ref={taskInputRef}
               value={taskTitle}
               onChange={(e) => setTaskTitle(e.target.value)}
-              placeholder="Что сделать по сделке?"
+              placeholder={t("crm.drawer.taskPlaceholder")}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
@@ -383,9 +385,9 @@ export function DealComposer({
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  ["2h", "Сегодня +2ч"],
-                  ["tomorrow10", "Завтра"],
-                  ["3d", "Через 3 дня"],
+                  ["2h", t("crm.drawer.preset2h")],
+                  ["tomorrow10", t("crm.drawer.presetTomorrow")],
+                  ["3d", t("crm.drawer.preset3d")],
                 ] as const
               ).map(([preset, label]) => (
                 <button
@@ -409,7 +411,7 @@ export function DealComposer({
                   onChange={(e) => setTaskAssigneeId(e.target.value)}
                   className="h-7 rounded-lg border border-zinc-200 bg-white px-2 text-[11.5px] outline-none"
                 >
-                  <option value="">Без исполнителя</option>
+                  <option value="">{t("crm.drawer.composerNoAssignee")}</option>
                   {teamMembers.map((m) => (
                     <option key={m.userId} value={m.userId}>
                       {m.name}
@@ -426,7 +428,7 @@ export function DealComposer({
               className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#cf0234] px-3 text-[12px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-40"
             >
               {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              <span>Поставить задачу</span>
+              <span>{t("crm.drawer.addTask")}</span>
             </button>
           </div>
         </div>
@@ -437,7 +439,7 @@ export function DealComposer({
           {savingVoice ? (
             <div className="flex items-center gap-2 text-[13px] text-zinc-600">
               <Loader2 className="h-4 w-4 animate-spin text-[#cf0234]" />
-              <span>Сохраняем аудио и расшифровываем речь…</span>
+              <span>{t("crm.drawer.composerVoiceSaving")}</span>
             </div>
           ) : recording ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -446,7 +448,7 @@ export function DealComposer({
                 <span className="font-mono text-[13.5px] font-semibold text-zinc-950">
                   {mm}:{ss}
                 </span>
-                <span className="text-[12px] text-zinc-500">Идёт запись…</span>
+                <span className="text-[12px] text-zinc-500">{t("crm.drawer.composerVoiceRecording")}</span>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -455,7 +457,7 @@ export function DealComposer({
                   className="inline-flex h-8 items-center gap-1 rounded-lg border border-zinc-200 px-2.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50"
                 >
                   <X className="h-3.5 w-3.5" />
-                  <span>Отмена</span>
+                  <span>{t("common.cancel")}</span>
                 </button>
                 <button
                   type="button"
@@ -463,14 +465,14 @@ export function DealComposer({
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#cf0234] px-3 text-[12px] font-medium text-white hover:bg-[#b5022d]"
                 >
                   <Square className="h-3 w-3 fill-current" />
-                  <span>Сохранить и расшифровать</span>
+                  <span>{t("crm.drawer.composerVoiceSave")}</span>
                 </button>
               </div>
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span className="text-[12.5px] text-zinc-500">
-                Запишите голосовую заметку — текст появится автоматически
+                {t("crm.drawer.composerVoiceHint")}
               </span>
               <button
                 type="button"
@@ -478,7 +480,7 @@ export function DealComposer({
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#cf0234] px-3 text-[12.5px] font-medium text-white hover:bg-[#b5022d]"
               >
                 <Mic className="h-3.5 w-3.5" />
-                <span>Начать запись</span>
+                <span>{t("crm.drawer.composerVoiceStart")}</span>
               </button>
             </div>
           )}
@@ -494,8 +496,8 @@ export function DealComposer({
             <FileUp className="h-4 w-4 text-zinc-400" />
             <span>
               {uploadingFiles
-                ? "Загружаем файлы…"
-                : "Выберите файлы или перетащите их прямо на ленту (до 20 МБ)"}
+                ? t("crm.drawer.composerFileUploading")
+                : t("crm.drawer.composerFileHint")}
             </span>
           </div>
           <input
@@ -517,7 +519,7 @@ export function DealComposer({
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-900 hover:bg-zinc-50 disabled:opacity-60"
           >
             {uploadingFiles ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            <span>Выбрать файлы</span>
+            <span>{t("crm.drawer.composerFilePick")}</span>
           </button>
         </div>
       ) : null}
@@ -526,9 +528,9 @@ export function DealComposer({
         linkedConversation ? (
           <div className="space-y-1.5">
             <p className="text-[11.5px] text-zinc-500">
-              Ответ уйдёт клиенту в{" "}
+              {t("crm.drawer.composerReplyTo")}{" "}
               <strong className="text-zinc-800">
-                {PROVIDER_LABELS[linkedConversation.provider] ?? linkedConversation.provider}
+                {providerLabel(linkedConversation.provider)}
               </strong>
             </p>
             <div className="flex items-end gap-2">
@@ -537,7 +539,9 @@ export function DealComposer({
                 maxRows={5}
                 value={replyText}
                 onChange={(e) => setReplyText(e.target.value)}
-                placeholder={`Написать в ${PROVIDER_LABELS[linkedConversation.provider] ?? linkedConversation.provider}…`}
+                placeholder={t("crm.drawer.composerReplyPlaceholder", {
+                  provider: providerLabel(linkedConversation.provider),
+                })}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && (e.ctrlKey || e.metaKey || !e.shiftKey)) {
                     e.preventDefault();
@@ -564,7 +568,7 @@ export function DealComposer({
           <div className="rounded-xl border border-zinc-200 bg-white p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[12.5px] text-zinc-600">
-                К сделке пока не привязан диалог из Чатов.
+                {t("crm.drawer.composerNoChatLinked")}
               </span>
               <button
                 type="button"
@@ -572,7 +576,7 @@ export function DealComposer({
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-3 text-[12px] font-medium text-zinc-900 hover:bg-zinc-50"
               >
                 <Link2 className="h-3.5 w-3.5" />
-                <span>Привязать диалог</span>
+                <span>{t("crm.drawer.composerLinkChat")}</span>
               </button>
             </div>
             {pickerOpen ? (
@@ -580,7 +584,7 @@ export function DealComposer({
                 <input
                   value={convSearch}
                   onChange={(e) => setConvSearch(e.target.value)}
-                  placeholder="Поиск диалога по имени или номеру…"
+                  placeholder={t("crm.drawer.composerSearchChat")}
                   className="h-8 w-full rounded-lg border border-zinc-200 px-2.5 text-[12.5px] outline-none"
                 />
                 <div className="max-h-36 space-y-1 overflow-y-auto">
@@ -598,13 +602,13 @@ export function DealComposer({
                         {c.contactName || c.contactHandle || c.externalChatId}
                       </span>
                       <span className="shrink-0 text-[11px] text-zinc-500">
-                        {PROVIDER_LABELS[c.provider] ?? c.provider}
+                        {providerLabel(c.provider)}
                       </span>
                     </button>
                   ))}
                   {convOptions.length === 0 ? (
                     <p className="py-2 text-center text-[12px] text-zinc-400">
-                      Диалоги не найдены.
+                      {t("crm.drawer.composerNoChatsFound")}
                     </p>
                   ) : null}
                 </div>

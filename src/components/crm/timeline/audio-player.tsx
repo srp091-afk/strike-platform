@@ -3,6 +3,8 @@
 import { Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { useI18n } from "@/lib/i18n/locale-provider";
+
 type AudioPlayerProps = {
   src: string;
   initialDurationSec?: number | null;
@@ -16,6 +18,7 @@ function formatDuration(seconds: number): string {
 }
 
 export function AudioPlayer({ src, initialDurationSec = null }: AudioPlayerProps) {
+  const { t } = useI18n();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -67,7 +70,7 @@ export function AudioPlayer({ src, initialDurationSec = null }: AudioPlayerProps
 
       <button
         type="button"
-        aria-label={playing ? "Пауза" : "Воспроизвести"}
+        aria-label={playing ? t("crm.drawer.audioPause") : t("crm.drawer.audioPlay")}
         onClick={togglePlay}
         className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-zinc-900 text-white transition-colors hover:bg-[#cf0234]"
       >
@@ -77,7 +80,7 @@ export function AudioPlayer({ src, initialDurationSec = null }: AudioPlayerProps
       <div
         role="slider"
         tabIndex={0}
-        aria-label="Позиция воспроизведения"
+        aria-label={t("crm.drawer.audioSeek")}
         aria-valuemin={0}
         aria-valuemax={Math.round(duration || 100)}
         aria-valuenow={Math.round(currentTime)}

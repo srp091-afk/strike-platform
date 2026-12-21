@@ -3,6 +3,8 @@
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { useEffect } from "react";
 
+import { useI18n } from "@/lib/i18n/locale-provider";
+
 type DeleteDealModalProps = {
   dealTitle: string;
   deleting: boolean;
@@ -16,6 +18,7 @@ export function DeleteDealModal({
   onCancel,
   onConfirm,
 }: DeleteDealModalProps) {
+  const { t } = useI18n();
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -36,7 +39,7 @@ export function DeleteDealModal({
     >
       <button
         type="button"
-        aria-label="Закрыть окно подтверждения"
+        aria-label={t("crm.drawer.close")}
         disabled={deleting}
         onClick={() => {
           if (!deleting) onCancel();
@@ -54,13 +57,10 @@ export function DeleteDealModal({
               id="delete-deal-modal-title"
               className="text-[16px] font-semibold tracking-tight text-zinc-950"
             >
-              <span>Удалить сделку?</span>
+              <span>{t("crm.deleteModal.title")}</span>
             </h3>
             <p className="mt-1.5 break-words text-[13.5px] leading-5 text-zinc-600">
-              <span>
-                Сделка <strong className="font-semibold text-zinc-900">«{dealTitle}»</strong>, все
-                заметки и история событий будут удалены без возможности восстановления.
-              </span>
+              <span>{t("crm.deleteModal.description", { title: dealTitle })}</span>
             </p>
           </div>
         </div>
@@ -72,7 +72,7 @@ export function DeleteDealModal({
             onClick={onCancel}
             className="h-9 cursor-pointer rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-700 transition hover:bg-zinc-50 hover:text-zinc-950 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <span>Отмена</span>
+            <span>{t("crm.deleteModal.cancel")}</span>
           </button>
           <button
             type="button"
@@ -81,7 +81,7 @@ export function DeleteDealModal({
             className="inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-xl bg-red-600 px-4 text-[13px] font-medium text-white shadow-xs transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-75"
           >
             {deleting ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
-            <span>{deleting ? "Удаление…" : "Удалить сделку"}</span>
+            <span>{deleting ? t("crm.deleteModal.deleting") : t("crm.deleteModal.confirm")}</span>
           </button>
         </div>
       </div>

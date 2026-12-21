@@ -18,6 +18,8 @@ import { useState, type ReactNode } from "react";
 
 import { formatMoney, formatWhen, sourceAppearance, trafficLightInfo } from "@/components/crm/crm-api";
 import type { CrmDeal, CrmPipeline, CrmStage, CrmStageStats } from "@/lib/crm/types";
+import { localizeDefaultCrmLabel } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 type DealsKanbanProps = {
   pipeline: CrmPipeline;
@@ -38,6 +40,7 @@ export function DealsKanban({
   onMoveDeal,
   onQuickCreateInStage,
 }: DealsKanbanProps) {
+  const { t } = useI18n();
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -128,7 +131,7 @@ export function DealsKanban({
           <OutcomeDropZone
             id="outcome:won"
             tone="won"
-            label="Успешно реализовано"
+            label={t("crm.drawer.winButton")}
             icon={<CheckCircle2 className="h-4 w-4" />}
           />
         ) : null}
@@ -136,7 +139,7 @@ export function DealsKanban({
           <OutcomeDropZone
             id="outcome:lost"
             tone="lost"
-            label="Закрыто и не реализовано"
+            label={t("crm.drawer.loseButton")}
             icon={<XCircle className="h-4 w-4" />}
           />
         ) : null}
@@ -168,6 +171,7 @@ function KanbanColumn({
   onQuickCreate: () => void;
   children: ReactNode;
 }) {
+  const { locale, t } = useI18n();
   const { setNodeRef, isOver } = useDroppable({ id: `stage:${stage.id}` });
 
   return (
@@ -185,7 +189,7 @@ function KanbanColumn({
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <h3 className="truncate text-[13px] font-semibold text-zinc-900">
-              <span>{stage.name}</span>
+              <span>{localizeDefaultCrmLabel(stage.name, locale)}</span>
             </h3>
             <span className="rounded-full bg-zinc-200/70 px-1.5 py-0.5 text-[11px] font-medium text-zinc-700">
               {count}
@@ -197,7 +201,7 @@ function KanbanColumn({
         </div>
         <button
           type="button"
-          title="Быстро добавить сделку на этот этап"
+          title={t("crm.deals.addDealToStage")}
           className="grid h-6 w-6 shrink-0 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-zinc-900"
           onClick={onQuickCreate}
         >
@@ -250,9 +254,10 @@ function ownerInitials(name: string): string {
 }
 
 function DealCardBody({ deal, nowMs }: { deal: CrmDeal; nowMs: number | null }) {
-  const src = sourceAppearance(deal.source);
+  const { locale, t } = useI18n();
+  const src = sourceAppearance(deal.source, locale);
   const contactLine = [deal.contact?.name, deal.contact?.company].filter(Boolean).join(" · ");
-  const light = trafficLightInfo(deal.nextTaskAt, nowMs);
+  const light = trafficLightInfo(deal.nextTaskAt, nowMs, locale);
 
   return (
     <>
@@ -271,7 +276,7 @@ function DealCardBody({ deal, nowMs }: { deal: CrmDeal; nowMs: number | null }) 
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1 rounded-full bg-rose-100/90 px-2 py-0.5 text-[10px] font-semibold text-[#cf0234]">
               <Lock className="h-2.5 w-2.5" />
-              <span>Лимит 10 заявок</span>
+              <span>{t("crm.deals.lockedLimitBadge")}</span>
             </span>
           </div>
           <p className="select-none text-[11.5px] text-zinc-500 blur-[3px]" aria-hidden="true">
@@ -283,7 +288,7 @@ function DealCardBody({ deal, nowMs }: { deal: CrmDeal; nowMs: number | null }) 
             onPointerDown={(event) => event.stopPropagation()}
             className="inline-flex w-full items-center justify-center rounded-lg bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-zinc-800"
           >
-            <span>Открыть контакты — от $15/мес</span>
+            <span>{t("crm.deals.upgradeToUnlock")}</span>
           </Link>
         </div>
       ) : contactLine ? (
@@ -312,13 +317,13 @@ function DealCardBody({ deal, nowMs }: { deal: CrmDeal; nowMs: number | null }) 
         <div className="flex items-center gap-1.5 text-zinc-400">
           {deal.ownerName ? (
             <span
-              title={`Ответственный: ${deal.ownerName}`}
+              title={`${t("crm.deals.colOwner")}: ${deal.ownerName}`}
               className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700"
             >
               {ownerInitials(deal.ownerName)}
             </span>
           ) : null}
-          <span className="shrink-0">{formatWhen(deal.createdAt, nowMs)}</span>
+          <span className="shrink-0">{formatWhen(deal.createdAt, nowMs, locale)}</span>
         </div>
       </div>
     </>

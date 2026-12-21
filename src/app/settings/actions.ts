@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 
 import { getAuthenticatedUserId, type NotificationSettings } from "@/lib/auth-user";
+import { getDictionary, type AppDictionary } from "@/lib/i18n";
+import { getServerLocale } from "@/lib/i18n/server";
 import { readTimeZone } from "@/lib/outreach-schedule";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
@@ -14,12 +16,13 @@ export type NameState = {
 };
 
 export async function updateDisplayName(_prev: NameState, formData: FormData): Promise<NameState> {
+  const dict = getDictionary(await getServerLocale());
   const displayName = String(formData.get("display_name") ?? "").trim();
   if (!displayName) {
-    return { ok: false, error: "Введите имя.", savedName: null };
+    return { ok: false, error: dict.settings.profile.errNameRequired, savedName: null };
   }
   if (displayName.length > 80) {
-    return { ok: false, error: "Имя не длиннее 80 символов.", savedName: null };
+    return { ok: false, error: dict.settings.profile.errNameTooLong, savedName: null };
   }
 
   try {
@@ -40,7 +43,7 @@ export async function updateDisplayName(_prev: NameState, formData: FormData): P
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Не удалось сохранить имя.",
+      error: error instanceof Error ? error.message : dict.settings.profile.errNameSaveFailed,
       savedName: null,
     };
   }
@@ -56,48 +59,49 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const savedNotice: NoticeState = { ok: false, error: null, notice: null };
 
 export async function requestEmailChange(_prev: NoticeState, formData: FormData): Promise<NoticeState> {
+  const dict = getDictionary(await getServerLocale());
   const nextEmail = String(formData.get("email") ?? "").trim().toLowerCase();
   if (!EMAIL_PATTERN.test(nextEmail) || nextEmail.length > 254) {
-    return { ...savedNotice, error: "Введите корректный email." };
+    return { ...savedNotice, error: dict.settings.profile.errEmailInvalid };
   }
 
   try {
     const session = await signedInClient();
-    if (!session) return { ...savedNotice, error: "Нужно войти в аккаунт." };
+    if (!session) return { ...savedNotice, error: dict.common.authRequired };
     if (session.user.email?.trim().toLowerCase() === nextEmail) {
-      return { ...savedNotice, error: "Это уже текущая почта." };
+      return { ...savedNotice, error: dict.settings.profile.errEmailSame };
     }
     const redirectTo = `${appOrigin()}/auth/confirm?next=/settings`;
     const { error } = await session.supabase.auth.updateUser({ email: nextEmail }, { emailRedirectTo: redirectTo });
-    if (error) return { ...savedNotice, error: authMessage(error.message) };
+    if (error) return { ...savedNotice, error: authMessage(error.message, dict) };
     revalidatePath("/settings");
     return {
       ok: true,
       error: null,
-      notice:
-        "Письмо для подтверждения отправлено на новый адрес. Если Supabase просит подтвердить смену и со старой почты, проверьте оба ящика. Адрес в аккаунте обновится после перехода по ссылке.",
+      notice: dict.settings.profile.emailConfirmationSent,
     };
   } catch (error) {
-    return { ...savedNotice, error: error instanceof Error ? error.message : "Не удалось сменить почту." };
+    return { ...savedNotice, error: error instanceof Error ? error.message : dict.settings.profile.errEmailUpdateFailed };
   }
 }
 
 export async function updatePassword(_prev: NoticeState, formData: FormData): Promise<NoticeState> {
+  const dict = getDictionary(await getServerLocale());
   const password = String(formData.get("password") ?? "");
   const confirm = String(formData.get("confirm") ?? "");
-  if (password.length < 8) return { ...savedNotice, error: "Пароль должен быть не короче 8 символов." };
-  if (password.length > 72) return { ...savedNotice, error: "Пароль не длиннее 72 символов." };
-  if (password !== confirm) return { ...savedNotice, error: "Пароли не совпадают." };
+  if (password.length < 8) return { ...savedNotice, error: dict.settings.security.errPasswordTooShort };
+  if (password.length > 72) return { ...savedNotice, error: dict.settings.security.errPasswordTooLong };
+  if (password !== confirm) return { ...savedNotice, error: dict.settings.security.errPasswordMismatch };
 
   try {
     const session = await signedInClient();
-    if (!session) return { ...savedNotice, error: "Нужно войти в аккаунт." };
+    if (!session) return { ...savedNotice, error: dict.common.authRequired };
     const { error } = await session.supabase.auth.updateUser({ password });
-    if (error) return { ...savedNotice, error: authMessage(error.message) };
+    if (error) return { ...savedNotice, error: authMessage(error.message, dict) };
     revalidatePath("/settings");
-    return { ok: true, error: null, notice: "Пароль сохранён. Теперь можно входить по email и паролю." };
+    return { ok: true, error: null, notice: dict.settings.security.passwordSaved };
   } catch (error) {
-    return { ...savedNotice, error: error instanceof Error ? error.message : "Не удалось сохранить пароль." };
+    return { ...savedNotice, error: error instanceof Error ? error.message : dict.settings.security.errPasswordSaveFailed };
   }
 }
 
@@ -105,6 +109,7 @@ export async function saveWorkspace(
   _prev: NoticeState,
   formData: FormData,
 ): Promise<NoticeState> {
+  const dict = getDictionary(await getServerLocale());
   const notifications: NotificationSettings = {
     lowBalance: formData.get("low_balance") === "on",
     subscription: formData.get("subscription") === "on",
@@ -113,7 +118,7 @@ export async function saveWorkspace(
   const requested = String(formData.get("timezone") ?? "").trim();
   const timezone = readTimeZone(requested);
   if (!requested || timezone !== requested) {
-    return { ...savedNotice, error: "Выберите часовой пояс из списка." };
+    return { ...savedNotice, error: dict.settings.notifications.errInvalidTimezone };
   }
 
   try {
@@ -134,14 +139,14 @@ export async function saveWorkspace(
       const missing = /notification_settings|timezone/.test(error.message);
       return {
         ...savedNotice,
-        error: missing ? "Примените миграцию 20261125_profile_preferences.sql." : error.message,
+        error: missing ? dict.settings.notifications.errMigrationMissing : error.message,
       };
     }
     revalidatePath("/settings");
     revalidatePath("/", "layout");
-    return { ok: true, error: null, notice: "Настройки сохранены." };
+    return { ok: true, error: null, notice: dict.settings.notifications.saved };
   } catch (error) {
-    return { ...savedNotice, error: error instanceof Error ? error.message : "Не удалось сохранить настройки." };
+    return { ...savedNotice, error: error instanceof Error ? error.message : dict.settings.notifications.errSaveFailed };
   }
 }
 
@@ -156,13 +161,13 @@ function appOrigin() {
   return (process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://www.strikeplatform.io").replace(/\/$/, "");
 }
 
-function authMessage(message: string) {
+function authMessage(message: string, dict: AppDictionary) {
   const text = message.toLowerCase();
-  if (text.includes("already") || text.includes("registered")) return "Этот email уже используется.";
-  if (text.includes("email")) return "Не удалось обновить почту. Проверьте адрес и повторите.";
+  if (text.includes("already") || text.includes("registered")) return dict.settings.profile.errEmailAlreadyUsed;
+  if (text.includes("email")) return dict.settings.profile.errEmailUpdateFailed;
   if (text.includes("reauth") || text.includes("recent login") || text.includes("session")) {
-    return "Сессия устарела. Войдите ещё раз и повторите.";
+    return dict.settings.security.errSessionExpired;
   }
-  if (text.includes("different")) return "Новый пароль должен отличаться от текущего.";
+  if (text.includes("different")) return dict.settings.security.errPasswordSame;
   return message;
 }

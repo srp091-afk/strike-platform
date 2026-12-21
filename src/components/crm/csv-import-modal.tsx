@@ -11,6 +11,8 @@ import {
   type CrmImportResult,
   type CrmPipeline,
 } from "@/lib/crm/types";
+import { localizeDefaultCrmLabel } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 type CsvImportModalProps = {
   pipelines: CrmPipeline[];
@@ -19,16 +21,16 @@ type CsvImportModalProps = {
   onImported: () => void;
 };
 
-const FIELD_OPTIONS: Array<{ value: CrmImportColumnField; label: string }> = [
-  { value: "skip", label: "Пропустить" },
-  { value: "name", label: "Имя" },
-  { value: "phone", label: "Телефон" },
-  { value: "email", label: "Email" },
-  { value: "company", label: "Компания" },
-  { value: "title", label: "Название сделки" },
-  { value: "amount", label: "Сумма" },
-  { value: "source", label: "Источник" },
-  { value: "notes", label: "Заметка" },
+const FIELD_VALUES: CrmImportColumnField[] = [
+  "skip",
+  "name",
+  "phone",
+  "email",
+  "company",
+  "title",
+  "amount",
+  "source",
+  "notes",
 ];
 
 export function CsvImportModal({
@@ -37,6 +39,29 @@ export function CsvImportModal({
   onClose,
   onImported,
 }: CsvImportModalProps) {
+  const { locale, t } = useI18n();
+  const fieldLabel = (val: CrmImportColumnField): string => {
+    switch (val) {
+      case "skip":
+        return t("crm.csvModal.skipColumn");
+      case "name":
+        return t("crm.csvModal.colName");
+      case "phone":
+        return t("crm.csvModal.colPhone");
+      case "email":
+        return t("crm.csvModal.colEmail");
+      case "company":
+        return t("crm.csvModal.colCompany");
+      case "title":
+        return t("crm.csvModal.colTitle");
+      case "amount":
+        return t("crm.csvModal.colAmount");
+      case "source":
+        return t("crm.csvModal.colSource");
+      case "notes":
+        return t("crm.csvModal.colNotes");
+    }
+  };
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [fileName, setFileName] = useState("");
   const [headers, setHeaders] = useState<string[]>([]);
@@ -73,16 +98,18 @@ export function CsvImportModal({
         const XLSX = await import("xlsx");
         const workbook = XLSX.read(buffer, { type: "array" });
         const firstSheet = workbook.SheetNames[0];
-        if (!firstSheet) throw new Error("Файл Excel пуст.");
+        if (!firstSheet) throw new Error(t("crm.csvModal.errEmptyExcel"));
         const sheet = workbook.Sheets[firstSheet]!;
         const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: "" });
         const cleanRows = matrix
           .map((row) => (Array.isArray(row) ? row.map((cell) => String(cell ?? "").trim()) : []))
           .filter((row) => row.some((cell) => cell.length > 0));
         if (cleanRows.length < 2) {
-          throw new Error("В файле должно быть минимум 2 строки (заголовки и данные).");
+          throw new Error(t("crm.csvModal.errMinRows"));
         }
-        const parsedHeaders = cleanRows[0]!.map((h, i) => h || `Колонка ${i + 1}`);
+        const parsedHeaders = cleanRows[0]!.map(
+          (h, i) => h || t("crm.csvModal.columnFallback", { index: i + 1 }),
+        );
         setHeaders(parsedHeaders);
         setRows(cleanRows.slice(1));
         setMapping(suggestCsvMapping(parsedHeaders));
@@ -93,14 +120,14 @@ export function CsvImportModal({
       const text = await file.text();
       const parsed = parseCsvText(text);
       if (parsed.headers.length === 0 || parsed.rows.length === 0) {
-        throw new Error("Не удалось найти строки с данными в файле.");
+        throw new Error(t("crm.csvModal.errNoRows"));
       }
       setHeaders(parsed.headers);
       setRows(parsed.rows);
       setMapping(suggestCsvMapping(parsed.headers));
       setStep(2);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось прочитать файл.");
+      setError(err instanceof Error ? err.message : t("crm.csvModal.errReadFile"));
     }
   }
 
@@ -109,7 +136,7 @@ export function CsvImportModal({
     setError("");
     const payloadRows = mapCsvRowsToImportPayload(rows, mapping);
     if (payloadRows.length === 0) {
-      setError("Назначьте хотя бы одну колонку (Имя, Телефон, Email или Название сделки).");
+      setError(t("crm.csvModal.errAssignColumn"));
       return;
     }
 
@@ -128,7 +155,7 @@ export function CsvImportModal({
       setStep(3);
       onImported();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Ошибка при импорте.");
+      setError(err instanceof Error ? err.message : t("crm.csvModal.errImport"));
     } finally {
       setImporting(false);
     }
@@ -138,7 +165,7 @@ export function CsvImportModal({
     <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
       <button
         type="button"
-        aria-label="Закрыть"
+        aria-label={t("common.close")}
         className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
         onClick={onClose}
       />
@@ -147,10 +174,10 @@ export function CsvImportModal({
         <header className="flex items-center justify-between border-b border-zinc-200/80 px-6 py-4">
           <div>
             <h2 className="text-[18px] font-semibold tracking-tight text-zinc-950">
-              <span>Импорт сделок и контактов</span>
+              <span>{t("crm.csvModal.title")}</span>
             </h2>
             <p className="mt-0.5 text-[12.5px] text-zinc-500">
-              <span>Шаг {step} из 3 · Поддержка CSV (UTF-8) и Excel (.xlsx)</span>
+              <span>{t("crm.csvModal.description", { step })}</span>
             </p>
           </div>
           <button
@@ -184,10 +211,10 @@ export function CsvImportModal({
             >
               <Upload className="h-7 w-7 text-zinc-400" />
               <p className="mt-3 text-[14px] font-medium text-zinc-900">
-                <span>Перетащите .csv или .xlsx файл сюда</span>
+                <span>{t("crm.csvModal.dropHint")}</span>
               </p>
               <p className="mt-1 text-[12.5px] text-zinc-500">
-                <span>Или нажмите, чтобы выбрать файл с компьютера</span>
+                <span>{t("crm.csvModal.dropSub")}</span>
               </p>
               <input
                 type="file"
@@ -207,21 +234,21 @@ export function CsvImportModal({
                 <div className="flex items-center gap-2 text-[13px] font-medium text-zinc-800">
                   <FileSpreadsheet className="h-4 w-4 text-zinc-500" />
                   <span>{fileName}</span>
-                  <span className="text-zinc-400">· {rows.length} строк</span>
+                  <span className="text-zinc-400">· {t("crm.csvModal.rowsCount", { count: rows.length })}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setStep(1)}
                   className="text-[12.5px] font-medium text-[#cf0234] hover:underline"
                 >
-                  <span>Выбрать другой файл</span>
+                  <span>{t("crm.csvModal.pickAnotherFile")}</span>
                 </button>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="block text-[12px] font-medium text-zinc-600">
-                    <span>Целевая воронка</span>
+                    <span>{t("crm.csvModal.targetPipeline")}</span>
                   </label>
                   <select
                     value={pipelineId}
@@ -237,14 +264,14 @@ export function CsvImportModal({
                   >
                     {pipelines.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name}
+                        {localizeDefaultCrmLabel(p.name, locale)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
                   <label className="block text-[12px] font-medium text-zinc-600">
-                    <span>Начальный этап</span>
+                    <span>{t("crm.csvModal.targetStage")}</span>
                   </label>
                   <select
                     value={stageId}
@@ -253,14 +280,14 @@ export function CsvImportModal({
                   >
                     {(activePipeline?.stages ?? []).map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.name}
+                        {localizeDefaultCrmLabel(s.name, locale)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
                   <label className="block text-[12px] font-medium text-zinc-600">
-                    <span>Валюта сумм</span>
+                    <span>{t("crm.csvModal.currencyLabel")}</span>
                   </label>
                   <select
                     value={currency}
@@ -278,7 +305,7 @@ export function CsvImportModal({
 
               <div>
                 <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
-                  <span>Сопоставление колонок и превью (первые 5 строк)</span>
+                  <span>{t("crm.csvModal.mapColumns")}</span>
                 </h3>
                 <div className="mt-2.5 overflow-x-auto rounded-xl border border-zinc-200/80">
                   <table className="w-full text-left text-[12.5px]">
@@ -297,9 +324,9 @@ export function CsvImportModal({
                               }
                               className="mt-1.5 h-8 w-full rounded-lg border border-zinc-200 bg-white px-2 text-[12px] font-medium text-zinc-900 outline-none"
                             >
-                              {FIELD_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
+                              {FIELD_VALUES.map((val) => (
+                                <option key={val} value={val}>
+                                  {fieldLabel(val)}
                                 </option>
                               ))}
                             </select>
@@ -328,22 +355,22 @@ export function CsvImportModal({
             <div className="py-6 text-center">
               <CheckCircle2 className="mx-auto h-9 w-9 text-emerald-600" />
               <h3 className="mt-3 text-[17px] font-semibold text-zinc-950">
-                <span>Импорт завершён</span>
+                <span>{t("crm.csvModal.doneTitle")}</span>
               </h3>
               <div className="mx-auto mt-5 grid max-w-[460px] grid-cols-3 gap-3">
                 <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3">
                   <p className="text-[20px] font-semibold text-zinc-950">{result.created}</p>
-                  <p className="text-[11.5px] text-zinc-500">Создано сделок</p>
+                  <p className="text-[11.5px] text-zinc-500">{t("crm.csvModal.doneCreatedDeals")}</p>
                 </div>
                 <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3">
                   <p className="text-[20px] font-semibold text-zinc-950">
                     {result.contactsCreated + result.contactsLinked}
                   </p>
-                  <p className="text-[11.5px] text-zinc-500">Привязано контактов</p>
+                  <p className="text-[11.5px] text-zinc-500">{t("crm.csvModal.doneLinkedContacts")}</p>
                 </div>
                 <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-3">
                   <p className="text-[20px] font-semibold text-zinc-950">{result.skipped}</p>
-                  <p className="text-[11.5px] text-zinc-500">Пропущено</p>
+                  <p className="text-[11.5px] text-zinc-500">{t("crm.csvModal.doneSkipped")}</p>
                 </div>
               </div>
               {result.errors.length > 0 ? (
@@ -367,7 +394,7 @@ export function CsvImportModal({
                 onClick={onClose}
                 className="h-9 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-700"
               >
-                <span>Отмена</span>
+                <span>{t("common.cancel")}</span>
               </button>
               <button
                 type="button"
@@ -376,7 +403,7 @@ export function CsvImportModal({
                 className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
               >
                 {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                <span>Импортировать ({rows.length})</span>
+                <span>{t("crm.csvModal.importButton", { count: rows.length })}</span>
               </button>
             </>
           ) : (
@@ -385,7 +412,7 @@ export function CsvImportModal({
               onClick={onClose}
               className="h-9 rounded-xl bg-zinc-900 px-4 text-[13px] font-medium text-white"
             >
-              <span>Готово</span>
+              <span>{t("crm.csvModal.doneBtn")}</span>
             </button>
           )}
         </footer>

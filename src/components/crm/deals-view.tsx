@@ -10,6 +10,8 @@ import { DealsList } from "@/components/crm/deals-list";
 import type { CrmFieldDefinition, CrmTeamMember } from "@/lib/crm/phase3-types";
 import { CRM_SOURCES, type CrmContact, type CrmDeal, type CrmDealsKpi, type CrmDealsPageResult, type CrmDealsStatusCounts, type CrmDealStatusFilter, type CrmPipeline, type CrmStage, type CrmStageStats, type CrmStageType } from "@/lib/crm/types";
 import { markCrmLeadsSeen } from "@/lib/crm/seen";
+import { localizeDefaultCrmLabel } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import type { CrmScope } from "@/lib/team-permissions";
 
 const PERIODS = [
@@ -97,6 +99,7 @@ export function DealsView({
   onFiltersChange,
   onTasksChanged,
 }: DealsViewProps) {
+  const { locale, t } = useI18n();
   const [viewMode, setViewMode] = useState<"kanban" | "list">("kanban");
   const [statusFilter, setStatusFilter] = useState<CrmDealStatusFilter>("open");
   const [searchInput, setSearchInput] = useState("");
@@ -200,13 +203,13 @@ export function DealsView({
         setNextOffset(res.nextOffset);
         setNowMs(Date.now());
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Не удалось загрузить сделки.");
+        setError(err instanceof Error ? err.message : t("crm.errors.loadDeals"));
       } finally {
         setLoading(false);
         setLoadingMore(false);
       }
     },
-    [activePipelineId, buildDealsUrl],
+    [activePipelineId, buildDealsUrl, t],
   );
 
   useEffect(() => {
@@ -240,11 +243,11 @@ export function DealsView({
       })
       .catch((err) => {
         if ((err as { name?: string }).name === "AbortError") return;
-        setError(err instanceof Error ? err.message : "Не удалось загрузить сделки.");
+        setError(err instanceof Error ? err.message : t("crm.errors.loadDeals"));
         setLoading(false);
       });
     return () => controller.abort();
-  }, [activePipelineId, buildDealsUrl, viewerId, refreshNonce]);
+  }, [activePipelineId, buildDealsUrl, viewerId, refreshNonce, t]);
 
   const patchDealLocal = useCallback(
     (dealId: string, updater: (deal: CrmDeal) => CrmDeal) => {
@@ -277,11 +280,11 @@ export function DealsView({
       } catch (err) {
         setDeals(previousDeals);
         setOpenDealOverride(previousOverride);
-        setError(err instanceof Error ? err.message : "Не удалось обновить сделку.");
+        setError(err instanceof Error ? err.message : t("crm.errors.updateDeal"));
         return null;
       }
     },
-    [deals, openDealOverride],
+    [deals, openDealOverride, t],
   );
 
   const commitStageMove = useCallback(
@@ -394,10 +397,10 @@ export function DealsView({
         setKpi(previousKpi);
         setStatusCounts(previousCounts);
         setOpenDealOverride(previousOverride);
-        setError(err instanceof Error ? err.message : "Не удалось переместить сделку.");
+        setError(err instanceof Error ? err.message : t("crm.errors.moveDeal"));
       }
     },
-    [activePipeline, deals, kpi, openDealId, openDealOverride, stageStats, statusCounts, statusFilter],
+    [activePipeline, deals, kpi, openDealId, openDealOverride, stageStats, statusCounts, statusFilter, t],
   );
 
   function handleMoveDeal(deal: CrmDeal, targetStage: CrmStage) {
@@ -513,7 +516,7 @@ export function DealsView({
       {/* Компактная строка KPI (4 чистые карточки без лишних рамок) */}
       <div className="grid grid-cols-2 gap-4 rounded-2xl bg-white px-5 py-4 ring-1 ring-zinc-200/70 lg:grid-cols-4">
         <KpiCell
-          label="Всего в воронке"
+          label={t("crm.kpi.totalInPipeline")}
           value={String(kpi.totalActiveCount)}
           sub={formatMoney(kpi.totalActiveAmount, dominantCurrency)}
           onClick={() => {
@@ -522,10 +525,10 @@ export function DealsView({
             setStageFilterId("");
           }}
         />
-        <KpiCell label="Новые" value={String(kpi.newCount)} />
-        <KpiCell label="В работе" value={String(kpi.inProgressCount)} />
+        <KpiCell label={t("crm.kpi.new")} value={String(kpi.newCount)} />
+        <KpiCell label={t("crm.kpi.inProgress")} value={String(kpi.inProgressCount)} />
         <KpiCell
-          label="Успешные"
+          label={t("crm.kpi.won")}
           value={String(kpi.wonCount)}
           sub={formatMoney(kpi.wonAmount, dominantCurrency)}
           accent
@@ -541,7 +544,7 @@ export function DealsView({
       {/* Панель управления */}
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <select
-          aria-label="Воронка"
+          aria-label={t("crm.filters.pipelineLabel")}
           value={activePipeline?.id ?? ""}
           onChange={(e) => {
             setStageFilterId("");
@@ -551,7 +554,7 @@ export function DealsView({
         >
           {pipelines.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.name}
+              {localizeDefaultCrmLabel(p.name, locale)}
             </option>
           ))}
         </select>
@@ -561,13 +564,13 @@ export function DealsView({
           <input
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Поиск по сделке, клиенту, телефону или email…"
+            placeholder={t("crm.filters.searchDealsPlaceholder")}
             className="h-10 w-full rounded-xl border border-zinc-200 bg-white pl-9 pr-3 text-[13.5px] text-zinc-950 outline-none placeholder:text-zinc-400"
           />
         </label>
 
         <select
-          aria-label="Источник"
+          aria-label={t("crm.deals.colSource")}
           value={source}
           onChange={(e) => setSource(e.target.value)}
           className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-800 outline-none"
@@ -575,34 +578,36 @@ export function DealsView({
           {SOURCE_OPTIONS.filter((opt) => !opt.id || CRM_SOURCES.includes(opt.id as (typeof CRM_SOURCES)[number])).map(
             (opt) => (
               <option key={opt.id} value={opt.id}>
-                {opt.label}
+                {opt.id
+                  ? t(`crm.sources.${opt.id}` as "crm.sources.site")
+                  : t("crm.sources.all")}
               </option>
             ),
           )}
         </select>
 
         <select
-          aria-label="Период"
+          aria-label={t("crm.filters.periodLabel")}
           value={period}
           onChange={(e) => setPeriod(e.target.value)}
           className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-800 outline-none"
         >
           {PERIODS.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.label}
+              {t(`crm.periods.${p.id}` as "crm.periods.all")}
             </option>
           ))}
         </select>
 
         {teamMembers.length > 1 ? (
           <select
-            aria-label="Ответственный"
+            aria-label={t("crm.deals.colOwner")}
             value={ownerFilter}
             onChange={(e) => setOwnerFilter(e.target.value)}
             className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-800 outline-none"
           >
-            <option value="">Все менеджеры</option>
-            <option value="unassigned">Не назначен</option>
+            <option value="">{t("crm.filters.allManagers")}</option>
+            <option value="unassigned">{t("crm.deals.unassigned")}</option>
             {teamMembers.map((m) => (
               <option key={m.userId} value={m.userId}>
                 {m.name}
@@ -613,15 +618,15 @@ export function DealsView({
 
         {viewMode === "list" && activePipeline ? (
           <select
-            aria-label="Этап"
+            aria-label={t("crm.deals.colStage")}
             value={stageFilterId}
             onChange={(e) => setStageFilterId(e.target.value)}
             className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-800 outline-none"
           >
-            <option value="">Все этапы</option>
+            <option value="">{t("crm.filters.allStages")}</option>
             {activePipeline.stages.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}
+                {localizeDefaultCrmLabel(s.name, locale)}
               </option>
             ))}
           </select>
@@ -630,8 +635,8 @@ export function DealsView({
         <div className="inline-flex rounded-xl bg-zinc-100 p-0.5 text-[13px]">
           {(
             [
-              ["kanban", "Канбан"],
-              ["list", "Список"],
+              ["kanban", t("crm.actions.viewKanban")],
+              ["list", t("crm.actions.viewList")],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -669,7 +674,7 @@ export function DealsView({
               : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
           }`}
         >
-          <span>В воронке</span>
+          <span>{t("crm.filters.statusOpen")}</span>
           <span
             className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
               statusFilter === "open" && taskStatus === "all"
@@ -699,7 +704,7 @@ export function DealsView({
               statusFilter === "won" ? "bg-white" : "bg-emerald-500"
             }`}
           />
-          <span>Успешные</span>
+          <span>{t("crm.filters.statusWon")}</span>
           <span
             className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
               statusFilter === "won"
@@ -729,7 +734,7 @@ export function DealsView({
               statusFilter === "lost" ? "bg-white" : "bg-[#cf0234]"
             }`}
           />
-          <span>Отказ</span>
+          <span>{t("crm.filters.statusLost")}</span>
           <span
             className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
               statusFilter === "lost"
@@ -754,7 +759,7 @@ export function DealsView({
                 : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
             }`}
           >
-            <span>Все</span>
+            <span>{t("crm.filters.statusAll")}</span>
             <span
               className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
                 statusFilter === "all" && taskStatus === "all"
@@ -771,8 +776,8 @@ export function DealsView({
 
         {(
           [
-            ["overdue", "Просроченные задачи", "bg-[#cf0234]"],
-            ["no_task", "Без задач", "bg-amber-400"],
+            ["overdue", t("crm.filters.overdueTasks"), "bg-[#cf0234]"],
+            ["no_task", t("crm.filters.noTask"), "bg-amber-400"],
           ] as const
         ).map(([id, label, dot]) => {
           const active = statusFilter === "open" && taskStatus === id;
@@ -806,7 +811,7 @@ export function DealsView({
       {loading && deals.length === 0 ? (
         <div className="mt-8 flex items-center gap-2 text-sm text-zinc-500">
           <Loader2 className="h-4 w-4 animate-spin" />
-          <span>Загружаем сделки…</span>
+          <span>{t("common.loading")}</span>
         </div>
       ) : null}
 
@@ -815,11 +820,7 @@ export function DealsView({
           <Inbox className="mx-auto h-5 w-5 text-zinc-400" />
           <p className="mt-3 text-sm text-zinc-500">
             <span>
-              {statusFilter === "won"
-                ? "Успешных сделок пока нет."
-                : statusFilter === "lost"
-                  ? "Сделок в отказе пока нет."
-                  : "Сделок по выбранным фильтрам пока нет."}
+              {t("crm.deals.emptyFiltered")}
             </span>
           </p>
         </div>
@@ -989,6 +990,7 @@ function LostReasonModal({
   onCancel: () => void;
   onConfirm: (reason: string | null) => void;
 }) {
+  const { locale, t } = useI18n();
   const [selected, setSelected] = useState(reasons[0] ?? "");
   const [custom, setCustom] = useState("");
 
@@ -1004,7 +1006,7 @@ function LostReasonModal({
     <div className="fixed inset-0 z-[95] flex items-center justify-center p-4">
       <button
         type="button"
-        aria-label="Закрыть"
+        aria-label={t("common.close")}
         className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
         onClick={onCancel}
       />
@@ -1013,7 +1015,7 @@ function LostReasonModal({
         <div className="flex items-start justify-between gap-2">
           <div>
             <h3 className="text-[16px] font-semibold text-zinc-950">
-              <span>Причина отказа</span>
+              <span>{t("crm.deals.lostModalTitle")}</span>
             </h3>
             <p className="mt-0.5 truncate text-[12px] text-zinc-500">
               <span>{dealTitle}</span>
@@ -1043,7 +1045,7 @@ function LostReasonModal({
                   : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
               }`}
             >
-              <span>{reason}</span>
+              <span>{localizeDefaultCrmLabel(reason, locale)}</span>
             </button>
           ))}
         </div>
@@ -1051,7 +1053,7 @@ function LostReasonModal({
         <input
           value={custom}
           onChange={(e) => setCustom(e.target.value)}
-          placeholder="Или укажите свою причину…"
+          placeholder={t("crm.deals.lostReasonPlaceholder")}
           className="mt-3 h-9 w-full rounded-xl border border-zinc-200 px-3 text-[13px] outline-none"
         />
 
@@ -1061,14 +1063,14 @@ function LostReasonModal({
             onClick={onCancel}
             className="h-9 rounded-xl border border-zinc-200 bg-white px-3.5 text-[13px] font-medium text-zinc-700"
           >
-            <span>Отмена</span>
+            <span>{t("common.cancel")}</span>
           </button>
           <button
             type="button"
             onClick={() => onConfirm((custom.trim() || selected.trim()) || null)}
             className="h-9 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d]"
           >
-            <span>Закрыть сделку</span>
+            <span>{t("crm.deals.confirmLost")}</span>
           </button>
         </div>
       </div>

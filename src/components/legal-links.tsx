@@ -1,15 +1,15 @@
+"use client";
+
 import Link from "next/link";
 
+import { getDictionary, type AppLocale } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import { cn } from "@/lib/utils";
 
-const LABELS = {
-  ru: { privacy: "Политика конфиденциальности", terms: "Пользовательское соглашение", refund: "Политика возврата" },
-  en: { privacy: "Privacy Policy", terms: "Terms of Service", refund: "Refund Policy" },
-} as const;
-
 /** Ссылки на обязательные юридические страницы. */
-export function LegalLinks({ lang = "ru", className }: { lang?: "ru" | "en"; className?: string }) {
-  const labels = LABELS[lang];
+export function LegalLinks({ lang, className }: { lang?: AppLocale; className?: string }) {
+  const { locale } = useI18n();
+  const labels = getDictionary(lang ?? locale).shell.footer;
   const items = [
     { href: "/privacy", label: labels.privacy },
     { href: "/terms", label: labels.terms },

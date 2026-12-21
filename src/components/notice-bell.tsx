@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 
 import { markNoticesRead } from "@/app/actions/notices";
 import { noticeReadKey, type CabinetNotice } from "@/lib/cabinet-notices";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import { cn } from "@/lib/utils";
 
 const readListeners = new Set<(keys: string[]) => void>();
@@ -26,6 +27,7 @@ export function NoticeBell({
   compact?: boolean;
   className?: string;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [box, setBox] = useState<PanelBox | null>(null);
   const [read, setRead] = useState(() => new Set(readKeys));
@@ -33,24 +35,13 @@ export function NoticeBell({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const panelId = useId();
-  const savedKeys = readKeys.join("\n");
-  const unread = notices.filter((notice) => cabinetId && !read.has(noticeReadKey(cabinetId, notice.id)));
+  const savedSet = new Set(readKeys);
+  const unread = notices.filter((notice) => {
+    if (!cabinetId) return false;
+    const key = noticeReadKey(cabinetId, notice.id);
+    return !read.has(key) && !savedSet.has(key);
+  });
   const count = unread.length;
-
-  useEffect(() => {
-    const incoming = savedKeys.split("\n").filter(Boolean);
-    setRead((current) => {
-      let changed = false;
-      const next = new Set(current);
-      for (const key of incoming) {
-        if (!next.has(key)) {
-          next.add(key);
-          changed = true;
-        }
-      }
-      return changed ? next : current;
-    });
-  }, [savedKeys]);
 
   useEffect(() => {
     function remember(keys: string[]) {
@@ -137,11 +128,11 @@ export function NoticeBell({
             className="fixed z-[80] max-h-[min(24rem,calc(100vh-24px))] max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border border-gray-200 bg-[#fff] p-2 shadow-lg"
           >
             <p className="px-2 py-1.5 text-xs font-semibold uppercase tracking-wide text-gray-400">
-              <span>Уведомления</span>
+              <span>{t("shell.notices.title")}</span>
             </p>
             {notices.length === 0 ? (
               <p className="px-2 py-2 text-sm text-gray-500">
-                <span>Пока пусто. Сюда приходят низкий баланс, подписка и сбои каналов — если это включено в настройках.</span>
+                <span>{t("shell.notices.empty")}</span>
               </p>
             ) : (
               <ul className="space-y-1">
@@ -174,7 +165,7 @@ export function NoticeBell({
       <button
         ref={buttonRef}
         type="button"
-        aria-label={count > 0 ? `Уведомления: ${count}` : "Уведомления"}
+        aria-label={count > 0 ? t("shell.notices.ariaCount", { count }) : t("shell.notices.aria")}
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => {

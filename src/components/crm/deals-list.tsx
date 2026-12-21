@@ -5,6 +5,8 @@ import Link from "next/link";
 
 import { formatMoney, formatWhen, sourceAppearance, trafficLightInfo } from "@/components/crm/crm-api";
 import type { CrmDeal, CrmPipeline, CrmStage } from "@/lib/crm/types";
+import { localizeDefaultCrmLabel } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 type DealsListProps = {
   pipeline: CrmPipeline;
@@ -31,6 +33,7 @@ export function DealsList({
   onOpenDeal,
   onMoveDeal,
 }: DealsListProps) {
+  const { locale, t } = useI18n();
   if (mode === "closed") {
     return (
       <div className="mt-4">
@@ -39,22 +42,22 @@ export function DealsList({
             <thead className="border-b border-zinc-100 text-[11px] uppercase tracking-wider text-zinc-400">
               <tr>
                 <th className="px-4 py-3 font-medium">
-                  <span>Клиент / Сделка</span>
+                  <span>{t("crm.deals.colDeal")}</span>
                 </th>
                 <th className="px-4 py-3 font-medium">
-                  <span>Сумма</span>
+                  <span>{t("crm.deals.colAmount")}</span>
                 </th>
                 <th className="px-4 py-3 font-medium">
-                  <span>Дата закрытия</span>
+                  <span>{t("crm.deals.colClosedAt")}</span>
                 </th>
                 <th className="px-4 py-3 font-medium">
-                  <span>Ответственный</span>
+                  <span>{t("crm.deals.colOwner")}</span>
                 </th>
                 <th className="px-4 py-3 font-medium">
-                  <span>{closedKind === "lost" ? "Причина отказа" : "Статус"}</span>
+                  <span>{closedKind === "lost" ? t("crm.drawer.lostReasonLabel") : t("crm.deals.colStatus")}</span>
                 </th>
                 <th className="px-4 py-3 font-medium">
-                  <span>Источник</span>
+                  <span>{t("crm.deals.colSource")}</span>
                 </th>
               </tr>
             </thead>
@@ -63,7 +66,7 @@ export function DealsList({
                 const currentStage =
                   pipeline.stages.find((stage) => stage.id === deal.stageId) ?? pipeline.stages[0];
                 const isWon = closedKind === "won" || currentStage?.stageType === "won";
-                const src = sourceAppearance(deal.source);
+                const src = sourceAppearance(deal.source, locale);
 
                 return (
                   <tr
@@ -82,14 +85,14 @@ export function DealsList({
                           </span>
                           <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#cf0234]">
                             <Lock className="h-2.5 w-2.5" />
-                            <span>Лимит 10 бесплатных заявок исчерпан</span>
+                            <span>{t("crm.deals.lockedLimitBadge")}</span>
                           </span>
                           <Link
                             href="/dashboard/billing?tab=sites"
                             onClick={(event) => event.stopPropagation()}
                             className="text-[11.5px] font-semibold text-[#cf0234] hover:underline"
                           >
-                            <span>Открыть контакты — от $15/мес</span>
+                            <span>{t("crm.deals.unlockContactsCta")}</span>
                           </Link>
                         </div>
                       ) : (
@@ -97,7 +100,7 @@ export function DealsList({
                           <span>
                             {[deal.contact?.name, deal.contact?.phone, deal.contact?.email]
                               .filter(Boolean)
-                              .join(" · ") || "Без контакта"}
+                              .join(" · ") || t("crm.deals.noContact")}
                           </span>
                         </p>
                       )}
@@ -106,7 +109,7 @@ export function DealsList({
                       <span>{deal.amount > 0 ? formatMoney(deal.amount, deal.currency) : "—"}</span>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 align-top text-[12.5px] text-zinc-500">
-                      <span>{formatWhen(deal.closedAt ?? deal.updatedAt, nowMs)}</span>
+                      <span>{formatWhen(deal.closedAt ?? deal.updatedAt, nowMs, locale)}</span>
                     </td>
                     <td className="px-4 py-3 align-top text-[12.5px] text-zinc-600">
                       <span>{deal.ownerName || "—"}</span>
@@ -114,11 +117,11 @@ export function DealsList({
                     <td className="px-4 py-3 align-top">
                       {isWon ? (
                         <span className="inline-flex rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11.5px] font-medium text-emerald-700">
-                          <span>{currentStage?.name || "Успешно"}</span>
+                          <span>{currentStage ? localizeDefaultCrmLabel(currentStage.name, locale) : t("crm.filters.statusWon")}</span>
                         </span>
                       ) : (
                         <span className="inline-flex rounded-full bg-rose-50 px-2.5 py-0.5 text-[11.5px] font-medium text-[#cf0234]">
-                          <span>{deal.lostReason || "Без причины"}</span>
+                          <span>{deal.lostReason ? localizeDefaultCrmLabel(deal.lostReason, locale) : t("crm.deals.noReason")}</span>
                         </span>
                       )}
                     </td>
@@ -150,7 +153,7 @@ export function DealsList({
               className="inline-flex h-9 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-60"
             >
               {loadingMore ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              <span>{loadingMore ? "Загружаем…" : "Загрузить ещё"}</span>
+              <span>{loadingMore ? t("common.loading") : t("crm.deals.loadMore")}</span>
             </button>
           </div>
         ) : null}
@@ -165,25 +168,25 @@ export function DealsList({
           <thead className="border-b border-zinc-100 text-[11px] uppercase tracking-wider text-zinc-400">
             <tr>
               <th className="px-4 py-3 font-medium">
-                <span>Клиент / Сделка</span>
+                <span>{t("crm.deals.colDeal")}</span>
               </th>
               <th className="px-4 py-3 font-medium">
-                <span>Этап</span>
+                <span>{t("crm.deals.colStage")}</span>
               </th>
               <th className="px-4 py-3 font-medium">
-                <span>Бюджет</span>
+                <span>{t("crm.deals.colAmount")}</span>
               </th>
               <th className="px-4 py-3 font-medium">
-                <span>Источник</span>
+                <span>{t("crm.deals.colSource")}</span>
               </th>
               <th className="px-4 py-3 font-medium">
-                <span>Задача</span>
+                <span>{t("crm.deals.colTask")}</span>
               </th>
               <th className="px-4 py-3 font-medium">
-                <span>Ответственный</span>
+                <span>{t("crm.deals.colOwner")}</span>
               </th>
               <th className="px-4 py-3 font-medium">
-                <span>Дата</span>
+                <span>{t("crm.deals.colCreated")}</span>
               </th>
             </tr>
           </thead>
@@ -191,8 +194,8 @@ export function DealsList({
             {deals.map((deal) => {
               const currentStage =
                 pipeline.stages.find((stage) => stage.id === deal.stageId) ?? pipeline.stages[0];
-              const src = sourceAppearance(deal.source);
-              const light = trafficLightInfo(deal.nextTaskAt, nowMs);
+              const src = sourceAppearance(deal.source, locale);
+              const light = trafficLightInfo(deal.nextTaskAt, nowMs, locale);
 
               return (
                 <tr
@@ -211,14 +214,14 @@ export function DealsList({
                         </span>
                         <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#cf0234]">
                           <Lock className="h-2.5 w-2.5" />
-                          <span>Лимит 10 бесплатных заявок исчерпан</span>
+                          <span>{t("crm.deals.lockedLimitBadge")}</span>
                         </span>
                         <Link
                           href="/dashboard/billing?tab=sites"
                           onClick={(event) => event.stopPropagation()}
                           className="text-[11.5px] font-semibold text-[#cf0234] hover:underline"
                         >
-                          <span>Открыть контакты — от $15/мес</span>
+                          <span>{t("crm.deals.unlockContactsCta")}</span>
                         </Link>
                       </div>
                     ) : (
@@ -226,14 +229,14 @@ export function DealsList({
                         <span>
                           {[deal.contact?.name, deal.contact?.phone, deal.contact?.email]
                             .filter(Boolean)
-                            .join(" · ") || "Без контакта"}
+                            .join(" · ") || t("crm.deals.noContact")}
                         </span>
                       </p>
                     )}
                   </td>
                   <td className="px-4 py-3 align-top" onClick={(event) => event.stopPropagation()}>
                     <select
-                      aria-label="Этап сделки"
+                      aria-label={t("crm.deals.colStage")}
                       value={deal.stageId}
                       onChange={(event) => {
                         const target = pipeline.stages.find((s) => s.id === event.target.value);
@@ -248,7 +251,7 @@ export function DealsList({
                     >
                       {pipeline.stages.map((stage) => (
                         <option key={stage.id} value={stage.id}>
-                          {stage.name}
+                          {localizeDefaultCrmLabel(stage.name, locale)}
                         </option>
                       ))}
                     </select>
@@ -277,22 +280,22 @@ export function DealsList({
                     ) : currentStage?.stageType === "won" ? (
                       <div className="space-y-0.5">
                         <span className="inline-flex rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                          <span>Успешно</span>
+                          <span>{t("crm.filters.statusWon")}</span>
                         </span>
                         {deal.closedAt ? (
                           <p className="text-[11px] text-zinc-400">
-                            <span>{formatWhen(deal.closedAt, nowMs)}</span>
+                            <span>{formatWhen(deal.closedAt, nowMs, locale)}</span>
                           </p>
                         ) : null}
                       </div>
                     ) : (
                       <div className="space-y-0.5">
                         <span className="inline-flex rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-[#cf0234]">
-                          <span>Отказ</span>
+                          <span>{t("crm.filters.statusLost")}</span>
                         </span>
                         {deal.lostReason ? (
                           <p className="max-w-[160px] truncate text-[11px] text-zinc-500">
-                            <span>{deal.lostReason}</span>
+                            <span>{localizeDefaultCrmLabel(deal.lostReason, locale)}</span>
                           </p>
                         ) : null}
                       </div>
@@ -302,7 +305,7 @@ export function DealsList({
                     <span>{deal.ownerName || "—"}</span>
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 align-top text-[12.5px] text-zinc-500">
-                    <span>{formatWhen(deal.createdAt, nowMs)}</span>
+                    <span>{formatWhen(deal.createdAt, nowMs, locale)}</span>
                   </td>
                 </tr>
               );
@@ -320,7 +323,7 @@ export function DealsList({
             className="inline-flex h-9 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-60"
           >
             {loadingMore ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            <span>{loadingMore ? "Загружаем…" : "Загрузить ещё"}</span>
+            <span>{loadingMore ? t("common.loading") : t("crm.deals.loadMore")}</span>
           </button>
         </div>
       ) : null}

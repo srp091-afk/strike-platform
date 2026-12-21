@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { isBotPauseActive } from "@/lib/agent-models";
 import { readBotPauseReason, type BotPauseReason } from "@/lib/agents/anti-bot";
 import type { ChatMessage, ChatProvider, ChatThread } from "@/lib/chat-types";
+import { getDictionary, type AppLocale } from "@/lib/i18n";
 import { integrationProviders } from "@/lib/integration-catalog";
 
 const MARKER_ON = "strike:bot:on";
@@ -40,24 +41,26 @@ export type ChatBotStatusView = {
 export function describeChatBotStatus(
   botActive: boolean,
   pausedReason?: BotPauseReason | null,
+  locale: AppLocale = "ru",
 ): ChatBotStatusView {
+  const chats = getDictionary(locale).chats;
   if (botActive) {
     return {
-      label: "ИИ-агент активен",
-      ariaLabel: "ИИ-агент активен",
+      label: chats.botActive,
+      ariaLabel: chats.botActive,
       tone: "active",
     };
   }
   if (pausedReason === "bot_detected") {
     return {
-      label: "ИИ-агент на паузе",
-      ariaLabel: "ИИ-агент на паузе",
+      label: chats.botPaused,
+      ariaLabel: chats.botPaused,
       tone: "paused",
     };
   }
   return {
-    label: "ИИ-агент выключен",
-    ariaLabel: "ИИ-агент выключен",
+    label: chats.botInactive,
+    ariaLabel: chats.botInactive,
     tone: "inactive",
   };
 }

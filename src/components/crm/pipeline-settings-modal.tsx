@@ -9,6 +9,8 @@ import {
   type CrmPipeline,
   type CrmStageType,
 } from "@/lib/crm/types";
+import { localizeDefaultCrmLabel } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 type EditableStage = {
   key: string;
@@ -43,6 +45,7 @@ export function PipelineSettingsModal({
   onClose,
   onPipelinesChanged,
 }: PipelineSettingsModalProps) {
+  const { locale, t } = useI18n();
   const [selectedId, setSelectedId] = useState(
     pipelines.find((p) => p.id === activePipelineId)?.id ?? pipelines[0]?.id ?? "",
   );
@@ -110,7 +113,7 @@ export function PipelineSettingsModal({
       if (err instanceof CrmApiError && err.code === "MOVE_TARGET_REQUIRED") {
         setNeedsMoveTarget(true);
       }
-      setError(err instanceof Error ? err.message : "Не удалось сохранить воронку.");
+      setError(err instanceof Error ? err.message : t("crm.settingsModal.errSavePipeline"));
     } finally {
       setSaving(false);
     }
@@ -132,7 +135,7 @@ export function PipelineSettingsModal({
       onPipelinesChanged(nextList, res.pipeline.id);
       selectPipeline(res.pipeline);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось создать воронку.");
+      setError(err instanceof Error ? err.message : t("crm.settingsModal.errCreatePipeline"));
     } finally {
       setSaving(false);
     }
@@ -150,7 +153,7 @@ export function PipelineSettingsModal({
       onPipelinesChanged(nextList, nextList[0]?.id);
       if (nextList[0]) selectPipeline(nextList[0]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось удалить воронку.");
+      setError(err instanceof Error ? err.message : t("crm.settingsModal.errDeletePipeline"));
     } finally {
       setDeleting(false);
     }
@@ -173,7 +176,7 @@ export function PipelineSettingsModal({
     const insertAt = lastActiveIndex >= 0 ? lastActiveIndex + 1 : stages.length;
     const nextStage: EditableStage = {
       key: `new-${Date.now()}-${Math.random()}`,
-      name: "Новый этап",
+      name: t("crm.settingsModal.newStageName"),
       color: CRM_STAGE_COLOR_PRESETS[stages.length % CRM_STAGE_COLOR_PRESETS.length] ?? "#2563eb",
       stageType: "active",
     };
@@ -188,7 +191,7 @@ export function PipelineSettingsModal({
     <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
       <button
         type="button"
-        aria-label="Закрыть"
+        aria-label={t("common.close")}
         className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
         onClick={onClose}
       />
@@ -197,10 +200,10 @@ export function PipelineSettingsModal({
         <header className="flex items-center justify-between border-b border-zinc-200/80 px-6 py-4">
           <div>
             <h2 className="text-[18px] font-semibold tracking-tight text-zinc-950">
-              <span>Настройка воронок</span>
+              <span>{t("crm.settingsModal.tabPipelines")}</span>
             </h2>
             <p className="mt-0.5 text-[12.5px] text-zinc-500">
-              <span>Управляйте этапами сделок и причинами отказа</span>
+              <span>{t("crm.settingsModal.pipelinesSubtitle")}</span>
             </p>
           </div>
           <button
@@ -224,7 +227,7 @@ export function PipelineSettingsModal({
                   : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
               }`}
             >
-              <span>{p.name}</span>
+              <span>{localizeDefaultCrmLabel(p.name, locale)}</span>
             </button>
           ))}
 
@@ -233,7 +236,7 @@ export function PipelineSettingsModal({
               <input
                 value={newPipelineName}
                 onChange={(e) => setNewPipelineName(e.target.value)}
-                placeholder="Название новой воронки"
+                placeholder={t("crm.settingsModal.newPipelinePlaceholder")}
                 className="h-8 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12.5px] outline-none"
                 autoFocus
                 onKeyDown={(e) => {
@@ -245,14 +248,14 @@ export function PipelineSettingsModal({
                 onClick={() => void handleCreatePipeline()}
                 className="h-8 rounded-lg bg-[#cf0234] px-3 text-[12px] font-medium text-white"
               >
-                <span>Создать</span>
+                <span>{t("common.create")}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setCreatingNew(false)}
                 className="h-8 px-2 text-[12px] text-zinc-500"
               >
-                <span>Отмена</span>
+                <span>{t("common.cancel")}</span>
               </button>
             </div>
           ) : (
@@ -262,7 +265,7 @@ export function PipelineSettingsModal({
               className="inline-flex h-8 items-center gap-1 rounded-xl border border-dashed border-zinc-300 bg-white px-3 text-[12.5px] font-medium text-zinc-600 hover:border-zinc-400 hover:text-zinc-900"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Новая воронка</span>
+              <span>{t("crm.settingsModal.newPipeline")}</span>
             </button>
           )}
         </div>
@@ -273,7 +276,7 @@ export function PipelineSettingsModal({
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div className="min-w-[240px] flex-1">
                   <label className="block text-[12px] font-medium text-zinc-600">
-                    <span>Название воронки</span>
+                    <span>{t("crm.settingsModal.pipelineNameLabel")}</span>
                   </label>
                   <input
                     value={name}
@@ -289,7 +292,7 @@ export function PipelineSettingsModal({
                     className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-[12.5px] font-medium text-[#cf0234] hover:bg-rose-100"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    <span>Удалить воронку</span>
+                    <span>{t("crm.settingsModal.deletePipeline")}</span>
                   </button>
                 ) : null}
               </div>
@@ -297,7 +300,7 @@ export function PipelineSettingsModal({
               <div>
                 <div className="flex items-center justify-between">
                   <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
-                    <span>Этапы воронки</span>
+                    <span>{t("crm.settingsModal.stagesTitle")}</span>
                   </h3>
                   <button
                     type="button"
@@ -305,7 +308,7 @@ export function PipelineSettingsModal({
                     className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#cf0234] hover:underline"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    <span>Добавить этап</span>
+                    <span>{t("crm.settingsModal.addStage")}</span>
                   </button>
                 </div>
 
@@ -348,9 +351,9 @@ export function PipelineSettingsModal({
                         }}
                         className="h-8 rounded-lg border border-zinc-200 bg-white px-2 text-[12px] outline-none"
                       >
-                        <option value="active">Активный</option>
-                        <option value="won">Успех (Won)</option>
-                        <option value="lost">Отказ (Lost)</option>
+                        <option value="active">{t("crm.settingsModal.stageTypeActive")}</option>
+                        <option value="won">{t("crm.settingsModal.stageTypeWon")}</option>
+                        <option value="lost">{t("crm.settingsModal.stageTypeLost")}</option>
                       </select>
 
                       <div className="flex items-center gap-1">
@@ -388,17 +391,17 @@ export function PipelineSettingsModal({
                 {needsMoveTarget && keptExistingStages.length > 0 ? (
                   <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
                     <label className="block text-[12px] font-medium text-amber-900">
-                      <span>Куда перенести сделки с удалённых этапов?</span>
+                      <span>{t("crm.settingsModal.moveDealsPrompt")}</span>
                     </label>
                     <select
                       value={moveDealsToStageId}
                       onChange={(e) => setMoveDealsToStageId(e.target.value)}
                       className="mt-1.5 h-9 w-full rounded-lg border border-amber-300 bg-white px-2.5 text-[13px] outline-none"
                     >
-                      <option value="">Выберите этап для переноса…</option>
+                      <option value="">{t("crm.settingsModal.moveDealsPlaceholder")}</option>
                       {keptExistingStages.map((s) => (
                         <option key={s.key} value={s.id}>
-                          {s.name}
+                          {localizeDefaultCrmLabel(s.name, locale)}
                         </option>
                       ))}
                     </select>
@@ -408,7 +411,7 @@ export function PipelineSettingsModal({
 
               <div>
                 <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
-                  <span>Причины отказа</span>
+                  <span>{t("crm.settingsModal.lostReasonsTitle")}</span>
                 </h3>
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
                   {lostReasons.map((reason) => (
@@ -416,7 +419,7 @@ export function PipelineSettingsModal({
                       key={reason}
                       className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-[12.5px] text-zinc-800"
                     >
-                      <span>{reason}</span>
+                      <span>{localizeDefaultCrmLabel(reason, locale)}</span>
                       <button
                         type="button"
                         onClick={() =>
@@ -433,7 +436,7 @@ export function PipelineSettingsModal({
                   <input
                     value={reasonDraft}
                     onChange={(e) => setReasonDraft(e.target.value)}
-                    placeholder="Добавить причину отказа…"
+                    placeholder={t("crm.settingsModal.addReasonPlaceholder")}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
@@ -457,7 +460,7 @@ export function PipelineSettingsModal({
                     }}
                     className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50"
                   >
-                    <span>Добавить</span>
+                    <span>{t("common.add")}</span>
                   </button>
                 </div>
               </div>
@@ -473,7 +476,7 @@ export function PipelineSettingsModal({
             onClick={onClose}
             className="h-9 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-700 hover:bg-zinc-50"
           >
-            <span>Закрыть</span>
+            <span>{t("common.close")}</span>
           </button>
           <button
             type="button"
@@ -482,7 +485,7 @@ export function PipelineSettingsModal({
             className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
           >
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            <span>Сохранить изменения</span>
+            <span>{t("crm.settingsModal.saveChanges")}</span>
           </button>
         </footer>
       </div>

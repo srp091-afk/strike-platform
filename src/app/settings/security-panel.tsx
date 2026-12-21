@@ -3,14 +3,16 @@
 import { useActionState, useRef, useState, type Ref } from "react";
 
 import { updatePassword, type NoticeState } from "@/app/settings/actions";
-import type { SignInMethod } from "@/lib/auth-user";
 import { Button } from "@/components/ui/button";
+import type { SignInMethod } from "@/lib/auth-user";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 import { cardClass, fieldClass, SettingsStatus } from "./settings-ui";
 
 const initialState: NoticeState = { ok: false, error: null, notice: null };
 
 export function SecurityPanel({ methods }: { methods: SignInMethod[] }) {
+  const { t } = useI18n();
   const [state, action, pending] = useActionState(updatePassword, initialState);
   const [visible, setVisible] = useState(false);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -29,37 +31,39 @@ export function SecurityPanel({ methods }: { methods: SignInMethod[] }) {
       <section className={cardClass}>
         <div>
           <p className="text-sm font-medium text-white">
-            <span>Способы входа</span>
+            <span>{t("settings.security.methodsTitle")}</span>
           </p>
           <p className="mt-1 text-sm text-zinc-400">
-            <span>Чем сейчас можно открыть этот аккаунт.</span>
+            <span>{t("settings.security.methodsDescription")}</span>
           </p>
         </div>
         <ul className="space-y-3">
           <li className="flex items-start justify-between gap-4">
             <span className="min-w-0">
-              <span className="block text-sm font-medium text-zinc-200">Google</span>
+              <span className="block text-sm font-medium text-zinc-200">{t("settings.security.googleTitle")}</span>
               <span className="mt-0.5 block text-sm text-zinc-500">
-                {googleReady ? "OAuth подключён. Вход через Google остаётся." : "OAuth не подключён."}
+                {googleReady ? t("settings.security.googleActiveHint") : t("settings.security.googleInactiveHint")}
               </span>
             </span>
-            <span className="shrink-0 text-sm text-zinc-300">{googleReady ? "Активен" : "Нет"}</span>
+            <span className="shrink-0 text-sm text-zinc-300">
+              {googleReady ? t("settings.security.statusActive") : t("settings.security.statusNone")}
+            </span>
           </li>
           <li className="flex items-start justify-between gap-4">
             <span className="min-w-0">
-              <span className="block text-sm font-medium text-zinc-200">Email и пароль</span>
+              <span className="block text-sm font-medium text-zinc-200">{t("settings.security.emailPasswordTitle")}</span>
               <span className="mt-0.5 block text-sm text-zinc-500">
-                {passwordReady
-                  ? "Пароль задан. Можно входить по почте, даже если Google недоступен."
-                  : "Пароль ещё не задан. Это запасной вход, если Google недоступен."}
+                {passwordReady ? t("settings.security.passwordActiveHint") : t("settings.security.passwordInactiveHint")}
               </span>
             </span>
-            <span className="shrink-0 text-sm text-zinc-300">{passwordReady ? "Активен" : "Нет"}</span>
+            <span className="shrink-0 text-sm text-zinc-300">
+              {passwordReady ? t("settings.security.statusActive") : t("settings.security.statusNone")}
+            </span>
           </li>
         </ul>
         {passwordReady ? null : (
           <button type="button" onClick={focusNewPassword} className="text-left text-sm font-medium text-strike">
-            <span>Задать пароль для резервного входа</span>
+            <span>{t("settings.security.setBackupPasswordLink")}</span>
           </button>
         )}
       </section>
@@ -67,14 +71,14 @@ export function SecurityPanel({ methods }: { methods: SignInMethod[] }) {
       <form action={action} className={cardClass}>
         <div>
           <p className="text-sm font-medium text-white">
-            <span>{passwordReady ? "Сменить пароль" : "Установить пароль"}</span>
+            <span>{passwordReady ? t("settings.security.changePasswordTitle") : t("settings.security.setPasswordTitle")}</span>
           </p>
           <p className="mt-1 text-sm text-zinc-400">
-            <span>Старый пароль не нужен. Минимум 8 символов.</span>
+            <span>{t("settings.security.passwordHint")}</span>
           </p>
         </div>
         <label className="block space-y-2">
-          <span className="text-sm font-medium text-zinc-400">Новый пароль</span>
+          <span className="text-sm font-medium text-zinc-400">{t("settings.security.newPasswordLabel")}</span>
           <PasswordField
             inputRef={passwordRef}
             id="settings-new-password"
@@ -84,7 +88,7 @@ export function SecurityPanel({ methods }: { methods: SignInMethod[] }) {
           />
         </label>
         <label className="block space-y-2">
-          <span className="text-sm font-medium text-zinc-400">Подтвердите пароль</span>
+          <span className="text-sm font-medium text-zinc-400">{t("settings.security.confirmPasswordLabel")}</span>
           <PasswordField name="confirm" visible={visible} autoComplete="new-password" />
         </label>
         <div className="flex flex-col gap-6 pt-2">
@@ -95,11 +99,17 @@ export function SecurityPanel({ methods }: { methods: SignInMethod[] }) {
               onChange={(event) => setVisible(event.target.checked)}
               className="size-4 accent-[#cf0234]"
             />
-            <span>{visible ? "Скрыть пароль" : "Показать пароль"}</span>
+            <span>{visible ? t("settings.security.hidePassword") : t("settings.security.showPassword")}</span>
           </label>
           <SettingsStatus error={state.error} notice={state.notice} />
           <Button type="submit" disabled={pending}>
-            <span>{pending ? "Сохранение" : passwordReady ? "Обновить пароль" : "Установить пароль"}</span>
+            <span>
+              {pending
+                ? t("settings.security.savingPassword")
+                : passwordReady
+                  ? t("settings.security.updatePassword")
+                  : t("settings.security.setPasswordTitle")}
+            </span>
           </Button>
         </div>
       </form>

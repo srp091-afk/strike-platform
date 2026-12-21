@@ -33,24 +33,10 @@ import type {
   CrmTimelineResponse,
   CrmTimelineTab,
 } from "@/lib/crm/timeline-types";
+import { getIntlLocale, type AppLocale } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
-const FILTER_TABS: Array<{ id: CrmTimelineTab; label: string }> = [
-  { id: "feed", label: "Лента" },
-  { id: "chats", label: "Переписка" },
-  { id: "calls", label: "Звонки" },
-  { id: "notes", label: "Заметки" },
-  { id: "files", label: "Файлы" },
-  { id: "events", label: "События" },
-];
-
-function formatMessagesCount(count: number): string {
-  const mod100 = count % 100;
-  const mod10 = count % 10;
-  if (mod100 >= 11 && mod100 <= 14) return `${count} сообщений`;
-  if (mod10 === 1) return `${count} сообщение`;
-  if (mod10 >= 2 && mod10 <= 4) return `${count} сообщения`;
-  return `${count} сообщений`;
-}
+const FILTER_TAB_IDS: CrmTimelineTab[] = ["feed", "chats", "calls", "notes", "files", "events"];
 
 const PROVIDER_LABELS: Record<string, string> = {
   whatsapp: "WhatsApp",
@@ -102,7 +88,27 @@ export function DealTimeline({
   onRetranscribeVoice,
   onDropFiles,
 }: DealTimelineProps) {
+  const { locale, t } = useI18n();
   const [dragOver, setDragOver] = useState(false);
+
+  const filterLabel = (id: CrmTimelineTab): string => {
+    switch (id) {
+      case "feed":
+        return t("crm.drawer.filterFeed");
+      case "chats":
+        return t("crm.drawer.filterChats");
+      case "calls":
+        return t("crm.drawer.filterCalls");
+      case "notes":
+        return t("crm.drawer.filterNotes");
+      case "files":
+        return t("crm.drawer.filterFiles");
+      case "events":
+        return t("crm.drawer.filterEvents");
+    }
+  };
+  const providerLabel = (provider: string): string =>
+    provider === "widget" ? t("crm.drawer.providerWidget") : PROVIDER_LABELS[provider] ?? provider;
 
   return (
     <div
@@ -128,21 +134,21 @@ export function DealTimeline({
       {/* Шапка фильтров + кнопка AI-сводки */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/80 px-5 py-3">
         <div className="flex flex-wrap items-center gap-1">
-          {FILTER_TABS.map((tab) => {
-            const count = countsByFilter[tab.id] ?? 0;
-            const active = filter === tab.id;
+          {FILTER_TAB_IDS.map((tabId) => {
+            const count = countsByFilter[tabId] ?? 0;
+            const active = filter === tabId;
             return (
               <button
-                key={tab.id}
+                key={tabId}
                 type="button"
-                onClick={() => onChangeFilter(tab.id)}
+                onClick={() => onChangeFilter(tabId)}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] transition-colors ${
                   active
                     ? "bg-zinc-900 font-medium text-white"
                     : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
                 }`}
               >
-                <span>{tab.label}</span>
+                <span>{filterLabel(tabId)}</span>
                 {count > 0 ? (
                   <span
                     className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
@@ -168,7 +174,7 @@ export function DealTimeline({
           ) : (
             <Sparkles className="h-3.5 w-3.5 text-[#cf0234]" />
           )}
-          <span>{latestAiSummary ? "AI-сводка" : "Сделать AI-сводку"}</span>
+          <span>{latestAiSummary ? t("crm.drawer.aiSummaryTitle") : t("crm.drawer.makeAiSummary")}</span>
         </button>
       </div>
 
@@ -178,10 +184,8 @@ export function DealTimeline({
           <div className="flex min-w-0 items-center gap-2 text-zinc-700">
             <MessageCircle className="h-4 w-4 shrink-0 text-zinc-500" />
             <span className="truncate">
-              Найден диалог в{" "}
-              <strong>
-                {PROVIDER_LABELS[suggestedConversation.provider] ?? suggestedConversation.provider}
-              </strong>
+              {t("crm.drawer.suggestedChatFound")}{" "}
+              <strong>{providerLabel(suggestedConversation.provider)}</strong>
               {suggestedConversation.contactName ? ` (${suggestedConversation.contactName})` : ""}
             </span>
           </div>
@@ -191,7 +195,7 @@ export function DealTimeline({
             className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-zinc-900 px-2.5 text-[11.5px] font-medium text-white hover:bg-[#cf0234]"
           >
             <Link2 className="h-3 w-3" />
-            <span>Привязать</span>
+            <span>{t("crm.drawer.linkButton")}</span>
           </button>
         </div>
       ) : null}
@@ -222,20 +226,22 @@ export function DealTimeline({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
                   <span className="font-semibold text-zinc-900">
-                    {PROVIDER_LABELS[chatSummary.provider] ?? "Чат"}
+                    {providerLabel(chatSummary.provider)}
                   </span>
                   <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-600 ring-1 ring-zinc-200/80">
-                    <span>{formatMessagesCount(chatSummary.count)}</span>
+                    <span>{t("crm.drawer.messagesCount", { count: chatSummary.count })}</span>
                   </span>
                   {chatSummary.lastMessageAt ? (
                     <span className="text-[11px] text-zinc-400">
-                      {formatTime(chatSummary.lastMessageAt)}
+                      {formatTime(chatSummary.lastMessageAt, locale)}
                     </span>
                   ) : null}
                 </div>
                 <p className="mt-1 truncate text-[12.5px] text-zinc-600">
                   <span>
-                    {chatSummary.lastMessageRole === "user" ? "Клиент: " : "Оператор: "}
+                    {chatSummary.lastMessageRole === "user"
+                      ? t("crm.drawer.clientPrefix")
+                      : t("crm.drawer.operatorPrefix")}
                     {chatSummary.lastMessageBody}
                   </span>
                 </p>
@@ -246,7 +252,7 @@ export function DealTimeline({
               onClick={() => onChangeFilter("chats")}
               className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[12px] font-medium text-zinc-900 transition-colors hover:border-zinc-300 hover:text-[#cf0234]"
             >
-              <span>Открыть переписку</span>
+              <span>{t("crm.drawer.openThread")}</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -257,7 +263,7 @@ export function DealTimeline({
             <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
               <MessageCircle className="h-4 w-4 shrink-0 text-[#cf0234]" />
               <span className="font-semibold text-zinc-900">
-                {PROVIDER_LABELS[linkedConversation?.provider ?? chatSummary?.provider ?? ""] ?? "Чат"}
+                {providerLabel(linkedConversation?.provider ?? chatSummary?.provider ?? "")}
               </span>
               {linkedConversation?.contactName || linkedConversation?.contactHandle ? (
                 <span className="truncate text-zinc-500">
@@ -266,7 +272,7 @@ export function DealTimeline({
               ) : null}
               {countsByFilter.chats > 0 ? (
                 <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-600 ring-1 ring-zinc-200/80">
-                  <span>{formatMessagesCount(countsByFilter.chats)}</span>
+                  <span>{t("crm.drawer.messagesCount", { count: countsByFilter.chats })}</span>
                 </span>
               ) : null}
             </div>
@@ -275,7 +281,7 @@ export function DealTimeline({
                 href={`/chats?conversation=${linkedConversation?.id ?? chatSummary?.conversationId}`}
                 className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-[11.5px] font-medium text-zinc-800 transition-colors hover:border-zinc-300 hover:text-[#cf0234]"
               >
-                <span>Открыть в Чатах</span>
+                <span>{t("crm.drawer.openInChats")}</span>
                 <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
             ) : null}
@@ -285,16 +291,14 @@ export function DealTimeline({
         {loading && items.length === 0 ? (
           <div className="flex items-center gap-2 py-8 text-[13px] text-zinc-500">
             <Loader2 className="h-4 w-4 animate-spin" />
-            <span>Загружаем ленту событий…</span>
+            <span>{t("crm.drawer.loadingTimeline")}</span>
           </div>
         ) : null}
 
         {!loading && items.length === 0 && !(filter === "feed" && chatSummary) ? (
           <div className="rounded-2xl border border-dashed border-zinc-200 px-5 py-12 text-center text-[13px] text-zinc-400">
             <span>
-              {filter === "chats"
-                ? "Переписки по этой сделке пока нет."
-                : "Событий пока нет. Добавьте заметку, голосовую, файл или перетащите документ сюда."}
+              {filter === "chats" ? t("crm.drawer.emptyChats") : t("crm.drawer.emptyFeedHint")}
             </span>
           </div>
         ) : null}
@@ -347,10 +351,10 @@ export function DealTimeline({
         <div className="pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#cf0234] bg-white/90 backdrop-blur-xs">
           <UploadCloud className="h-8 w-8 text-[#cf0234]" />
           <p className="mt-2 text-[14px] font-semibold text-zinc-900">
-            <span>Отпустите файл, чтобы прикрепить к сделке</span>
+            <span>{t("crm.drawer.dropFileTitle")}</span>
           </p>
           <p className="mt-0.5 text-[12px] text-zinc-500">
-            <span>PDF, DOC, XLS, PPT, изображения до 20 МБ</span>
+            <span>{t("crm.drawer.dropFileHint")}</span>
           </p>
         </div>
       ) : null}
@@ -358,10 +362,10 @@ export function DealTimeline({
   );
 }
 
-function formatTime(iso: string): string {
+function formatTime(iso: string, locale: AppLocale): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString("ru-RU", {
+  return date.toLocaleString(getIntlLocale(locale), {
     day: "numeric",
     month: "short",
     hour: "2-digit",
@@ -370,9 +374,9 @@ function formatTime(iso: string): string {
 }
 
 function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} Б`;
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} КБ`;
-  return `${(bytes / (1024 * 1024)).toFixed(1).replace(".0", "")} МБ`;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(".0", "")} MB`;
 }
 
 function TextNoteRow({
@@ -382,17 +386,18 @@ function TextNoteRow({
   item: Extract<CrmTimelineItem, { kind: "activity" }>;
   onDelete: () => void;
 }) {
+  const { locale, t } = useI18n();
   return (
     <article className="group rounded-2xl border border-zinc-200/80 bg-amber-50/35 px-4 py-3">
       <div className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-500">
         <div className="flex items-center gap-2">
-          <span className="font-medium text-zinc-800">{item.authorName || "Заметка"}</span>
+          <span className="font-medium text-zinc-800">{item.authorName || t("crm.drawer.composerNote")}</span>
           <span>·</span>
-          <span>{formatTime(item.createdAt)}</span>
+          <span>{formatTime(item.createdAt, locale)}</span>
         </div>
         <button
           type="button"
-          aria-label="Удалить заметку"
+          aria-label={t("crm.drawer.deleteNoteAria")}
           onClick={onDelete}
           className="text-zinc-400 opacity-0 transition-opacity hover:text-[#cf0234] group-hover:opacity-100"
         >
@@ -417,6 +422,7 @@ function VoiceNoteRow({
   onRetranscribe: () => void;
   onDelete: () => void;
 }) {
+  const { locale, t } = useI18n();
   const attachment = item.attachments[0] ?? null;
   const failed = item.metadata.transcriptionFailed === true;
   const durationSec =
@@ -429,14 +435,14 @@ function VoiceNoteRow({
         <div className="flex items-center gap-1.5">
           <Mic className="h-3.5 w-3.5 text-[#cf0234]" />
           <span className="font-medium text-zinc-800">
-            {item.authorName || "Голосовая заметка"}
+            {item.authorName || t("crm.drawer.voiceNoteTitle")}
           </span>
           <span>·</span>
-          <span>{formatTime(item.createdAt)}</span>
+          <span>{formatTime(item.createdAt, locale)}</span>
         </div>
         <button
           type="button"
-          aria-label="Удалить голосовую заметку"
+          aria-label={t("crm.drawer.deleteVoiceAria")}
           onClick={onDelete}
           className="text-zinc-400 opacity-0 transition-opacity hover:text-[#cf0234] group-hover:opacity-100"
         >
@@ -456,7 +462,7 @@ function VoiceNoteRow({
         </p>
       ) : failed ? (
         <div className="mt-2 flex items-center justify-between gap-2 text-[12px] text-zinc-500">
-          <span>Расшифровка не удалась. Аудиозапись сохранена.</span>
+          <span>{t("crm.drawer.voiceTranscribeFailed")}</span>
           <button
             type="button"
             disabled={retranscribing}
@@ -468,7 +474,7 @@ function VoiceNoteRow({
             ) : (
               <RefreshCw className="h-3 w-3" />
             )}
-            <span>Повторить</span>
+            <span>{t("crm.drawer.retry")}</span>
           </button>
         </div>
       ) : null}
@@ -483,6 +489,7 @@ function FileAttachmentRow({
   item: Extract<CrmTimelineItem, { kind: "activity" }>;
   onDelete: () => void;
 }) {
+  const { locale, t } = useI18n();
   const att = item.attachments[0] ?? null;
   if (!att) return null;
   const isImage = att.mimeType.startsWith("image/") && Boolean(att.signedUrl);
@@ -501,7 +508,7 @@ function FileAttachmentRow({
             <p className="text-[11.5px] text-zinc-400">
               <span>
                 {formatBytes(att.sizeBytes)} · {item.authorName ? `${item.authorName} · ` : ""}
-                {formatTime(item.createdAt)}
+                {formatTime(item.createdAt, locale)}
               </span>
             </p>
           </div>
@@ -517,12 +524,12 @@ function FileAttachmentRow({
               className="inline-flex h-8 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12px] font-medium text-zinc-800 hover:bg-zinc-50"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Скачать</span>
+              <span>{t("crm.drawer.download")}</span>
             </a>
           ) : null}
           <button
             type="button"
-            aria-label="Удалить файл"
+            aria-label={t("crm.drawer.deleteFileAria")}
             onClick={onDelete}
             className="grid h-8 w-8 place-items-center rounded-lg text-zinc-400 opacity-0 transition-opacity hover:bg-rose-50 hover:text-[#cf0234] group-hover:opacity-100"
           >
@@ -550,8 +557,10 @@ function ChatMessageRow({
 }: {
   item: Extract<CrmTimelineItem, { kind: "chat_message" }>;
 }) {
+  const { locale, t } = useI18n();
   const isClient = item.role === "user";
-  const channelLabel = PROVIDER_LABELS[item.provider] ?? item.provider;
+  const channelLabel =
+    item.provider === "widget" ? t("crm.drawer.providerWidget") : PROVIDER_LABELS[item.provider] ?? item.provider;
 
   return (
     <div className={`flex flex-col ${isClient ? "items-start" : "items-end"}`}>
@@ -568,7 +577,8 @@ function ChatMessageRow({
       </div>
       <div className="mt-1 flex items-center gap-2 text-[11px] text-zinc-400">
         <span>
-          {isClient ? "Клиент" : "Оператор / Агент"} · {channelLabel} · {formatTime(item.createdAt)}
+          {isClient ? t("crm.drawer.roleClient") : t("crm.drawer.operatorOrAgent")} · {channelLabel} ·{" "}
+          {formatTime(item.createdAt, locale)}
         </span>
       </div>
     </div>
@@ -580,23 +590,24 @@ function VoiceCallRow({
 }: {
   item: Extract<CrmTimelineItem, { kind: "call" }>;
 }) {
+  const { locale, t } = useI18n();
   const [expanded, setExpanded] = useState(false);
 
   const directionBadge =
     item.status === "missed"
-      ? { label: "Пропущенный", tone: "bg-rose-50 text-[#cf0234]" }
+      ? { label: t("crm.drawer.callMissed"), tone: "bg-rose-50 text-[#cf0234]" }
       : item.direction === "outbound"
-        ? { label: "Исходящий", tone: "bg-zinc-100 text-zinc-700" }
+        ? { label: t("crm.drawer.callOutbound"), tone: "bg-zinc-100 text-zinc-700" }
         : item.direction === "inbound"
-          ? { label: "Входящий", tone: "bg-emerald-50 text-emerald-700" }
+          ? { label: t("crm.drawer.callInbound"), tone: "bg-emerald-50 text-emerald-700" }
           : null;
 
   const sentimentLabel =
     item.aiSummary?.sentiment === "positive"
-      ? "Позитивная"
+      ? t("crm.drawer.sentimentPositive")
       : item.aiSummary?.sentiment === "negative"
-        ? "Негативная"
-        : "Нейтральная";
+        ? t("crm.drawer.sentimentNegative")
+        : t("crm.drawer.sentimentNeutral");
 
   const hasStructuredTranscript = item.transcript.length > 0;
   const hasPlainTranscript = Boolean(item.plainTranscript);
@@ -607,7 +618,7 @@ function VoiceCallRow({
         <div className="flex flex-wrap items-center gap-2">
           <PhoneCall className="h-3.5 w-3.5 text-[#cf0234]" />
           <span className="font-medium text-zinc-900">
-            {item.authorName || "Звонок"}
+            {item.authorName || t("crm.drawer.callFallback")}
           </span>
           {directionBadge ? (
             <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${directionBadge.tone}`}>
@@ -619,11 +630,11 @@ function VoiceCallRow({
           ) : null}
           {item.durationSec > 0 ? (
             <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] text-zinc-600">
-              {item.durationSec} сек
+              {item.durationSec} {t("crm.drawer.secShort")}
             </span>
           ) : null}
         </div>
-        <span className="text-[11px] text-zinc-400">{formatTime(item.createdAt)}</span>
+        <span className="text-[11px] text-zinc-400">{formatTime(item.createdAt, locale)}</span>
       </div>
 
       {item.recordingUrl ? (
@@ -635,7 +646,7 @@ function VoiceCallRow({
       {item.aiSummary ? (
         <div className="mt-2.5 space-y-1 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2.5 text-[12px]">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-zinc-900">ИИ-разбор звонка</span>
+            <span className="font-semibold text-zinc-900">{t("crm.drawer.callAiTitle")}</span>
             <span className="rounded-md bg-white px-1.5 py-0.5 text-[10.5px] text-zinc-600 ring-1 ring-zinc-200/80">
               <span>{sentimentLabel}</span>
             </span>
@@ -645,7 +656,7 @@ function VoiceCallRow({
           </p>
           {item.aiSummary.nextStep ? (
             <p className="text-[11.5px] text-zinc-500">
-              <strong className="font-medium text-zinc-700">Следующий шаг: </strong>
+              <strong className="font-medium text-zinc-700">{t("crm.drawer.nextStepLabel")}</strong>
               <span>{item.aiSummary.nextStep}</span>
             </p>
           ) : null}
@@ -661,8 +672,8 @@ function VoiceCallRow({
           >
             <span>
               {hasStructuredTranscript
-                ? `Транскрипт звонка (${item.transcript.length})`
-                : "Расшифровка разговора"}
+                ? t("crm.drawer.transcriptCount", { count: item.transcript.length })
+                : t("crm.drawer.transcriptPlain")}
             </span>
             {expanded ? (
               <ChevronUp className="h-3.5 w-3.5" />
@@ -677,7 +688,9 @@ function VoiceCallRow({
                 item.transcript.map((entry, idx) => (
                   <p key={idx} className="leading-snug text-zinc-800">
                     <span className="font-semibold text-zinc-950">
-                      {entry.role === "user" ? "Клиент: " : "Агент: "}
+                      {entry.role === "user"
+                        ? t("crm.drawer.clientPrefix")
+                        : t("crm.drawer.agentPrefix")}
                     </span>
                     <span>{entry.text}</span>
                   </p>
@@ -704,6 +717,7 @@ function TaskActivityRow({
 }: {
   item: Extract<CrmTimelineItem, { kind: "activity" }>;
 }) {
+  const { locale } = useI18n();
   const isDone = item.activityType === "task_done";
   return (
     <div className="flex items-center justify-center gap-2 py-1 text-[11.5px] text-zinc-500">
@@ -714,7 +728,7 @@ function TaskActivityRow({
       )}
       <span>{item.body}</span>
       <span>·</span>
-      <span className="text-zinc-400">{formatTime(item.createdAt)}</span>
+      <span className="text-zinc-400">{formatTime(item.createdAt, locale)}</span>
     </div>
   );
 }
@@ -724,12 +738,18 @@ function SystemEventRow({
 }: {
   item: Extract<CrmTimelineItem, { kind: "activity" }>;
 }) {
+  const { locale, t } = useI18n();
   return (
     <div className="flex items-center justify-center gap-2 py-1 text-[11.5px] text-zinc-400">
       <GitCommitHorizontal className="h-3.5 w-3.5 shrink-0" />
-      <span>{item.body || (item.activityType === "deal_created" ? "Сделка создана" : "Событие")}</span>
+      <span>
+        {item.body ||
+          (item.activityType === "deal_created"
+            ? t("crm.drawer.eventDealCreated")
+            : t("crm.drawer.eventFallback"))}
+      </span>
       <span>·</span>
-      <span>{formatTime(item.createdAt)}</span>
+      <span>{formatTime(item.createdAt, locale)}</span>
     </div>
   );
 }

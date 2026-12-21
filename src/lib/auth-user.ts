@@ -3,6 +3,7 @@ import "server-only";
 import type { User } from "@supabase/supabase-js";
 import { cache } from "react";
 
+import { normalizeAppLocale, type AppLocale } from "@/lib/i18n/types";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 
@@ -26,6 +27,7 @@ export type AccountProfile = {
   signInMethods: SignInMethod[];
   notifications: NotificationSettings;
   timezone: string | null;
+  locale: AppLocale;
 };
 
 function metadataText(metadata: Record<string, unknown>, key: string) {
@@ -113,6 +115,7 @@ export const getAccountProfile = cache(async (): Promise<AccountProfile | null> 
     signInMethods: signInMethodsOf(user),
     notifications: profile.notifications,
     timezone: profile.timezone,
+    locale: profile.locale,
   };
 });
 
@@ -125,7 +128,7 @@ const DEFAULT_NOTIFICATIONS: NotificationSettings = {
 async function readOwnProfile(admin: ReturnType<typeof createSupabaseAdminClient>, userId: string) {
   const full = await admin
     .from("profiles")
-    .select("full_name, notification_settings, timezone")
+    .select("full_name, notification_settings, timezone, locale")
     .eq("id", userId)
     .maybeSingle();
   if (!full.error) {
@@ -133,15 +136,33 @@ async function readOwnProfile(admin: ReturnType<typeof createSupabaseAdminClient
       fullName: typeof full.data?.full_name === "string" ? full.data.full_name.trim() : "",
       notifications: readNotifications(full.data?.notification_settings),
       timezone: typeof full.data?.timezone === "string" && full.data.timezone.trim() ? full.data.timezone.trim() : null,
+      locale: normalizeAppLocale(full.data?.locale),
     };
   }
-  if (!/notification_settings|timezone/.test(full.error.message)) throw new Error(full.error.message);
+  if (!/notification_settings|timezone|locale/.test(full.error.message)) throw new Error(full.error.message);
+
+  const withoutLocale = await admin
+    .from("profiles")
+    .select("full_name, notification_settings, timezone")
+    .eq("id", userId)
+    .maybeSingle();
+  if (!withoutLocale.error) {
+    return {
+      fullName: typeof withoutLocale.data?.full_name === "string" ? withoutLocale.data.full_name.trim() : "",
+      notifications: readNotifications(withoutLocale.data?.notification_settings),
+      timezone: typeof withoutLocale.data?.timezone === "string" && withoutLocale.data.timezone.trim() ? withoutLocale.data.timezone.trim() : null,
+      locale: "ru" as AppLocale,
+    };
+  }
+  if (!/notification_settings|timezone/.test(withoutLocale.error.message)) throw new Error(withoutLocale.error.message);
+
   const basic = await admin.from("profiles").select("full_name").eq("id", userId).maybeSingle();
   if (basic.error) throw new Error(basic.error.message);
   return {
     fullName: typeof basic.data?.full_name === "string" ? basic.data.full_name.trim() : "",
     notifications: DEFAULT_NOTIFICATIONS,
     timezone: null,
+    locale: "ru" as AppLocale,
   };
 }
 

@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { crmFetch } from "@/components/crm/crm-api";
 import type { CrmActiveCallItem } from "@/lib/crm/phase5-types";
+import { localizeDefaultCrmLabel } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 export function IncomingCallBanner({
   enabled,
@@ -13,6 +15,7 @@ export function IncomingCallBanner({
   enabled: boolean;
   onOpenDeal: (dealId: string) => void;
 }) {
+  const { locale, t } = useI18n();
   const [calls, setCalls] = useState<CrmActiveCallItem[]>([]);
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
   const inFlightRef = useRef(false);
@@ -75,13 +78,15 @@ export function IncomingCallBanner({
           </span>
           <PhoneIncoming className="h-3.5 w-3.5 text-zinc-300" />
           <span className="text-[11.5px] font-semibold uppercase tracking-wider text-zinc-300">
-            {active.status === "answered" ? "Разговор с клиентом" : "Входящий звонок"}
+            {active.status === "answered"
+              ? t("crm.drawer.incomingCallAnswered")
+              : t("crm.drawer.incomingCallRinging")}
           </span>
         </div>
 
         <button
           type="button"
-          aria-label="Скрыть"
+          aria-label={t("crm.drawer.incomingCallHide")}
           onClick={() => setDismissedIds((prev) => new Set(prev).add(active.id))}
           className="grid h-6 w-6 place-items-center rounded-md text-zinc-400 hover:bg-zinc-800 hover:text-white"
         >
@@ -91,7 +96,7 @@ export function IncomingCallBanner({
 
       <div className="mt-2.5">
         <p className="truncate text-[15px] font-semibold text-white">
-          <span>{active.contactName || active.callerNumber || "Неизвестный номер"}</span>
+          <span>{active.contactName || active.callerNumber || t("crm.drawer.incomingCallUnknown")}</span>
         </p>
         {active.contactName && active.callerNumber ? (
           <p className="mt-0.5 text-[12.5px] text-zinc-400">{active.callerNumber}</p>
@@ -104,7 +109,11 @@ export function IncomingCallBanner({
             </p>
             {active.stageName ? (
               <p className="text-[11px] text-zinc-400">
-                <span>Этап: {active.stageName}</span>
+                <span>
+                  {t("crm.drawer.incomingCallStage", {
+                    stage: localizeDefaultCrmLabel(active.stageName, locale),
+                  })}
+                </span>
               </p>
             ) : null}
           </div>
@@ -117,7 +126,7 @@ export function IncomingCallBanner({
           onClick={() => onOpenDeal(active.dealId!)}
           className="mt-3 inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl bg-[#cf0234] px-3 text-[12.5px] font-medium text-white hover:bg-[#b5022d]"
         >
-          <span>Открыть сделку</span>
+          <span>{t("crm.drawer.incomingCallOpenDeal")}</span>
           <ArrowUpRight className="h-3.5 w-3.5" />
         </button>
       ) : null}

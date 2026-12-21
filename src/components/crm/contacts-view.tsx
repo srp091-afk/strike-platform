@@ -32,6 +32,8 @@ import type {
   CrmDeal,
   CrmStageType,
 } from "@/lib/crm/types";
+import { localizeDefaultCrmLabel } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 type ContactsViewProps = {
   contactFieldDefinitions?: CrmFieldDefinition[];
@@ -44,6 +46,7 @@ export function ContactsView({
   telephonyEnabled = false,
   onOpenDeal,
 }: ContactsViewProps) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [contacts, setContacts] = useState<CrmContactWithStats[]>([]);
@@ -79,11 +82,11 @@ export function ContactsView({
       })
       .catch((err) => {
         if ((err as { name?: string }).name === "AbortError") return;
-        setError(err instanceof Error ? err.message : "Не удалось загрузить контакты.");
+        setError(err instanceof Error ? err.message : t("crm.errors.loadContacts"));
         setLoadedQuery(debouncedQuery);
       });
     return () => controller.abort();
-  }, [debouncedQuery, refreshNonce]);
+  }, [debouncedQuery, refreshNonce, t]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -107,11 +110,11 @@ export function ContactsView({
       setHasMore(res.hasMore);
       setNextOffset(res.nextOffset);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось загрузить контакты.");
+      setError(err instanceof Error ? err.message : t("crm.errors.loadContacts"));
     } finally {
       setLoadingMore(false);
     }
-  }, [debouncedQuery, loadingMore, nextOffset]);
+  }, [debouncedQuery, loadingMore, nextOffset, t]);
 
   return (
     <div className="mt-5">
@@ -120,8 +123,7 @@ export function ContactsView({
           <div className="flex items-center gap-2">
             <GitMerge className="h-4 w-4 text-amber-700" />
             <span>
-              Найдены возможные дубликаты контактов:{" "}
-              <strong>{duplicateGroups.length} групп</strong>
+              {t("crm.contacts.duplicatesFound", { count: duplicateGroups.length })}
             </span>
           </div>
           <button
@@ -129,7 +131,7 @@ export function ContactsView({
             onClick={() => setMergeModalOpen(true)}
             className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-zinc-900 px-3 text-[12px] font-medium text-white hover:bg-[#cf0234]"
           >
-            <span>Проверить и объединить</span>
+            <span>{t("crm.contacts.duplicatesReview")}</span>
           </button>
         </div>
       ) : null}
@@ -140,7 +142,7 @@ export function ContactsView({
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Поиск по имени, телефону, email или компании…"
+            placeholder={t("crm.contacts.searchPlaceholder")}
             className="h-10 w-full rounded-xl border border-zinc-200 bg-white pl-9 pr-3 text-[13.5px] text-zinc-950 outline-none placeholder:text-zinc-400"
           />
         </label>
@@ -151,7 +153,7 @@ export function ContactsView({
           className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3.5 text-[13px] font-medium text-zinc-900 hover:bg-zinc-50"
         >
           <Plus className="h-4 w-4" />
-          <span>Новый контакт</span>
+          <span>{t("crm.contacts.newContact")}</span>
         </button>
       </div>
 
@@ -160,7 +162,7 @@ export function ContactsView({
       {loading ? (
         <div className="mt-6 flex items-center gap-2 text-sm text-zinc-500">
           <Loader2 className="h-4 w-4 animate-spin" />
-          <span>Загружаем контакты…</span>
+          <span>{t("common.loading")}</span>
         </div>
       ) : null}
 
@@ -169,9 +171,7 @@ export function ContactsView({
           <Users className="mx-auto h-5 w-5 text-zinc-400" />
           <p className="mt-3 text-sm text-zinc-500">
             <span>
-              {debouncedQuery
-                ? "Контакты по запросу не найдены."
-                : "Контактов пока нет. Они создаются автоматически при входящих заявках и сделках."}
+              {debouncedQuery ? t("crm.contacts.emptySearch") : t("crm.contacts.empty")}
             </span>
           </p>
         </div>
@@ -183,25 +183,25 @@ export function ContactsView({
             <thead className="border-b border-zinc-100 text-[11px] uppercase tracking-wider text-zinc-400">
               <tr>
                 <th className="px-4 py-3 font-medium">
-                  <span>Имя</span>
+                  <span>{t("crm.contacts.colContact")}</span>
                 </th>
                 <th className="px-4 py-3 font-medium">
-                  <span>Телефон</span>
+                  <span>{t("crm.contacts.colPhone")}</span>
                 </th>
                 <th className="px-4 py-3 font-medium">
-                  <span>Email</span>
+                  <span>{t("crm.contacts.colEmail")}</span>
                 </th>
                 <th className="px-4 py-3 font-medium">
-                  <span>Компания</span>
+                  <span>{t("crm.contacts.colCompany")}</span>
                 </th>
                 <th className="px-4 py-3 font-medium">
-                  <span>Сделок</span>
+                  <span>{t("crm.contacts.colDeals")}</span>
                 </th>
                 <th className="px-4 py-3 font-medium">
-                  <span>Сумма</span>
+                  <span>{t("crm.contacts.colTotal")}</span>
                 </th>
                 <th className="px-4 py-3 font-medium">
-                  <span>Теги</span>
+                  <span>{t("crm.contacts.colTags")}</span>
                 </th>
               </tr>
             </thead>
@@ -214,11 +214,11 @@ export function ContactsView({
                 >
                   <td className="px-4 py-3 font-medium text-zinc-950">
                     <span className="inline-flex items-center gap-1.5">
-                      <span>{contact.name || "Без имени"}</span>
+                      <span>{contact.name || t("crm.deals.noName")}</span>
                       {contact.isLockedByPlan ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-[#cf0234]">
                           <Lock className="h-2.5 w-2.5" />
-                          <span>Лимит 10 заявок</span>
+                          <span>{t("crm.contacts.lockedShort")}</span>
                         </span>
                       ) : null}
                     </span>
@@ -237,7 +237,7 @@ export function ContactsView({
                         onClick={(event) => event.stopPropagation()}
                         className="text-[12px] font-semibold text-[#cf0234] hover:underline"
                       >
-                        <span>Открыть контакты — от $15/мес</span>
+                        <span>{t("crm.deals.unlockContactsCta")}</span>
                       </Link>
                     ) : (
                       <span>{contact.email || "—"}</span>
@@ -280,7 +280,7 @@ export function ContactsView({
             className="inline-flex h-9 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50"
           >
             {loadingMore ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            <span>{loadingMore ? "Загружаем…" : "Загрузить ещё"}</span>
+            <span>{loadingMore ? t("common.loading") : t("crm.deals.loadMore")}</span>
           </button>
         </div>
       ) : null}
@@ -347,6 +347,7 @@ function ContactDrawer({
   onSaved: (contact: CrmContact, isNew: boolean) => void;
   onDeleted: (contactId: string) => void;
 }) {
+  const { locale, t } = useI18n();
   const [name, setName] = useState(contact?.name ?? "");
   const [phone, setPhone] = useState(contact?.phone ?? "");
   const [email, setEmail] = useState(contact?.email ?? "");
@@ -428,7 +429,7 @@ function ContactDrawer({
         onSaved(res.contact, true);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось сохранить контакт.");
+      setError(err instanceof Error ? err.message : t("crm.contacts.errSave"));
     } finally {
       setSaving(false);
     }
@@ -444,7 +445,7 @@ function ContactDrawer({
     <div className="fixed inset-0 z-[85] flex justify-end">
       <button
         type="button"
-        aria-label="Закрыть"
+        aria-label={t("common.close")}
         className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
         onClick={onClose}
       />
@@ -452,7 +453,7 @@ function ContactDrawer({
       <aside className="studio-ink relative flex h-full w-full max-w-[520px] flex-col overflow-y-auto bg-white p-6 text-zinc-950 shadow-2xl">
         <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
           <h2 className="text-[18px] font-semibold text-zinc-950">
-            <span>{contact ? contact.name || "Контакт" : "Новый контакт"}</span>
+            <span>{contact ? contact.name || t("crm.drawer.sectionContact") : t("crm.contacts.newContact")}</span>
           </h2>
           <button
             type="button"
@@ -467,7 +468,7 @@ function ContactDrawer({
           <div className="mt-4 grid grid-cols-2 gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/60 p-3.5">
             <div>
               <p className="text-[11px] uppercase tracking-wider text-zinc-400">
-                <span>LTV (Успешные)</span>
+                <span>{t("crm.contacts.ltvWon")}</span>
               </p>
               <p className="mt-0.5 text-[17px] font-semibold text-emerald-600">
                 {formatMoney(ltvWon)}
@@ -475,7 +476,7 @@ function ContactDrawer({
             </div>
             <div>
               <p className="text-[11px] uppercase tracking-wider text-zinc-400">
-                <span>Всего по сделкам</span>
+                <span>{t("crm.contacts.ltvTotal")}</span>
               </p>
               <p className="mt-0.5 text-[17px] font-semibold text-zinc-950">
                 {formatMoney(ltvTotal)}
@@ -488,41 +489,41 @@ function ContactDrawer({
           <div className="mt-5 space-y-3 rounded-2xl border border-rose-200/90 bg-rose-50/50 p-4">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-semibold text-[#cf0234]">
               <Lock className="h-3 w-3" />
-              <span>Лимит 10 бесплатных заявок исчерпан</span>
+              <span>{t("crm.deals.lockedLimitBadge")}</span>
             </span>
             <p className="select-none text-xs text-zinc-500 blur-[3px]" aria-hidden="true">
               +7 (999) 555-35-35 · client@example.com
             </p>
             <p className="text-xs leading-5 text-zinc-600">
-              <span>Заявка сохранена в CRM. Подключите платный тариф «Сайты», чтобы мгновенно открыть контакты этого и будущих клиентов.</span>
+              <span>{t("crm.contacts.lockedBannerHint")}</span>
             </p>
             <Link
               href="/dashboard/billing?tab=sites"
               className="inline-flex h-9 items-center justify-center rounded-xl bg-[#cf0234] px-4 text-xs font-semibold text-white transition hover:bg-[#b8022e]"
             >
-              <span>Открыть контакты — от $15/мес</span>
+              <span>{t("crm.deals.unlockContactsCta")}</span>
             </Link>
           </div>
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
           <div>
-            <label className="block text-[12px] font-medium text-zinc-600">Имя</label>
+            <label className="block text-[12px] font-medium text-zinc-600">{t("crm.contacts.colContact")}</label>
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Имя клиента"
+              placeholder={t("crm.drawer.fieldName")}
               className="mt-1 h-9 w-full rounded-xl border border-zinc-200 px-3 text-[13.5px] outline-none"
             />
           </div>
           <div>
-            <label className="block text-[12px] font-medium text-zinc-600">Телефон</label>
+            <label className="block text-[12px] font-medium text-zinc-600">{t("crm.contacts.colPhone")}</label>
             <div className="mt-1 flex items-center gap-2">
               <div className="flex flex-1 items-center gap-2 rounded-xl border border-zinc-200 px-3">
                 <Phone className="h-3.5 w-3.5 text-zinc-400" />
                 <input
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+7..."
+                  placeholder="+421..."
                   className="h-9 w-full border-0 bg-transparent text-[13.5px] outline-none"
                 />
               </div>
@@ -541,16 +542,16 @@ function ContactDrawer({
                           contactId: contact?.id ?? null,
                         }),
                       })
-                        .then(() => setCallNote("Вызов отправлен на ваш телефон…"))
+                        .then(() => setCallNote(t("crm.contacts.contactCallSent")))
                         .catch((err) =>
-                          setCallNote(err instanceof Error ? err.message : "Ошибка звонка."),
+                          setCallNote(err instanceof Error ? err.message : t("crm.contacts.contactCallErr")),
                         )
                         .finally(() => setCalling(false));
                     }}
                     className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[#cf0234] px-3 text-[12.5px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-50"
                   >
                     <Phone className="h-3.5 w-3.5" />
-                    <span>{calling ? "Набор…" : "Позвонить"}</span>
+                    <span>{calling ? t("crm.drawer.dialing") : t("crm.drawer.call")}</span>
                   </button>
                 ) : (
                   <a
@@ -558,7 +559,7 @@ function ContactDrawer({
                     className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-800 hover:bg-zinc-50"
                   >
                     <Phone className="h-3.5 w-3.5" />
-                    <span>Позвонить</span>
+                    <span>{t("crm.drawer.call")}</span>
                   </a>
                 )
               ) : null}
@@ -570,7 +571,7 @@ function ContactDrawer({
             ) : null}
           </div>
           <div>
-            <label className="block text-[12px] font-medium text-zinc-600">Email</label>
+            <label className="block text-[12px] font-medium text-zinc-600">{t("crm.contacts.colEmail")}</label>
             <div className="mt-1 flex items-center gap-2 rounded-xl border border-zinc-200 px-3">
               <Mail className="h-3.5 w-3.5 text-zinc-400" />
               <input
@@ -582,13 +583,13 @@ function ContactDrawer({
             </div>
           </div>
           <div>
-            <label className="block text-[12px] font-medium text-zinc-600">Компания</label>
+            <label className="block text-[12px] font-medium text-zinc-600">{t("crm.contacts.colCompany")}</label>
             <div className="mt-1 flex items-center gap-2 rounded-xl border border-zinc-200 px-3">
               <Building2 className="h-3.5 w-3.5 text-zinc-400" />
               <input
                 value={company}
                 onChange={(e) => setCompany(e.target.value)}
-                placeholder="ООО / бренд"
+                placeholder={t("crm.contacts.colCompany")}
                 className="h-9 w-full border-0 bg-transparent text-[13.5px] outline-none"
               />
             </div>
@@ -604,12 +605,12 @@ function ContactDrawer({
           </div>
           <div>
             <label className="block text-[12px] font-medium text-zinc-600">
-              Теги (через запятую)
+              {t("crm.contacts.tagsCommaLabel")}
             </label>
             <input
               value={tagsRaw}
               onChange={(e) => setTagsRaw(e.target.value)}
-              placeholder="VIP, Москва"
+              placeholder={t("crm.contacts.tagsPlaceholder")}
               className="mt-1 h-9 w-full rounded-xl border border-zinc-200 px-3 text-[13.5px] outline-none"
             />
           </div>
@@ -644,14 +645,14 @@ function ContactDrawer({
                     onClick={() => void handleDelete()}
                     className="rounded-lg bg-[#cf0234] px-3 py-1.5 text-[12px] font-medium text-white"
                   >
-                    Удалить
+                    {t("common.delete")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(false)}
                     className="text-[12px] text-zinc-500"
                   >
-                    Отмена
+                    {t("common.cancel")}
                   </button>
                 </div>
               ) : (
@@ -661,7 +662,7 @@ function ContactDrawer({
                   className="inline-flex items-center gap-1 text-[12.5px] text-zinc-400 hover:text-[#cf0234]"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>Удалить</span>
+                  <span>{t("common.delete")}</span>
                 </button>
               )
             ) : (
@@ -674,7 +675,7 @@ function ContactDrawer({
               className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              <span>Сохранить</span>
+              <span>{t("common.save")}</span>
             </button>
           </div>
         </form>
@@ -683,7 +684,7 @@ function ContactDrawer({
         {contact && deals.length > 0 ? (
           <div className="mt-7 border-t border-zinc-100 pt-5">
             <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
-              <span>Сделки контакта ({deals.length})</span>
+              <span>{t("crm.contacts.contactDealsTitle", { count: deals.length })}</span>
             </h3>
             <div className="mt-2.5 space-y-2">
               {deals.map((deal) => (
@@ -696,7 +697,9 @@ function ContactDrawer({
                   <div className="min-w-0">
                     <p className="truncate font-medium text-zinc-900">{deal.title}</p>
                     {deal.stageName ? (
-                      <p className="text-[11px] text-zinc-500">{deal.stageName}</p>
+                      <p className="text-[11px] text-zinc-500">
+                        {localizeDefaultCrmLabel(deal.stageName, locale)}
+                      </p>
                     ) : null}
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5 font-semibold text-zinc-800">
@@ -712,7 +715,7 @@ function ContactDrawer({
         {contact && tasks.length > 0 ? (
           <div className="mt-6 border-t border-zinc-100 pt-5">
             <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
-              <span>Открытые задачи ({tasks.length})</span>
+              <span>{t("crm.contacts.contactTasksTitle", { count: tasks.length })}</span>
             </h3>
             <div className="mt-2.5 space-y-1.5">
               {tasks.map((task) => (
@@ -721,10 +724,10 @@ function ContactDrawer({
                   className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-white px-3 py-2 text-[12.5px]"
                 >
                   <span className="truncate font-medium text-zinc-900">
-                    {taskTypeLabel(task.type)}: {task.title}
+                    {taskTypeLabel(task.type, locale)}: {task.title}
                   </span>
                   <span className="shrink-0 text-[11.5px] text-zinc-500">
-                    {formatTaskDueShort(task.dueAt, null)}
+                    {formatTaskDueShort(task.dueAt, null, locale)}
                   </span>
                 </div>
               ))}

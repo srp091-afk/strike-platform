@@ -22,6 +22,7 @@ import { DealsView, type DealsFilterSnapshot } from "@/components/crm/deals-view
 import { IncomingCallBanner } from "@/components/crm/incoming-call-banner";
 import { NewDealModal } from "@/components/crm/new-deal-modal";
 import { TasksView } from "@/components/crm/tasks-view";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import type {
   CrmFieldDefinition,
   CrmTaskCounts,
@@ -36,6 +37,7 @@ import { resolveTeamPermissions, type TeamPermissions } from "@/lib/team-permiss
 type CrmTab = "deals" | "tasks" | "contacts" | "analytics";
 
 export function CrmShell({ viewerId }: { viewerId: string }) {
+  const { t } = useI18n();
   const [tab, setTab] = useState<CrmTab>("deals");
   const [pipelines, setPipelines] = useState<CrmPipeline[]>([]);
   const [activePipelineId, setActivePipelineId] = useState("");
@@ -139,13 +141,13 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
         if (err instanceof CrmApiError && err.code === "MIGRATION_REQUIRED") {
           setMigrationRequired(true);
         }
-        setError(err instanceof Error ? err.message : "Не удалось загрузить CRM.");
+        setError(err instanceof Error ? err.message : t("crm.errors.loadCrm"));
         setLoadingPipelines(false);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (!csvMenuOpen) return;
@@ -171,7 +173,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
       const res = await crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${dealId}`);
       setLinkedOpenDeal(res.deal);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось открыть сделку.");
+      setError(err instanceof Error ? err.message : t("crm.errors.openDeal"));
     }
   }
 
@@ -189,7 +191,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     try {
       await crmDownloadCsv(`/api/crm/deals/export?${params.toString()}`, "strike-crm-deals.csv");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось экспортировать CSV.");
+      setError(err instanceof Error ? err.message : t("crm.errors.exportCsv"));
     }
   }
 
@@ -209,12 +211,12 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             <span>CRM</span>
           </h1>
 
-          <nav aria-label="Разделы CRM" className="flex items-center gap-1 rounded-xl bg-zinc-100 p-1">
+          <nav aria-label={t("crm.sectionsAria")} className="flex items-center gap-1 rounded-xl bg-zinc-100 p-1">
             {(
               [
-                ["deals", "Сделки"],
-                ["tasks", "Задачи"],
-                ["contacts", "Контакты"],
+                ["deals", t("crm.tabs.deals")],
+                ["tasks", t("crm.tabs.tasks")],
+                ["contacts", t("crm.tabs.contacts")],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -247,7 +249,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#cf0234] px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-[#b5022d] disabled:opacity-50"
           >
             <Plus className="h-4 w-4" />
-            <span>Новая сделка</span>
+            <span>{t("crm.actions.newDeal")}</span>
           </button>
 
           {permissions.canExportCsv ? (
@@ -258,7 +260,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
                 onClick={() => setCsvMenuOpen((prev) => !prev)}
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
               >
-                <span>Импорт / Экспорт CSV</span>
+                <span>{t("crm.actions.csv")}</span>
                 <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
               </button>
               {csvMenuOpen ? (
@@ -272,7 +274,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100"
                   >
                     <Upload className="h-3.5 w-3.5 text-zinc-500" />
-                    <span>Импорт из CSV / Excel</span>
+                    <span>{t("crm.actions.importCsv")}</span>
                   </button>
                   <button
                     type="button"
@@ -280,7 +282,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100"
                   >
                     <Download className="h-3.5 w-3.5 text-zinc-500" />
-                    <span>Экспорт сделок в CSV</span>
+                    <span>{t("crm.actions.exportCsv")}</span>
                   </button>
                 </div>
               ) : null}
@@ -299,15 +301,15 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
               }`}
             >
               <BarChart3 className="h-3.5 w-3.5" />
-              <span>Аналитика</span>
+              <span>{t("crm.actions.analytics")}</span>
             </button>
           ) : null}
 
           {canManageSettings || permissions.canManageTeam ? (
             <button
               type="button"
-              title="Настройки CRM"
-              aria-label="Настройки CRM"
+              title={t("crm.actions.settings")}
+              aria-label={t("crm.actions.settings")}
               disabled={!activePipelineId}
               onClick={() => {
                 setSettingsInitialTab(canManageSettings ? "pipelines" : "team");
@@ -326,14 +328,10 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
           <div>
             <p className="font-semibold">
-              <span>Требуется применить SQL-миграцию ядра CRM</span>
+              <span>{t("crm.errors.migrationTitle")}</span>
             </p>
             <p className="mt-1 text-amber-900">
-              <span>
-                Выполните миграции <code>supabase/migrations/20261220_crm_core_v1.sql</code> –{" "}
-                <code>20261222_crm_tasks_team_fields_v3.sql</code> в Supabase SQL Editor и обновите
-                страницу.
-              </span>
+              <span>{t("crm.errors.migrationHint")}</span>
             </p>
           </div>
         </div>
@@ -346,7 +344,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
       {loadingPipelines ? (
         <div className="mt-8 flex items-center gap-2 text-sm text-zinc-500">
           <Loader2 className="h-4 w-4 animate-spin" />
-          <span>Загружаем CRM…</span>
+          <span>{t("crm.loading")}</span>
         </div>
       ) : null}
 

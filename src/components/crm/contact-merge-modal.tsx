@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { crmFetch, formatMoney } from "@/components/crm/crm-api";
 import type { CrmDuplicateGroup, CrmMergeContactsResult } from "@/lib/crm/phase3-types";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 type ContactMergeModalProps = {
   groups: CrmDuplicateGroup[];
@@ -12,18 +13,24 @@ type ContactMergeModalProps = {
   onMerged: () => void;
 };
 
-const REASON_LABELS: Record<CrmDuplicateGroup["reason"], string> = {
-  phone: "Совпадает телефон",
-  email: "Совпадает Email",
-  telegram: "Совпадает Telegram",
-  instagram: "Совпадает Instagram",
-};
-
 export function ContactMergeModal({
   groups: initialGroups,
   onClose,
   onMerged,
 }: ContactMergeModalProps) {
+  const { t } = useI18n();
+  const reasonLabel = (reason: CrmDuplicateGroup["reason"]): string => {
+    switch (reason) {
+      case "phone":
+        return t("crm.contacts.mergeReasonPhone");
+      case "email":
+        return t("crm.contacts.mergeReasonEmail");
+      case "telegram":
+        return t("crm.contacts.mergeReasonTelegram");
+      case "instagram":
+        return t("crm.contacts.mergeReasonInstagram");
+    }
+  };
   const [groups, setGroups] = useState<CrmDuplicateGroup[]>(initialGroups);
   const [primaryByGroup, setPrimaryByGroup] = useState<Record<string, string>>(() =>
     Object.fromEntries(
@@ -60,11 +67,11 @@ export function ContactMergeModal({
       });
       setGroups((prev) => prev.filter((g) => g.key !== group.key));
       setLastInfo(
-        `Объединено: перенесено сделок ${res.movedDeals}, задач ${res.movedTasks}.`,
+        t("crm.contacts.mergeDone", { deals: res.movedDeals, tasks: res.movedTasks }),
       );
       onMerged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось объединить контакты.");
+      setError(err instanceof Error ? err.message : t("crm.contacts.errMerge"));
     } finally {
       setMergingKey(null);
     }
@@ -74,7 +81,7 @@ export function ContactMergeModal({
     <div className="fixed inset-0 z-[95] flex items-center justify-center p-4">
       <button
         type="button"
-        aria-label="Закрыть"
+        aria-label={t("common.close")}
         className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
         onClick={onClose}
       />
@@ -83,10 +90,10 @@ export function ContactMergeModal({
         <header className="flex items-center justify-between border-b border-zinc-200/80 px-6 py-4">
           <div>
             <h2 className="text-[18px] font-semibold text-zinc-950">
-              <span>Дубликаты контактов</span>
+              <span>{t("crm.contacts.mergeTitle")}</span>
             </h2>
             <p className="mt-0.5 text-[12.5px] text-zinc-500">
-              <span>Выберите главный контакт — все сделки, задачи и история перенесутся автоматически</span>
+              <span>{t("crm.contacts.mergeDescription")}</span>
             </p>
           </div>
           <button
@@ -109,7 +116,7 @@ export function ContactMergeModal({
           {groups.length === 0 ? (
             <div className="py-12 text-center text-[13.5px] text-zinc-500">
               <Users className="mx-auto h-6 w-6 text-zinc-400" />
-              <p className="mt-2">Дубликатов больше не найдено.</p>
+              <p className="mt-2">{t("crm.contacts.noDuplicates")}</p>
             </div>
           ) : null}
 
@@ -125,7 +132,7 @@ export function ContactMergeModal({
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
                   <div className="flex items-center gap-2 text-[12.5px]">
                     <span className="rounded-full bg-zinc-200/70 px-2.5 py-0.5 font-medium text-zinc-800">
-                      {REASON_LABELS[group.reason]}
+                      {reasonLabel(group.reason)}
                     </span>
                     <span className="font-mono text-zinc-600">{group.matchValue}</span>
                   </div>
@@ -141,7 +148,7 @@ export function ContactMergeModal({
                     ) : (
                       <GitMerge className="h-3.5 w-3.5" />
                     )}
-                    <span>Объединить в главный</span>
+                    <span>{t("crm.contacts.mergeButton")}</span>
                   </button>
                 </div>
 
@@ -172,23 +179,23 @@ export function ContactMergeModal({
                           />
                           <div className="min-w-0">
                             <p className="truncate text-[13.5px] font-medium text-zinc-950">
-                              <span>{contact.name || "Без имени"}</span>
+                              <span>{contact.name || t("crm.deals.noName")}</span>
                               {isPrimary ? (
                                 <span className="ml-2 rounded-md bg-zinc-900 px-1.5 py-0.5 text-[10px] text-white">
-                                  Главный
+                                  {t("crm.contacts.mergePrimaryBadge")}
                                 </span>
                               ) : null}
                             </p>
                             <p className="truncate text-[12px] text-zinc-500">
                               {[contact.phone, contact.email, contact.company]
                                 .filter(Boolean)
-                                .join(" · ") || "Нет деталей"}
+                                .join(" · ") || t("crm.contacts.mergeNoDetails")}
                             </p>
                           </div>
                         </div>
 
                         <div className="shrink-0 text-right text-[12px] text-zinc-600">
-                          <p>{contact.dealsCount} сделок</p>
+                          <p>{t("crm.contacts.mergeDealsCount", { count: contact.dealsCount })}</p>
                           {contact.totalAmount > 0 ? (
                             <p className="font-semibold text-zinc-900">
                               {formatMoney(contact.totalAmount)}
@@ -210,7 +217,7 @@ export function ContactMergeModal({
             onClick={onClose}
             className="h-9 rounded-xl bg-zinc-900 px-4 text-[13px] font-medium text-white"
           >
-            <span>Закрыть</span>
+            <span>{t("common.close")}</span>
           </button>
         </footer>
       </div>

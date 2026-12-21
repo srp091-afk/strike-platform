@@ -5,6 +5,8 @@ import { io } from "next/cache";
 import { PageFrame } from "@/components/page-frame";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getAccountProfile } from "@/lib/auth-user";
+import { getDictionary } from "@/lib/i18n";
+import { getServerLocale } from "@/lib/i18n/server";
 import { requireWorkspaceSection } from "@/lib/workspace-guard";
 
 import { listOwnedDelegations } from "./access-actions";
@@ -14,31 +16,41 @@ import { SecurityPanel } from "./security-panel";
 import { SettingsForm } from "./settings-form";
 
 export const metadata: Metadata = {
-  title: "Профиль",
+  title: "Settings",
 };
 
 export default function SettingsPage() {
   return (
+    <Suspense fallback={<div className="mx-auto max-w-6xl px-6 py-10"><div className="h-64 max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 shadow-sm" /></div>}>
+      <SettingsContent />
+    </Suspense>
+  );
+}
+
+async function SettingsContent() {
+  await io();
+  const locale = await getServerLocale();
+  const dict = getDictionary(locale);
+
+  return (
     <PageFrame
-      eyebrow="Аккаунт"
-      title="Профиль"
-      description="Имя, почта, пароль, уведомления и доступ к кабинету."
+      eyebrow={dict.settings.eyebrow}
+      title={dict.settings.title}
+      description={dict.settings.description}
     >
-      <Suspense fallback={<div className="h-64 max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 shadow-sm" />}>
-        <SettingsData />
-      </Suspense>
+      <SettingsData />
     </PageFrame>
   );
 }
 
 async function SettingsData() {
-  await io();
   await requireWorkspaceSection("settings");
-  const account = await getAccountProfile();
+  const [account, locale] = await Promise.all([getAccountProfile(), getServerLocale()]);
+  const dict = getDictionary(locale);
   if (!account) {
     return (
       <p className="text-sm text-zinc-400">
-        <span>Нужно войти в аккаунт.</span>
+        <span>{dict.common.authRequired}</span>
       </p>
     );
   }
@@ -48,16 +60,16 @@ async function SettingsData() {
     <Tabs defaultValue="profile" className="max-w-2xl">
       <TabsList className="h-auto justify-start overflow-x-auto">
         <TabsTrigger value="profile" className="shrink-0">
-          <span>Профиль</span>
+          <span>{dict.settings.tabs.profile}</span>
         </TabsTrigger>
         <TabsTrigger value="security" className="shrink-0">
-          <span>Безопасность</span>
+          <span>{dict.settings.tabs.security}</span>
         </TabsTrigger>
         <TabsTrigger value="notifications" className="shrink-0">
-          <span>Уведомления</span>
+          <span>{dict.settings.tabs.notifications}</span>
         </TabsTrigger>
         <TabsTrigger value="access" className="shrink-0">
-          <span>Доступы</span>
+          <span>{dict.settings.tabs.access}</span>
         </TabsTrigger>
       </TabsList>
       <TabsContent value="profile">

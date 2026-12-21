@@ -58,6 +58,8 @@ import type {
   CrmTimelineTab,
 } from "@/lib/crm/timeline-types";
 import { CRM_CURRENCIES, type CrmContact, type CrmDeal, type CrmPipeline, type CrmStage } from "@/lib/crm/types";
+import { localizeDefaultCrmLabel } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import { canClaimUnassignedDeal, type CrmScope } from "@/lib/team-permissions";
 
 type DealDrawerProps = {
@@ -165,6 +167,7 @@ export function DealDrawer({
   onTasksChanged,
   telephonyEnabled = false,
 }: DealDrawerProps) {
+  const { locale, t } = useI18n();
   const cached = timelineCache.get(deal.id);
   const cachedTasks = dealTasksCache.get(deal.id);
   const [title, setTitle] = useState(deal.title);
@@ -283,13 +286,13 @@ export function DealDrawer({
       timelineCache.delete(deal.id);
       dealTasksCache.delete(deal.id);
       setDeleteModalOpen(false);
-      toast.success(`Сделка «${deal.title}» удалена`);
+      toast.success(t("crm.deals.dealDeleted", { title: deal.title }));
     } catch (err) {
       setDeletingDeal(false);
       const message =
         err instanceof CrmApiError && err.status === 403
           ? err.message
-          : "Не удалось удалить сделку. Попробуйте ещё раз";
+          : t("crm.errors.deleteDeal");
       toast.error(message);
     }
   }
@@ -343,11 +346,11 @@ export function DealDrawer({
       })
       .catch((err) => {
         if ((err as { name?: string }).name === "AbortError") return;
-        setTimelineError(err instanceof Error ? err.message : "Не удалось загрузить ленту.");
+        setTimelineError(err instanceof Error ? err.message : t("crm.drawer.errLoadTimeline"));
         setTimelineLoading(false);
       });
     return () => controller.abort();
-  }, [deal.id, deal.stageId, deal.amount, deal.lostReason, timelineRefreshNonce]);
+  }, [deal.id, deal.stageId, deal.amount, deal.lostReason, timelineRefreshNonce, t]);
 
   const countsByFilter = useMemo(
     () => computeTimelineCounts(allTimelineItems),
@@ -394,7 +397,7 @@ export function DealDrawer({
       ? `https://t.me/+${digits}`
       : "";
 
-  const src = sourceAppearance(deal.source);
+  const src = sourceAppearance(deal.source, locale);
   const utmEntries = Object.entries(deal.utm).filter(([, value]) => Boolean(value));
   const answerItems = deal.answers.items ?? [];
   const extractedEntries = Object.entries(deal.answers.extractedData ?? {});
@@ -423,7 +426,7 @@ export function DealDrawer({
         onContactUpdated(res.contact);
       } else {
         const payload = {
-          name: contactName.trim() || contactPhone.trim() || contactEmail.trim() || "Без имени",
+          name: contactName.trim() || contactPhone.trim() || contactEmail.trim() || t("crm.deals.noName"),
           phone: contactPhone.trim() || null,
           email: contactEmail.trim() || null,
           company: contactCompany.trim() || null,
@@ -490,7 +493,7 @@ export function DealDrawer({
       bumpTimeline();
       return true;
     } catch (err) {
-      setTimelineError(err instanceof Error ? err.message : "Не удалось сохранить заметку.");
+      setTimelineError(err instanceof Error ? err.message : t("crm.drawer.errSaveNote"));
       return false;
     }
   }
@@ -528,7 +531,7 @@ export function DealDrawer({
       onTasksChanged?.();
       return true;
     } catch (err) {
-      setTimelineError(err instanceof Error ? err.message : "Не удалось создать задачу.");
+      setTimelineError(err instanceof Error ? err.message : t("crm.drawer.errCreateTask"));
       return false;
     }
   }
@@ -538,6 +541,8 @@ export function DealDrawer({
     setTimelineError("");
     const now = Date.now();
     const preset = buildTaskPreset(presetKey, new Date(now));
+    const localizedTitle =
+      preset.key === "in_3d" ? t("crm.drawer.presetTitleFollowUp") : t("crm.drawer.presetTitleCall");
     const assigneeId = deal.ownerId ?? actorId ?? null;
     const assigneeMember = assigneeId
       ? teamMembers.find((m) => m.userId === assigneeId) ?? null
@@ -555,7 +560,7 @@ export function DealDrawer({
       assigneeId,
       assigneeName,
       type: preset.type,
-      title: preset.title,
+      title: localizedTitle,
       description: null,
       dueAt: preset.dueAt,
       completedAt: null,
@@ -591,7 +596,7 @@ export function DealDrawer({
           dealId: deal.id,
           contactId: deal.contactId,
           type: preset.type,
-          title: preset.title,
+          title: localizedTitle,
           dueAt: preset.dueAt,
           assigneeId,
           assigneeName,
@@ -617,7 +622,7 @@ export function DealDrawer({
         ...item,
         nextTaskAt: prevNextTaskAt,
       }));
-      setTimelineError(err instanceof Error ? err.message : "Не удалось создать задачу.");
+      setTimelineError(err instanceof Error ? err.message : t("crm.drawer.errCreateTask"));
     } finally {
       setTaskBarBusy(null);
     }
@@ -664,7 +669,7 @@ export function DealDrawer({
         ...item,
         nextTaskAt: prevNextTaskAt,
       }));
-      setTimelineError(err instanceof Error ? err.message : "Не удалось завершить задачу.");
+      setTimelineError(err instanceof Error ? err.message : t("crm.drawer.errCompleteTask"));
     } finally {
       setTaskBarBusy(null);
     }
@@ -715,7 +720,7 @@ export function DealDrawer({
         ...item,
         nextTaskAt: prevNextTaskAt,
       }));
-      setTimelineError(err instanceof Error ? err.message : "Не удалось перенести задачу.");
+      setTimelineError(err instanceof Error ? err.message : t("crm.drawer.errRescheduleTask"));
     } finally {
       setTaskBarBusy(null);
     }
@@ -745,7 +750,7 @@ export function DealDrawer({
       return true;
     } catch (err) {
       setTimelineError(
-        err instanceof Error ? err.message : "Не удалось сохранить голосовую заметку.",
+        err instanceof Error ? err.message : t("crm.drawer.errSaveVoice"),
       );
       return false;
     }
@@ -776,7 +781,7 @@ export function DealDrawer({
       }
       bumpTimeline();
     } catch (err) {
-      setTimelineError(err instanceof Error ? err.message : "Не удалось загрузить файл.");
+      setTimelineError(err instanceof Error ? err.message : t("crm.drawer.errUploadFile"));
     } finally {
       setUploadingFiles(false);
     }
@@ -802,7 +807,7 @@ export function DealDrawer({
       bumpTimeline();
       return true;
     } catch (err) {
-      setTimelineError(err instanceof Error ? err.message : "Не удалось отправить ответ.");
+      setTimelineError(err instanceof Error ? err.message : t("crm.drawer.errSendReply"));
       return false;
     }
   }
@@ -829,7 +834,7 @@ export function DealDrawer({
       }
       bumpTimeline();
     } catch (err) {
-      setTimelineError(err instanceof Error ? err.message : "Не удалось привязать диалог.");
+      setTimelineError(err instanceof Error ? err.message : t("crm.drawer.errLinkConv"));
     }
   }
 
@@ -854,7 +859,7 @@ export function DealDrawer({
     } catch (err) {
       setAllTimelineItems(prev);
       if (existing) setCachedTimeline(deal.id, existing);
-      setTimelineError(err instanceof Error ? err.message : "Не удалось удалить запись.");
+      setTimelineError(err instanceof Error ? err.message : t("crm.drawer.errDeleteActivity"));
     }
   }
 
@@ -871,7 +876,7 @@ export function DealDrawer({
       );
       bumpTimeline();
     } catch (err) {
-      setTimelineError(err instanceof Error ? err.message : "Не удалось расшифровать аудио.");
+      setTimelineError(err instanceof Error ? err.message : t("crm.drawer.errRetranscribe"));
     } finally {
       setRetranscribingId(null);
     }
@@ -899,7 +904,7 @@ export function DealDrawer({
         });
       }
     } catch (err) {
-      setTimelineError(err instanceof Error ? err.message : "Не удалось создать AI-сводку.");
+      setTimelineError(err instanceof Error ? err.message : t("crm.drawer.errAiSummary"));
     } finally {
       setGeneratingSummary(false);
     }
@@ -909,7 +914,7 @@ export function DealDrawer({
     <div className="fixed inset-0 z-[80] flex justify-end">
       <button
         type="button"
-        aria-label="Закрыть карточку сделки"
+        aria-label={t("crm.drawer.close")}
         className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
         onClick={() => {
           if (!deletingDeal) onClose();
@@ -931,12 +936,16 @@ export function DealDrawer({
               ) : null}
               {currentStage?.stageType === "won" ? (
                 <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                  <span>Успешно</span>
+                  <span>{t("crm.filters.statusWon")}</span>
                 </span>
               ) : null}
               {currentStage?.stageType === "lost" ? (
                 <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-[#cf0234]">
-                  <span>{deal.lostReason ? `Отказ: ${deal.lostReason}` : "Отказ"}</span>
+                  <span>
+                    {deal.lostReason
+                      ? `${t("crm.filters.statusLost")}: ${localizeDefaultCrmLabel(deal.lostReason, locale)}`
+                      : t("crm.filters.statusLost")}
+                  </span>
                 </span>
               ) : null}
             </div>
@@ -964,7 +973,7 @@ export function DealDrawer({
               <div ref={actionsMenuRef} className="relative">
                 <button
                   type="button"
-                  aria-label="Действия со сделкой"
+                  aria-label={t("crm.drawer.moreActions")}
                   aria-haspopup="menu"
                   aria-expanded={actionsMenuOpen}
                   onClick={() => setActionsMenuOpen((prev) => !prev)}
@@ -987,7 +996,7 @@ export function DealDrawer({
                       className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-zinc-700 transition-colors hover:bg-red-50 hover:text-red-600"
                     >
                       <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                      <span>Удалить сделку</span>
+                      <span>{t("crm.drawer.deleteDeal")}</span>
                     </button>
                   </div>
                 ) : null}
@@ -996,7 +1005,7 @@ export function DealDrawer({
 
             <button
               type="button"
-              aria-label="Закрыть"
+              aria-label={t("crm.drawer.close")}
               disabled={deletingDeal}
               onClick={onClose}
               className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50"
@@ -1023,16 +1032,16 @@ export function DealDrawer({
                     : "bg-[#cf0234] text-white"
                 }`}
               >
-                <span>{currentStage.stageType === "won" ? "Успешно" : "Отказ"}</span>
+                <span>{currentStage.stageType === "won" ? t("crm.filters.statusWon") : t("crm.filters.statusLost")}</span>
               </span>
               {currentStage.stageType === "lost" && deal.lostReason ? (
                 <span className="font-medium text-zinc-900">
-                  <span>{deal.lostReason}</span>
+                  <span>{localizeDefaultCrmLabel(deal.lostReason, locale)}</span>
                 </span>
               ) : null}
               {deal.closedAt ? (
                 <span className="text-[12px] text-zinc-500">
-                  <span>Закрыта {formatWhen(deal.closedAt, nowMs)}</span>
+                  <span>{t("crm.drawer.closedAtLabel", { when: formatWhen(deal.closedAt, nowMs, locale) })}</span>
                 </span>
               ) : null}
             </div>
@@ -1048,7 +1057,7 @@ export function DealDrawer({
               className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[12px] font-medium text-zinc-900 shadow-2xs transition-colors hover:border-zinc-300 hover:text-[#cf0234]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>Вернуть в работу</span>
+              <span>{t("crm.drawer.reopenButton")}</span>
             </button>
           </div>
         ) : null}
@@ -1075,7 +1084,7 @@ export function DealDrawer({
                     className="h-2 w-2 rounded-full"
                     style={{ backgroundColor: stage.color }}
                   />
-                  <span>{stage.name}</span>
+                  <span>{localizeDefaultCrmLabel(stage.name, locale)}</span>
                 </button>
               );
             })}
@@ -1092,7 +1101,7 @@ export function DealDrawer({
                     : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                 }`}
               >
-                <span>{wonStage.name}</span>
+                <span>{localizeDefaultCrmLabel(wonStage.name, locale)}</span>
               </button>
             ) : null}
 
@@ -1108,7 +1117,7 @@ export function DealDrawer({
                     : "border-rose-200 bg-rose-50 text-[#cf0234] hover:bg-rose-100"
                 }`}
               >
-                <span>{lostStage.name}</span>
+                <span>{localizeDefaultCrmLabel(lostStage.name, locale)}</span>
               </button>
             ) : null}
           </div>
@@ -1122,7 +1131,7 @@ export function DealDrawer({
             <section className="space-y-4 px-6 py-5">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
-                  <span>Бюджет</span>
+                  <span>{t("crm.drawer.budgetLabel")}</span>
                 </p>
                 <div className="-mx-2 mt-1 flex items-center gap-1.5 rounded-xl border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
                   <input
@@ -1147,7 +1156,7 @@ export function DealDrawer({
                     className="studio-plain min-w-0 flex-1 border-0 bg-transparent text-[24px] font-semibold leading-none tracking-tight tabular-nums text-zinc-950 outline-none placeholder:text-zinc-300"
                   />
                   <select
-                    aria-label="Валюта"
+                    aria-label={t("crm.newDealModal.currencyLabel")}
                     value={currency}
                     onChange={(event) => {
                       const next = event.target.value;
@@ -1171,7 +1180,7 @@ export function DealDrawer({
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
-                    <span>Ответственный</span>
+                    <span>{t("crm.drawer.ownerLabel")}</span>
                   </p>
                   {actorId && canClaimUnassignedDeal({ crmScope, dealOwnerId: deal.ownerId }) ? (
                     <button
@@ -1191,14 +1200,14 @@ export function DealDrawer({
                       className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#cf0234] px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-[#b5022d]"
                     >
                       <UserCheck className="h-3 w-3" />
-                      <span>Взять в работу</span>
+                      <span>{t("crm.drawer.claimDeal")}</span>
                     </button>
                   ) : null}
                 </div>
                 <div className="-mx-2 mt-1 flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
                   <UserCheck className="h-[15px] w-[15px] shrink-0 text-zinc-400" />
                   <select
-                    aria-label="Ответственный менеджер"
+                    aria-label={t("crm.drawer.ownerLabel")}
                     value={deal.ownerId ?? ""}
                     onChange={(e) => {
                       const nextId = e.target.value || null;
@@ -1211,7 +1220,7 @@ export function DealDrawer({
                     }}
                     className="h-7 w-full cursor-pointer border-0 bg-transparent text-[13.5px] font-medium text-zinc-900 outline-none"
                   >
-                    <option value="">Не назначен</option>
+                    <option value="">{t("crm.drawer.unassigned")}</option>
                     {teamMembers.map((m) => (
                       <option key={m.userId} value={m.userId}>
                         {m.name}
@@ -1245,10 +1254,10 @@ export function DealDrawer({
             <section className="space-y-3 px-6 py-5">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
-                  <span>Контакт</span>
+                  <span>{t("crm.drawer.sectionContact")}</span>
                 </p>
                 {contactSaving ? (
-                  <span className="text-[11px] text-zinc-400"><span>Сохранение…</span></span>
+                  <span className="text-[11px] text-zinc-400"><span>{t("common.saving")}</span></span>
                 ) : null}
               </div>
 
@@ -1256,20 +1265,20 @@ export function DealDrawer({
                 <div className="space-y-2.5 rounded-xl border border-rose-200/90 bg-rose-50/50 p-3.5">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-semibold text-[#cf0234]">
                     <Lock className="h-3 w-3" />
-                    <span>Лимит 10 бесплатных заявок исчерпан</span>
+                    <span>{t("crm.deals.lockedLimitBadge")}</span>
                   </span>
                   <div className="select-none space-y-1 text-[13px] text-zinc-500 blur-[3.5px]" aria-hidden="true">
                     <p>+7 (999) 555-35-35</p>
                     <p>client@example.com</p>
                   </div>
                   <p className="text-[12px] leading-5 text-zinc-600">
-                    <span>Заявка сохранена. Подключите тариф Starter или выше, чтобы мгновенно открыть контакты этого клиента.</span>
+                    <span>{t("crm.drawer.lockedDescription")}</span>
                   </p>
                   <Link
                     href="/dashboard/billing?tab=sites"
                     className="inline-flex h-9 w-full items-center justify-center rounded-xl bg-[#cf0234] px-3 text-[12.5px] font-semibold text-white transition hover:bg-[#b8022e]"
                   >
-                    <span>Открыть контакты — от $15/мес</span>
+                    <span>{t("crm.deals.unlockContactsCta")}</span>
                   </Link>
                 </div>
               ) : (
@@ -1279,8 +1288,8 @@ export function DealDrawer({
                       <User className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
                       <input
                         value={contactName}
-                        placeholder="Имя клиента"
-                        aria-label="Имя клиента"
+                        placeholder={t("crm.drawer.fieldName")}
+                        aria-label={t("crm.drawer.fieldName")}
                         onChange={(event) => setContactName(event.target.value)}
                         onBlur={() => {
                           if (contactName.trim() !== (deal.contact?.name ?? "")) {
@@ -1298,8 +1307,8 @@ export function DealDrawer({
                       <Phone className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
                       <input
                         value={contactPhone}
-                        placeholder="Телефон"
-                        aria-label="Телефон"
+                        placeholder={t("crm.drawer.fieldPhone")}
+                        aria-label={t("crm.drawer.fieldPhone")}
                         onChange={(event) => setContactPhone(event.target.value)}
                         onBlur={() => {
                           if (contactPhone.trim() !== (deal.contact?.phone ?? "")) {
@@ -1316,8 +1325,8 @@ export function DealDrawer({
                           type="button"
                           onMouseDown={(event) => event.preventDefault()}
                           onClick={() => void handleCopyPhone()}
-                          aria-label={copiedPhone ? "Телефон скопирован" : "Скопировать телефон"}
-                          title={copiedPhone ? "Скопировано" : "Скопировать"}
+                          aria-label={copiedPhone ? t("crm.drawer.copied") : t("crm.drawer.copyPhone")}
+                          title={copiedPhone ? t("crm.drawer.copied") : t("crm.drawer.copyPhone")}
                           className={`grid h-6 w-6 shrink-0 cursor-pointer place-items-center rounded-md transition-all ${
                             copiedPhone
                               ? "bg-emerald-50 text-emerald-600 opacity-100"
@@ -1333,8 +1342,8 @@ export function DealDrawer({
                       <Mail className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
                       <input
                         value={contactEmail}
-                        placeholder="Email"
-                        aria-label="Email"
+                        placeholder={t("crm.drawer.fieldEmail")}
+                        aria-label={t("crm.drawer.fieldEmail")}
                         onChange={(event) => setContactEmail(event.target.value)}
                         onBlur={() => {
                           if (contactEmail.trim() !== (deal.contact?.email ?? "")) {
@@ -1351,8 +1360,8 @@ export function DealDrawer({
                           type="button"
                           onMouseDown={(event) => event.preventDefault()}
                           onClick={() => void handleCopyEmail()}
-                          aria-label={copiedEmail ? "Email скопирован" : "Скопировать email"}
-                          title={copiedEmail ? "Скопировано" : "Скопировать"}
+                          aria-label={copiedEmail ? t("crm.drawer.copied") : t("crm.drawer.copyEmail")}
+                          title={copiedEmail ? t("crm.drawer.copied") : t("crm.drawer.copyEmail")}
                           className={`grid h-6 w-6 shrink-0 cursor-pointer place-items-center rounded-md transition-all ${
                             copiedEmail
                               ? "bg-emerald-50 text-emerald-600 opacity-100"
@@ -1368,8 +1377,8 @@ export function DealDrawer({
                       <Building2 className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
                       <input
                         value={contactCompany}
-                        placeholder="Компания"
-                        aria-label="Компания"
+                        placeholder={t("crm.drawer.fieldCompany")}
+                        aria-label={t("crm.drawer.fieldCompany")}
                         onChange={(event) => setContactCompany(event.target.value)}
                         onBlur={() => {
                           if (contactCompany.trim() !== (deal.contact?.company ?? "")) {
@@ -1404,12 +1413,12 @@ export function DealDrawer({
                                 }),
                               })
                                 .then(() => {
-                                  setCallStatusMsg("Исходящий вызов инициирован…");
+                                  setCallStatusMsg(t("crm.drawer.callStatusStarted"));
                                   bumpTimeline();
                                 })
                                 .catch((err) => {
                                   setCallStatusMsg(
-                                    err instanceof Error ? err.message : "Не удалось позвонить.",
+                                    err instanceof Error ? err.message : t("crm.drawer.callStatusError"),
                                   );
                                 })
                                 .finally(() => setCallingPhone(false));
@@ -1417,25 +1426,25 @@ export function DealDrawer({
                             className="flex h-9 min-w-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
                           >
                             <Phone className="h-[14px] w-[14px] shrink-0 text-zinc-700" aria-hidden="true" />
-                            <span className="truncate">{callingPhone ? "Набор…" : "Звонок"}</span>
+                            <span className="truncate">{callingPhone ? t("crm.drawer.dialing") : t("crm.drawer.call")}</span>
                           </button>
                         ) : (
                           <a
                             href={`tel:${contactPhone.replace(/\s+/g, "")}`}
-                            title="Позвонить"
+                            title={t("crm.drawer.call")}
                             className="flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-zinc-300 hover:bg-zinc-50"
                           >
                             <Phone className="h-[14px] w-[14px] shrink-0 text-zinc-700" aria-hidden="true" />
-                            <span className="truncate">Звонок</span>
+                            <span className="truncate">{t("crm.drawer.call")}</span>
                           </a>
                         )
                       ) : (
                         <span
-                          title="Добавьте телефон, чтобы позвонить"
+                          title={t("crm.drawer.addPhoneToCall")}
                           className="pointer-events-none flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
                         >
                           <Phone className="h-[14px] w-[14px] shrink-0 text-zinc-700" aria-hidden="true" />
-                          <span className="truncate">Звонок</span>
+                          <span className="truncate">{t("crm.drawer.call")}</span>
                         </span>
                       )}
 
@@ -1444,19 +1453,19 @@ export function DealDrawer({
                           href={`https://wa.me/${digits}`}
                           target="_blank"
                           rel="noreferrer"
-                          title="Написать в WhatsApp"
+                          title={t("crm.drawer.writeWhatsapp")}
                           className="flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-zinc-300 hover:bg-zinc-50"
                         >
                           <MessageCircle className="h-[14px] w-[14px] shrink-0 text-emerald-600" aria-hidden="true" />
-                          <span className="truncate">WhatsApp</span>
+                          <span className="truncate">{t("crm.drawer.whatsapp")}</span>
                         </a>
                       ) : (
                         <span
-                          title="Добавьте телефон, чтобы открыть WhatsApp"
+                          title={t("crm.drawer.addPhoneForWhatsapp")}
                           className="pointer-events-none flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
                         >
                           <MessageCircle className="h-[14px] w-[14px] shrink-0 text-emerald-600" aria-hidden="true" />
-                          <span className="truncate">WhatsApp</span>
+                          <span className="truncate">{t("crm.drawer.whatsapp")}</span>
                         </span>
                       )}
 
@@ -1465,19 +1474,19 @@ export function DealDrawer({
                           href={telegramUrl}
                           target="_blank"
                           rel="noreferrer"
-                          title="Написать в Telegram"
+                          title={t("crm.drawer.writeTelegram")}
                           className="flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-zinc-300 hover:bg-zinc-50"
                         >
                           <Send className="h-[14px] w-[14px] shrink-0 text-sky-600" aria-hidden="true" />
-                          <span className="truncate">Telegram</span>
+                          <span className="truncate">{t("crm.drawer.telegram")}</span>
                         </a>
                       ) : (
                         <span
-                          title="Добавьте телефон или @username Telegram"
+                          title={t("crm.drawer.addPhoneOrTg")}
                           className="pointer-events-none flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
                         >
                           <Send className="h-[14px] w-[14px] shrink-0 text-sky-600" aria-hidden="true" />
-                          <span className="truncate">Telegram</span>
+                          <span className="truncate">{t("crm.drawer.telegram")}</span>
                         </span>
                       )}
                     </div>
@@ -1494,7 +1503,7 @@ export function DealDrawer({
             {/* Теги */}
             <section className="px-6 py-4">
               <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
-                <span>Теги</span>
+                <span>{t("crm.drawer.sectionTags")}</span>
               </p>
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                 {deal.tags.map((tag) => (
@@ -1505,7 +1514,7 @@ export function DealDrawer({
                     <span>{tag}</span>
                     <button
                       type="button"
-                      aria-label={`Удалить тег ${tag}`}
+                      aria-label={t("crm.drawer.removeTagAria", { tag })}
                       onClick={() => removeTag(tag)}
                       className="cursor-pointer rounded-full text-zinc-400 opacity-70 transition hover:text-zinc-900 group-hover/tag:opacity-100"
                     >
@@ -1519,7 +1528,7 @@ export function DealDrawer({
                     ref={tagInputRef}
                     value={tagDraft}
                     maxLength={40}
-                    placeholder="Название…"
+                    placeholder={t("crm.drawer.tagNamePlaceholder")}
                     onChange={(event) => setTagDraft(event.target.value)}
                     onBlur={addTag}
                     onKeyDown={(event) => {
@@ -1541,7 +1550,7 @@ export function DealDrawer({
                     className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-dashed border-zinc-300/90 px-2.5 text-xs font-medium text-zinc-500 transition hover:border-zinc-400 hover:bg-white hover:text-zinc-900"
                   >
                     <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    <span>Добавить тег</span>
+                    <span>{t("crm.drawer.addTag")}</span>
                   </button>
                 )}
               </div>
@@ -1558,7 +1567,7 @@ export function DealDrawer({
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <span className="truncate text-[12.5px] font-medium text-zinc-800">
-                      Ответы формы / квиза
+                      {t("crm.drawer.sectionAnswers")}
                     </span>
                     <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-zinc-200/70 px-1.5 text-[10.5px] font-semibold tabular-nums text-zinc-600">
                       {answersCount}
@@ -1573,7 +1582,7 @@ export function DealDrawer({
                   <div className="space-y-3 px-6 pb-5 pt-1">
                     {deal.answers.eventReason ? (
                       <div>
-                        <p className="text-xs text-zinc-500"><span>Причина передачи</span></p>
+                        <p className="text-xs text-zinc-500"><span>{t("crm.drawer.eventReasonLabel")}</span></p>
                         <p className="mt-0.5 break-words text-[13px] font-medium text-zinc-900">
                           {deal.answers.eventReason}
                         </p>
@@ -1581,7 +1590,7 @@ export function DealDrawer({
                     ) : null}
                     {deal.answers.resultText ? (
                       <div>
-                        <p className="text-xs text-zinc-500"><span>Итог расчёта</span></p>
+                        <p className="text-xs text-zinc-500"><span>{t("crm.drawer.resultLabel")}</span></p>
                         <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] font-medium text-zinc-900">
                           {deal.answers.resultText}
                         </p>
@@ -1589,7 +1598,7 @@ export function DealDrawer({
                     ) : null}
                     {answerItems.map((item, idx) => (
                       <div key={`${item.questionId}-${idx}`}>
-                        <p className="text-xs text-zinc-500">{item.questionTitle || "Вопрос"}</p>
+                        <p className="text-xs text-zinc-500">{item.questionTitle || t("crm.drawer.questionFallback")}</p>
                         <p className="mt-0.5 break-words text-[13px] font-medium text-zinc-900">
                           {item.answerText || "—"}
                         </p>
@@ -1601,7 +1610,7 @@ export function DealDrawer({
                             className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-[#cf0234] hover:underline"
                           >
                             <FileText className="h-3.5 w-3.5 shrink-0" />
-                            <span className="truncate">{item.fileName || "Файл"}</span>
+                            <span className="truncate">{item.fileName || t("crm.drawer.fileFallback")}</span>
                           </a>
                         ) : null}
                       </div>
@@ -1630,7 +1639,7 @@ export function DealDrawer({
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <span className="truncate text-[12.5px] font-medium text-zinc-800">
-                    Источник и UTM
+                    {t("crm.drawer.sectionSource")}
                   </span>
                   {attributionCount > 0 ? (
                     <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-zinc-200/70 px-1.5 text-[10.5px] font-semibold tabular-nums text-zinc-600">
@@ -1646,7 +1655,7 @@ export function DealDrawer({
               {attributionOpen ? (
                 <div className="space-y-2 px-6 pb-5 pt-1 text-xs">
                   <div className="flex items-start justify-between gap-3">
-                    <span className="shrink-0 text-zinc-500"><span>Источник</span></span>
+                    <span className="shrink-0 text-zinc-500"><span>{t("crm.deals.colSource")}</span></span>
                     <span className="min-w-0 break-all text-right font-medium text-zinc-900">
                       {deal.answers.siteId ? (
                         <Link
@@ -1662,7 +1671,7 @@ export function DealDrawer({
                   </div>
                   {deal.answers.bonusTitle ? (
                     <div className="flex items-start justify-between gap-3">
-                      <span className="shrink-0 text-zinc-500"><span>Бонус</span></span>
+                      <span className="shrink-0 text-zinc-500"><span>{t("crm.drawer.bonusLabel")}</span></span>
                       <span className="min-w-0 break-words text-right font-medium text-zinc-900">
                         {deal.answers.bonusTitle}
                       </span>
@@ -1670,7 +1679,7 @@ export function DealDrawer({
                   ) : null}
                   {deal.answers.pageUrl ? (
                     <div className="flex items-start justify-between gap-3">
-                      <span className="shrink-0 text-zinc-500"><span>Страница</span></span>
+                      <span className="shrink-0 text-zinc-500"><span>{t("crm.drawer.pageUrlLabel")}</span></span>
                       <span className="min-w-0 break-all text-right font-medium text-zinc-800">
                         {deal.answers.pageUrl}
                       </span>
@@ -1685,7 +1694,7 @@ export function DealDrawer({
                     </div>
                   ))}
                   {attributionCount === 0 ? (
-                    <p className="text-zinc-400"><span>UTM-метки отсутствуют.</span></p>
+                    <p className="text-zinc-400"><span>{t("crm.drawer.noUtm")}</span></p>
                   ) : null}
                 </div>
               ) : null}
@@ -1699,14 +1708,14 @@ export function DealDrawer({
                 <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
                   <span
                     className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                      trafficLightInfo(openTasks[0].dueAt, nowMs).dotClass
+                      trafficLightInfo(openTasks[0].dueAt, nowMs, locale).dotClass
                     }`}
                   />
                   <span className="truncate font-medium text-zinc-900">
-                    {taskTypeLabel(openTasks[0].type)}: {openTasks[0].title}
+                    {taskTypeLabel(openTasks[0].type, locale)}: {openTasks[0].title}
                   </span>
                   <span className="shrink-0 text-zinc-500">
-                    · {formatTaskDueShort(openTasks[0].dueAt, nowMs)}
+                    · {formatTaskDueShort(openTasks[0].dueAt, nowMs, locale)}
                   </span>
                 </div>
                 <button
@@ -1715,7 +1724,7 @@ export function DealDrawer({
                   className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-[11.5px] font-medium text-zinc-900 hover:border-zinc-300"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>Выполнить</span>
+                  <span>{t("crm.drawer.completeTask")}</span>
                 </button>
               </div>
             ) : null}
