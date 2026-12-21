@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { adaptContactCta, defaultMessengerOptions, resolveMessengerOptions, sameMessengerOptions } from "@/lib/sites/contact-channels";
+import { clearStaleThankYouParam, trackLeadConversion } from "@/lib/sites/conversion-tracking";
 import {
   formatLocalizedBytes,
   formatLocalizedDate,
@@ -131,6 +132,14 @@ export function QuizRunner({
   useEffect(() => {
     if (live && siteId) void sendEvent(siteId, "view");
   }, [live, siteId]);
+
+  useEffect(() => {
+    if (live && !editable && !forced && phase !== "thanks") {
+      clearStaleThankYouParam();
+    }
+    // Only on initial live mount so a reload with ?thank-you=1 cleans the URL without firing Lead.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, editable, forced]);
 
   useEffect(() => {
     setMessenger((current) => {
@@ -281,9 +290,9 @@ export function QuizRunner({
       setError(dict.submitError);
       return;
     }
-    if (!leadTrackedRef.current) {
+    if (live && !editable && !leadTrackedRef.current) {
       leadTrackedRef.current = true;
-      trackLead();
+      trackLeadConversion({ siteTitle });
     }
     setPhase("thanks");
   }
@@ -1978,27 +1987,4 @@ function sendEvent(siteId: string, eventType: string, stepId?: string) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ siteId, eventType, stepId, sessionId: sessionId() }),
   }).catch(() => null);
-}
-
-function trackLead() {
-  const win = window as Window & { fbq?: (...args: unknown[]) => void; gtag?: (...args: unknown[]) => void; ym?: (...args: unknown[]) => void };
-  try {
-    win.fbq?.("track", "Lead");
-  } catch {
-    // Ошибка стороннего пикселя не должна блокировать переход на экран «Спасибо».
-  }
-  try {
-    win.gtag?.("event", "generate_lead");
-  } catch {
-    // noop
-  }
-  try {
-    const metrika = document.querySelector("script[data-metrika]")?.getAttribute("data-metrika");
-    const metrikaId = metrika ? Number(metrika) : NaN;
-    if (Number.isFinite(metrikaId) && metrikaId > 0) {
-      win.ym?.(metrikaId, "reachGoal", "quiz_lead");
-    }
-  } catch {
-    // noop
-  }
 }

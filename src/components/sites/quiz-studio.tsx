@@ -1188,6 +1188,9 @@ function Settings(props: {
           <p className="mt-3 text-xs leading-5 text-neutral-500">
             <span>Для базового Meta Pixel достаточно указать ID — платформа сама подключит скрипт и отправит события PageView и Lead. Для ручного кода, подтверждения домена или GTM используйте блок «Код в Head и Footer» ниже.</span>
           </p>
+          <div className="mt-3 rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs leading-5 text-neutral-500">
+            <span>После успешной отправки заявки сайт автоматически меняет URL на <code className="rounded bg-neutral-100 px-1 py-0.5 font-mono text-[11px] text-neutral-700">?thank-you=1</code> и отправляет стандартное событие <code className="rounded bg-neutral-100 px-1 py-0.5 font-mono text-[11px] text-neutral-700">Lead</code> в Meta Pixel (работает как с Meta Pixel ID, так и с ручным кодом пикселя в Head/Footer). В Meta Ads можно оптимизировать рекламу по событию Lead или по правилу «URL содержит thank-you».</span>
+          </div>
         </SettingsAccordionRow>
 
         <SettingsAccordionRow
@@ -1273,7 +1276,7 @@ function Settings(props: {
             </label>
 
             <div className="rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs leading-5 text-neutral-500">
-              <span>Код выполняется только на опубликованном сайте и не запускается в редакторе. Не забудьте нажать «Опубликовать изменения».</span>
+              <span>Код выполняется только на опубликованном сайте и не запускается в редакторе. После успешной отправки заявки ручной Meta Pixel автоматически получает URL <code className="rounded bg-neutral-100 px-1 py-0.5 font-mono text-[11px] text-neutral-700">?thank-you=1</code> и событие <code className="rounded bg-neutral-100 px-1 py-0.5 font-mono text-[11px] text-neutral-700">Lead</code>. Не забудьте нажать «Опубликовать изменения».</span>
             </div>
           </div>
         </SettingsAccordionRow>
