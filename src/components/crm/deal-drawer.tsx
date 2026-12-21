@@ -5,25 +5,29 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
   Copy,
   FileText,
   Lock,
   Mail,
   MessageCircle,
+  MoreHorizontal,
   Phone,
   Plus,
   RotateCcw,
+  Send,
   Trash2,
+  User,
   UserCheck,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { crmFetch, formatTaskDueShort, formatWhen, sourceAppearance, taskTypeLabel, trafficLightInfo } from "@/components/crm/crm-api";
+import { CrmApiError, crmFetch, formatTaskDueShort, formatWhen, sourceAppearance, taskTypeLabel, trafficLightInfo } from "@/components/crm/crm-api";
 import { CustomFieldsEditor } from "@/components/crm/custom-fields-editor";
+import { DeleteDealModal } from "@/components/crm/delete-deal-modal";
 import { TaskCompleteModal } from "@/components/crm/task-complete-modal";
+import { toast } from "@/components/ui/toaster";
 import { DealComposer, type DealComposerHandle } from "@/components/crm/timeline/deal-composer";
 import { DealTaskStickyBar } from "@/components/crm/timeline/deal-task-sticky-bar";
 import { DealTimeline } from "@/components/crm/timeline/deal-timeline";
@@ -167,11 +171,18 @@ export function DealDrawer({
   const [amount, setAmount] = useState(deal.amount > 0 ? String(deal.amount) : "");
   const [currency, setCurrency] = useState(deal.currency || "USD");
   const [tagDraft, setTagDraft] = useState("");
+  const [tagInputOpen, setTagInputOpen] = useState(false);
   const [attributionOpen, setAttributionOpen] = useState(false);
   const [answersOpen, setAnswersOpen] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
+  const actionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deletingDeal, setDeletingDeal] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const copyEmailTimerRef = useRef<number | null>(null);
+  const tagInputRef = useRef<HTMLInputElement | null>(null);
   const [callingPhone, setCallingPhone] = useState(false);
   const [callStatusMsg, setCallStatusMsg] = useState("");
 
@@ -212,8 +223,27 @@ export function DealDrawer({
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
+      if (copyEmailTimerRef.current !== null) {
+        window.clearTimeout(copyEmailTimerRef.current);
+      }
     };
   }, []);
+
+  useEffect(() => {
+    if (!tagInputOpen) return;
+    tagInputRef.current?.focus();
+  }, [tagInputOpen]);
+
+  useEffect(() => {
+    if (!actionsMenuOpen) return;
+    function onDocMouseDown(event: MouseEvent) {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(event.target as Node)) {
+        setActionsMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onDocMouseDown);
+    return () => document.removeEventListener("mousedown", onDocMouseDown);
+  }, [actionsMenuOpen]);
 
   async function handleCopyPhone() {
     const clean = contactPhone.trim();
@@ -227,16 +257,57 @@ export function DealDrawer({
     copyTimerRef.current = window.setTimeout(() => {
       setCopiedPhone(false);
       copyTimerRef.current = null;
-    }, 1600);
+    }, 1500);
+  }
+
+  async function handleCopyEmail() {
+    const clean = contactEmail.trim();
+    if (!clean) return;
+    const ok = await copyTextWithFallback(clean);
+    if (!ok) return;
+    setCopiedEmail(true);
+    if (copyEmailTimerRef.current !== null) {
+      window.clearTimeout(copyEmailTimerRef.current);
+    }
+    copyEmailTimerRef.current = window.setTimeout(() => {
+      setCopiedEmail(false);
+      copyEmailTimerRef.current = null;
+    }, 1500);
+  }
+
+  async function handleConfirmDeleteDeal() {
+    if (deletingDeal) return;
+    setDeletingDeal(true);
+    try {
+      await onDeleteDeal(deal.id);
+      timelineCache.delete(deal.id);
+      dealTasksCache.delete(deal.id);
+      setDeleteModalOpen(false);
+      toast.success(`Сделка «${deal.title}» удалена`);
+    } catch (err) {
+      setDeletingDeal(false);
+      const message =
+        err instanceof CrmApiError && err.status === 403
+          ? err.message
+          : "Не удалось удалить сделку. Попробуйте ещё раз";
+      toast.error(message);
+    }
   }
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape") return;
+      if (deletingDeal || deleteModalOpen) return;
+      if (actionsMenuOpen) {
+        event.stopPropagation();
+        setActionsMenuOpen(false);
+        return;
+      }
+      onClose();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [onClose, deletingDeal, deleteModalOpen, actionsMenuOpen]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -327,11 +398,13 @@ export function DealDrawer({
   const utmEntries = Object.entries(deal.utm).filter(([, value]) => Boolean(value));
   const answerItems = deal.answers.items ?? [];
   const extractedEntries = Object.entries(deal.answers.extractedData ?? {});
-  const hasFormAnswers =
-    answerItems.length > 0 ||
-    extractedEntries.length > 0 ||
-    Boolean(deal.answers.resultText) ||
-    Boolean(deal.answers.eventReason);
+  const answersCount =
+    answerItems.length > 0
+      ? answerItems.length + (deal.answers.resultText ? 1 : 0) + (deal.answers.eventReason ? 1 : 0)
+      : extractedEntries.length + (deal.answers.resultText ? 1 : 0) + (deal.answers.eventReason ? 1 : 0);
+  const hasFormAnswers = answersCount > 0;
+  const attributionCount =
+    utmEntries.length + (deal.answers.pageUrl ? 1 : 0) + (deal.answers.bonusTitle ? 1 : 0);
 
   async function commitContactField(patch: {
     name?: string;
@@ -373,13 +446,18 @@ export function DealDrawer({
 
   function addTag() {
     const clean = tagDraft.trim().slice(0, 40);
-    if (!clean) return;
+    if (!clean) {
+      setTagInputOpen(false);
+      return;
+    }
     if (deal.tags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
       setTagDraft("");
+      setTagInputOpen(false);
       return;
     }
     const nextTags = [...deal.tags, clean].slice(0, 20);
     setTagDraft("");
+    setTagInputOpen(false);
     void onSaveDeal(deal.id, { tags: nextTags }, (item) => ({ ...item, tags: nextTags }));
   }
 
@@ -833,12 +911,14 @@ export function DealDrawer({
         type="button"
         aria-label="Закрыть карточку сделки"
         className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
-        onClick={onClose}
+        onClick={() => {
+          if (!deletingDeal) onClose();
+        }}
       />
 
-      <aside className="studio-ink relative flex h-full w-full max-w-[980px] flex-col overflow-hidden bg-white text-zinc-950 shadow-2xl">
+      <aside className="studio-ink relative flex h-full w-full max-w-[1000px] flex-col overflow-hidden bg-white text-zinc-950 shadow-2xl">
         {/* Шапка карточки */}
-        <header className="flex items-start justify-between gap-4 border-b border-zinc-200/80 px-5 py-3.5">
+        <header className="flex items-start justify-between gap-4 border-b border-zinc-200/75 px-6 py-4">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span
@@ -875,18 +955,55 @@ export function DealDrawer({
               onKeyDown={(event) => {
                 if (event.key === "Enter") (event.target as HTMLInputElement).blur();
               }}
-              className="mt-1 w-full rounded-lg border border-transparent px-1.5 py-0.5 -mx-1.5 text-[19px] font-semibold tracking-tight text-zinc-950 outline-none transition-colors hover:border-zinc-200 focus:border-zinc-300"
+              className="studio-plain -mx-1.5 mt-1 w-full rounded-lg border border-transparent px-1.5 py-0.5 text-[19px] font-semibold tracking-tight text-zinc-950 outline-none transition-colors hover:bg-zinc-100/70 focus:border-zinc-300 focus:bg-white focus:ring-2 focus:ring-zinc-900/5"
             />
           </div>
 
-          <button
-            type="button"
-            aria-label="Закрыть"
-            onClick={onClose}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {canDeleteDeals ? (
+              <div ref={actionsMenuRef} className="relative">
+                <button
+                  type="button"
+                  aria-label="Действия со сделкой"
+                  aria-haspopup="menu"
+                  aria-expanded={actionsMenuOpen}
+                  onClick={() => setActionsMenuOpen((prev) => !prev)}
+                  className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+                {actionsMenuOpen ? (
+                  <div
+                    role="menu"
+                    className="animate-in absolute right-0 z-30 mt-1.5 w-48 rounded-xl border border-zinc-200/90 bg-white p-1 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.2)]"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setActionsMenuOpen(false);
+                        setDeleteModalOpen(true);
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-zinc-700 transition-colors hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>Удалить сделку</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            <button
+              type="button"
+              aria-label="Закрыть"
+              disabled={deletingDeal}
+              onClick={onClose}
+              className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </header>
 
         {/* Плашка закрытой сделки и возврат в работу */}
@@ -998,129 +1115,140 @@ export function DealDrawer({
         </div>
 
         {/* Двухколоночный корпус Карточки 2.0 */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[330px_1fr] lg:overflow-hidden">
-          {/* Левая колонка: структура сделки, контакт, атрибуция */}
-          <div className="space-y-5 border-b border-zinc-200/80 p-5 lg:overflow-y-auto lg:border-b-0 lg:border-r">
-            <section>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                <span>Бюджет</span>
-              </p>
-              <div className="mt-2 flex items-center gap-2">
-                <input
-                  value={amount}
-                  inputMode="decimal"
-                  placeholder="0"
-                  onChange={(event) => setAmount(event.target.value)}
-                  onBlur={() => {
-                    const parsed = amount.trim()
-                      ? Number(amount.replace(/\s+/g, "").replace(",", "."))
-                      : 0;
-                    const nextAmount = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
-                    if (nextAmount === deal.amount) return;
-                    void onSaveDeal(deal.id, { amount: nextAmount }, (item) => ({
-                      ...item,
-                      amount: nextAmount,
-                    }));
-                  }}
-                  className="h-9 flex-1 rounded-xl border border-zinc-200 bg-white px-3 text-[14px] font-semibold text-zinc-950 outline-none"
-                />
-                <select
-                  aria-label="Валюта"
-                  value={currency}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setCurrency(next);
-                    void onSaveDeal(deal.id, { currency: next }, (item) => ({
-                      ...item,
-                      currency: next,
-                    }));
-                  }}
-                  className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[13px] font-medium text-zinc-900 outline-none"
-                >
-                  {CRM_CURRENCIES.map((code) => (
-                    <option key={code} value={code}>
-                      {code}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </section>
-
-            <section>
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  <span>Ответственный</span>
+        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[348px_1fr] lg:overflow-hidden">
+          {/* Левая колонка: спокойный Property List в стиле Linear / Attio */}
+          <div className="scrollbar-crm flex flex-col divide-y divide-zinc-200/60 border-b border-zinc-200/70 bg-zinc-50/55 lg:overflow-y-auto lg:border-b-0 lg:border-r">
+            {/* Бюджет и ответственный */}
+            <section className="space-y-4 px-6 py-5">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
+                  <span>Бюджет</span>
                 </p>
-                {actorId && canClaimUnassignedDeal({ crmScope, dealOwnerId: deal.ownerId }) ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const self = teamMembers.find((m) => m.userId === actorId) ?? null;
+                <div className="-mx-2 mt-1 flex items-center gap-1.5 rounded-xl border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
+                  <input
+                    value={amount}
+                    inputMode="decimal"
+                    placeholder="0"
+                    onChange={(event) => setAmount(event.target.value)}
+                    onBlur={() => {
+                      const parsed = amount.trim()
+                        ? Number(amount.replace(/\s+/g, "").replace(",", "."))
+                        : 0;
+                      const nextAmount = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+                      if (nextAmount === deal.amount) return;
+                      void onSaveDeal(deal.id, { amount: nextAmount }, (item) => ({
+                        ...item,
+                        amount: nextAmount,
+                      }));
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+                    }}
+                    className="studio-plain min-w-0 flex-1 border-0 bg-transparent text-[24px] font-semibold leading-none tracking-tight tabular-nums text-zinc-950 outline-none placeholder:text-zinc-300"
+                  />
+                  <select
+                    aria-label="Валюта"
+                    value={currency}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setCurrency(next);
+                      void onSaveDeal(deal.id, { currency: next }, (item) => ({
+                        ...item,
+                        currency: next,
+                      }));
+                    }}
+                    className="h-7 shrink-0 cursor-pointer rounded-lg border border-transparent bg-transparent px-1.5 text-[12.5px] font-medium text-zinc-500 outline-none transition hover:bg-zinc-200/60 hover:text-zinc-900"
+                  >
+                    {CRM_CURRENCIES.map((code) => (
+                      <option key={code} value={code}>
+                        {code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
+                    <span>Ответственный</span>
+                  </p>
+                  {actorId && canClaimUnassignedDeal({ crmScope, dealOwnerId: deal.ownerId }) ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const self = teamMembers.find((m) => m.userId === actorId) ?? null;
+                        void onSaveDeal(
+                          deal.id,
+                          { ownerId: actorId, ownerName: self?.name ?? null },
+                          (item) => ({
+                            ...item,
+                            ownerId: actorId,
+                            ownerName: self?.name ?? item.ownerName,
+                          }),
+                        );
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#cf0234] px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-[#b5022d]"
+                    >
+                      <UserCheck className="h-3 w-3" />
+                      <span>Взять в работу</span>
+                    </button>
+                  ) : null}
+                </div>
+                <div className="-mx-2 mt-1 flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
+                  <UserCheck className="h-[15px] w-[15px] shrink-0 text-zinc-400" />
+                  <select
+                    aria-label="Ответственный менеджер"
+                    value={deal.ownerId ?? ""}
+                    onChange={(e) => {
+                      const nextId = e.target.value || null;
+                      const member = teamMembers.find((m) => m.userId === nextId) ?? null;
                       void onSaveDeal(
                         deal.id,
-                        { ownerId: actorId, ownerName: self?.name ?? null },
-                        (item) => ({
-                          ...item,
-                          ownerId: actorId,
-                          ownerName: self?.name ?? item.ownerName,
-                        }),
+                        { ownerId: nextId, ownerName: member?.name ?? null },
+                        (item) => ({ ...item, ownerId: nextId, ownerName: member?.name ?? null }),
                       );
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#cf0234] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#b5022d]"
+                    className="h-7 w-full cursor-pointer border-0 bg-transparent text-[13.5px] font-medium text-zinc-900 outline-none"
                   >
-                    <UserCheck className="h-3 w-3" />
-                    <span>Взять в работу</span>
-                  </button>
-                ) : null}
-              </div>
-              <div className="mt-2 flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-2.5">
-                <UserCheck className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                <select
-                  aria-label="Ответственный менеджер"
-                  value={deal.ownerId ?? ""}
-                  onChange={(e) => {
-                    const nextId = e.target.value || null;
-                    const member = teamMembers.find((m) => m.userId === nextId) ?? null;
-                    void onSaveDeal(
-                      deal.id,
-                      { ownerId: nextId, ownerName: member?.name ?? null },
-                      (item) => ({ ...item, ownerId: nextId, ownerName: member?.name ?? null }),
-                    );
-                  }}
-                  className="h-9 w-full border-0 bg-transparent text-[13px] font-medium text-zinc-900 outline-none"
-                >
-                  <option value="">Не назначен</option>
-                  {teamMembers.map((m) => (
-                    <option key={m.userId} value={m.userId}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
+                    <option value="">Не назначен</option>
+                    {teamMembers.map((m) => (
+                      <option key={m.userId} value={m.userId}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </section>
 
-            <CustomFieldsEditor
-              definitions={dealFieldDefinitions}
-              values={deal.customFields}
-              onSavePatch={async (patch) => {
-                await onSaveDeal(
-                  deal.id,
-                  { customFields: patch },
-                  (item) => ({
-                    ...item,
-                    customFields: { ...item.customFields, ...patch },
-                  }),
-                );
-              }}
-            />
+            {dealFieldDefinitions.length > 0 ? (
+              <div className="px-6 py-4">
+                <CustomFieldsEditor
+                  definitions={dealFieldDefinitions}
+                  values={deal.customFields}
+                  onSavePatch={async (patch) => {
+                    await onSaveDeal(
+                      deal.id,
+                      { customFields: patch },
+                      (item) => ({
+                        ...item,
+                        customFields: { ...item.customFields, ...patch },
+                      }),
+                    );
+                  }}
+                />
+              </div>
+            ) : null}
 
-            <section className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+            {/* Контакт — чистый Property List без двойных рамок */}
+            <section className="space-y-3 px-6 py-5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
                   <span>Контакт</span>
                 </p>
                 {contactSaving ? (
-                  <span className="text-[11px] text-zinc-400">Сохранение…</span>
+                  <span className="text-[11px] text-zinc-400"><span>Сохранение…</span></span>
                 ) : null}
               </div>
 
@@ -1130,7 +1258,7 @@ export function DealDrawer({
                     <Lock className="h-3 w-3" />
                     <span>Лимит 10 бесплатных заявок исчерпан</span>
                   </span>
-                  <div className="space-y-1 select-none text-[13px] text-zinc-500 blur-[3.5px]" aria-hidden="true">
+                  <div className="select-none space-y-1 text-[13px] text-zinc-500 blur-[3.5px]" aria-hidden="true">
                     <p>+7 (999) 555-35-35</p>
                     <p>client@example.com</p>
                   </div>
@@ -1146,249 +1274,334 @@ export function DealDrawer({
                 </div>
               ) : (
                 <>
-                  <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3">
-                    <input
-                      value={contactName}
-                      placeholder="Имя клиента"
-                      onChange={(event) => setContactName(event.target.value)}
-                      onBlur={() => {
-                        if (contactName.trim() !== (deal.contact?.name ?? "")) {
-                          void commitContactField({ name: contactName.trim() });
-                        }
-                      }}
-                      className="h-8 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] font-medium text-zinc-950 outline-none"
-                    />
-                    <div className="group flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 focus-within:border-zinc-300">
-                      <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                  <div className="-mx-2 space-y-0.5">
+                    <label className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
+                      <User className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
+                      <input
+                        value={contactName}
+                        placeholder="Имя клиента"
+                        aria-label="Имя клиента"
+                        onChange={(event) => setContactName(event.target.value)}
+                        onBlur={() => {
+                          if (contactName.trim() !== (deal.contact?.name ?? "")) {
+                            void commitContactField({ name: contactName.trim() });
+                          }
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+                        }}
+                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] font-medium text-zinc-900 outline-none placeholder:text-zinc-400"
+                      />
+                    </label>
+
+                    <div className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
+                      <Phone className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
                       <input
                         value={contactPhone}
                         placeholder="Телефон"
+                        aria-label="Телефон"
                         onChange={(event) => setContactPhone(event.target.value)}
                         onBlur={() => {
                           if (contactPhone.trim() !== (deal.contact?.phone ?? "")) {
                             void commitContactField({ phone: contactPhone.trim() || null });
                           }
                         }}
-                        className="h-8 min-w-0 flex-1 border-0 bg-transparent text-[13px] text-zinc-900 outline-none"
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+                        }}
+                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] tabular-nums text-zinc-900 outline-none placeholder:text-zinc-400"
                       />
                       {contactPhone.trim() ? (
                         <button
                           type="button"
                           onMouseDown={(event) => event.preventDefault()}
                           onClick={() => void handleCopyPhone()}
-                          aria-label={copiedPhone ? "Номер скопирован" : "Скопировать номер"}
-                          title={copiedPhone ? "Скопировано" : "Скопировать номер"}
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] transition-all ${
+                          aria-label={copiedPhone ? "Телефон скопирован" : "Скопировать телефон"}
+                          title={copiedPhone ? "Скопировано" : "Скопировать"}
+                          className={`grid h-6 w-6 shrink-0 cursor-pointer place-items-center rounded-md transition-all ${
                             copiedPhone
-                              ? "bg-emerald-50 font-medium text-emerald-700 opacity-100"
-                              : "text-zinc-400 opacity-0 hover:bg-zinc-100 hover:text-zinc-800 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                              ? "bg-emerald-50 text-emerald-600 opacity-100"
+                              : "text-zinc-400 opacity-0 hover:bg-zinc-200/70 hover:text-zinc-800 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                           }`}
                         >
-                          {copiedPhone ? (
-                            <>
-                              <Check className="h-3.5 w-3.5 text-emerald-600" />
-                              <span>Скопировано</span>
-                            </>
-                          ) : (
-                            <Copy className="h-3.5 w-3.5" />
-                          )}
+                          {copiedPhone ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                         </button>
                       ) : null}
                     </div>
-                    <label className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5">
-                      <Mail className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+
+                    <div className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
+                      <Mail className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
                       <input
                         value={contactEmail}
                         placeholder="Email"
+                        aria-label="Email"
                         onChange={(event) => setContactEmail(event.target.value)}
                         onBlur={() => {
                           if (contactEmail.trim() !== (deal.contact?.email ?? "")) {
                             void commitContactField({ email: contactEmail.trim() || null });
                           }
                         }}
-                        className="h-8 w-full border-0 bg-transparent text-[13px] text-zinc-900 outline-none"
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+                        }}
+                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] text-zinc-900 outline-none placeholder:text-zinc-400"
                       />
-                    </label>
-                    <label className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5">
-                      <Building2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      {contactEmail.trim() ? (
+                        <button
+                          type="button"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => void handleCopyEmail()}
+                          aria-label={copiedEmail ? "Email скопирован" : "Скопировать email"}
+                          title={copiedEmail ? "Скопировано" : "Скопировать"}
+                          className={`grid h-6 w-6 shrink-0 cursor-pointer place-items-center rounded-md transition-all ${
+                            copiedEmail
+                              ? "bg-emerald-50 text-emerald-600 opacity-100"
+                              : "text-zinc-400 opacity-0 hover:bg-zinc-200/70 hover:text-zinc-800 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                          }`}
+                        >
+                          {copiedEmail ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                        </button>
+                      ) : null}
+                    </div>
+
+                    <label className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
+                      <Building2 className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
                       <input
                         value={contactCompany}
                         placeholder="Компания"
+                        aria-label="Компания"
                         onChange={(event) => setContactCompany(event.target.value)}
                         onBlur={() => {
                           if (contactCompany.trim() !== (deal.contact?.company ?? "")) {
                             void commitContactField({ company: contactCompany.trim() || null });
                           }
                         }}
-                        className="h-8 w-full border-0 bg-transparent text-[13px] text-zinc-900 outline-none"
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+                        }}
+                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] text-zinc-900 outline-none placeholder:text-zinc-400"
                       />
                     </label>
                   </div>
 
-                  {digits || telegramUrl || contactPhone ? (
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap gap-1.5">
-                        {contactPhone ? (
-                          telephonyEnabled ? (
-                            <button
-                              type="button"
-                              disabled={callingPhone}
-                              onClick={() => {
-                                setCallStatusMsg("");
-                                setCallingPhone(true);
-                                void crmFetch("/api/crm/telephony/call", {
-                                  method: "POST",
-                                  body: JSON.stringify({
-                                    phone: contactPhone,
-                                    dealId: deal.id,
-                                    contactId: deal.contactId,
-                                  }),
+                  {/* Единый ряд быстрых действий: Позвонить / WhatsApp / Telegram */}
+                  <div className="space-y-1.5 pt-1">
+                    <div className="grid grid-cols-3 gap-2">
+                      {contactPhone.trim() ? (
+                        telephonyEnabled ? (
+                          <button
+                            type="button"
+                            disabled={callingPhone}
+                            onClick={() => {
+                              setCallStatusMsg("");
+                              setCallingPhone(true);
+                              void crmFetch("/api/crm/telephony/call", {
+                                method: "POST",
+                                body: JSON.stringify({
+                                  phone: contactPhone,
+                                  dealId: deal.id,
+                                  contactId: deal.contactId,
+                                }),
+                              })
+                                .then(() => {
+                                  setCallStatusMsg("Исходящий вызов инициирован…");
+                                  bumpTimeline();
                                 })
-                                  .then(() => {
-                                    setCallStatusMsg("Исходящий вызов инициирован…");
-                                    bumpTimeline();
-                                  })
-                                  .catch((err) => {
-                                    setCallStatusMsg(
-                                      err instanceof Error ? err.message : "Не удалось позвонить.",
-                                    );
-                                  })
-                                  .finally(() => setCallingPhone(false));
-                              }}
-                              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#cf0234] px-2.5 text-[12px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-50"
-                            >
-                              <Phone className="h-3.5 w-3.5" />
-                              <span>{callingPhone ? "Набор…" : "Позвонить"}</span>
-                            </button>
-                          ) : (
-                            <a
-                              href={`tel:${contactPhone.replace(/\s+/g, "")}`}
-                              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-2.5 text-[12px] font-medium text-white hover:bg-zinc-800"
-                            >
-                              <Phone className="h-3.5 w-3.5" />
-                              <span>Позвонить</span>
-                            </a>
-                          )
-                        ) : null}
-                        {digits ? (
-                          <a
-                            href={`https://wa.me/${digits}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#25D366] px-2.5 text-[12px] font-medium text-white"
+                                .catch((err) => {
+                                  setCallStatusMsg(
+                                    err instanceof Error ? err.message : "Не удалось позвонить.",
+                                  );
+                                })
+                                .finally(() => setCallingPhone(false));
+                            }}
+                            className="flex h-9 min-w-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
                           >
-                            <MessageCircle className="h-3.5 w-3.5" />
-                            <span>WhatsApp</span>
-                          </a>
-                        ) : null}
-                        {telegramUrl ? (
+                            <Phone className="h-[14px] w-[14px] shrink-0 text-zinc-700" aria-hidden="true" />
+                            <span className="truncate">{callingPhone ? "Набор…" : "Звонок"}</span>
+                          </button>
+                        ) : (
                           <a
-                            href={telegramUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#229ED9] px-2.5 text-[12px] font-medium text-white"
+                            href={`tel:${contactPhone.replace(/\s+/g, "")}`}
+                            title="Позвонить"
+                            className="flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-zinc-300 hover:bg-zinc-50"
                           >
-                            <MessageCircle className="h-3.5 w-3.5" />
-                            <span>Telegram</span>
+                            <Phone className="h-[14px] w-[14px] shrink-0 text-zinc-700" aria-hidden="true" />
+                            <span className="truncate">Звонок</span>
                           </a>
-                        ) : null}
-                      </div>
-                      {callStatusMsg ? (
-                        <p className="text-[11.5px] text-zinc-600">
-                          <span>{callStatusMsg}</span>
-                        </p>
-                      ) : null}
+                        )
+                      ) : (
+                        <span
+                          title="Добавьте телефон, чтобы позвонить"
+                          className="pointer-events-none flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                        >
+                          <Phone className="h-[14px] w-[14px] shrink-0 text-zinc-700" aria-hidden="true" />
+                          <span className="truncate">Звонок</span>
+                        </span>
+                      )}
+
+                      {digits ? (
+                        <a
+                          href={`https://wa.me/${digits}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Написать в WhatsApp"
+                          className="flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-zinc-300 hover:bg-zinc-50"
+                        >
+                          <MessageCircle className="h-[14px] w-[14px] shrink-0 text-emerald-600" aria-hidden="true" />
+                          <span className="truncate">WhatsApp</span>
+                        </a>
+                      ) : (
+                        <span
+                          title="Добавьте телефон, чтобы открыть WhatsApp"
+                          className="pointer-events-none flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                        >
+                          <MessageCircle className="h-[14px] w-[14px] shrink-0 text-emerald-600" aria-hidden="true" />
+                          <span className="truncate">WhatsApp</span>
+                        </span>
+                      )}
+
+                      {telegramUrl ? (
+                        <a
+                          href={telegramUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Написать в Telegram"
+                          className="flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-zinc-300 hover:bg-zinc-50"
+                        >
+                          <Send className="h-[14px] w-[14px] shrink-0 text-sky-600" aria-hidden="true" />
+                          <span className="truncate">Telegram</span>
+                        </a>
+                      ) : (
+                        <span
+                          title="Добавьте телефон или @username Telegram"
+                          className="pointer-events-none flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                        >
+                          <Send className="h-[14px] w-[14px] shrink-0 text-sky-600" aria-hidden="true" />
+                          <span className="truncate">Telegram</span>
+                        </span>
+                      )}
                     </div>
-                  ) : null}
+                    {callStatusMsg ? (
+                      <p className="text-[11.5px] text-zinc-600">
+                        <span>{callStatusMsg}</span>
+                      </p>
+                    ) : null}
+                  </div>
                 </>
               )}
             </section>
 
-            <section>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+            {/* Теги */}
+            <section className="px-6 py-4">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
                 <span>Теги</span>
               </p>
-              <div className="mt-2 flex flex-wrap gap-1.5">
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                 {deal.tags.map((tag) => (
                   <span
                     key={tag}
-                    className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-[12px] text-zinc-800"
+                    className="group/tag inline-flex items-center gap-1 rounded-full bg-zinc-200/65 px-2.5 py-1 text-xs font-medium text-zinc-700 transition hover:bg-zinc-200"
                   >
                     <span>{tag}</span>
                     <button
                       type="button"
+                      aria-label={`Удалить тег ${tag}`}
                       onClick={() => removeTag(tag)}
-                      className="text-zinc-400 hover:text-[#cf0234]"
+                      className="cursor-pointer rounded-full text-zinc-400 opacity-70 transition hover:text-zinc-900 group-hover/tag:opacity-100"
                     >
                       <X className="h-3 w-3" />
                     </button>
                   </span>
                 ))}
-              </div>
-              <div className="mt-2 flex gap-1.5">
-                <input
-                  value={tagDraft}
-                  placeholder="Добавить тег…"
-                  onChange={(event) => setTagDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      addTag();
-                    }
-                  }}
-                  className="h-8 flex-1 rounded-lg border border-zinc-200 px-2.5 text-[12.5px] outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={addTag}
-                  className="grid h-8 w-8 place-items-center rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-100"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
+
+                {tagInputOpen ? (
+                  <input
+                    ref={tagInputRef}
+                    value={tagDraft}
+                    maxLength={40}
+                    placeholder="Название…"
+                    onChange={(event) => setTagDraft(event.target.value)}
+                    onBlur={addTag}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        addTag();
+                      } else if (event.key === "Escape") {
+                        event.stopPropagation();
+                        setTagDraft("");
+                        setTagInputOpen(false);
+                      }
+                    }}
+                    className="h-7 w-28 rounded-full border border-zinc-300 bg-white px-2.5 text-xs text-zinc-900 outline-none placeholder:text-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setTagInputOpen(true)}
+                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-dashed border-zinc-300/90 px-2.5 text-xs font-medium text-zinc-500 transition hover:border-zinc-400 hover:bg-white hover:text-zinc-900"
+                  >
+                    <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>Добавить тег</span>
+                  </button>
+                )}
               </div>
             </section>
 
+            {/* Аккордеон: Ответы формы / квиза */}
             {hasFormAnswers ? (
-              <section className="rounded-xl border border-zinc-200/80">
+              <section>
                 <button
                   type="button"
+                  aria-expanded={answersOpen}
                   onClick={() => setAnswersOpen((prev) => !prev)}
-                  className="flex w-full items-center justify-between px-3 py-2.5 text-left text-[12.5px] font-medium text-zinc-800"
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 px-6 py-3.5 text-left transition-colors hover:bg-zinc-100/80"
                 >
-                  <span>Ответы формы / квиза</span>
-                  {answersOpen ? (
-                    <ChevronUp className="h-4 w-4 text-zinc-400" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 text-zinc-400" />
-                  )}
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-[12.5px] font-medium text-zinc-800">
+                      Ответы формы / квиза
+                    </span>
+                    <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-zinc-200/70 px-1.5 text-[10.5px] font-semibold tabular-nums text-zinc-600">
+                      {answersCount}
+                    </span>
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-150 ${answersOpen ? "rotate-180" : ""}`}
+                    aria-hidden="true"
+                  />
                 </button>
                 {answersOpen ? (
-                  <div className="space-y-2.5 border-t border-zinc-100 px-3 py-2.5 text-[12px] text-zinc-700">
+                  <div className="space-y-3 px-6 pb-5 pt-1">
                     {deal.answers.eventReason ? (
                       <div>
-                        <p className="text-[11px] text-zinc-400">Причина передачи</p>
-                        <p className="font-medium text-zinc-900">{deal.answers.eventReason}</p>
+                        <p className="text-xs text-zinc-500"><span>Причина передачи</span></p>
+                        <p className="mt-0.5 break-words text-[13px] font-medium text-zinc-900">
+                          {deal.answers.eventReason}
+                        </p>
                       </div>
                     ) : null}
                     {deal.answers.resultText ? (
                       <div>
-                        <p className="text-[11px] text-zinc-400">Итог расчёта</p>
-                        <p className="whitespace-pre-wrap">{deal.answers.resultText}</p>
+                        <p className="text-xs text-zinc-500"><span>Итог расчёта</span></p>
+                        <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] font-medium text-zinc-900">
+                          {deal.answers.resultText}
+                        </p>
                       </div>
                     ) : null}
                     {answerItems.map((item, idx) => (
                       <div key={`${item.questionId}-${idx}`}>
-                        <p className="text-[11px] text-zinc-400">{item.questionTitle || "Вопрос"}</p>
-                        <p className="text-zinc-900">{item.answerText || "—"}</p>
+                        <p className="text-xs text-zinc-500">{item.questionTitle || "Вопрос"}</p>
+                        <p className="mt-0.5 break-words text-[13px] font-medium text-zinc-900">
+                          {item.answerText || "—"}
+                        </p>
                         {item.fileUrl ? (
                           <a
                             href={item.fileUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="mt-1 inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#cf0234]"
+                            className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-[#cf0234] hover:underline"
                           >
-                            <FileText className="h-3 w-3" />
-                            <span>{item.fileName || "Файл"}</span>
+                            <FileText className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{item.fileName || "Файл"}</span>
                           </a>
                         ) : null}
                       </div>
@@ -1396,8 +1609,10 @@ export function DealDrawer({
                     {answerItems.length === 0 &&
                       extractedEntries.map(([key, value]) => (
                         <div key={key}>
-                          <p className="text-[11px] text-zinc-400">{key}</p>
-                          <p className="text-zinc-900">{value}</p>
+                          <p className="text-xs text-zinc-500">{key}</p>
+                          <p className="mt-0.5 break-words text-[13px] font-medium text-zinc-900">
+                            {value}
+                          </p>
                         </div>
                       ))}
                   </div>
@@ -1405,28 +1620,38 @@ export function DealDrawer({
               </section>
             ) : null}
 
-            <section className="rounded-xl border border-zinc-200/80">
+            {/* Аккордеон: Источник и UTM */}
+            <section>
               <button
                 type="button"
+                aria-expanded={attributionOpen}
                 onClick={() => setAttributionOpen((prev) => !prev)}
-                className="flex w-full items-center justify-between px-3 py-2.5 text-left text-[12.5px] font-medium text-zinc-800"
+                className="flex w-full cursor-pointer items-center justify-between gap-2 px-6 py-3.5 text-left transition-colors hover:bg-zinc-100/80"
               >
-                <span>Источник и UTM</span>
-                {attributionOpen ? (
-                  <ChevronUp className="h-4 w-4 text-zinc-400" />
-                ) : (
-                  <ChevronDown className="h-4 w-4 text-zinc-400" />
-                )}
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-[12.5px] font-medium text-zinc-800">
+                    Источник и UTM
+                  </span>
+                  {attributionCount > 0 ? (
+                    <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-zinc-200/70 px-1.5 text-[10.5px] font-semibold tabular-nums text-zinc-600">
+                      {attributionCount}
+                    </span>
+                  ) : null}
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-150 ${attributionOpen ? "rotate-180" : ""}`}
+                  aria-hidden="true"
+                />
               </button>
               {attributionOpen ? (
-                <div className="space-y-1.5 border-t border-zinc-100 px-3 py-2.5 text-[12px] text-zinc-600">
-                  <p>
-                    <span className="text-zinc-400">Источник: </span>
-                    <span>
+                <div className="space-y-2 px-6 pb-5 pt-1 text-xs">
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="shrink-0 text-zinc-500"><span>Источник</span></span>
+                    <span className="min-w-0 break-all text-right font-medium text-zinc-900">
                       {deal.answers.siteId ? (
                         <Link
                           href={`/funnels/${deal.answers.siteId}`}
-                          className="font-medium text-zinc-900 underline-offset-2 hover:underline"
+                          className="underline-offset-2 hover:underline"
                         >
                           {deal.sourceLabel || src.label}
                         </Link>
@@ -1434,63 +1659,37 @@ export function DealDrawer({
                         deal.sourceLabel || src.label
                       )}
                     </span>
-                  </p>
+                  </div>
                   {deal.answers.bonusTitle ? (
-                    <p>
-                      <span className="text-zinc-400">Бонус: </span>
-                      <span>{deal.answers.bonusTitle}</span>
-                    </p>
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="shrink-0 text-zinc-500"><span>Бонус</span></span>
+                      <span className="min-w-0 break-words text-right font-medium text-zinc-900">
+                        {deal.answers.bonusTitle}
+                      </span>
+                    </div>
                   ) : null}
                   {deal.answers.pageUrl ? (
-                    <p className="truncate">
-                      <span className="text-zinc-400">Страница: </span>
-                      <span>{deal.answers.pageUrl}</span>
-                    </p>
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="shrink-0 text-zinc-500"><span>Страница</span></span>
+                      <span className="min-w-0 break-all text-right font-medium text-zinc-800">
+                        {deal.answers.pageUrl}
+                      </span>
+                    </div>
                   ) : null}
                   {utmEntries.map(([key, value]) => (
-                    <p key={key}>
-                      <span className="text-zinc-400">{key}: </span>
-                      <span>{value}</span>
-                    </p>
+                    <div key={key} className="flex items-start justify-between gap-3">
+                      <span className="shrink-0 font-mono text-[11px] text-zinc-500">{key}</span>
+                      <span className="min-w-0 break-all text-right font-medium text-zinc-900">
+                        {value}
+                      </span>
+                    </div>
                   ))}
-                  {utmEntries.length === 0 && !deal.answers.pageUrl && !deal.answers.bonusTitle ? (
-                    <p className="text-zinc-400">UTM-метки отсутствуют.</p>
+                  {attributionCount === 0 ? (
+                    <p className="text-zinc-400"><span>UTM-метки отсутствуют.</span></p>
                   ) : null}
                 </div>
               ) : null}
             </section>
-
-            {canDeleteDeals ? (
-              <div className="pt-1">
-                {confirmDelete ? (
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => void onDeleteDeal(deal.id)}
-                      className="rounded-lg bg-[#cf0234] px-3 py-1.5 text-[12.5px] font-medium text-white"
-                    >
-                      <span>Подтвердить удаление</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDelete(false)}
-                      className="text-[12.5px] text-zinc-500"
-                    >
-                      <span>Отмена</span>
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(true)}
-                    className="inline-flex items-center gap-1.5 text-[12.5px] text-zinc-400 hover:text-[#cf0234]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>Удалить сделку</span>
-                  </button>
-                )}
-              </div>
-            ) : null}
           </div>
 
           {/* Правая колонка: единый таймлайн событий + док-бар задач + мультимодальный композер */}
@@ -1568,6 +1767,17 @@ export function DealDrawer({
           </div>
         </div>
       </aside>
+
+      {deleteModalOpen ? (
+        <DeleteDealModal
+          dealTitle={deal.title}
+          deleting={deletingDeal}
+          onCancel={() => {
+            if (!deletingDeal) setDeleteModalOpen(false);
+          }}
+          onConfirm={() => void handleConfirmDeleteDeal()}
+        />
+      ) : null}
 
       {completingTask ? (
         <TaskCompleteModal

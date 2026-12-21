@@ -420,17 +420,76 @@ export function DealsView({
   );
 
   async function handleDeleteDeal(dealId: string) {
-    const previousDeals = deals;
+    const target =
+      deals.find((d) => d.id === dealId) ??
+      (openDealOverride?.id === dealId ? openDealOverride : null);
+
+    await crmFetch(`/api/crm/deals/${dealId}`, { method: "DELETE" });
+
     setDeals((curr) => curr.filter((d) => d.id !== dealId));
+
+    if (target) {
+      const targetStage = activePipeline?.stages.find((s) => s.id === target.stageId) ?? null;
+      const firstActiveStageId =
+        activePipeline?.stages.find((s) => s.stageType === "active")?.id ?? null;
+
+      setStageStats((curr) => {
+        const stat = curr[target.stageId];
+        if (!stat) return curr;
+        return {
+          ...curr,
+          [target.stageId]: {
+            count: Math.max(0, stat.count - 1),
+            totalAmount: Math.max(
+              0,
+              Math.round((stat.totalAmount - target.amount) * 100) / 100,
+            ),
+          },
+        };
+      });
+
+      setKpi((curr) => {
+        const next = { ...curr };
+        if (targetStage?.stageType === "won") {
+          next.wonCount = Math.max(0, next.wonCount - 1);
+          next.wonAmount = Math.max(
+            0,
+            Math.round((next.wonAmount - target.amount) * 100) / 100,
+          );
+        } else if (targetStage?.stageType === "lost") {
+          next.lostCount = Math.max(0, next.lostCount - 1);
+        } else {
+          next.totalActiveCount = Math.max(0, next.totalActiveCount - 1);
+          next.totalActiveAmount = Math.max(
+            0,
+            Math.round((next.totalActiveAmount - target.amount) * 100) / 100,
+          );
+          if (firstActiveStageId && target.stageId === firstActiveStageId) {
+            next.newCount = Math.max(0, next.newCount - 1);
+          } else {
+            next.inProgressCount = Math.max(0, next.inProgressCount - 1);
+          }
+        }
+        return next;
+      });
+
+      setStatusCounts((curr) => {
+        const next = { ...curr };
+        if (targetStage?.stageType === "won") {
+          next.won = Math.max(0, next.won - 1);
+        } else if (targetStage?.stageType === "lost") {
+          next.lost = Math.max(0, next.lost - 1);
+        } else {
+          next.open = Math.max(0, next.open - 1);
+        }
+        return next;
+      });
+    }
+
     setOpenDealId(null);
     setOpenDealOverride(null);
-    try {
-      await crmFetch(`/api/crm/deals/${dealId}`, { method: "DELETE" });
-      void loadDeals(0, false);
-    } catch (err) {
-      setDeals(previousDeals);
-      setError(err instanceof Error ? err.message : "Не удалось удалить сделку.");
-    }
+    onTasksChanged?.();
+    void loadDeals(0, false);
   }
 
   function handleContactUpdated(contact: CrmContact) {

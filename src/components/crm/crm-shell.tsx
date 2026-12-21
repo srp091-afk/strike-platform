@@ -428,6 +428,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           onDeleteDeal={async (dealId) => {
             await crmFetch(`/api/crm/deals/${dealId}`, { method: "DELETE" });
             setLinkedOpenDeal(null);
+            refreshOverdueCount();
             setRefreshNonce((n) => n + 1);
           }}
           onContactUpdated={(contact) => {
