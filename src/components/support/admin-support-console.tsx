@@ -15,12 +15,14 @@ import {
   RefreshCw,
   Send,
   Settings2,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { SitesQuotaPanel } from "@/components/admin/sites-quota-panel";
 import { IconSwitch } from "@/components/sites/studio-controls";
 import { SupportMarkdown } from "@/components/support/support-markdown";
 import { toast } from "@/components/ui/toaster";
@@ -39,7 +41,7 @@ import {
 } from "@/lib/support/pure";
 import { cn } from "@/lib/utils";
 
-type AdminTab = "agent" | "settings" | "tickets";
+type AdminTab = "agent" | "settings" | "tickets" | "sites";
 
 type AdminAgentState = {
   id: string;
@@ -113,7 +115,10 @@ export function AdminSupportConsole() {
   const initialTabParam = searchParams.get("tab");
   const initialTicketParam = searchParams.get("ticket");
   const initialTab: AdminTab =
-    initialTabParam === "tickets" || initialTabParam === "settings" || initialTabParam === "agent"
+    initialTabParam === "tickets" ||
+    initialTabParam === "settings" ||
+    initialTabParam === "agent" ||
+    initialTabParam === "sites"
       ? initialTabParam
       : "agent";
   const routeQueryKey = `${initialTabParam ?? ""}:${initialTicketParam ?? ""}`;
@@ -172,7 +177,12 @@ export function AdminSupportConsole() {
 
   if (routeQueryKey !== syncedRouteKey) {
     setSyncedRouteKey(routeQueryKey);
-    if (initialTabParam === "tickets" || initialTabParam === "settings" || initialTabParam === "agent") {
+    if (
+      initialTabParam === "tickets" ||
+      initialTabParam === "settings" ||
+      initialTabParam === "agent" ||
+      initialTabParam === "sites"
+    ) {
       setTab(initialTabParam);
     }
     if (initialTicketParam) {
@@ -825,7 +835,24 @@ export function AdminSupportConsole() {
             </span>
           ) : null}
         </button>
+
+        <button
+          type="button"
+          onClick={() => setTab("sites")}
+          className={cn(
+            "inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-[13px] font-medium transition-colors",
+            tab === "sites"
+              ? "border-[#111113] bg-[#111113] text-[#ffffff]"
+              : "border-[#e4e4e7] bg-[#ffffff] text-[#52525b] hover:border-[#d4d4d8] hover:text-[#111113]",
+          )}
+        >
+          <SlidersHorizontal className="size-4" strokeWidth={1.75} />
+          <span>Квоты сайтов</span>
+        </button>
       </div>
+
+      {/* TAB 4: SITES QUOTAS & TEMP ACCESS */}
+      {tab === "sites" ? <SitesQuotaPanel /> : null}
 
       {/* TAB 1: AI AGENT & KNOWLEDGE BASE */}
       {tab === "agent" ? (
