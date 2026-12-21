@@ -121,7 +121,7 @@ export function renderTelegramNotice(template: string, lead: {
     email: lead.email,
     messenger: lead.messenger,
     answers: formatAnswers(lead.answers),
-    bonus: lead.bonus,
+    bonus: lead.bonus.trim(),
     crm_url: `https://strikeplatform.io/crm?siteId=${lead.siteId}`,
   };
   const rows = source.split("\n");

@@ -59,6 +59,57 @@ export function shouldShowDeliveryFields(gifts: { showOnThankYou: boolean; items
   return gifts.showOnThankYou === true && gifts.items.length > 0;
 }
 
+export const MAX_SUBMITTED_BONUS_LENGTH = 240;
+
+export type BonusConfigLike = {
+  enabled?: boolean;
+  showOnStart?: boolean;
+  showInProgress?: boolean;
+  showOnContact?: boolean;
+  showOnThankYou?: boolean;
+  items?: readonly { title?: unknown }[] | null;
+};
+
+export type BonusSchemaLike = {
+  giftsConfig?: BonusConfigLike | null;
+  gifts?: BonusConfigLike | null;
+  leadScreen?: { bonusText?: string } | null;
+  bonus?: unknown;
+  discount?: unknown;
+  leadMagnet?: unknown;
+};
+
+function activeBonusTitles(gifts: BonusConfigLike | null | undefined): string[] {
+  if (!gifts || !Array.isArray(gifts.items)) return [];
+  return gifts.items
+    .map((item) => (typeof item?.title === "string" ? item.title.trim() : ""))
+    .filter(Boolean);
+}
+
+/** Проверяет, активен ли блок бонусов и действительно ли есть хотя бы один видимый бонус. */
+export function isBonusActive(schema: BonusSchemaLike | null | undefined): boolean {
+  const gifts = schema?.giftsConfig ?? schema?.gifts;
+  if (!gifts || gifts.enabled === false) return false;
+  const hasVisiblePlacement =
+    gifts.showOnStart === true ||
+    gifts.showInProgress === true ||
+    gifts.showOnContact === true ||
+    gifts.showOnThankYou === true;
+  if (!hasVisiblePlacement) return false;
+  return activeBonusTitles(gifts).length > 0;
+}
+
+/** Возвращает строку бонуса только если бонусы включены, показаны посетителю и содержат непустые пункты. */
+export function resolveSubmittedBonus(
+  schema: BonusSchemaLike | null | undefined,
+  _runtimeBonus?: string | null,
+): string {
+  void _runtimeBonus;
+  if (!isBonusActive(schema)) return "";
+  const gifts = schema?.giftsConfig ?? schema?.gifts;
+  return activeBonusTitles(gifts).join(", ").slice(0, MAX_SUBMITTED_BONUS_LENGTH);
+}
+
 const ALLOWED_PROTOCOLS = new Set(["https:", "http:", "tel:", "mailto:"]);
 
 export function sanitizeExternalUrl(raw: string | null | undefined): string | null {

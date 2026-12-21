@@ -9,6 +9,7 @@ import { normalizeAnswers } from "@/lib/crm/leads";
 import { deliverLockedSiteLeadTeaser, deliverSiteLead } from "@/lib/sites/lead-delivery";
 import { computeQuizResult, type QuizAnswerInput } from "@/lib/sites/quiz-calculator";
 import { parseQuizSchema } from "@/lib/sites/quiz-schema";
+import { resolveSubmittedBonus } from "@/lib/sites/thank-you";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function POST(request: Request) {
@@ -30,6 +31,7 @@ export async function POST(request: Request) {
   }
   const ownerId = String(site.data.user_id ?? "");
   const schema = parseQuizSchema(site.data.published_schema);
+  const resolvedBonus = resolveSubmittedBonus(schema, text(body?.bonusTitle));
   const calculated = schema.resultPreview.enabled ? computeQuizResult(schema, answerMap(schema, answers)) : null;
   const payload = {
     site_id: siteId,
@@ -43,7 +45,7 @@ export async function POST(request: Request) {
     contact_email: email || null,
     preferred_messenger: messenger,
     answers,
-    bonus_title: text(body?.bonusTitle).slice(0, 240) || null,
+    bonus_title: resolvedBonus || null,
     page_url: text(body?.pageUrl).slice(0, 500) || null,
     utm_params: object(body?.utm),
     updated_at: new Date().toISOString(),
@@ -85,7 +87,7 @@ export async function POST(request: Request) {
     email,
     messenger: messenger ?? "",
     answers,
-    bonus: text(body?.bonusTitle).slice(0, 240),
+    bonus: resolvedBonus,
     utm: {
       utm_source: text(utm.utm_source),
       utm_medium: text(utm.utm_medium),

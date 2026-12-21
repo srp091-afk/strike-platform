@@ -33,6 +33,7 @@ import {
   formatRedirectCountdown,
   formatRedirectEditorPreview,
   getThankYouStrings,
+  resolveSubmittedBonus,
   sanitizeExternalUrl,
   type ThankYouActionIconKey,
 } from "@/lib/sites/thank-you";
@@ -268,7 +269,7 @@ export function QuizRunner({
         };
       }),
       result: schema.calculator.enabled ? { label: schema.calculator.label, amount: estimate, currency: schema.calculator.currency } : null,
-      bonusTitle: schema.giftsConfig.items.map((item) => item.title.trim()).filter(Boolean).join(", "),
+      bonusTitle: resolveSubmittedBonus(schema),
       pageUrl: window.location.href,
       utm: readUtm(),
       referrer: document.referrer,

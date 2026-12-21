@@ -739,11 +739,12 @@ function readGifts(value: unknown, bonusBadge: string, language: SiteLanguage = 
   if (items.length === 0 && bonusBadge.trim()) {
     items.push(gift("legacy-bonus", "discount", bonusBadge.trim().slice(0, 120), "", dict.openAction));
   }
+  const explicitlyDisabled = record.enabled === false;
   const channel = record.deliveryChannel === "messenger" || record.deliveryChannel === "email" ? record.deliveryChannel : "page";
   return {
-    showOnStart: record.showOnStart !== false,
-    showInProgress: record.showInProgress !== false,
-    showOnThankYou: record.showOnThankYou !== false,
+    showOnStart: !explicitlyDisabled && record.showOnStart !== false,
+    showInProgress: !explicitlyDisabled && record.showInProgress !== false,
+    showOnThankYou: !explicitlyDisabled && record.showOnThankYou !== false,
     sectionLabel: text(record.sectionLabel, dict.bonusSectionLabel).slice(0, 60),
     deliveryChannel: channel,
     messengerUrl: text(record.messengerUrl, "").slice(0, 300) || null,
