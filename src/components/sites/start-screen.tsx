@@ -327,10 +327,13 @@ function Copy({
     onSchemaChange?.((current) => ({ ...current, giftsConfig: updater(current.giftsConfig) }));
   }
 
+  const isRatingTrust = start.trustBadgeVariant === "rating";
   const trust = trustVisible(start, editable) ? (
     <TrustBadge
       start={start}
       theme={theme}
+      align={align}
+      position={start.trustBadgePosition}
       editable={editable}
       onPrimaryChange={(primaryText) => patchStart((s) => ({ ...s, trustBadge: { ...s.trustBadge, primaryText } }))}
       onSecondaryChange={(secondaryText) => patchStart((s) => ({ ...s, trustBadge: { ...s.trustBadge, secondaryText } }))}
@@ -344,23 +347,38 @@ function Copy({
   return (
     <div className={`min-w-0 max-w-full ${centered ? "text-center" : "text-left"}`} style={{ color: tone.fg }}>
       {brandVisible || (trust && trustOnTop) ? (
-        <div className={`mb-4 flex min-w-0 max-w-full flex-wrap items-center gap-3 ${centered ? "justify-center" : ""}`}>
-          {brandVisible ? (
-            <BrandMark
-              start={start}
-              theme={theme}
-              siteTitle={siteTitle}
-              editable={editable}
-              onNameChange={(name) => patchStart((s) => ({ ...s, brand: { ...s.brand, name } }))}
-            />
-          ) : null}
-          {trust && trustOnTop ? (
-            <>
-              {brandVisible ? <span className="h-3 w-px shrink-0" style={{ background: tone.line }} aria-hidden /> : null}
-              {trust}
-            </>
-          ) : null}
-        </div>
+        isRatingTrust && trust && trustOnTop ? (
+          <div className={`mb-3.5 flex min-w-0 max-w-full flex-col gap-2.5 ${centered ? "items-center" : "items-start"}`}>
+            {brandVisible ? (
+              <BrandMark
+                start={start}
+                theme={theme}
+                siteTitle={siteTitle}
+                editable={editable}
+                onNameChange={(name) => patchStart((s) => ({ ...s, brand: { ...s.brand, name } }))}
+              />
+            ) : null}
+            {trust}
+          </div>
+        ) : (
+          <div className={`mb-4 flex min-w-0 max-w-full flex-wrap items-center gap-3 ${centered ? "justify-center" : ""}`}>
+            {brandVisible ? (
+              <BrandMark
+                start={start}
+                theme={theme}
+                siteTitle={siteTitle}
+                editable={editable}
+                onNameChange={(name) => patchStart((s) => ({ ...s, brand: { ...s.brand, name } }))}
+              />
+            ) : null}
+            {trust && trustOnTop ? (
+              <>
+                {brandVisible ? <span className="h-3 w-px shrink-0" style={{ background: tone.line }} aria-hidden /> : null}
+                {trust}
+              </>
+            ) : null}
+          </div>
+        )
       ) : null}
       {start.eyebrow.show && (start.eyebrow.text || editable) ? (
         <p className="inline-flex max-w-full rounded-full px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.16em]" style={{ color: tone.fg, border: `1px solid ${tone.line}` }}>
@@ -471,7 +489,11 @@ function Copy({
           />
         </p>
       ) : null}
-      {trust && !trustOnTop ? <div className={`mt-5 flex min-w-0 max-w-full ${centered ? "justify-center" : ""}`}>{trust}</div> : null}
+      {trust && !trustOnTop ? (
+        <div className={`${isRatingTrust ? "mt-6 pt-1.5" : "mt-5"} flex min-w-0 max-w-full ${centered ? "justify-center" : ""}`}>
+          {trust}
+        </div>
+      ) : null}
       {gifts.length > 1 || (gifts.length === 1 && centered) ? (
         <div className={`mt-3 min-w-0 ${compact || editorial ? "grid gap-2 @min-[1200px]/stage:grid-cols-2" : gifts.length > 2 ? "grid grid-cols-3 gap-2" : "grid grid-cols-2 gap-2"}`}>
           {gifts.map((gift) => (
@@ -547,6 +569,8 @@ function trustVisible(start: QuizSchema["startScreen"], editable = false) {
 function TrustBadge({
   start,
   theme,
+  align = "left",
+  position = "below_cta",
   editable = false,
   onPrimaryChange,
   onSecondaryChange,
@@ -554,6 +578,8 @@ function TrustBadge({
 }: {
   start: QuizSchema["startScreen"];
   theme: ThemeConfig;
+  align?: "left" | "center";
+  position?: QuizSchema["startScreen"]["trustBadgePosition"];
   editable?: boolean;
   onPrimaryChange?: (next: string) => void;
   onSecondaryChange?: (next: string) => void;
@@ -562,25 +588,70 @@ function TrustBadge({
   const tone = startInk(theme);
   const variant = start.trustBadgeVariant;
   const secondary = start.trustBadge.secondaryText ?? "";
-  return (
-    <div className="inline-flex min-w-0 max-w-full items-center gap-2.5">
-      {variant === "avatars" || variant === "brands" ? <FaceStack start={start} theme={theme} kind={variant} /> : null}
-      {variant === "rating" ? <RatingStars /> : null}
-      {variant === "dot" ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: "#34D399", boxShadow: "0 0 0 4px rgba(52,211,153,0.22)" }} /> : null}
-      <span className="min-w-0 break-words text-left">
-        <span className="block break-words text-[13px] font-medium leading-[1.35]" style={{ color: tone.fg }}>
-          {variant === "rating" ? (
+  if (variant === "rating") {
+    const centered = align === "center";
+    const isTop = position === "top_header";
+    const ratingValue = (start.trustBadgeRating ?? "").trim();
+    const primary = start.trustBadge.primaryText;
+    return (
+      <div className={`flex w-full min-w-0 max-w-full flex-col ${centered ? "items-center text-center" : "items-start text-start"}`}>
+        <div className="inline-flex max-w-full items-center gap-2">
+          <RatingStars size={14} />
+          {ratingValue ? (
             <InlineEditableText
               inline
               editable={editable}
-              value={start.trustBadgeRating || "4.9"}
+              value={start.trustBadgeRating}
               maxLength={8}
               placeholder="4.9"
               ariaLabel="Рейтинг"
               onChange={onRatingChange}
-              className="mr-1.5 font-semibold"
+              className="text-sm font-semibold tabular-nums leading-none"
+              style={{ color: tone.headline }}
             />
           ) : null}
+        </div>
+        {primary || editable ? (
+          <span
+            className={`${isTop ? "mt-1" : "mt-1.5"} block w-full min-w-0 break-words text-sm font-medium leading-snug`}
+            style={{ color: tone.fg }}
+          >
+            <InlineEditableText
+              multiline
+              editable={editable}
+              value={primary}
+              placeholder="Основная строка бейджа..."
+              ariaLabel="Основная строка бейджа доверия"
+              renderDisplay={(val) => <Marks text={val} />}
+              onChange={onPrimaryChange}
+            />
+          </span>
+        ) : null}
+        {secondary || editable ? (
+          <span
+            className="mt-0.5 block w-full min-w-0 break-words text-xs leading-snug"
+            style={{ color: tone.muted }}
+          >
+            <InlineEditableText
+              multiline
+              editable={editable}
+              value={secondary}
+              placeholder="Вторая строка..."
+              ariaLabel="Вторая строка бейджа доверия"
+              renderDisplay={(val) => <Marks text={val} />}
+              onChange={onSecondaryChange}
+            />
+          </span>
+        ) : null}
+      </div>
+    );
+  }
+  return (
+    <div className="inline-flex min-w-0 max-w-full items-center gap-2.5">
+      {variant === "avatars" || variant === "brands" ? <FaceStack start={start} theme={theme} kind={variant} /> : null}
+      {variant === "dot" ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: "#34D399", boxShadow: "0 0 0 4px rgba(52,211,153,0.22)" }} /> : null}
+      <span className="min-w-0 break-words text-left">
+        <span className="block break-words text-[13px] font-medium leading-[1.35]" style={{ color: tone.fg }}>
           <InlineEditableText
             inline
             editable={editable}
@@ -609,10 +680,10 @@ function TrustBadge({
   );
 }
 
-function RatingStars() {
+function RatingStars({ size = 14 }: { size?: number }) {
   return (
     <span className="inline-flex shrink-0 items-center gap-0.5" aria-hidden>
-      {Array.from({ length: 5 }, (_, index) => <Star key={index} size={13} fill="#F5B301" color="#F5B301" strokeWidth={0} />)}
+      {Array.from({ length: 5 }, (_, index) => <Star key={index} size={size} fill="#F5B301" color="#F5B301" strokeWidth={0} className="shrink-0" />)}
     </span>
   );
 }
