@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { adaptContactCta, defaultMessengerOptions, resolveMessengerOptions, sameMessengerOptions } from "@/lib/sites/contact-channels";
+import { getContactFormCopy } from "@/lib/sites/contact-form-copy";
 import { clearStaleThankYouParam, trackLeadConversion } from "@/lib/sites/conversion-tracking";
 import {
   formatLocalizedBytes,
@@ -20,7 +21,7 @@ import { computeQuizResult } from "@/lib/sites/quiz-calculator";
 import { CalculationLoader, ResultPreviewCard } from "@/components/sites/result-preview";
 import { ConsultantHost, ExpertSign, noteTone, resolveConsultant } from "@/components/sites/step-consultant";
 import { answerAcceptAttribute, answerFileSpec, answerFormatLine, ANSWER_FILE_LIMIT } from "@/lib/sites/answer-files";
-import { ArrowLeft, Calendar, Check, FileText, Gift, Loader2, Lock, UploadCloud, X } from "lucide-react";
+import { AlertCircle, ArrowLeft, Calendar, Check, FileText, Gift, Loader2, Lock, UploadCloud, X } from "lucide-react";
 
 import { resolveContactChannelIcon, type ContactChannelIconKey } from "@/lib/sites/contact-channel-icons";
 import { consultantPortrait } from "@/lib/sites/ai-avatars";
@@ -49,6 +50,8 @@ import { parseInlineSegments } from "@/lib/sites/rich-text";
 
 type AnswerFile = { url: string; name: string; size: number; mimeType: string };
 type Answer = { optionIds: string[]; text: string; value: number; file?: AnswerFile };
+type ContactFieldKey = "name" | "phone" | "email";
+type ContactFieldErrors = Partial<Record<ContactFieldKey, string>>;
 
 export function QuizRunner({
   schema,
@@ -113,7 +116,12 @@ export function QuizRunner({
   const channels = useMemo(() => resolveMessengerOptions(schema.leadScreen, language), [schema.leadScreen, language]);
   const channelPicked = useRef(false);
   const [messenger, setMessenger] = useState(channels[0]?.id ?? "");
-  const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<ContactFieldErrors>({});
+  const [submitError, setSubmitError] = useState("");
+  const [shakeField, setShakeField] = useState<ContactFieldKey | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ field: ContactFieldKey; nonce: number } | null>(null);
+  const focusNonceRef = useRef(0);
+  const shakeTimerRef = useRef<number | null>(null);
   const [sending, setSending] = useState(false);
   const submittingRef = useRef(false);
   const leadTrackedRef = useRef(false);
@@ -218,28 +226,64 @@ export function QuizRunner({
     } else setIndex(next);
   }
 
+  useEffect(() => {
+    return () => {
+      if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+    };
+  }, []);
+
+  function clearFieldError(field: ContactFieldKey) {
+    setFieldErrors((current) => {
+      if (!current[field]) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+    setSubmitError("");
+  }
+
+  function focusInvalidField(field: ContactFieldKey) {
+    focusNonceRef.current += 1;
+    const nextNonce = focusNonceRef.current;
+    setShakeField(null);
+    setFocusRequest({ field, nonce: nextNonce });
+    window.requestAnimationFrame(() => {
+      setShakeField(field);
+      if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+      shakeTimerRef.current = window.setTimeout(() => setShakeField(null), 280);
+    });
+  }
+
   async function submit() {
     const lead = schema.leadScreen;
+    const nextErrors: ContactFieldErrors = {};
     if (lead.askName && lead.nameRequired && name.trim().length < 2) {
-      setError(dict.validationNameRequired);
-      return;
+      nextErrors.name = dict.validationNameRequired;
     }
     if (lead.askPhone) {
       if (lead.phoneMaskEnabled) {
         const hasPhoneInput = phone.replace(/\D/g, "").length > 0;
         if ((lead.phoneRequired || hasPhoneInput) && !isValidPhoneForCountry(phone, phoneCountry)) {
-          setError(dict.validationPhoneRequired);
-          return;
+          nextErrors.phone = dict.validationPhoneRequired;
         }
       } else if (lead.phoneRequired && phone.trim().length < 6) {
-        setError(dict.validationPhoneRequired);
-        return;
+        nextErrors.phone = dict.validationPhoneRequired;
       }
     }
-    if (lead.askEmail && lead.emailRequired && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setError(dict.validationEmailRequired);
+    if (lead.askEmail) {
+      const hasEmailInput = email.trim().length > 0;
+      if ((lead.emailRequired || hasEmailInput) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+        nextErrors.email = dict.validationEmailRequired;
+      }
+    }
+    const firstInvalid = (["name", "phone", "email"] as const).find((key) => Boolean(nextErrors[key]));
+    if (firstInvalid) {
+      setFieldErrors(nextErrors);
+      setSubmitError("");
+      focusInvalidField(firstInvalid);
       return;
     }
+    setFieldErrors({});
     if (!live || !siteId) {
       setPhase("thanks");
       return;
@@ -247,7 +291,7 @@ export function QuizRunner({
     if (submittingRef.current) return;
     submittingRef.current = true;
     setSending(true);
-    setError("");
+    setSubmitError("");
     const submittedPhone = lead.askPhone && lead.phoneMaskEnabled
       ? normalizePhoneForSubmit(phone, phoneCountry)
       : phone;
@@ -282,13 +326,13 @@ export function QuizRunner({
     } catch {
       submittingRef.current = false;
       setSending(false);
-      setError(dict.submitError);
+      setSubmitError(dict.submitError);
       return;
     }
     setSending(false);
     if (!response.ok) {
       submittingRef.current = false;
-      setError(dict.submitError);
+      setSubmitError(dict.submitError);
       return;
     }
     if (live && !editable && !leadTrackedRef.current) {
@@ -451,12 +495,15 @@ export function QuizRunner({
             phoneCountry={phoneCountry}
             email={email}
             messenger={messenger}
-            error={error}
+            fieldErrors={fieldErrors}
+            submitError={submitError}
+            shakeField={shakeField}
+            focusRequest={focusRequest}
             sending={sending}
-            onName={setName}
-            onPhone={setPhone}
-            onPhoneCountryChange={handlePhoneCountryChange}
-            onEmail={setEmail}
+            onName={(value) => { setName(value); clearFieldError("name"); }}
+            onPhone={(value) => { setPhone(value); clearFieldError("phone"); }}
+            onPhoneCountryChange={(nextCountry) => { handlePhoneCountryChange(nextCountry); clearFieldError("phone"); }}
+            onEmail={(value) => { setEmail(value); clearFieldError("email"); }}
             onMessenger={(value) => { channelPicked.current = true; setMessenger(value); }}
             onBack={() => { setCalculating(false); setPhase("step"); setIndex(Math.max(0, schema.steps.length - 1)); }}
             onSubmit={() => void submit()}
@@ -1290,7 +1337,10 @@ function Lead(props: {
   phoneCountry: PhoneCountry;
   email: string;
   messenger: string;
-  error: string;
+  fieldErrors: ContactFieldErrors;
+  submitError: string;
+  shakeField: ContactFieldKey | null;
+  focusRequest: { field: ContactFieldKey; nonce: number } | null;
   sending: boolean;
   compact?: boolean;
   editable?: boolean;
@@ -1309,18 +1359,117 @@ function Lead(props: {
 }) {
   const editable = Boolean(props.editable && props.onLeadChange);
   const dict = getSiteDictionary(props.language);
+  const formCopy = getContactFormCopy(props.language);
   const lead = props.schema.leadScreen;
   const channels = resolveMessengerOptions(lead, props.language);
   const selected = channels.find((item) => item.id === props.messenger) ?? channels[0];
   const preview = props.schema.resultPreview.enabled;
   const dark = props.theme.preset === "dark_premium";
+  const warm = props.theme.preset === "editorial_warm";
+  const [focusedField, setFocusedField] = useState<ContactFieldKey | null>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const plainPhoneInputRef = useRef<HTMLInputElement>(null);
+  const emailInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!props.focusRequest) return;
+    const { field } = props.focusRequest;
+    const target =
+      field === "name"
+        ? nameInputRef.current
+        : field === "email"
+          ? emailInputRef.current
+          : !props.schema.leadScreen.phoneMaskEnabled
+            ? plainPhoneInputRef.current
+            : null;
+    if (!target) return;
+    try {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+    } catch {
+      // Ignore scroll failures in restricted embed frames.
+    }
+    target.focus({ preventScroll: true });
+  }, [props.focusRequest, props.schema.leadScreen.phoneMaskEnabled]);
   const bonusItems = props.schema.giftsConfig.showInProgress
     ? props.schema.giftsConfig.items.filter((item) => item.title.trim())
     : [];
   const cta = lead.askMessenger ? adaptContactCta(lead.ctaText, selected?.label ?? "", channels) : lead.ctaText;
-  const field = { height: 48, border: `1px solid ${props.palette.line}`, borderRadius: props.palette.radius, background: "transparent", color: props.palette.fg, padding: "0 16px", width: "100%" };
+  const labelColor = dark ? "rgba(244,244,245,0.78)" : warm ? "#44403C" : "#3F3F46";
+  const errorColor = dark ? "#F87171" : "#DC2626";
+  const placeholderClass = dark
+    ? "placeholder:text-white/30"
+    : warm
+      ? "placeholder:text-[#78716C]/55"
+      : "placeholder:text-zinc-400/70";
+  const fieldStyleFor = (key: ContactFieldKey): CSSProperties => {
+    const hasErr = Boolean(props.fieldErrors[key]);
+    const isFocused = focusedField === key;
+    return {
+      height: 50,
+      borderRadius: props.palette.radius,
+      color: props.palette.fg,
+      background: hasErr
+        ? dark
+          ? "rgba(239,68,68,0.06)"
+          : warm
+            ? "rgba(254,242,242,0.75)"
+            : "rgba(254,242,242,0.65)"
+        : isFocused
+          ? dark
+            ? "rgba(255,255,255,0.11)"
+            : "#FFFFFF"
+          : dark
+            ? "rgba(255,255,255,0.07)"
+            : warm
+              ? "#FFFDF9"
+              : "#FFFFFF",
+      borderColor: hasErr
+        ? dark
+          ? "rgba(239,68,68,0.8)"
+          : warm
+            ? "#DC2626"
+            : "#EF4444"
+        : isFocused
+          ? props.palette.accent
+          : dark
+            ? "rgba(255,255,255,0.2)"
+            : warm
+              ? "rgba(28,25,23,0.2)"
+              : "rgba(212,212,216,0.95)",
+      boxShadow: hasErr
+        ? dark
+          ? "0 0 0 3px rgba(239,68,68,0.20)"
+          : "0 0 0 3px rgba(239,68,68,0.15)"
+        : isFocused
+          ? `0 0 0 3px color-mix(in srgb, ${props.palette.accent} ${dark ? "25%" : "20%"}, transparent)`
+          : undefined,
+    };
+  };
+  const inputBaseClass = `studio-plain w-full min-w-0 border px-4 text-[16px] outline-none transition-[background-color,border-color,box-shadow] duration-150 @min-[640px]/quiz:text-[15px] ${
+    dark ? "hover:bg-white/[0.09] hover:border-white/35" : warm ? "hover:bg-white hover:border-[#1C1917]/35" : "hover:border-zinc-400"
+  } ${placeholderClass}`;
+  const nameId = "quiz-contact-name";
+  const phoneId = "quiz-contact-phone";
+  const emailId = "quiz-contact-email";
+  const channelActiveBg = `color-mix(in srgb, ${props.palette.accent} ${dark ? "14%" : "10%"}, transparent)`;
+  const channelInactiveBg = dark ? "rgba(255,255,255,0.05)" : warm ? "#FFFDF9" : "#FFFFFF";
+  const channelInactiveBorder = dark ? "rgba(255,255,255,0.15)" : warm ? "rgba(28,25,23,0.16)" : "rgba(212,212,216,0.95)";
+  const channelInactiveText = dark ? "#E4E4E7" : warm ? "#292524" : "#27272A";
+  const renderFieldLabel = (htmlFor: string, text: string, required: boolean) => (
+    <label htmlFor={htmlFor} className="inline-flex items-center gap-1 text-xs font-medium tracking-[0.01em]" style={{ color: labelColor }}>
+      <span>{text}</span>
+      {required ? <span aria-hidden="true" style={{ color: errorColor }}>*</span> : null}
+    </label>
+  );
+  const renderFieldError = (id: string, message?: string) =>
+    message ? (
+      <p id={id} role="alert" className="flex items-start gap-1.5 text-[12.5px] font-medium leading-snug" style={{ color: errorColor }}>
+        <AlertCircle size={14} className="mt-[2px] shrink-0" aria-hidden="true" />
+        <span>{message}</span>
+      </p>
+    ) : null;
   return (
-    <form className="flex flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); if (!editable) props.onSubmit(); }}>
+    <form noValidate className="flex flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); if (!editable) props.onSubmit(); }}>
       {preview ? (
         <ResultPreviewCard
           result={props.result}
@@ -1414,76 +1563,176 @@ function Lead(props: {
         onNameChange={props.onConsultantChange ? (name) => props.onConsultantChange!({ name: name.slice(0, 60) }) : undefined}
         onRoleChange={props.onConsultantChange ? (role) => props.onConsultantChange!({ role: role.slice(0, 80) }) : undefined}
       />
-      <div className="mt-4 grid gap-3">
-        {lead.askName ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderName} value={props.name} onChange={(event) => props.onName(event.target.value)} /> : null}
-        {lead.askPhone ? (
-          lead.phoneMaskEnabled ? (
-            <PhoneMaskInput
-              value={props.phone}
-              country={props.phoneCountry}
-              language={props.language}
-              placeholder={dict.placeholderPhone}
-              preset={props.theme.preset}
-              accent={props.palette.accent}
-              line={props.palette.line}
-              fg={props.palette.fg}
-              radius={props.palette.radius}
-              onChange={props.onPhone}
-              onCountryChange={props.onPhoneCountryChange}
+      <div className="mt-5 grid gap-4">
+        {lead.askName ? (
+          <div className="grid gap-1.5">
+            {renderFieldLabel(nameId, formCopy.labelName, lead.nameRequired)}
+            <input
+              ref={nameInputRef}
+              id={nameId}
+              type="text"
+              autoComplete="name"
+              aria-invalid={Boolean(props.fieldErrors.name) || undefined}
+              aria-describedby={props.fieldErrors.name ? `${nameId}-error` : undefined}
+              className={`${inputBaseClass} ${props.shakeField === "name" ? "animate-quiz-shake" : ""}`}
+              style={fieldStyleFor("name")}
+              placeholder={dict.placeholderName}
+              value={props.name}
+              onFocus={() => setFocusedField("name")}
+              onBlur={() => setFocusedField((current) => (current === "name" ? null : current))}
+              onChange={(event) => props.onName(event.target.value)}
             />
-          ) : (
-            <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderPhone} value={props.phone} onChange={(event) => props.onPhone(event.target.value)} />
-          )
+            {renderFieldError(`${nameId}-error`, props.fieldErrors.name)}
+          </div>
         ) : null}
-        {lead.askEmail ? <input className="text-[16px] outline-none @min-[640px]/quiz:text-[15px]" style={field} placeholder={dict.placeholderEmail} value={props.email} onChange={(event) => props.onEmail(event.target.value)} /> : null}
+        {lead.askPhone ? (
+          <div className="grid gap-1.5">
+            {renderFieldLabel(phoneId, formCopy.labelPhone, lead.phoneRequired)}
+            {lead.phoneMaskEnabled ? (
+              <PhoneMaskInput
+                inputId={phoneId}
+                focusNonce={props.focusRequest?.field === "phone" ? props.focusRequest.nonce : undefined}
+                value={props.phone}
+                country={props.phoneCountry}
+                language={props.language}
+                placeholder={dict.placeholderPhone}
+                preset={props.theme.preset}
+                accent={props.palette.accent}
+                line={props.palette.line}
+                fg={props.palette.fg}
+                radius={props.palette.radius}
+                hasError={Boolean(props.fieldErrors.phone)}
+                ariaDescribedBy={props.fieldErrors.phone ? `${phoneId}-error` : undefined}
+                shake={props.shakeField === "phone"}
+                onChange={props.onPhone}
+                onCountryChange={props.onPhoneCountryChange}
+              />
+            ) : (
+              <input
+                ref={plainPhoneInputRef}
+                id={phoneId}
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                aria-invalid={Boolean(props.fieldErrors.phone) || undefined}
+                aria-describedby={props.fieldErrors.phone ? `${phoneId}-error` : undefined}
+                className={`${inputBaseClass} ${props.shakeField === "phone" ? "animate-quiz-shake" : ""}`}
+                style={fieldStyleFor("phone")}
+                placeholder={dict.placeholderPhone}
+                value={props.phone}
+                onFocus={() => setFocusedField("phone")}
+                onBlur={() => setFocusedField((current) => (current === "phone" ? null : current))}
+                onChange={(event) => props.onPhone(event.target.value)}
+              />
+            )}
+            {renderFieldError(`${phoneId}-error`, props.fieldErrors.phone)}
+          </div>
+        ) : null}
+        {lead.askEmail ? (
+          <div className="grid gap-1.5">
+            {renderFieldLabel(emailId, formCopy.labelEmail, lead.emailRequired)}
+            <input
+              ref={emailInputRef}
+              id={emailId}
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              aria-invalid={Boolean(props.fieldErrors.email) || undefined}
+              aria-describedby={props.fieldErrors.email ? `${emailId}-error` : undefined}
+              className={`${inputBaseClass} ${props.shakeField === "email" ? "animate-quiz-shake" : ""}`}
+              style={fieldStyleFor("email")}
+              placeholder={dict.placeholderEmail}
+              value={props.email}
+              onFocus={() => setFocusedField("email")}
+              onBlur={() => setFocusedField((current) => (current === "email" ? null : current))}
+              onChange={(event) => props.onEmail(event.target.value)}
+            />
+            {renderFieldError(`${emailId}-error`, props.fieldErrors.email)}
+          </div>
+        ) : null}
         {lead.askMessenger ? (
-          <div className={`grid gap-2 ${channels.length === 1 ? "grid-cols-1" : channels.length === 2 ? "grid-cols-2" : "grid-cols-2 @min-[420px]/quiz:grid-cols-3"}`}>
-            {channels.map((item) => {
-              const iconKey = lead.contactChannelIconsEnabled ? resolveContactChannelIcon(item) : "none";
-              const showIcon = iconKey !== "none";
-              if (editable && props.onChannelLabelChange) {
+          <div className="grid gap-2 pt-1">
+            <p className="text-xs font-medium tracking-[0.01em]" style={{ color: labelColor }}>
+              <span>{formCopy.labelMessenger}</span>
+            </p>
+            <div className={`grid gap-2 ${channels.length === 1 ? "grid-cols-1" : channels.length === 2 ? "grid-cols-2" : "grid-cols-2 @min-[420px]/quiz:grid-cols-3"}`}>
+              {channels.map((item) => {
+                const iconKey = lead.contactChannelIconsEnabled ? resolveContactChannelIcon(item) : "none";
+                const showIcon = iconKey !== "none";
+                const isActive = props.messenger === item.id;
+                const buttonStyle: CSSProperties = {
+                  borderColor: isActive ? props.palette.accent : channelInactiveBorder,
+                  background: isActive ? channelActiveBg : channelInactiveBg,
+                  color: isActive ? (dark ? "#FFFFFF" : props.palette.fg) : channelInactiveText,
+                  borderRadius: props.palette.radius,
+                  boxShadow: isActive ? `inset 0 0 0 1px color-mix(in srgb, ${props.palette.accent} 30%, transparent)` : undefined,
+                };
+                const hoverClass = !isActive
+                  ? dark
+                    ? "hover:border-white/30 hover:bg-white/[0.08]"
+                    : warm
+                      ? "hover:border-[#1C1917]/30 hover:bg-white"
+                      : "hover:border-zinc-400 hover:bg-zinc-50"
+                  : "";
+                if (editable && props.onChannelLabelChange) {
+                  return (
+                    <div
+                      key={item.id}
+                      className={`flex min-h-12 items-center justify-center border px-2 text-center text-[14.5px] font-medium transition-colors ${showIcon ? "gap-2 px-2.5" : ""} ${hoverClass}`}
+                      style={buttonStyle}
+                    >
+                      {showIcon ? <ContactChannelIcon icon={iconKey} size={16} className="shrink-0 opacity-90" /> : null}
+                      <InlineEditableText
+                        inline
+                        editable
+                        maxLength={32}
+                        value={item.label}
+                        placeholder="Способ связи"
+                        ariaLabel={`Название способа связи: ${item.label}`}
+                        onChange={(label) => props.onChannelLabelChange?.(item.id, label)}
+                        className="min-w-0 break-words"
+                      />
+                    </div>
+                  );
+                }
                 return (
-                  <div
+                  <button
                     key={item.id}
-                    className={`flex min-h-11 items-center justify-center border px-2 text-center text-[15px] ${showIcon ? "gap-2 px-2.5" : ""}`}
-                    style={{ borderColor: props.messenger === item.id ? props.palette.accent : props.palette.line, borderRadius: props.palette.radius }}
+                    type="button"
+                    aria-pressed={isActive}
+                    className={`min-h-12 cursor-pointer border text-[14.5px] font-medium transition-[background-color,border-color,color,box-shadow] duration-150 ${showIcon ? "inline-flex items-center justify-center gap-2 px-2.5" : "px-2"} ${hoverClass}`}
+                    style={buttonStyle}
+                    onClick={() => props.onMessenger(item.id)}
                   >
                     {showIcon ? <ContactChannelIcon icon={iconKey} size={16} className="shrink-0 opacity-90" /> : null}
-                    <InlineEditableText
-                      inline
-                      editable
-                      maxLength={32}
-                      value={item.label}
-                      placeholder="Способ связи"
-                      ariaLabel={`Название способа связи: ${item.label}`}
-                      onChange={(label) => props.onChannelLabelChange?.(item.id, label)}
-                      className="min-w-0 break-words"
-                    />
-                  </div>
+                    <span className="min-w-0 break-words">{item.label}</span>
+                  </button>
                 );
-              }
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`min-h-11 border text-[15px] ${showIcon ? "inline-flex items-center justify-center gap-2 px-2.5" : "px-2"}`}
-                  style={{ borderColor: props.messenger === item.id ? props.palette.accent : props.palette.line, borderRadius: props.palette.radius }}
-                  onClick={() => props.onMessenger(item.id)}
-                >
-                  {showIcon ? <ContactChannelIcon icon={iconKey} size={16} className="shrink-0 opacity-90" /> : null}
-                  <span className="min-w-0 break-words">{item.label}</span>
-                </button>
-              );
-            })}
+              })}
+            </div>
           </div>
         ) : null}
       </div>
-      {props.error ? <p className="mt-3 text-sm" style={{ color: props.palette.accent }}><span>{props.error}</span></p> : null}
-      <div className="mt-auto flex items-center gap-4 pt-8">
+      {props.submitError ? (
+        <div
+          role="alert"
+          className="mt-4 flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-[13px] font-medium leading-snug"
+          style={{
+            borderColor: dark ? "rgba(239,68,68,0.35)" : "rgba(220,38,38,0.28)",
+            background: dark ? "rgba(239,68,68,0.1)" : "rgba(254,242,242,0.9)",
+            color: errorColor,
+          }}
+        >
+          <AlertCircle size={15} className="mt-[2px] shrink-0" aria-hidden="true" />
+          <span>{props.submitError}</span>
+        </div>
+      ) : null}
+      <div className="mt-auto flex items-center gap-4 pt-7">
         {preview ? null : <QuietBack color={props.palette.fg} label={dict.back} onClick={props.onBack} />}
         <QuizCtaButton
           type="submit"
           fluid
+          loading={props.sending}
           disabled={props.sending}
           label={props.sending ? dict.submitting : cta}
           rawLabel={lead.ctaText}

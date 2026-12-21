@@ -6,6 +6,7 @@ import { Check, ChevronDown, Globe, Search, X } from "lucide-react";
 
 import type { SiteLanguage } from "@/lib/sites/i18n";
 import {
+  buildPhoneMaskPlaceholder,
   filterPhoneCountries,
   formatPhoneByCountry,
   getPhoneCountryByIso,
@@ -48,6 +49,11 @@ export function PhoneMaskInput({
   line,
   fg,
   radius,
+  inputId,
+  focusNonce,
+  hasError = false,
+  ariaDescribedBy,
+  shake = false,
   onChange,
   onCountryChange,
 }: {
@@ -60,11 +66,17 @@ export function PhoneMaskInput({
   line: string;
   fg: string;
   radius: number;
+  inputId?: string;
+  focusNonce?: number;
+  hasError?: boolean;
+  ariaDescribedBy?: string;
+  shake?: boolean;
   onChange: (formatted: string) => void;
   onCountryChange: (country: PhoneCountry) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [pos, setPos] = useState<DropdownPosition | null>(null);
@@ -72,6 +84,18 @@ export function PhoneMaskInput({
   const dropdownRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const phoneInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!focusNonce) return;
+    const node = phoneInputRef.current;
+    if (!node) return;
+    try {
+      node.scrollIntoView({ behavior: "smooth", block: "center" });
+    } catch {
+      // Ignore scroll failures in restricted embed frames.
+    }
+    node.focus({ preventScroll: true });
+  }, [focusNonce]);
 
   const dark = preset === "dark_premium";
   const warm = preset === "editorial_warm";
@@ -183,16 +207,75 @@ export function PhoneMaskInput({
   const hoverBg = dark ? "rgba(255,255,255,0.07)" : "#F4F4F5";
   const selectedBg = `color-mix(in srgb, ${accent} ${dark ? "22%" : "12%"}, transparent)`;
 
+  const dividerColor = dark ? "rgba(255,255,255,0.18)" : warm ? "rgba(28,25,23,0.14)" : "rgba(9,9,11,0.12)";
+  const shellBackground = hasError
+    ? dark
+      ? "rgba(239,68,68,0.06)"
+      : warm
+        ? "rgba(254,242,242,0.75)"
+        : "rgba(254,242,242,0.65)"
+    : focused || open
+      ? dark
+        ? "rgba(255,255,255,0.11)"
+        : warm
+          ? "#FFFFFF"
+          : "#FFFFFF"
+      : hovered
+        ? dark
+          ? "rgba(255,255,255,0.09)"
+          : warm
+            ? "#FFFFFF"
+            : "#FFFFFF"
+        : dark
+          ? "rgba(255,255,255,0.07)"
+          : warm
+            ? "#FFFDF9"
+            : "#FFFFFF";
+  const shellBorderColor = hasError
+    ? dark
+      ? "rgba(239,68,68,0.8)"
+      : warm
+        ? "#DC2626"
+        : "#EF4444"
+    : focused || open
+      ? accent
+      : hovered
+        ? dark
+          ? "rgba(255,255,255,0.35)"
+          : warm
+            ? "rgba(28,25,23,0.35)"
+            : "rgba(113,113,122,0.75)"
+        : dark
+          ? "rgba(255,255,255,0.2)"
+          : warm
+            ? "rgba(28,25,23,0.2)"
+            : line || "rgba(212,212,216,0.95)";
+  const shellShadow = hasError
+    ? dark
+      ? "0 0 0 3px rgba(239,68,68,0.20)"
+      : "0 0 0 3px rgba(239,68,68,0.15)"
+    : focused || open
+      ? `0 0 0 3px color-mix(in srgb, ${accent} ${dark ? "25%" : "20%"}, transparent)`
+      : undefined;
+  const placeholderClass = dark
+    ? "placeholder:text-white/30"
+    : warm
+      ? "placeholder:text-[#78716C]/55"
+      : "placeholder:text-zinc-400/70";
+  const maskPlaceholder = buildPhoneMaskPlaceholder(country) || placeholder;
+
   return (
     <div
       ref={containerRef}
-      className="relative flex h-12 w-full min-w-0 items-center border transition-colors"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      className={`relative flex h-[50px] min-h-[50px] w-full min-w-0 items-center border transition-[background-color,border-color,box-shadow] duration-150 ${shake ? "animate-quiz-shake" : ""}`}
       style={{
-        borderColor: focused || open ? accent : line,
+        borderColor: shellBorderColor,
         borderRadius: radius,
-        background: "transparent",
+        background: shellBackground,
         color: fg,
-        boxShadow: focused || open ? `0 0 0 1px ${accent}` : undefined,
+        boxShadow: shellShadow,
       }}
     >
       <button
@@ -210,7 +293,7 @@ export function PhoneMaskInput({
         <span
           className="inline-flex h-5 items-center rounded px-1.5 text-[10px] font-semibold tracking-wider"
           style={{
-            background: dark ? "rgba(255,255,255,0.1)" : "rgba(9,9,11,0.06)",
+            background: dark ? "rgba(255,255,255,0.12)" : "rgba(9,9,11,0.06)",
             color: fg,
           }}
         >
@@ -219,15 +302,18 @@ export function PhoneMaskInput({
         <span className="text-[14px] font-medium tabular-nums">+{country.dialCode}</span>
         <ChevronDown className="h-3.5 w-3.5 opacity-60" />
       </button>
-      <span className="h-5 w-px shrink-0" style={{ background: line }} aria-hidden="true" />
+      <span className="h-5 w-px shrink-0" style={{ background: dividerColor }} aria-hidden="true" />
       <input
         ref={phoneInputRef}
+        id={inputId}
         type="tel"
         inputMode="tel"
         autoComplete="tel-national"
-        className="studio-plain h-full min-w-0 flex-1 border-0 bg-transparent px-3 text-[16px] outline-none @min-[640px]/quiz:text-[15px]"
+        aria-invalid={hasError || undefined}
+        aria-describedby={ariaDescribedBy}
+        className={`studio-plain h-full min-w-0 flex-1 border-0 bg-transparent px-3 text-[16px] tracking-[0.02em] outline-none @min-[640px]/quiz:text-[15px] ${placeholderClass}`}
         style={{ color: fg }}
-        placeholder={country.placeholder || placeholder}
+        placeholder={maskPlaceholder}
         value={value}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}

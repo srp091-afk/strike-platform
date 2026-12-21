@@ -265,11 +265,25 @@ function extractNationalDigits(raw: string, country: PhoneCountry): { nationalDi
   if (digits.length > country.maxDigits && digits.startsWith(country.dialCode)) {
     digits = digits.slice(country.dialCode.length);
   }
+  // Для локальных номеров с транк-префиксом `0` (например 0901 234 567 в SK) аккуратно убираем ведущий ноль.
+  if (country.iso !== "IT" && digits.startsWith("0") && !digits.startsWith("00") && digits.length > country.maxDigits) {
+    digits = digits.slice(1);
+  }
+  // Для РФ: `8 (999) 123-45-67` -> `9991234567` (+79991234567).
+  if (country.iso === "RU" && digits.length === 11 && digits.startsWith("8")) {
+    digits = digits.slice(1);
+  }
   const cap = Math.max(country.maxDigits, MAX_E164_DIGITS - country.dialCode.length);
   return {
     country,
     nationalDigits: digits.slice(0, cap),
   };
+}
+
+/** Нейтральный плейсхолдер-маска без реалистичных цифр (например, SK -> "___ ___ ___"). */
+export function buildPhoneMaskPlaceholder(country: PhoneCountry): string {
+  if (!Array.isArray(country.groups) || country.groups.length === 0) return "___ ___ ___";
+  return country.groups.map((size) => "_".repeat(Math.max(1, size))).join(" ");
 }
 
 /** Адаптивно форматирует номер под выбранную страну (и автопереключает страну при вводе с + / 00). */

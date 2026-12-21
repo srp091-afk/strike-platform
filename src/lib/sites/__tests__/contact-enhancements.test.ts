@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 
 import { inferContactChannelIcon, resolveContactChannelIcon } from "@/lib/sites/contact-channel-icons";
 import { defaultMessengerOptions, messengerPresets, resolveMessengerOptions, sameMessengerOptions } from "@/lib/sites/contact-channels";
+import { getContactFormCopy } from "@/lib/sites/contact-form-copy";
+import { SITE_LANGUAGES } from "@/lib/sites/i18n";
 import {
+  buildPhoneMaskPlaceholder,
   detectCountryByInput,
   filterPhoneCountries,
   formatPhoneByCountry,
@@ -140,6 +143,41 @@ function runTests() {
     assert.equal(isValidPhoneForCountry("901 23", sk), false);
     assert.equal(isValidPhoneForCountry("+995 555 12 34 56", sk), true);
     pass("detectCountryByInput, formatPhoneByCountry, normalizePhoneForSubmit, and validation work without double codes");
+  }
+
+  // 3b. Neutral underscore phone mask placeholder & trunk-prefix normalization
+  {
+    const sk = getPhoneCountryByIso("SK")!;
+    const ru = getPhoneCountryByIso("RU")!;
+
+    assert.equal(buildPhoneMaskPlaceholder(sk), "___ ___ ___");
+    assert.equal(buildPhoneMaskPlaceholder(ru), "___ ___ __ __");
+    assert.equal(/\d/.test(buildPhoneMaskPlaceholder(sk)), false);
+    assert.equal(/\d/.test(buildPhoneMaskPlaceholder(ru)), false);
+
+    assert.equal(formatPhoneByCountry("0901 234 567", sk).formatted, "901 234 567");
+    assert.equal(normalizePhoneForSubmit("0901 234 567", sk), "+421901234567");
+
+    assert.equal(formatPhoneByCountry("8 (999) 123-45-67", ru).formatted, "999 123 45 67");
+    assert.equal(normalizePhoneForSubmit("8 (999) 123-45-67", ru), "+79991234567");
+    pass("buildPhoneMaskPlaceholder emits digit-free masks and trunk prefixes normalize cleanly");
+  }
+
+  // 3c. Contact form copy covers all 16 languages with no Cyrillic leaks outside ru/uk
+  {
+    const cyrillicRe = /[\u0400-\u04FF]/;
+    for (const lang of SITE_LANGUAGES) {
+      const copy = getContactFormCopy(lang.code);
+      for (const value of [copy.labelName, copy.labelPhone, copy.labelEmail, copy.labelMessenger]) {
+        assert.ok(value.trim().length > 0, `Empty contact form copy for ${lang.code}`);
+        if (lang.code !== "ru" && lang.code !== "uk") {
+          assert.equal(cyrillicRe.test(value), false, `Cyrillic leak in contact form copy for ${lang.code}: ${value}`);
+        }
+      }
+    }
+    assert.equal(getContactFormCopy("sk").labelMessenger, "Kam vám máme poslať odhad?");
+    assert.equal(getContactFormCopy("ru").labelMessenger, "Куда отправить расчёт?");
+    pass("getContactFormCopy covers all 16 languages with no Cyrillic leaks outside ru/uk");
   }
 
   // 4. Channel icon inference & manual override

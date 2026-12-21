@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Loader2 } from "lucide-react";
 
 import { InlineEditableText } from "@/components/sites/inline-editable-text";
 import { resolveCtaAnimation, type CtaAnimation } from "@/lib/sites/quiz-schema";
@@ -14,6 +14,7 @@ export function QuizCtaButton({
   onClick,
   type = "button",
   disabled = false,
+  loading = false,
   fluid = false,
   compact = false,
   editorial = false,
@@ -29,6 +30,7 @@ export function QuizCtaButton({
   onClick?: () => void;
   type?: "button" | "submit";
   disabled?: boolean;
+  loading?: boolean;
   /** На всю ширину колонки: экран «Контакт» и узкие стопки. */
   fluid?: boolean;
   compact?: boolean;
@@ -84,14 +86,19 @@ export function QuizCtaButton({
       ) : (
         <button
           type={type}
-          disabled={disabled}
+          disabled={disabled || loading}
+          aria-busy={loading || undefined}
           onClick={onClick}
           className={faceClass}
           style={faceStyle}
         >
           <span className="relative z-[1] inline-flex items-center justify-center gap-2.5">
             <span>{label}</span>
-            <ArrowRight className="h-[18px] w-[18px] shrink-0 transition-transform duration-200 group-hover/cta:translate-x-1" />
+            {loading ? (
+              <Loader2 className="h-[18px] w-[18px] shrink-0 animate-spin" aria-hidden="true" />
+            ) : (
+              <ArrowRight className="h-[18px] w-[18px] shrink-0 transition-transform duration-200 group-hover/cta:translate-x-1" />
+            )}
           </span>
         </button>
       )}
