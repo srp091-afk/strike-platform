@@ -165,15 +165,60 @@ export function normalizeSitesPlan(raw: unknown): SitesPlanId {
   return "free";
 }
 
-export function resolveUserSitesPlan(ctx: {
-  tierSites?: string | null;
-  isBundleActive?: boolean;
+export type ManualSitesGrantProfile = {
   isAdmin?: boolean;
-}): SitesPlanId {
+  is_admin?: boolean;
+  isBundleActive?: boolean;
+  is_bundle_active?: boolean;
+  paddleSubscriptionId?: string | null;
+  paddle_subscription_id?: string | null;
+  subscriptionEndsAt?: string | null;
+  subscription_ends_at?: string | null;
+};
+
+export function resolveFreeSitesLeadLimit(customLimit?: number | null): number {
+  if (typeof customLimit === "number" && Number.isFinite(customLimit) && Number.isInteger(customLimit) && customLimit >= 0) {
+    return customLimit;
+  }
+  return FREE_SITES_LEAD_LIMIT;
+}
+
+export function isManualSitesGrantExpired(
+  profile: ManualSitesGrantProfile,
+  now: Date = new Date(),
+): boolean {
+  if (profile.isAdmin === true || profile.is_admin === true) return false;
+  if (profile.isBundleActive === true || profile.is_bundle_active === true) return false;
+
+  const paddleSub = profile.paddleSubscriptionId ?? profile.paddle_subscription_id;
+  if (typeof paddleSub === "string" && paddleSub.trim().length > 0) return false;
+
+  const rawEndsAt = profile.subscriptionEndsAt ?? profile.subscription_ends_at;
+  if (typeof rawEndsAt !== "string" || !rawEndsAt.trim()) return false;
+
+  const endsAtMs = Date.parse(rawEndsAt);
+  if (!Number.isFinite(endsAtMs)) return false;
+
+  return endsAtMs <= now.getTime();
+}
+
+export function resolveUserSitesPlan(
+  ctx: {
+    tierSites?: string | null;
+    isBundleActive?: boolean;
+    isAdmin?: boolean;
+    paddleSubscriptionId?: string | null;
+    subscriptionEndsAt?: string | null;
+  },
+  now: Date = new Date(),
+): SitesPlanId {
   if (ctx.isAdmin === true) return "agency";
   const direct = normalizeSitesPlan(ctx.tierSites);
   if (ctx.isBundleActive === true) {
     return direct === "agency" ? "agency" : "pro";
+  }
+  if (direct !== "free" && isManualSitesGrantExpired(ctx, now)) {
+    return "free";
   }
   return direct;
 }
@@ -203,9 +248,23 @@ export function canTransferSite(plan: SitesPlanId): boolean {
   return plan === "agency";
 }
 
-export function isSiteLeadUnlocked(plan: SitesPlanId, leadOrderIndex: number): boolean {
+export function isSiteLeadUnlocked(
+  plan: SitesPlanId,
+  leadOrderIndex: number,
+  freeLeadLimit: number | null = FREE_SITES_LEAD_LIMIT,
+): boolean {
   if (plan !== "free") return true;
-  return leadOrderIndex <= FREE_SITES_LEAD_LIMIT;
+  return leadOrderIndex <= resolveFreeSitesLeadLimit(freeLeadLimit);
+}
+
+export function computeLockedSubmissionIds(
+  orderedSubmissionIds: readonly string[],
+  plan: SitesPlanId,
+  freeLeadLimit: number | null = FREE_SITES_LEAD_LIMIT,
+): Set<string> {
+  if (plan !== "free") return new Set();
+  const limit = resolveFreeSitesLeadLimit(freeLeadLimit);
+  return new Set(orderedSubmissionIds.slice(limit));
 }
 
 export function sitesCheckoutKey(plan: PaidSitesPlanId, interval: BillingInterval): string {

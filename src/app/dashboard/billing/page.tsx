@@ -48,7 +48,10 @@ async function LiveBilling({
     renewsAt: overview.renewsAt,
     subscriptionEndsAt: overview.subscriptionEndsAt,
     strikeCredits: overview.strikeCredits,
-    tiers: overview.tiers,
+    tiers: {
+      ...overview.tiers,
+      sites: sitesEntitlement.plan === "free" ? "trial" : sitesEntitlement.plan,
+    },
     sitesStatus: {
       plan: sitesEntitlement.plan,
       isBundleActive: sitesEntitlement.isBundleActive,
@@ -56,6 +59,7 @@ async function LiveBilling({
       totalSites: sitesEntitlement.usage.totalSites,
       maxSites: sitesEntitlement.spec.maxSites,
       totalLeads: sitesEntitlement.usage.totalLeads,
+      freeLeadLimit: sitesEntitlement.freeLeadLimit,
     },
     initialTab,
     isBundleActive: overview.isBundleActive,

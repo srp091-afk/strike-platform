@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { after, connection } from "next/server";
 
-import { readOwnerSitesPlan } from "@/lib/billing/sites-entitlements";
+import { readOwnerSitesQuota } from "@/lib/billing/sites-entitlements";
 import { isSiteLeadUnlocked } from "@/lib/billing/sites-plans";
 import { ingestLeadToCrm } from "@/lib/crm/ingest";
 import { normalizeAnswers } from "@/lib/crm/leads";
@@ -71,11 +71,11 @@ export async function POST(request: Request) {
   await admin.from("landings").update({ leads_count: Number(await countLeads(admin, siteId)) }).eq("id", siteId);
   await admin.from("site_events").insert({ site_id: siteId, event_type: "lead_submit", session_id: text(body?.sessionId).slice(0, 80) });
 
-  const [ownerPlan, totalOwnerLeads] = await Promise.all([
-    readOwnerSitesPlan(ownerId),
+  const [quota, totalOwnerLeads] = await Promise.all([
+    readOwnerSitesQuota(ownerId),
     countOwnerLeads(admin, ownerId),
   ]);
-  const leadUnlocked = isSiteLeadUnlocked(ownerPlan, totalOwnerLeads);
+  const leadUnlocked = isSiteLeadUnlocked(quota.plan, totalOwnerLeads, quota.freeLeadLimit);
 
   const integrations = parseQuizSchema(site.data.draft_schema).integrations ?? schema.integrations;
   const utm = object(body?.utm);
@@ -107,7 +107,7 @@ export async function POST(request: Request) {
     await Promise.allSettled([
       (leadUnlocked
         ? deliverSiteLead(integrations, notice)
-        : deliverLockedSiteLeadTeaser(integrations, { siteId, siteTitle })
+        : deliverLockedSiteLeadTeaser(integrations, { siteId, siteTitle, freeLeadLimit: quota.freeLeadLimit })
       ).catch((error) => console.error("[site-lead]", error instanceof Error ? error.message : error)),
       ingestLeadToCrm({
         userId: ownerId,

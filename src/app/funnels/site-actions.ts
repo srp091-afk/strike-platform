@@ -7,7 +7,7 @@ import {
   assertCanCreateSite,
   getLockedSiteSubmissionIds,
   isSiteLimitError,
-  readOwnerSitesPlan,
+  readOwnerSitesQuota,
 } from "@/lib/billing/sites-entitlements";
 import { getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import type { AnalyticsConfig, QuizSchema, SeoConfig, ThemeConfig, ThemePreset } from "@/lib/sites/quiz-schema";
@@ -199,8 +199,8 @@ export async function listSubmissions(id: string) {
   const site = await getOwnedSite(id);
   if (!site) return [];
   const admin = createSupabaseAdminClient();
-  const plan = await readOwnerSitesPlan(site.userId);
-  const lockedIds = await getLockedSiteSubmissionIds(admin, site.userId, plan);
+  const quota = await readOwnerSitesQuota(site.userId);
+  const lockedIds = await getLockedSiteSubmissionIds(admin, site.userId, quota.plan, quota.freeLeadLimit);
   const { data, error } = await admin
     .from("site_submissions")
     .select("id, contact_name, contact_phone, contact_email, preferred_messenger, answers, calculated_result, created_at")

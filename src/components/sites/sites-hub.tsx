@@ -10,7 +10,7 @@ import { SITES_ONBOARDING_STORAGE_KEY } from "@/components/sites/sites-landing";
 import { SitesUpgradeModal, type SitesUpgradePrompt } from "@/components/sites/sites-upgrade-modal";
 import { TransferSiteModal } from "@/components/sites/transfer-site";
 import { toast } from "@/components/ui/toaster";
-import type { SitesPlanId } from "@/lib/billing/sites-plans";
+import { resolveFreeSitesLeadLimit, type SitesPlanId } from "@/lib/billing/sites-plans";
 import type { LandingListItem } from "@/lib/landing-types";
 import { detectPromptLanguage, getSiteDictionary, getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl } from "@/lib/sites/public-url";
@@ -339,7 +339,10 @@ export function SitesHub({
             <Sparkles className="h-3.5 w-3.5 text-[#cf0234]" />
             <span>
               {entitlement.plan === "free"
-                ? `Free · Сайтов: ${entitlement.totalSites}/${entitlement.maxSites} · Бесплатных заявок: ${Math.min(10, entitlement.totalLeads)}/10`
+                ? (() => {
+                    const freeLeadLimit = resolveFreeSitesLeadLimit(entitlement.leadLimit);
+                    return `Free · Сайтов: ${entitlement.totalSites}/${entitlement.maxSites} · Бесплатных заявок: ${Math.min(freeLeadLimit, entitlement.totalLeads)}/${freeLeadLimit}`;
+                  })()
                 : `${entitlement.planName} · Сайтов: ${entitlement.totalSites}/${entitlement.maxSites} · Заявки: безлимит`}
             </span>
           </Link>

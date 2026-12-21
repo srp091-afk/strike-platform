@@ -9,7 +9,7 @@ import {
   canPublishSite,
   canTransferSite,
   canUseCustomDomain,
-  FREE_SITES_LEAD_LIMIT,
+  resolveFreeSitesLeadLimit,
   resolveUserSitesPlan,
   SITES_PLANS,
   type SitesPlanId,
@@ -65,6 +65,7 @@ export function siteLimitErrorResponse(error: SiteLimitError): Response {
 export type UserSitesEntitlement = {
   plan: SitesPlanId;
   spec: SitesPlanSpec;
+  freeLeadLimit: number;
   isBundleActive: boolean;
   isAdmin: boolean;
   renewsAt: string | null;
@@ -79,31 +80,115 @@ export type UserSitesEntitlement = {
   };
 };
 
-export async function readOwnerSitesPlan(userId: string): Promise<SitesPlanId> {
-  if (!userId) return "free";
-  const admin = createSupabaseAdminClient();
-  const { data, error } = await admin
+type SitesProfileSnapshot = {
+  tierSites: string | null;
+  isBundleActive: boolean;
+  isAdmin: boolean;
+  subscriptionEndsAt: string | null;
+  planRenewsAt: string | null;
+  paddleSubscriptionId: string | null;
+  freeLeadLimit: number;
+};
+
+function parseCustomLeadLimit(raw: unknown): number {
+  if (typeof raw === "number") return resolveFreeSitesLeadLimit(raw);
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const parsed = Number(raw);
+    return resolveFreeSitesLeadLimit(parsed);
+  }
+  return resolveFreeSitesLeadLimit(null);
+}
+
+async function readSitesProfileSnapshot(
+  admin: ReturnType<typeof createSupabaseAdminClient>,
+  userId: string,
+): Promise<SitesProfileSnapshot> {
+  const empty: SitesProfileSnapshot = {
+    tierSites: null,
+    isBundleActive: false,
+    isAdmin: false,
+    subscriptionEndsAt: null,
+    planRenewsAt: null,
+    paddleSubscriptionId: null,
+    freeLeadLimit: resolveFreeSitesLeadLimit(null),
+  };
+  if (!userId) return empty;
+
+  const full = await admin
+    .from("profiles")
+    .select("tier_sites, is_bundle_active, is_admin, subscription_ends_at, plan_renews_at, paddle_subscription_id, sites_free_lead_limit")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (!full.error && full.data) {
+    return {
+      tierSites: typeof full.data.tier_sites === "string" ? full.data.tier_sites : null,
+      isBundleActive: Boolean(full.data.is_bundle_active),
+      isAdmin: Boolean(full.data.is_admin),
+      subscriptionEndsAt: typeof full.data.subscription_ends_at === "string" ? full.data.subscription_ends_at : null,
+      planRenewsAt: typeof full.data.plan_renews_at === "string" ? full.data.plan_renews_at : null,
+      paddleSubscriptionId: typeof full.data.paddle_subscription_id === "string" ? full.data.paddle_subscription_id : null,
+      freeLeadLimit: parseCustomLeadLimit(full.data.sites_free_lead_limit),
+    };
+  }
+
+  // Fallback если миграция sites_free_lead_limit ещё не применена в БД.
+  const withoutLimit = await admin
+    .from("profiles")
+    .select("tier_sites, is_bundle_active, is_admin, subscription_ends_at, plan_renews_at, paddle_subscription_id")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (!withoutLimit.error && withoutLimit.data) {
+    return {
+      tierSites: typeof withoutLimit.data.tier_sites === "string" ? withoutLimit.data.tier_sites : null,
+      isBundleActive: Boolean(withoutLimit.data.is_bundle_active),
+      isAdmin: Boolean(withoutLimit.data.is_admin),
+      subscriptionEndsAt: typeof withoutLimit.data.subscription_ends_at === "string" ? withoutLimit.data.subscription_ends_at : null,
+      planRenewsAt: typeof withoutLimit.data.plan_renews_at === "string" ? withoutLimit.data.plan_renews_at : null,
+      paddleSubscriptionId: typeof withoutLimit.data.paddle_subscription_id === "string" ? withoutLimit.data.paddle_subscription_id : null,
+      freeLeadLimit: resolveFreeSitesLeadLimit(null),
+    };
+  }
+
+  // Fallback если отсутствуют paddle_subscription_id / subscription_ends_at / plan_renews_at.
+  const basic = await admin
     .from("profiles")
     .select("tier_sites, is_bundle_active, is_admin")
     .eq("id", userId)
     .maybeSingle();
 
-  if (error || !data) return "free";
-  return resolveUserSitesPlan({
-    tierSites: typeof data.tier_sites === "string" ? data.tier_sites : null,
-    isBundleActive: Boolean(data.is_bundle_active),
-    isAdmin: Boolean(data.is_admin),
+  if (basic.error || !basic.data) return empty;
+  return {
+    ...empty,
+    tierSites: typeof basic.data.tier_sites === "string" ? basic.data.tier_sites : null,
+    isBundleActive: Boolean(basic.data.is_bundle_active),
+    isAdmin: Boolean(basic.data.is_admin),
+  };
+}
+
+export async function readOwnerSitesQuota(userId: string): Promise<{ plan: SitesPlanId; freeLeadLimit: number }> {
+  if (!userId) return { plan: "free", freeLeadLimit: resolveFreeSitesLeadLimit(null) };
+  const admin = createSupabaseAdminClient();
+  const snapshot = await readSitesProfileSnapshot(admin, userId);
+  const plan = resolveUserSitesPlan({
+    tierSites: snapshot.tierSites,
+    isBundleActive: snapshot.isBundleActive,
+    isAdmin: snapshot.isAdmin,
+    paddleSubscriptionId: snapshot.paddleSubscriptionId,
+    subscriptionEndsAt: snapshot.subscriptionEndsAt,
   });
+  return { plan, freeLeadLimit: snapshot.freeLeadLimit };
+}
+
+export async function readOwnerSitesPlan(userId: string): Promise<SitesPlanId> {
+  return (await readOwnerSitesQuota(userId)).plan;
 }
 
 export async function readUserSitesEntitlement(userId: string): Promise<UserSitesEntitlement> {
   const admin = createSupabaseAdminClient();
-  const [profileRes, totalSitesRes, publishedSitesRes, customDomainsRes, leadsCountRes] = await Promise.all([
-    admin
-      .from("profiles")
-      .select("tier_sites, is_bundle_active, is_admin, subscription_ends_at, plan_renews_at")
-      .eq("id", userId)
-      .maybeSingle(),
+  const [snapshot, totalSitesRes, publishedSitesRes, customDomainsRes, leadsCountRes] = await Promise.all([
+    readSitesProfileSnapshot(admin, userId),
     admin.from("landings").select("id", { count: "exact", head: true }).eq("user_id", userId),
     admin
       .from("landings")
@@ -118,27 +203,24 @@ export async function readUserSitesEntitlement(userId: string): Promise<UserSite
     admin.from("site_submissions").select("id", { count: "exact", head: true }).eq("user_id", userId),
   ]);
 
-  const profile = profileRes.error ? null : profileRes.data;
-  const isBundleActive = Boolean(profile?.is_bundle_active);
-  const isAdmin = Boolean(profile?.is_admin);
   const plan = resolveUserSitesPlan({
-    tierSites: typeof profile?.tier_sites === "string" ? profile.tier_sites : null,
-    isBundleActive,
-    isAdmin,
+    tierSites: snapshot.tierSites,
+    isBundleActive: snapshot.isBundleActive,
+    isAdmin: snapshot.isAdmin,
+    paddleSubscriptionId: snapshot.paddleSubscriptionId,
+    subscriptionEndsAt: snapshot.subscriptionEndsAt,
   });
+  const spec: SitesPlanSpec =
+    plan === "free" ? { ...SITES_PLANS.free, leadLimit: snapshot.freeLeadLimit } : SITES_PLANS[plan];
 
-  const renewsAt =
-    typeof profile?.subscription_ends_at === "string"
-      ? profile.subscription_ends_at
-      : typeof profile?.plan_renews_at === "string"
-        ? profile.plan_renews_at
-        : null;
+  const renewsAt = plan === "free" ? null : (snapshot.subscriptionEndsAt ?? snapshot.planRenewsAt);
 
   return {
     plan,
-    spec: SITES_PLANS[plan],
-    isBundleActive,
-    isAdmin,
+    spec,
+    freeLeadLimit: snapshot.freeLeadLimit,
+    isBundleActive: snapshot.isBundleActive,
+    isAdmin: snapshot.isAdmin,
     renewsAt,
     canUseCustomDomain: canUseCustomDomain(plan),
     canHideStrikeBadge: canHideStrikeBadge(plan),
@@ -237,17 +319,25 @@ export async function getLockedSiteSubmissionIds(
   admin: ReturnType<typeof createSupabaseAdminClient>,
   userId: string,
   plan?: SitesPlanId,
+  freeLeadLimit?: number | null,
 ): Promise<Set<string>> {
-  const resolvedPlan = plan ?? (await readOwnerSitesPlan(userId));
+  let resolvedPlan = plan;
+  let resolvedLimit = freeLeadLimit;
+  if (resolvedPlan === undefined || (resolvedPlan === "free" && resolvedLimit === undefined)) {
+    const quota = await readOwnerSitesQuota(userId);
+    resolvedPlan = quota.plan;
+    resolvedLimit = quota.freeLeadLimit;
+  }
   if (resolvedPlan !== "free") return new Set();
 
+  const limit = resolveFreeSitesLeadLimit(resolvedLimit);
   const { data, error } = await admin
     .from("site_submissions")
     .select("id")
     .eq("user_id", userId)
     .order("created_at", { ascending: true })
     .order("id", { ascending: true })
-    .range(FREE_SITES_LEAD_LIMIT, FREE_SITES_LEAD_LIMIT + 5000);
+    .range(limit, limit + 5000);
 
   if (error || !data) return new Set();
   const ids = new Set<string>();

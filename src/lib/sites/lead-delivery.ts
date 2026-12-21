@@ -2,6 +2,7 @@ import "server-only";
 
 import { Resend } from "resend";
 
+import { resolveFreeSitesLeadLimit } from "@/lib/billing/sites-plans";
 import type { CrmAnswer } from "@/lib/crm/leads";
 import { renderTelegramNotice } from "@/lib/sites/contact-channels";
 import { parseEmailRecipients, renderSiteLeadEmail } from "@/lib/sites/email-lead";
@@ -52,10 +53,11 @@ export async function deliverSiteLead(integrations: QuizIntegrations | undefined
  */
 export async function deliverLockedSiteLeadTeaser(
   integrations: QuizIntegrations | undefined,
-  lead: { siteId: string; siteTitle: string },
+  lead: { siteId: string; siteTitle: string; freeLeadLimit?: number | null },
 ) {
   const cleanTitle = lead.siteTitle.trim() || "Сайт";
-  const teaserText = `Новая заявка с сайта «${escapeHtml(cleanTitle)}»!\n\nБесплатный лимит 10 заявок исчерпан — подключите тариф Starter, чтобы мгновенно открыть контакты клиента.`;
+  const limit = resolveFreeSitesLeadLimit(lead.freeLeadLimit);
+  const teaserText = `Новая заявка с сайта «${escapeHtml(cleanTitle)}»!\n\nБесплатный лимит ${limit} заявок исчерпан — подключите тариф Starter, чтобы мгновенно открыть контакты клиента.`;
   const tasks: Promise<void>[] = [];
 
   if (integrations?.telegram?.enabled && integrations.telegram.chatId.trim()) {
@@ -74,13 +76,13 @@ export async function deliverLockedSiteLeadTeaser(
     const apiKey = process.env.RESEND_API_KEY?.trim() ?? "";
     if (parsed.valid.length > 0 && apiKey) {
       const resend = new Resend(apiKey);
-      const plain = `Новая заявка с сайта «${cleanTitle}»! Бесплатный лимит 10 заявок исчерпан — подключите тариф Starter в биллинге STRIKE, чтобы мгновенно открыть контакты клиента.`;
+      const plain = `Новая заявка с сайта «${cleanTitle}»! Бесплатный лимит ${limit} заявок исчерпан — подключите тариф Starter в биллинге STRIKE, чтобы мгновенно открыть контакты клиента.`;
       tasks.push(
         resend.emails
           .send({
             from: resolveLeadsEmailFrom(),
             to: parsed.valid,
-            subject: `Новая заявка с сайта «${cleanTitle}» (лимит 10 заявок исчерпан)`,
+            subject: `Новая заявка с сайта «${cleanTitle}» (лимит ${limit} заявок исчерпан)`,
             text: plain,
             html: `<p>${plain}</p>`,
           })

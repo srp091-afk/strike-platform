@@ -5,8 +5,8 @@ import { useState } from "react";
 
 import type { Lang } from "@/lib/billing-catalog";
 import {
-  FREE_SITES_LEAD_LIMIT,
   PAID_SITES_PLAN_IDS,
+  resolveFreeSitesLeadLimit,
   SITES_PLANS,
   SITES_SHARED_BASE_FEATURES,
   sitesCheckoutKey,
@@ -24,6 +24,7 @@ export type SitesBillingStatus = {
   totalSites: number;
   maxSites: number;
   totalLeads: number;
+  freeLeadLimit?: number;
 };
 
 export function SitesPlansShowcase({
@@ -49,12 +50,15 @@ export function SitesPlansShowcase({
   const isDark = theme === "dark";
 
   const statusSpec = currentStatus ? SITES_PLANS[currentStatus.plan] : null;
-  const freeLeadsCount = currentStatus ? Math.min(FREE_SITES_LEAD_LIMIT, currentStatus.totalLeads) : 0;
+  const freeLeadLimit = resolveFreeSitesLeadLimit(currentStatus?.freeLeadLimit);
+  const freeLeadsCount = currentStatus ? Math.min(freeLeadLimit, currentStatus.totalLeads) : 0;
   const freeSitesPct = currentStatus
     ? Math.min(100, Math.round((currentStatus.totalSites / Math.max(1, currentStatus.maxSites)) * 100))
     : 0;
   const freeLeadsPct = currentStatus
-    ? Math.min(100, Math.round((freeLeadsCount / FREE_SITES_LEAD_LIMIT) * 100))
+    ? freeLeadLimit === 0
+      ? 100
+      : Math.min(100, Math.round((freeLeadsCount / freeLeadLimit) * 100))
     : 0;
   const formattedRenew = currentStatus?.renewsAt ? formatShortDate(currentStatus.renewsAt) : "";
 
@@ -87,7 +91,7 @@ export function SitesPlansShowcase({
                 </div>
                 <p className={cn("text-xs", isDark ? "text-zinc-400" : "text-zinc-500")}>
                   <span>
-                    {`Бесплатный старт · Сайтов: ${currentStatus.totalSites}/${currentStatus.maxSites} · Бесплатных заявок: ${freeLeadsCount}/${FREE_SITES_LEAD_LIMIT}`}
+                    {`Бесплатный старт · Сайтов: ${currentStatus.totalSites}/${currentStatus.maxSites} · Бесплатных заявок: ${freeLeadsCount}/${freeLeadLimit}`}
                   </span>
                 </p>
               </div>
@@ -104,13 +108,13 @@ export function SitesPlansShowcase({
                 <div>
                   <div className={cn("mb-1 flex justify-between text-[11px]", isDark ? "text-zinc-400" : "text-zinc-500")}>
                     <span>Заявки Free</span>
-                    <span className="tabular-nums">{`${freeLeadsCount}/${FREE_SITES_LEAD_LIMIT}`}</span>
+                    <span className="tabular-nums">{`${freeLeadsCount}/${freeLeadLimit}`}</span>
                   </div>
                   <div className={cn("h-1.5 overflow-hidden rounded-full", isDark ? "bg-white/10" : "bg-zinc-100")}>
                     <div
                       className={cn(
                         "h-full rounded-full transition-all",
-                        currentStatus.totalLeads >= FREE_SITES_LEAD_LIMIT ? "bg-[#cf0234]" : "bg-emerald-600",
+                        currentStatus.totalLeads >= freeLeadLimit ? "bg-[#cf0234]" : "bg-emerald-600",
                       )}
                       style={{ width: `${freeLeadsPct}%` }}
                     />
