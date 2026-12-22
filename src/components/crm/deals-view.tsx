@@ -1,43 +1,69 @@
 "use client";
 
-import { Inbox, Loader2, Search, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowUpDown, Inbox, Loader2, Search, SlidersHorizontal, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { crmFetch, formatMoney, periodStartIso } from "@/components/crm/crm-api";
 import { DealDrawer } from "@/components/crm/deal-drawer";
 import { DealsKanban } from "@/components/crm/deals-kanban";
 import { DealsList } from "@/components/crm/deals-list";
+import {
+  CRM_DEAL_SORT_DROPDOWN_KEYS,
+  countActivePopoverFilters,
+  normalizeDealSort,
+  sortDeals,
+  type CrmDealSortKey,
+} from "@/lib/crm/deal-filters";
 import type { CrmFieldDefinition, CrmTeamMember } from "@/lib/crm/phase3-types";
-import { CRM_SOURCES, type CrmContact, type CrmDeal, type CrmDealsKpi, type CrmDealsPageResult, type CrmDealsStatusCounts, type CrmDealStatusFilter, type CrmPipeline, type CrmStage, type CrmStageStats, type CrmStageType } from "@/lib/crm/types";
 import { markCrmLeadsSeen } from "@/lib/crm/seen";
+import {
+  CRM_SOURCES,
+  type CrmContact,
+  type CrmDeal,
+  type CrmDealsKpi,
+  type CrmDealsPageResult,
+  type CrmDealsStatusCounts,
+  type CrmDealStatusFilter,
+  type CrmPipeline,
+  type CrmStage,
+  type CrmStageStats,
+  type CrmStageType,
+} from "@/lib/crm/types";
 import { localizeDefaultCrmLabel } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import type { CrmScope } from "@/lib/team-permissions";
 
-const PERIODS = [
-  { id: "all", label: "За всё время" },
-  { id: "today", label: "Сегодня" },
-  { id: "7d", label: "7 дней" },
-  { id: "30d", label: "30 дней" },
-];
+const PERIOD_IDS = ["all", "today", "7d", "30d", "custom"] as const;
 
-const SOURCE_OPTIONS: Array<{ id: string; label: string }> = [
-  { id: "", label: "Все источники" },
-  { id: "site", label: "Сайт" },
-  { id: "quiz", label: "Квиз" },
-  { id: "voice_agent", label: "Голосовой агент" },
-  { id: "chat_agent", label: "Чат-агент" },
-  { id: "telephony", label: "Телефония" },
-  { id: "import", label: "Импорт" },
-  { id: "manual", label: "Вручную" },
-  { id: "webhook", label: "Вебхук" },
-];
+const SOURCE_IDS = [
+  "",
+  "site",
+  "quiz",
+  "voice_agent",
+  "chat_agent",
+  "telephony",
+  "import",
+  "manual",
+  "webhook",
+] as const;
+
+const STORAGE_VIEW_KEY = "strike_crm_view_mode";
+const STORAGE_SORT_KEY = "strike_crm_deal_sort";
+const STORAGE_PAGE_SIZE_KEY = "strike_crm_list_page_size";
 
 export type DealsFilterSnapshot = {
   pipelineId: string;
   q: string;
   source: string;
   dateFrom: string;
+  dateTo: string;
+  ownerId: string;
+  tag: string;
+  address: string;
+  stageIds: string[];
+  amountMin: string;
+  amountMax: string;
+  sort: CrmDealSortKey;
 };
 
 type DealsViewProps = {
@@ -83,6 +109,13 @@ function matchesStatusFilter(
   return stageType === "lost";
 }
 
+function parseNumericDraft(value: string): string {
+  const clean = value.replace(/\s+/g, "").replace(",", ".").trim();
+  if (!clean) return "";
+  const num = Number(clean);
+  return Number.isFinite(num) && num >= 0 ? String(num) : "";
+}
+
 export function DealsView({
   viewerId,
   actorId,
@@ -101,23 +134,38 @@ export function DealsView({
 }: DealsViewProps) {
   const { locale, t } = useI18n();
   const [viewMode, setViewMode] = useState<"kanban" | "list">("kanban");
+  const [sort, setSort] = useState<CrmDealSortKey>("created_desc");
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [page, setPage] = useState<number>(1);
+
   const [statusFilter, setStatusFilter] = useState<CrmDealStatusFilter>("open");
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [source, setSource] = useState("");
-  const [period, setPeriod] = useState("all");
+  const [period, setPeriod] = useState<string>("all");
+  const [customDateFrom, setCustomDateFrom] = useState("");
+  const [customDateTo, setCustomDateTo] = useState("");
   const [ownerFilter, setOwnerFilter] = useState("");
+  const [tagFilter, setTagFilter] = useState("");
+  const [addressInput, setAddressInput] = useState("");
+  const [debouncedAddress, setDebouncedAddress] = useState("");
+  const [amountMinInput, setAmountMinInput] = useState("");
+  const [amountMaxInput, setAmountMaxInput] = useState("");
+  const [debouncedAmountMin, setDebouncedAmountMin] = useState("");
+  const [debouncedAmountMax, setDebouncedAmountMax] = useState("");
   const [taskStatus, setTaskStatus] = useState<"all" | "overdue" | "no_task">("all");
-  const [stageFilterId, setStageFilterId] = useState("");
+  const [stageFilterIds, setStageFilterIds] = useState<string[]>([]);
+
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersPopoverRef = useRef<HTMLDivElement | null>(null);
 
   const [deals, setDeals] = useState<CrmDeal[]>([]);
   const [stageStats, setStageStats] = useState<Record<string, CrmStageStats>>({});
   const [kpi, setKpi] = useState<CrmDealsKpi>(EMPTY_KPI);
   const [statusCounts, setStatusCounts] = useState<CrmDealsStatusCounts>(EMPTY_COUNTS);
-  const [hasMore, setHasMore] = useState(false);
-  const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [totalCount, setTotalCount] = useState<number>(0);
+  const [availableTags, setAvailableTags] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
   const [nowMs, setNowMs] = useState<number | null>(null);
 
@@ -128,68 +176,216 @@ export function DealsView({
     targetStage: CrmStage;
   } | null>(null);
 
-  const dateFrom = useMemo(() => periodStartIso(period), [period]);
+  // Восстановление viewMode / sort / pageSize из localStorage без расхождения гидрации
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    queueMicrotask(() => {
+      try {
+        const savedView = window.localStorage.getItem(STORAGE_VIEW_KEY);
+        if (savedView === "kanban" || savedView === "list") {
+          setViewMode(savedView);
+        }
+        const savedSort = window.localStorage.getItem(STORAGE_SORT_KEY);
+        if (savedSort) {
+          setSort(normalizeDealSort(savedSort));
+        }
+        const savedPageSize = Number(window.localStorage.getItem(STORAGE_PAGE_SIZE_KEY));
+        if (savedPageSize === 25 || savedPageSize === 50 || savedPageSize === 100) {
+          setPageSize(savedPageSize);
+        }
+      } catch {
+        // Ignore storage errors (private mode, etc.)
+      }
+    });
+  }, []);
+
+  const updateViewMode = useCallback(
+    (next: "kanban" | "list") => {
+      setViewMode(next);
+      setPage(1);
+      if (next === "kanban" && statusFilter === "all") {
+        setStatusFilter("open");
+      }
+      try {
+        window.localStorage.setItem(STORAGE_VIEW_KEY, next);
+      } catch {
+        // ignore
+      }
+    },
+    [statusFilter],
+  );
+
+  const updateSort = useCallback((next: CrmDealSortKey) => {
+    setSort(next);
+    setPage(1);
+    try {
+      window.localStorage.setItem(STORAGE_SORT_KEY, next);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const updatePageSize = useCallback((nextSize: number) => {
+    const safe = nextSize === 25 || nextSize === 100 ? nextSize : 50;
+    setPageSize(safe);
+    setPage(1);
+    try {
+      window.localStorage.setItem(STORAGE_PAGE_SIZE_KEY, String(safe));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const effectiveDateFrom = useMemo(() => {
+    if (period === "custom") return customDateFrom.trim();
+    return periodStartIso(period);
+  }, [period, customDateFrom]);
+
+  const effectiveDateTo = useMemo(() => {
+    if (period === "custom") return customDateTo.trim();
+    return "";
+  }, [period, customDateTo]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedQuery(searchInput.trim());
+      setPage(1);
     }, 280);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedAddress(addressInput.trim());
+      setPage(1);
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [addressInput]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedAmountMin(parseNumericDraft(amountMinInput));
+      setDebouncedAmountMax(parseNumericDraft(amountMaxInput));
+      setPage(1);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [amountMinInput, amountMaxInput]);
+
+  useEffect(() => {
+    if (!filtersOpen) return;
+    function onDocMouseDown(event: MouseEvent) {
+      if (filtersPopoverRef.current && !filtersPopoverRef.current.contains(event.target as Node)) {
+        setFiltersOpen(false);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setFiltersOpen(false);
+    }
+    document.addEventListener("mousedown", onDocMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [filtersOpen]);
 
   useEffect(() => {
     onFiltersChange({
       pipelineId: activePipelineId,
       q: debouncedQuery,
       source,
-      dateFrom,
+      dateFrom: effectiveDateFrom,
+      dateTo: effectiveDateTo,
+      ownerId: ownerFilter,
+      tag: tagFilter,
+      address: debouncedAddress,
+      stageIds: stageFilterIds,
+      amountMin: debouncedAmountMin,
+      amountMax: debouncedAmountMax,
+      sort,
     });
-  }, [activePipelineId, debouncedQuery, source, dateFrom, onFiltersChange]);
+  }, [
+    activePipelineId,
+    debouncedQuery,
+    source,
+    effectiveDateFrom,
+    effectiveDateTo,
+    ownerFilter,
+    tagFilter,
+    debouncedAddress,
+    stageFilterIds,
+    debouncedAmountMin,
+    debouncedAmountMax,
+    sort,
+    onFiltersChange,
+  ]);
 
   const activePipeline =
     pipelines.find((p) => p.id === activePipelineId) ?? pipelines[0] ?? null;
 
+  const showingClosedList =
+    viewMode === "kanban" && (statusFilter === "won" || statusFilter === "lost");
+  const isTableMode = viewMode === "list" || showingClosedList;
+
   const buildDealsUrl = useCallback(
-    (offset: number) => {
+    (requestedPage: number) => {
       const params = new URLSearchParams();
       params.set("pipelineId", activePipelineId);
-      params.set("view", viewMode);
+      params.set("view", isTableMode ? "list" : "kanban");
       params.set("status", statusFilter);
+      params.set("sort", sort);
       if (debouncedQuery) params.set("q", debouncedQuery);
       if (source) params.set("source", source);
       if (ownerFilter) params.set("ownerId", ownerFilter);
+      if (tagFilter) params.set("tag", tagFilter);
+      if (debouncedAddress) params.set("address", debouncedAddress);
+      if (debouncedAmountMin) params.set("amountMin", debouncedAmountMin);
+      if (debouncedAmountMax) params.set("amountMax", debouncedAmountMax);
       if ((statusFilter === "open" || statusFilter === "all") && taskStatus !== "all") {
         params.set("taskStatus", taskStatus);
       }
-      if (dateFrom) params.set("dateFrom", dateFrom);
-      if (viewMode === "list" && stageFilterId) params.set("stageId", stageFilterId);
-      params.set("limit", viewMode === "kanban" && statusFilter === "open" ? "200" : "50");
-      params.set("offset", String(offset));
+      if (effectiveDateFrom) params.set("dateFrom", effectiveDateFrom);
+      if (effectiveDateTo) params.set("dateTo", effectiveDateTo);
+      if (stageFilterIds.length > 0) params.set("stageIds", stageFilterIds.join(","));
+      if (isTableMode) {
+        const offset = Math.max(0, (requestedPage - 1) * pageSize);
+        params.set("limit", String(pageSize));
+        params.set("offset", String(offset));
+      } else {
+        params.set("limit", "1000");
+        params.set("offset", "0");
+      }
       return `/api/crm/deals?${params.toString()}`;
     },
     [
       activePipelineId,
-      viewMode,
+      isTableMode,
       statusFilter,
+      sort,
       debouncedQuery,
       source,
       ownerFilter,
+      tagFilter,
+      debouncedAddress,
+      debouncedAmountMin,
+      debouncedAmountMax,
       taskStatus,
-      dateFrom,
-      stageFilterId,
+      effectiveDateFrom,
+      effectiveDateTo,
+      stageFilterIds,
+      pageSize,
     ],
   );
 
   const loadDeals = useCallback(
-    async (offset = 0, append = false) => {
+    async (requestedPage = page) => {
       if (!activePipelineId) return;
-      if (append) setLoadingMore(true);
-      else setLoading(true);
+      setLoading(true);
       setError("");
 
       try {
-        const res = await crmFetch<CrmDealsPageResult>(buildDealsUrl(offset));
-        setDeals((prev) => (append ? [...prev, ...res.deals] : res.deals));
+        const res = await crmFetch<CrmDealsPageResult>(buildDealsUrl(requestedPage));
+        setDeals(res.deals);
         setStageStats(res.stageStats);
         setKpi(res.kpi);
         setStatusCounts(
@@ -199,23 +395,38 @@ export function DealsView({
             lost: res.kpi.lostCount,
           },
         );
-        setHasMore(res.hasMore);
-        setNextOffset(res.nextOffset);
+        setTotalCount(
+          typeof res.totalCount === "number"
+            ? res.totalCount
+            : isTableMode
+              ? res.counts
+                ? statusFilter === "won"
+                  ? res.counts.won
+                  : statusFilter === "lost"
+                    ? res.counts.lost
+                    : statusFilter === "open"
+                      ? res.counts.open
+                      : res.counts.open + res.counts.won + res.counts.lost
+                : res.deals.length
+              : res.deals.length,
+        );
+        if (Array.isArray(res.availableTags)) {
+          setAvailableTags(res.availableTags);
+        }
         setNowMs(Date.now());
       } catch (err) {
         setError(err instanceof Error ? err.message : t("crm.errors.loadDeals"));
       } finally {
         setLoading(false);
-        setLoadingMore(false);
       }
     },
-    [activePipelineId, buildDealsUrl, t],
+    [activePipelineId, buildDealsUrl, isTableMode, page, statusFilter, t],
   );
 
   useEffect(() => {
     if (!activePipelineId) return;
     const controller = new AbortController();
-    void crmFetch<CrmDealsPageResult>(buildDealsUrl(0), { signal: controller.signal })
+    void crmFetch<CrmDealsPageResult>(buildDealsUrl(page), { signal: controller.signal })
       .then((res) => {
         setDeals(res.deals);
         setStageStats(res.stageStats);
@@ -227,8 +438,12 @@ export function DealsView({
             lost: res.kpi.lostCount,
           },
         );
-        setHasMore(res.hasMore);
-        setNextOffset(res.nextOffset);
+        setTotalCount(
+          typeof res.totalCount === "number" ? res.totalCount : res.deals.length,
+        );
+        if (Array.isArray(res.availableTags)) {
+          setAvailableTags(res.availableTags);
+        }
         setNowMs(Date.now());
         setError("");
         setLoading(false);
@@ -247,7 +462,17 @@ export function DealsView({
         setLoading(false);
       });
     return () => controller.abort();
-  }, [activePipelineId, buildDealsUrl, viewerId, refreshNonce, t]);
+  }, [activePipelineId, buildDealsUrl, page, viewerId, refreshNonce, t]);
+
+  const stagePositionById = useMemo(
+    () => new Map((activePipeline?.stages ?? []).map((s) => [s.id, s.position])),
+    [activePipeline],
+  );
+
+  const displayDeals = useMemo(
+    () => sortDeals(deals, sort, { stagePositionById, locale }),
+    [deals, sort, stagePositionById, locale],
+  );
 
   const patchDealLocal = useCallback(
     (dealId: string, updater: (deal: CrmDeal) => CrmDeal) => {
@@ -320,7 +545,6 @@ export function DealsView({
         setOpenDealOverride(staysInCurrentFilter ? null : updatedDeal);
       }
 
-      // Оптимистичный пересчёт счётчиков и KPI
       setStageStats((curr) => {
         const next = { ...curr };
         const fromStat = next[deal.stageId] ?? { count: 0, totalAmount: 0 };
@@ -478,13 +702,9 @@ export function DealsView({
 
       setStatusCounts((curr) => {
         const next = { ...curr };
-        if (targetStage?.stageType === "won") {
-          next.won = Math.max(0, next.won - 1);
-        } else if (targetStage?.stageType === "lost") {
-          next.lost = Math.max(0, next.lost - 1);
-        } else {
-          next.open = Math.max(0, next.open - 1);
-        }
+        if (targetStage?.stageType === "won") next.won = Math.max(0, next.won - 1);
+        else if (targetStage?.stageType === "lost") next.lost = Math.max(0, next.lost - 1);
+        else next.open = Math.max(0, next.open - 1);
         return next;
       });
     }
@@ -492,29 +712,190 @@ export function DealsView({
     setOpenDealId(null);
     setOpenDealOverride(null);
     onTasksChanged?.();
-    void loadDeals(0, false);
+    void loadDeals(page);
   }
 
   function handleContactUpdated(contact: CrmContact) {
     setDeals((curr) =>
       curr.map((d) => (d.contactId === contact.id ? { ...d, contact } : d)),
     );
-    setOpenDealOverride((prev) => (prev && prev.contactId === contact.id ? { ...prev, contact } : prev));
+    setOpenDealOverride((prev) =>
+      prev && prev.contactId === contact.id ? { ...prev, contact } : prev,
+    );
   }
+
+  function resetAllFilters() {
+    setStageFilterIds([]);
+    setSource("");
+    setPeriod("all");
+    setCustomDateFrom("");
+    setCustomDateTo("");
+    setOwnerFilter("");
+    setTagFilter("");
+    setAddressInput("");
+    setDebouncedAddress("");
+    setAmountMinInput("");
+    setAmountMaxInput("");
+    setDebouncedAmountMin("");
+    setDebouncedAmountMax("");
+    setSearchInput("");
+    setDebouncedQuery("");
+    setTaskStatus("all");
+    setPage(1);
+  }
+
+  function toggleStageFilter(stageId: string) {
+    setStageFilterIds((prev) =>
+      prev.includes(stageId) ? prev.filter((id) => id !== stageId) : [...prev, stageId],
+    );
+    setPage(1);
+  }
+
+  const activePopoverCount = countActivePopoverFilters({
+    stageIds: stageFilterIds,
+    source,
+    period,
+    customDateFrom,
+    customDateTo,
+    ownerFilter,
+    tagFilter,
+    addressFilter: debouncedAddress,
+    amountMin: debouncedAmountMin,
+    amountMax: debouncedAmountMax,
+  });
+
+  const activeFilterChips: Array<{ id: string; label: string; onRemove: () => void }> = [];
+  if (stageFilterIds.length === 1 && activePipeline) {
+    const st = activePipeline.stages.find((s) => s.id === stageFilterIds[0]);
+    if (st) {
+      activeFilterChips.push({
+        id: "stages",
+        label: t("crm.filters.chipStage", { value: localizeDefaultCrmLabel(st.name, locale) }),
+        onRemove: () => {
+          setStageFilterIds([]);
+          setPage(1);
+        },
+      });
+    }
+  } else if (stageFilterIds.length > 1) {
+    activeFilterChips.push({
+      id: "stages",
+      label: t("crm.filters.chipStagesCount", { count: stageFilterIds.length }),
+      onRemove: () => {
+        setStageFilterIds([]);
+        setPage(1);
+      },
+    });
+  }
+
+  if (source) {
+    activeFilterChips.push({
+      id: "source",
+      label: t("crm.filters.chipSource", {
+        value: t(`crm.sources.${source}` as "crm.sources.site"),
+      }),
+      onRemove: () => {
+        setSource("");
+        setPage(1);
+      },
+    });
+  }
+
+  if (period === "custom" && (customDateFrom || customDateTo)) {
+    const rangeLabel = [customDateFrom || "…", customDateTo || "…"].join(" — ");
+    activeFilterChips.push({
+      id: "period",
+      label: t("crm.filters.chipPeriod", { value: rangeLabel }),
+      onRemove: () => {
+        setPeriod("all");
+        setCustomDateFrom("");
+        setCustomDateTo("");
+        setPage(1);
+      },
+    });
+  } else if (period !== "all") {
+    activeFilterChips.push({
+      id: "period",
+      label: t("crm.filters.chipPeriod", {
+        value: t(`crm.periods.${period}` as "crm.periods.all"),
+      }),
+      onRemove: () => {
+        setPeriod("all");
+        setCustomDateFrom("");
+        setCustomDateTo("");
+        setPage(1);
+      },
+    });
+  }
+
+  if (ownerFilter) {
+    const ownerLabel =
+      ownerFilter === "unassigned"
+        ? t("crm.deals.unassigned")
+        : teamMembers.find((m) => m.userId === ownerFilter)?.name ?? ownerFilter;
+    activeFilterChips.push({
+      id: "owner",
+      label: t("crm.filters.chipOwner", { value: ownerLabel }),
+      onRemove: () => {
+        setOwnerFilter("");
+        setPage(1);
+      },
+    });
+  }
+
+  if (tagFilter) {
+    activeFilterChips.push({
+      id: "tag",
+      label: t("crm.filters.chipTag", { value: tagFilter }),
+      onRemove: () => {
+        setTagFilter("");
+        setPage(1);
+      },
+    });
+  }
+
+  if (debouncedAddress) {
+    activeFilterChips.push({
+      id: "address",
+      label: t("crm.filters.chipAddress", { value: debouncedAddress }),
+      onRemove: () => {
+        setAddressInput("");
+        setDebouncedAddress("");
+        setPage(1);
+      },
+    });
+  }
+
+  if (debouncedAmountMin || debouncedAmountMax) {
+    const amountLabel = [debouncedAmountMin || "0", debouncedAmountMax || "∞"].join(" — ");
+    activeFilterChips.push({
+      id: "amount",
+      label: t("crm.filters.chipAmount", { value: amountLabel }),
+      onRemove: () => {
+        setAmountMinInput("");
+        setAmountMaxInput("");
+        setDebouncedAmountMin("");
+        setDebouncedAmountMax("");
+        setPage(1);
+      },
+    });
+  }
+
+  const sortOptions: CrmDealSortKey[] = CRM_DEAL_SORT_DROPDOWN_KEYS.includes(sort)
+    ? [...CRM_DEAL_SORT_DROPDOWN_KEYS]
+    : [...CRM_DEAL_SORT_DROPDOWN_KEYS, sort];
 
   const openDeal = openDealId
     ? deals.find((d) => d.id === openDealId) ??
       (openDealOverride?.id === openDealId ? openDealOverride : null)
     : null;
   const dominantCurrency = deals[0]?.currency ?? "USD";
-  const showingClosedList =
-    viewMode === "kanban" && (statusFilter === "won" || statusFilter === "lost");
   const totalAllDeals = statusCounts.open + statusCounts.won + statusCounts.lost;
 
   return (
-    <div className="mt-5">
-      {/* Компактная строка KPI (4 чистые карточки без лишних рамок) */}
-      <div className="grid grid-cols-2 gap-4 rounded-2xl bg-white px-5 py-4 ring-1 ring-zinc-200/70 lg:grid-cols-4">
+    <div className="mt-4">
+      {/* Компактная строка KPI */}
+      <div className="grid grid-cols-2 gap-4 rounded-2xl bg-white px-5 py-3.5 ring-1 ring-zinc-200/70 lg:grid-cols-4">
         <KpiCell
           label={t("crm.kpi.totalInPipeline")}
           value={String(kpi.totalActiveCount)}
@@ -522,7 +903,8 @@ export function DealsView({
           onClick={() => {
             setStatusFilter("open");
             setTaskStatus("all");
-            setStageFilterId("");
+            setStageFilterIds([]);
+            setPage(1);
           }}
         />
         <KpiCell label={t("crm.kpi.new")} value={String(kpi.newCount)} />
@@ -536,21 +918,23 @@ export function DealsView({
           onClick={() => {
             setStatusFilter("won");
             setTaskStatus("all");
-            setStageFilterId("");
+            setStageFilterIds([]);
+            setPage(1);
           }}
         />
       </div>
 
-      {/* Панель управления */}
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      {/* Чистая панель управления (первая линия: Воронка · Поиск · Фильтры · Сортировка · Канбан/Список) */}
+      <div className="mt-3.5 flex flex-wrap items-center gap-2">
         <select
           aria-label={t("crm.filters.pipelineLabel")}
           value={activePipeline?.id ?? ""}
           onChange={(e) => {
-            setStageFilterId("");
+            setStageFilterIds([]);
+            setPage(1);
             onSelectPipeline(e.target.value);
           }}
-          className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-[13.5px] font-medium text-zinc-950 outline-none"
+          className="h-10 shrink-0 cursor-pointer rounded-xl border border-zinc-200 bg-white px-3 text-[13.5px] font-medium text-zinc-950 outline-none transition-colors hover:border-zinc-300"
         >
           {pipelines.map((p) => (
             <option key={p.id} value={p.id}>
@@ -559,80 +943,299 @@ export function DealsView({
           ))}
         </select>
 
-        <label className="relative min-w-[220px] flex-1">
+        <label className="relative min-w-[240px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
           <input
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder={t("crm.filters.searchDealsPlaceholder")}
-            className="h-10 w-full rounded-xl border border-zinc-200 bg-white pl-9 pr-3 text-[13.5px] text-zinc-950 outline-none placeholder:text-zinc-400"
+            className="h-10 w-full rounded-xl border border-zinc-200 bg-white pl-9 pr-8 text-[13.5px] text-zinc-950 outline-none transition-colors placeholder:text-zinc-400 focus:border-zinc-400"
           />
+          {searchInput ? (
+            <button
+              type="button"
+              aria-label={t("common.close")}
+              onClick={() => {
+                setSearchInput("");
+                setDebouncedQuery("");
+                setPage(1);
+              }}
+              className="absolute right-2.5 top-1/2 grid h-5 w-5 -translate-y-1/2 cursor-pointer place-items-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
         </label>
 
-        <select
-          aria-label={t("crm.deals.colSource")}
-          value={source}
-          onChange={(e) => setSource(e.target.value)}
-          className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-800 outline-none"
-        >
-          {SOURCE_OPTIONS.filter((opt) => !opt.id || CRM_SOURCES.includes(opt.id as (typeof CRM_SOURCES)[number])).map(
-            (opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.id
-                  ? t(`crm.sources.${opt.id}` as "crm.sources.site")
-                  : t("crm.sources.all")}
-              </option>
-            ),
-          )}
-        </select>
-
-        <select
-          aria-label={t("crm.filters.periodLabel")}
-          value={period}
-          onChange={(e) => setPeriod(e.target.value)}
-          className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-800 outline-none"
-        >
-          {PERIODS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {t(`crm.periods.${p.id}` as "crm.periods.all")}
-            </option>
-          ))}
-        </select>
-
-        {teamMembers.length > 1 ? (
-          <select
-            aria-label={t("crm.deals.colOwner")}
-            value={ownerFilter}
-            onChange={(e) => setOwnerFilter(e.target.value)}
-            className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-800 outline-none"
+        {/* Кнопка + Popover Фильтров */}
+        <div ref={filtersPopoverRef} className="relative shrink-0">
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen((prev) => !prev)}
+            className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3.5 text-[13px] font-medium transition-colors ${
+              filtersOpen || activePopoverCount > 0
+                ? "border-zinc-900 bg-zinc-900 text-white"
+                : "border-zinc-200 bg-white text-zinc-800 hover:border-zinc-300 hover:bg-zinc-50"
+            }`}
           >
-            <option value="">{t("crm.filters.allManagers")}</option>
-            <option value="unassigned">{t("crm.deals.unassigned")}</option>
-            {teamMembers.map((m) => (
-              <option key={m.userId} value={m.userId}>
-                {m.name}
+            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("crm.filters.filtersButton")}</span>
+            {activePopoverCount > 0 ? (
+              <span
+                className={`inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${
+                  filtersOpen || activePopoverCount > 0
+                    ? "bg-[#cf0234] text-white"
+                    : "bg-zinc-100 text-zinc-700"
+                }`}
+              >
+                {activePopoverCount}
+              </span>
+            ) : null}
+          </button>
+
+          {filtersOpen ? (
+            <div className="absolute right-0 z-40 mt-2 w-[min(420px,calc(100vw-32px))] rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xl">
+              <div className="space-y-4">
+                {activePipeline && activePipeline.stages.length > 0 ? (
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      <span>{t("crm.filters.stagesLabel")}</span>
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {activePipeline.stages.map((st) => {
+                        const selected = stageFilterIds.includes(st.id);
+                        return (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => toggleStageFilter(st.id)}
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                              selected
+                                ? "border-zinc-900 bg-zinc-900 text-white"
+                                : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
+                            }`}
+                          >
+                            <span
+                              className="h-2 w-2 rounded-full"
+                              style={{ backgroundColor: selected ? "#fff" : st.color || "#71717a" }}
+                            />
+                            <span>{localizeDefaultCrmLabel(st.name, locale)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="grid gap-1">
+                    <span className="text-[11.5px] font-medium text-zinc-500">
+                      {t("crm.deals.colSource")}
+                    </span>
+                    <select
+                      value={source}
+                      onChange={(e) => {
+                        setSource(e.target.value);
+                        setPage(1);
+                      }}
+                      className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-900 outline-none"
+                    >
+                      {SOURCE_IDS.filter(
+                        (id) => !id || CRM_SOURCES.includes(id as (typeof CRM_SOURCES)[number]) || id === "telephony",
+                      ).map((id) => (
+                        <option key={id || "all"} value={id}>
+                          {id
+                            ? t(`crm.sources.${id}` as "crm.sources.site")
+                            : t("crm.sources.all")}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="grid gap-1">
+                    <span className="text-[11.5px] font-medium text-zinc-500">
+                      {t("crm.filters.periodLabel")}
+                    </span>
+                    <select
+                      value={period}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setPeriod(next);
+                        if (next !== "custom") {
+                          setCustomDateFrom("");
+                          setCustomDateTo("");
+                        }
+                        setPage(1);
+                      }}
+                      className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-900 outline-none"
+                    >
+                      {PERIOD_IDS.map((pid) => (
+                        <option key={pid} value={pid}>
+                          {t(`crm.periods.${pid}` as "crm.periods.all")}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                {period === "custom" ? (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label className="grid gap-1">
+                      <span className="text-[11px] font-medium text-zinc-500">
+                        {t("crm.filters.dateFrom")}
+                      </span>
+                      <input
+                        type="date"
+                        value={customDateFrom}
+                        onChange={(e) => {
+                          setCustomDateFrom(e.target.value);
+                          setPage(1);
+                        }}
+                        className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[12.5px] text-zinc-900 outline-none"
+                      />
+                    </label>
+                    <label className="grid gap-1">
+                      <span className="text-[11px] font-medium text-zinc-500">
+                        {t("crm.filters.dateTo")}
+                      </span>
+                      <input
+                        type="date"
+                        value={customDateTo}
+                        onChange={(e) => {
+                          setCustomDateTo(e.target.value);
+                          setPage(1);
+                        }}
+                        className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[12.5px] text-zinc-900 outline-none"
+                      />
+                    </label>
+                  </div>
+                ) : null}
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="grid gap-1">
+                    <span className="text-[11.5px] font-medium text-zinc-500">
+                      {t("crm.deals.colOwner")}
+                    </span>
+                    <select
+                      value={ownerFilter}
+                      onChange={(e) => {
+                        setOwnerFilter(e.target.value);
+                        setPage(1);
+                      }}
+                      className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-900 outline-none"
+                    >
+                      <option value="">{t("crm.filters.allManagers")}</option>
+                      <option value="unassigned">{t("crm.deals.unassigned")}</option>
+                      {teamMembers.map((m) => (
+                        <option key={m.userId} value={m.userId}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {availableTags.length > 0 ? (
+                    <label className="grid gap-1">
+                      <span className="text-[11.5px] font-medium text-zinc-500">
+                        {t("crm.filters.tagsLabel")}
+                      </span>
+                      <select
+                        value={tagFilter}
+                        onChange={(e) => {
+                          setTagFilter(e.target.value);
+                          setPage(1);
+                        }}
+                        className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-900 outline-none"
+                      >
+                        <option value="">{t("crm.filters.allTags")}</option>
+                        {availableTags.map((tg) => (
+                          <option key={tg} value={tg}>
+                            {tg}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : null}
+                </div>
+
+                <label className="grid gap-1">
+                  <span className="text-[11.5px] font-medium text-zinc-500">
+                    {t("crm.filters.addressLabel")}
+                  </span>
+                  <input
+                    value={addressInput}
+                    onChange={(e) => setAddressInput(e.target.value)}
+                    placeholder={t("crm.filters.addressPlaceholder")}
+                    className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-zinc-400"
+                  />
+                </label>
+
+                <div>
+                  <p className="text-[11.5px] font-medium text-zinc-500">
+                    <span>{t("crm.filters.amountLabel")}</span>
+                  </p>
+                  <div className="mt-1 grid grid-cols-2 gap-2.5">
+                    <input
+                      inputMode="decimal"
+                      value={amountMinInput}
+                      onChange={(e) => setAmountMinInput(e.target.value)}
+                      placeholder={t("crm.filters.amountFrom")}
+                      className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-zinc-400"
+                    />
+                    <input
+                      inputMode="decimal"
+                      value={amountMaxInput}
+                      onChange={(e) => setAmountMaxInput(e.target.value)}
+                      placeholder={t("crm.filters.amountTo")}
+                      className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-zinc-400"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 flex items-center justify-between border-t border-zinc-100 pt-3">
+                <button
+                  type="button"
+                  onClick={() => resetAllFilters()}
+                  className="cursor-pointer text-[12.5px] font-medium text-zinc-500 hover:text-[#cf0234]"
+                >
+                  <span>{t("crm.filters.clearFilters")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFiltersOpen(false)}
+                  className="h-8 cursor-pointer rounded-lg bg-zinc-900 px-3.5 text-[12.5px] font-medium text-white hover:bg-zinc-800"
+                >
+                  <span>{t("crm.filters.applyDone")}</span>
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Единый селект сортировки */}
+        <div className="relative inline-flex shrink-0 items-center">
+          <ArrowUpDown
+            className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-zinc-400"
+            aria-hidden="true"
+          />
+          <select
+            aria-label={t("crm.filters.sortLabel")}
+            value={sort}
+            onChange={(e) => updateSort(normalizeDealSort(e.target.value))}
+            className="h-10 cursor-pointer rounded-xl border border-zinc-200 bg-white pl-8 pr-3 text-[13px] text-zinc-800 outline-none transition-colors hover:border-zinc-300"
+          >
+            {sortOptions.map((key) => (
+              <option key={key} value={key}>
+                {t(`crm.sort.${key}` as "crm.sort.created_desc")}
               </option>
             ))}
           </select>
-        ) : null}
+        </div>
 
-        {viewMode === "list" && activePipeline ? (
-          <select
-            aria-label={t("crm.deals.colStage")}
-            value={stageFilterId}
-            onChange={(e) => setStageFilterId(e.target.value)}
-            className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-800 outline-none"
-          >
-            <option value="">{t("crm.filters.allStages")}</option>
-            {activePipeline.stages.map((s) => (
-              <option key={s.id} value={s.id}>
-                {localizeDefaultCrmLabel(s.name, locale)}
-              </option>
-            ))}
-          </select>
-        ) : null}
-
-        <div className="inline-flex rounded-xl bg-zinc-100 p-0.5 text-[13px]">
+        {/* Переключатель Канбан | Список */}
+        <div className="inline-flex shrink-0 rounded-xl bg-zinc-100 p-0.5 text-[13px]">
           {(
             [
               ["kanban", t("crm.actions.viewKanban")],
@@ -642,13 +1245,8 @@ export function DealsView({
             <button
               key={id}
               type="button"
-              onClick={() => {
-                setViewMode(id);
-                if (id === "kanban" && statusFilter === "all") {
-                  setStatusFilter("open");
-                }
-              }}
-              className={`rounded-[10px] px-3 py-1.5 transition-colors ${
+              onClick={() => updateViewMode(id)}
+              className={`cursor-pointer rounded-[10px] px-3 py-1.5 transition-colors ${
                 viewMode === id
                   ? "bg-white font-medium text-zinc-950 shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
                   : "text-zinc-500 hover:text-zinc-800"
@@ -660,15 +1258,16 @@ export function DealsView({
         </div>
       </div>
 
-      {/* Быстрые фильтры по статусу и задачам */}
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+      {/* Быстрые чипы статусов/задач + съёмные чипы активных фильтров */}
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           onClick={() => {
             setStatusFilter("open");
             setTaskStatus("all");
+            setPage(1);
           }}
-          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
+          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
             statusFilter === "open" && taskStatus === "all"
               ? "border-zinc-900 bg-zinc-900 text-white"
               : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
@@ -676,7 +1275,7 @@ export function DealsView({
         >
           <span>{t("crm.filters.statusOpen")}</span>
           <span
-            className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
+            className={`rounded-full px-1.5 py-0.2 text-[10.5px] tabular-nums ${
               statusFilter === "open" && taskStatus === "all"
                 ? "bg-white/20 text-white"
                 : "bg-zinc-100 text-zinc-500"
@@ -691,9 +1290,10 @@ export function DealsView({
           onClick={() => {
             setStatusFilter("won");
             setTaskStatus("all");
-            setStageFilterId("");
+            setStageFilterIds([]);
+            setPage(1);
           }}
-          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
+          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
             statusFilter === "won"
               ? "border-emerald-600 bg-emerald-600 text-white"
               : "border-zinc-200 bg-white text-zinc-700 hover:border-emerald-300"
@@ -706,7 +1306,7 @@ export function DealsView({
           />
           <span>{t("crm.filters.statusWon")}</span>
           <span
-            className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
+            className={`rounded-full px-1.5 py-0.2 text-[10.5px] tabular-nums ${
               statusFilter === "won"
                 ? "bg-white/20 text-white"
                 : "bg-emerald-50 text-emerald-700"
@@ -721,9 +1321,10 @@ export function DealsView({
           onClick={() => {
             setStatusFilter("lost");
             setTaskStatus("all");
-            setStageFilterId("");
+            setStageFilterIds([]);
+            setPage(1);
           }}
-          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
+          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
             statusFilter === "lost"
               ? "border-[#cf0234] bg-[#cf0234] text-white"
               : "border-zinc-200 bg-white text-zinc-700 hover:border-rose-300"
@@ -736,7 +1337,7 @@ export function DealsView({
           />
           <span>{t("crm.filters.statusLost")}</span>
           <span
-            className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
+            className={`rounded-full px-1.5 py-0.2 text-[10.5px] tabular-nums ${
               statusFilter === "lost"
                 ? "bg-white/20 text-white"
                 : "bg-rose-50 text-[#cf0234]"
@@ -752,8 +1353,9 @@ export function DealsView({
             onClick={() => {
               setStatusFilter("all");
               setTaskStatus("all");
+              setPage(1);
             }}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
               statusFilter === "all" && taskStatus === "all"
                 ? "border-zinc-900 bg-zinc-900 text-white"
                 : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
@@ -761,7 +1363,7 @@ export function DealsView({
           >
             <span>{t("crm.filters.statusAll")}</span>
             <span
-              className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
+              className={`rounded-full px-1.5 py-0.2 text-[10.5px] tabular-nums ${
                 statusFilter === "all" && taskStatus === "all"
                   ? "bg-white/20 text-white"
                   : "bg-zinc-100 text-zinc-500"
@@ -792,8 +1394,9 @@ export function DealsView({
                   setStatusFilter("open");
                   setTaskStatus(id);
                 }
+                setPage(1);
               }}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
                 active
                   ? "border-zinc-900 bg-zinc-900 text-white"
                   : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
@@ -804,6 +1407,35 @@ export function DealsView({
             </button>
           );
         })}
+
+        {activeFilterChips.length > 0 ? (
+          <>
+            <span className="mx-1 h-4 w-px bg-zinc-200" />
+            {activeFilterChips.map((chip) => (
+              <span
+                key={chip.id}
+                className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-100 px-2.5 py-1 text-[11.5px] font-medium text-zinc-800"
+              >
+                <span>{chip.label}</span>
+                <button
+                  type="button"
+                  aria-label={t("common.close")}
+                  onClick={chip.onRemove}
+                  className="cursor-pointer rounded-full text-zinc-500 hover:text-zinc-950"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+            <button
+              type="button"
+              onClick={() => resetAllFilters()}
+              className="cursor-pointer px-1.5 text-[11.5px] font-medium text-[#cf0234] hover:underline"
+            >
+              <span>{t("crm.filters.resetAll")}</span>
+            </button>
+          </>
+        ) : null}
       </div>
 
       {error ? <p className="mt-4 text-sm text-[#cf0234]">{error}</p> : null}
@@ -815,21 +1447,28 @@ export function DealsView({
         </div>
       ) : null}
 
-      {!loading && deals.length === 0 && (viewMode === "list" || showingClosedList) ? (
+      {!loading && displayDeals.length === 0 && isTableMode ? (
         <div className="mt-6 rounded-2xl border border-dashed border-zinc-200 bg-white px-6 py-16 text-center">
           <Inbox className="mx-auto h-5 w-5 text-zinc-400" />
           <p className="mt-3 text-sm text-zinc-500">
-            <span>
-              {t("crm.deals.emptyFiltered")}
-            </span>
+            <span>{t("crm.deals.emptyFiltered")}</span>
           </p>
+          {activeFilterChips.length > 0 || debouncedQuery ? (
+            <button
+              type="button"
+              onClick={() => resetAllFilters()}
+              className="mt-4 inline-flex h-8 cursor-pointer items-center rounded-xl border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-800 hover:bg-zinc-50"
+            >
+              <span>{t("crm.filters.resetAll")}</span>
+            </button>
+          ) : null}
         </div>
       ) : null}
 
       {activePipeline && viewMode === "kanban" && !showingClosedList ? (
         <DealsKanban
           pipeline={activePipeline}
-          deals={deals}
+          deals={displayDeals}
           stageStats={stageStats}
           nowMs={nowMs}
           onOpenDeal={(dealId) => {
@@ -841,36 +1480,20 @@ export function DealsView({
         />
       ) : null}
 
-      {activePipeline && showingClosedList && deals.length > 0 ? (
+      {activePipeline && isTableMode && displayDeals.length > 0 ? (
         <DealsList
           pipeline={activePipeline}
-          deals={deals}
+          deals={displayDeals}
           nowMs={nowMs}
-          mode="closed"
-          closedKind={statusFilter as "won" | "lost"}
-          hasMore={hasMore}
-          loadingMore={loadingMore}
-          onLoadMore={() => {
-            if (nextOffset !== null) void loadDeals(nextOffset, true);
-          }}
-          onOpenDeal={(dealId) => {
-            setOpenDealOverride(null);
-            setOpenDealId(dealId);
-          }}
-          onMoveDeal={handleMoveDeal}
-        />
-      ) : null}
-
-      {activePipeline && viewMode === "list" && deals.length > 0 ? (
-        <DealsList
-          pipeline={activePipeline}
-          deals={deals}
-          nowMs={nowMs}
-          hasMore={hasMore}
-          loadingMore={loadingMore}
-          onLoadMore={() => {
-            if (nextOffset !== null) void loadDeals(nextOffset, true);
-          }}
+          sort={sort}
+          totalCount={totalCount}
+          page={page}
+          pageSize={pageSize}
+          mode={showingClosedList ? "closed" : "default"}
+          closedKind={showingClosedList ? (statusFilter as "won" | "lost") : undefined}
+          onChangeSort={updateSort}
+          onPageChange={(nextPage) => setPage(nextPage)}
+          onPageSizeChange={updatePageSize}
           onOpenDeal={(dealId) => {
             setOpenDealOverride(null);
             setOpenDealId(dealId);
@@ -942,7 +1565,7 @@ function KpiCell({
       </p>
       <div className="mt-1 flex items-baseline gap-1.5">
         <span
-          className={`text-[22px] font-semibold tracking-tight ${
+          className={`text-[22px] font-semibold tracking-tight tabular-nums ${
             accent ? "text-emerald-600" : "text-zinc-950"
           }`}
         >
@@ -953,7 +1576,9 @@ function KpiCell({
             <span className="text-[13px] text-zinc-300" aria-hidden="true">
               ·
             </span>
-            <span className="truncate text-[13px] font-medium text-zinc-500">{sub}</span>
+            <span className="truncate text-[13px] font-medium tabular-nums text-zinc-500">
+              {sub}
+            </span>
           </>
         ) : null}
       </div>
@@ -965,10 +1590,8 @@ function KpiCell({
       <button
         type="button"
         onClick={onClick}
-        className={`-mx-2 -my-1 min-w-0 rounded-xl px-2 py-1 text-left transition-colors ${
-          active
-            ? "bg-emerald-50/70 ring-1 ring-emerald-200/80"
-            : "hover:bg-zinc-50"
+        className={`-mx-2 -my-1 min-w-0 cursor-pointer rounded-xl px-2 py-1 text-left transition-colors ${
+          active ? "bg-emerald-50/70 ring-1 ring-emerald-200/80" : "hover:bg-zinc-50"
         }`}
       >
         {content}

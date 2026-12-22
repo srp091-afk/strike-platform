@@ -180,6 +180,8 @@ export type CrmDealsPageResult = {
   counts: CrmDealsStatusCounts;
   hasMore: boolean;
   nextOffset: number | null;
+  totalCount?: number;
+  availableTags?: string[];
 };
 
 export type CrmContactsPageResult = {

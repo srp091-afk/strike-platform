@@ -6,6 +6,7 @@ import {
   buildDealsSearchOr,
   computeStageStatsAndKpi,
   computeStageTransition,
+  escapeCrmIlikeTerm,
   isCrmUuid,
   mapLegacySourceToCrmSource,
   mapLegacyStatusToStage,
@@ -20,6 +21,12 @@ import {
   normalizeTags,
 } from "@/lib/crm/normalize";
 import { parseImportedDealDate, parseImportedDealDetails } from "@/lib/crm/csv";
+import {
+  normalizeDateRangeBounds,
+  normalizeDealSort,
+  sortDeals,
+  type CrmDealSortKey,
+} from "@/lib/crm/deal-filters";
 import {
   assignNextRoundRobinOwnerCore,
   listFieldDefinitionsCore,
@@ -1257,17 +1264,47 @@ export type ListDealsOptions = {
   view?: "kanban" | "list";
   q?: string | null;
   stageId?: string | null;
+  stageIds?: string[] | null;
   source?: string | null;
   tag?: string | null;
+  address?: string | null;
+  amountMin?: number | null;
+  amountMax?: number | null;
   ownerId?: string | null;
   status?: CrmDealStatusFilter | null;
   taskStatus?: "all" | "overdue" | "no_task" | "scheduled" | null;
   dateFrom?: string | null;
   dateTo?: string | null;
+  sort?: CrmDealSortKey | null;
   limit?: number;
   offset?: number;
   scopeFilter?: { crmScope: CrmScope; actorId: string } | null;
 };
+
+async function findMatchingContactIdsByAddress(
+  supabase: SupabaseClient,
+  userId: string,
+  addressQuery: string,
+): Promise<{ ids: string[]; columnMissing: boolean }> {
+  const escaped = escapeCrmIlikeTerm(addressQuery.slice(0, 120));
+  if (!escaped) return { ids: [], columnMissing: false };
+  const res = await supabase
+    .from("crm_contacts")
+    .select("id")
+    .eq("user_id", userId)
+    .ilike("address", `%${escaped}%`)
+    .limit(2000);
+  if (res.error) {
+    if (isMissingContactAddressColumnError(res.error.message)) {
+      return { ids: [], columnMissing: true };
+    }
+    throwDbError(res.error.message);
+  }
+  const ids = ((res.data ?? []) as unknown as Array<Record<string, unknown>>)
+    .map((r) => str(r.id))
+    .filter((id) => isCrmUuid(id));
+  return { ids, columnMissing: false };
+}
 
 function applyDealsOwnerAndScope<T extends { eq: (c: string, v: unknown) => T; is: (c: string, v: null) => T; or: (f: string) => T }>(
   query: T,
@@ -1329,10 +1366,24 @@ export async function listDealsCore(
 
   const view = options?.view === "list" ? "list" : "kanban";
   const q = options?.q?.trim() ?? "";
-  const stageId = options?.stageId && isCrmUuid(options.stageId) ? options.stageId : null;
+  const validStageIds = Array.isArray(options?.stageIds)
+    ? [...new Set(options.stageIds.filter((id) => isCrmUuid(id)))]
+    : [];
+  const singleStageId = options?.stageId && isCrmUuid(options.stageId) ? options.stageId : null;
+  const stageIds = validStageIds.length > 0 ? validStageIds : singleStageId ? [singleStageId] : [];
   const source = options?.source?.trim() || null;
   const tag = options?.tag?.trim() || null;
+  const addressQuery = options?.address?.trim() || "";
+  const amountMin =
+    typeof options?.amountMin === "number" && Number.isFinite(options.amountMin)
+      ? options.amountMin
+      : null;
+  const amountMax =
+    typeof options?.amountMax === "number" && Number.isFinite(options.amountMax)
+      ? options.amountMax
+      : null;
   const ownerId = options?.ownerId?.trim() || null;
+  const sort = normalizeDealSort(options?.sort);
   const statusParam: CrmDealStatusFilter | null =
     options?.status === "open" ||
     options?.status === "won" ||
@@ -1341,30 +1392,69 @@ export async function listDealsCore(
       ? options.status
       : null;
   const effectiveStatus: CrmDealStatusFilter =
-    statusParam ?? (stageId ? "all" : view === "kanban" ? "open" : "all");
+    statusParam ?? (stageIds.length > 0 ? "all" : view === "kanban" ? "open" : "all");
   const taskStatus = options?.taskStatus ?? null;
   const nowIso = new Date().toISOString();
-  const dateFrom = options?.dateFrom && Number.isFinite(Date.parse(options.dateFrom))
-    ? new Date(options.dateFrom).toISOString()
-    : null;
-  const dateTo = options?.dateTo && Number.isFinite(Date.parse(options.dateTo))
-    ? new Date(options.dateTo).toISOString()
-    : null;
+  const { fromIso: dateFrom, toIso: dateTo } = normalizeDateRangeBounds(
+    options?.dateFrom,
+    options?.dateTo,
+  );
 
-  const matchingContactIds = q
-    ? await findMatchingContactIdsForDealsSearch(supabase, userId, q)
-    : [];
+  const [matchingContactIds, addressMatch] = await Promise.all([
+    q ? findMatchingContactIdsForDealsSearch(supabase, userId, q) : Promise.resolve([]),
+    addressQuery
+      ? findMatchingContactIdsByAddress(supabase, userId, addressQuery)
+      : Promise.resolve(null),
+  ]);
+
+  if (addressMatch && !addressMatch.columnMissing && addressMatch.ids.length === 0) {
+    const emptyStats: Record<string, { count: number; totalAmount: number }> = {};
+    for (const st of pipeline.stages) {
+      emptyStats[st.id] = { count: 0, totalAmount: 0 };
+    }
+    return {
+      pipeline,
+      deals: [],
+      stageStats: emptyStats,
+      kpi: {
+        totalActiveCount: 0,
+        totalActiveAmount: 0,
+        newCount: 0,
+        inProgressCount: 0,
+        wonCount: 0,
+        wonAmount: 0,
+        lostCount: 0,
+      },
+      counts: { open: 0, won: 0, lost: 0 },
+      hasMore: false,
+      nextOffset: null,
+      totalCount: 0,
+      availableTags: [],
+    };
+  }
+
+  const addressSqlIds =
+    addressMatch && !addressMatch.columnMissing && addressMatch.ids.length > 0 && addressMatch.ids.length <= 120
+      ? addressMatch.ids
+      : null;
+  const addressContactIdSet =
+    addressMatch && !addressMatch.columnMissing && addressMatch.ids.length > 120
+      ? new Set(addressMatch.ids)
+      : null;
   const searchOr = buildDealsSearchOr(q, matchingContactIds);
 
-  // Stats query (filtered by search/source/tag/date/owner, across all stages of the pipeline)
+  // Stats query (filtered by search/source/tag/date/owner/address/amount, across all stages of the pipeline)
   let statsQuery = supabase
     .from("crm_deals")
-    .select("stage_id, amount, next_task_at")
+    .select("stage_id, amount, next_task_at, tags, contact_id")
     .eq("user_id", userId)
     .eq("pipeline_id", pipeline.id);
 
   if (source) statsQuery = statsQuery.eq("source", source);
   if (tag) statsQuery = statsQuery.contains("tags", [tag]);
+  if (amountMin !== null) statsQuery = statsQuery.gte("amount", amountMin);
+  if (amountMax !== null) statsQuery = statsQuery.lte("amount", amountMax);
+  if (addressSqlIds) statsQuery = statsQuery.in("contact_id", addressSqlIds);
   statsQuery = applyDealsOwnerAndScope(statsQuery, ownerId, options?.scopeFilter);
   if (dateFrom) statsQuery = statsQuery.gte("created_at", dateFrom);
   if (dateTo) statsQuery = statsQuery.lte("created_at", dateTo);
@@ -1373,11 +1463,29 @@ export async function listDealsCore(
   const statsRes = await statsQuery.limit(5000);
   if (statsRes.error) throwDbError(statsRes.error.message);
 
-  const allStatsRows = (statsRes.data ?? []) as Array<{
+  const rawStatsRows = (statsRes.data ?? []) as unknown as Array<{
     stage_id: string;
     amount: number | string | null;
     next_task_at?: string | null;
+    tags?: string[] | null;
+    contact_id?: string | null;
   }>;
+  const allStatsRows = addressContactIdSet
+    ? rawStatsRows.filter((row) => Boolean(row.contact_id && addressContactIdSet.has(row.contact_id)))
+    : rawStatsRows;
+
+  const tagSet = new Set<string>();
+  for (const row of allStatsRows) {
+    if (Array.isArray(row.tags)) {
+      for (const tVal of row.tags) {
+        if (typeof tVal === "string" && tVal.trim()) {
+          tagSet.add(tVal.trim());
+        }
+      }
+    }
+  }
+  const availableTags = [...tagSet].sort((a, b) => a.localeCompare(b, "ru")).slice(0, 50);
+
   const baseAgg = computeStageStatsAndKpi(allStatsRows, pipeline.stages);
   const counts = {
     open: baseAgg.kpi.totalActiveCount,
@@ -1386,14 +1494,18 @@ export async function listDealsCore(
   };
   let stageStats = baseAgg.stageStats;
   let kpi = baseAgg.kpi;
+  const filteredStatsRows =
+    taskStatus === "overdue" || taskStatus === "no_task" || taskStatus === "scheduled"
+      ? allStatsRows.filter((row) => {
+          const due = typeof row.next_task_at === "string" ? row.next_task_at : null;
+          if (taskStatus === "overdue") return Boolean(due && due < nowIso);
+          if (taskStatus === "no_task") return !due;
+          return Boolean(due && due >= nowIso);
+        })
+      : allStatsRows;
+
   if (taskStatus === "overdue" || taskStatus === "no_task" || taskStatus === "scheduled") {
-    const taskFilteredRows = allStatsRows.filter((row) => {
-      const due = typeof row.next_task_at === "string" ? row.next_task_at : null;
-      if (taskStatus === "overdue") return Boolean(due && due < nowIso);
-      if (taskStatus === "no_task") return !due;
-      return Boolean(due && due >= nowIso);
-    });
-    const taskAgg = computeStageStatsAndKpi(taskFilteredRows, pipeline.stages);
+    const taskAgg = computeStageStatsAndKpi(filteredStatsRows, pipeline.stages);
     stageStats = taskAgg.stageStats;
     kpi = {
       ...taskAgg.kpi,
@@ -1404,7 +1516,8 @@ export async function listDealsCore(
   }
 
   // Deals query
-  const limit = parseLimit(options?.limit, DEFAULT_DEALS_LIMIT, MAX_DEALS_LIMIT);
+  const maxLimit = view === "kanban" ? 1000 : MAX_DEALS_LIMIT;
+  const limit = parseLimit(options?.limit, DEFAULT_DEALS_LIMIT, maxLimit);
   const offset = parseOffset(options?.offset);
 
   const activeIds = pipeline.stages
@@ -1418,12 +1531,14 @@ export async function listDealsCore(
     .map((stage) => stage.id);
 
   let targetStageIds: string[] | null = null;
-  if (stageId) {
-    const chosenStage = pipeline.stages.find((stage) => stage.id === stageId);
+  if (stageIds.length > 0) {
     if (effectiveStatus !== "all") {
-      const expectedType =
-        effectiveStatus === "open" ? "active" : effectiveStatus;
-      if (!chosenStage || chosenStage.stageType !== expectedType) {
+      const expectedType = effectiveStatus === "open" ? "active" : effectiveStatus;
+      const matchingIds = stageIds.filter((id) => {
+        const st = pipeline.stages.find((stage) => stage.id === id);
+        return st && st.stageType === expectedType;
+      });
+      if (matchingIds.length === 0) {
         return {
           pipeline,
           deals: [],
@@ -1432,8 +1547,13 @@ export async function listDealsCore(
           counts,
           hasMore: false,
           nextOffset: null,
+          totalCount: 0,
+          availableTags,
         };
       }
+      targetStageIds = matchingIds;
+    } else {
+      targetStageIds = stageIds;
     }
   } else if (effectiveStatus === "open") {
     targetStageIds = activeIds;
@@ -1452,8 +1572,15 @@ export async function listDealsCore(
       counts,
       hasMore: false,
       nextOffset: null,
+      totalCount: 0,
+      availableTags,
     };
   }
+
+  const targetStageIdSet = targetStageIds ? new Set(targetStageIds) : null;
+  const totalCount = targetStageIdSet
+    ? filteredStatsRows.filter((row) => targetStageIdSet.has(row.stage_id)).length
+    : filteredStatsRows.length;
 
   const runDealsListQuery = (selectExpr: string) => {
     let qBuilder = supabase
@@ -1462,14 +1589,17 @@ export async function listDealsCore(
       .eq("user_id", userId)
       .eq("pipeline_id", pipeline.id);
 
-    if (stageId) {
-      qBuilder = qBuilder.eq("stage_id", stageId);
+    if (targetStageIds && targetStageIds.length === 1) {
+      qBuilder = qBuilder.eq("stage_id", targetStageIds[0]!);
     } else if (targetStageIds) {
       qBuilder = qBuilder.in("stage_id", targetStageIds);
     }
 
     if (source) qBuilder = qBuilder.eq("source", source);
     if (tag) qBuilder = qBuilder.contains("tags", [tag]);
+    if (amountMin !== null) qBuilder = qBuilder.gte("amount", amountMin);
+    if (amountMax !== null) qBuilder = qBuilder.lte("amount", amountMax);
+    if (addressSqlIds) qBuilder = qBuilder.in("contact_id", addressSqlIds);
     qBuilder = applyDealsOwnerAndScope(qBuilder, ownerId, options?.scopeFilter);
     if (effectiveStatus === "open" || effectiveStatus === "all") {
       if (taskStatus === "overdue") qBuilder = qBuilder.lt("next_task_at", nowIso);
@@ -1482,43 +1612,101 @@ export async function listDealsCore(
     return qBuilder;
   };
 
+  const applySqlOrder = <
+    T extends { order: (col: string, opts?: { ascending?: boolean; nullsFirst?: boolean }) => T },
+  >(
+    qBuilder: T,
+  ): T => {
+    switch (sort) {
+      case "created_asc":
+        return qBuilder.order("created_at", { ascending: true });
+      case "updated_desc":
+        return qBuilder.order("updated_at", { ascending: false }).order("created_at", { ascending: false });
+      case "amount_desc":
+        return qBuilder.order("amount", { ascending: false }).order("created_at", { ascending: false });
+      case "amount_asc":
+        return qBuilder.order("amount", { ascending: true }).order("created_at", { ascending: false });
+      case "task_due_asc":
+        return qBuilder
+          .order("next_task_at", { ascending: true, nullsFirst: false })
+          .order("created_at", { ascending: false });
+      case "title_asc":
+        return qBuilder.order("title", { ascending: true }).order("created_at", { ascending: false });
+      case "title_desc":
+        return qBuilder.order("title", { ascending: false }).order("created_at", { ascending: false });
+      case "created_desc":
+      default:
+        return effectiveStatus === "won" || effectiveStatus === "lost"
+          ? qBuilder
+              .order("closed_at", { ascending: false, nullsFirst: false })
+              .order("updated_at", { ascending: false })
+          : qBuilder.order("created_at", { ascending: false });
+    }
+  };
+
+  const stagePositionById = new Map(pipeline.stages.map((st) => [st.id, st.position]));
+  const needsInMemoryProcessing =
+    Boolean(addressContactIdSet) || sort === "stage_asc" || sort === "stage_desc";
+
   if (view === "kanban" && effectiveStatus === "open") {
-    const kanbanLimit = Math.min(200, Math.max(limit, 200));
-    let res = await runDealsListQuery(DEAL_SELECT)
-      .order("position", { ascending: true })
-      .order("created_at", { ascending: false })
-      .limit(kanbanLimit);
+    const kanbanLimit = Math.min(1000, Math.max(limit, 1000));
+    let res = await applySqlOrder(runDealsListQuery(DEAL_SELECT)).limit(kanbanLimit);
     if (res.error && isMissingContactAddressColumnError(res.error.message)) {
-      res = await runDealsListQuery(DEAL_SELECT_LEGACY)
-        .order("position", { ascending: true })
-        .order("created_at", { ascending: false })
-        .limit(kanbanLimit);
+      res = await applySqlOrder(runDealsListQuery(DEAL_SELECT_LEGACY)).limit(kanbanLimit);
     }
     if (res.error) throwDbError(res.error.message);
 
+    let deals = ((res.data ?? []) as unknown as Array<Record<string, unknown>>).map(mapDealRow);
+    if (addressContactIdSet) {
+      deals = deals.filter((d) => Boolean(d.contactId && addressContactIdSet.has(d.contactId)));
+    }
+    deals = sortDeals(deals, sort, { stagePositionById });
+
     return {
       pipeline,
-      deals: ((res.data ?? []) as unknown as Array<Record<string, unknown>>).map(mapDealRow),
+      deals,
       stageStats,
       kpi,
       counts,
       hasMore: false,
       nextOffset: null,
+      totalCount,
+      availableTags,
     };
   }
 
-  const orderListQuery = (selectExpr: string) => {
-    const qBuilder = runDealsListQuery(selectExpr);
-    return effectiveStatus === "won" || effectiveStatus === "lost"
-      ? qBuilder
-          .order("closed_at", { ascending: false, nullsFirst: false })
-          .order("updated_at", { ascending: false })
-      : qBuilder.order("created_at", { ascending: false });
-  };
+  if (needsInMemoryProcessing) {
+    let res = await applySqlOrder(runDealsListQuery(DEAL_SELECT)).limit(1500);
+    if (res.error && isMissingContactAddressColumnError(res.error.message)) {
+      res = await applySqlOrder(runDealsListQuery(DEAL_SELECT_LEGACY)).limit(1500);
+    }
+    if (res.error) throwDbError(res.error.message);
 
-  let res = await orderListQuery(DEAL_SELECT).range(offset, offset + limit);
+    let deals = ((res.data ?? []) as unknown as Array<Record<string, unknown>>).map(mapDealRow);
+    if (addressContactIdSet) {
+      deals = deals.filter((d) => Boolean(d.contactId && addressContactIdSet.has(d.contactId)));
+    }
+    deals = sortDeals(deals, sort, { stagePositionById });
+    const pageDeals = deals.slice(offset, offset + limit);
+    const hasMore = offset + limit < deals.length;
+    const nextOffset = hasMore ? offset + limit : null;
+
+    return {
+      pipeline,
+      deals: pageDeals,
+      stageStats,
+      kpi,
+      counts,
+      hasMore,
+      nextOffset,
+      totalCount: deals.length,
+      availableTags,
+    };
+  }
+
+  let res = await applySqlOrder(runDealsListQuery(DEAL_SELECT)).range(offset, offset + limit);
   if (res.error && isMissingContactAddressColumnError(res.error.message)) {
-    res = await orderListQuery(DEAL_SELECT_LEGACY).range(offset, offset + limit);
+    res = await applySqlOrder(runDealsListQuery(DEAL_SELECT_LEGACY)).range(offset, offset + limit);
   }
   if (res.error) throwDbError(res.error.message);
 
@@ -1535,6 +1723,8 @@ export async function listDealsCore(
     counts,
     hasMore,
     nextOffset,
+    totalCount,
+    availableTags,
   };
 }
 

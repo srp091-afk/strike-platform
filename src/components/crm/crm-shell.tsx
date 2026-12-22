@@ -80,6 +80,14 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     q: "",
     source: "",
     dateFrom: "",
+    dateTo: "",
+    ownerId: "",
+    tag: "",
+    address: "",
+    stageIds: [],
+    amountMin: "",
+    amountMax: "",
+    sort: "created_desc",
   });
 
   const refreshOverdueCount = useCallback(() => {
@@ -189,6 +197,14 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     if (snap.q) params.set("q", snap.q);
     if (snap.source) params.set("source", snap.source);
     if (snap.dateFrom) params.set("dateFrom", snap.dateFrom);
+    if (snap.dateTo) params.set("dateTo", snap.dateTo);
+    if (snap.ownerId) params.set("ownerId", snap.ownerId);
+    if (snap.tag) params.set("tag", snap.tag);
+    if (snap.address) params.set("address", snap.address);
+    if (snap.stageIds.length > 0) params.set("stageIds", snap.stageIds.join(","));
+    if (snap.amountMin) params.set("amountMin", snap.amountMin);
+    if (snap.amountMax) params.set("amountMax", snap.amountMax);
+    if (snap.sort) params.set("sort", snap.sort);
 
     try {
       await crmDownloadCsv(`/api/crm/deals/export?${params.toString()}`, "strike-crm-deals.csv");

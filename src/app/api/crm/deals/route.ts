@@ -10,6 +10,7 @@ import {
   parseLimit,
   parseOffset,
 } from "@/lib/crm/core";
+import { normalizeDealSort } from "@/lib/crm/deal-filters";
 import {
   requireCrmContext,
   resolveActorDisplayName,
@@ -35,6 +36,25 @@ export async function GET(request: Request) {
         ? rawTaskStatus
         : "all";
 
+    const rawStageIds = url.searchParams.get("stageIds");
+    const stageIds = rawStageIds
+      ? rawStageIds
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : null;
+    const rawAmountMin = url.searchParams.get("amountMin");
+    const amountMin =
+      rawAmountMin && rawAmountMin.trim() !== "" && Number.isFinite(Number(rawAmountMin))
+        ? Number(rawAmountMin)
+        : null;
+    const rawAmountMax = url.searchParams.get("amountMax");
+    const amountMax =
+      rawAmountMax && rawAmountMax.trim() !== "" && Number.isFinite(Number(rawAmountMax))
+        ? Number(rawAmountMax)
+        : null;
+    const sort = normalizeDealSort(url.searchParams.get("sort"));
+
     const admin = createSupabaseAdminClient();
     const [result, lockedIds] = await Promise.all([
       listDealsCore(admin, ctx.userId, {
@@ -42,14 +62,22 @@ export async function GET(request: Request) {
         view,
         q: url.searchParams.get("q"),
         stageId: url.searchParams.get("stageId"),
+        stageIds,
         source: url.searchParams.get("source"),
         tag: url.searchParams.get("tag"),
+        address: url.searchParams.get("address"),
+        amountMin,
+        amountMax,
         ownerId: url.searchParams.get("ownerId"),
         status,
         taskStatus,
         dateFrom: url.searchParams.get("dateFrom"),
         dateTo: url.searchParams.get("dateTo"),
-        limit: parseLimit(url.searchParams.get("limit"), DEFAULT_DEALS_LIMIT, MAX_DEALS_LIMIT),
+        sort,
+        limit:
+          view === "kanban"
+            ? parseLimit(url.searchParams.get("limit"), 1000, 1000)
+            : parseLimit(url.searchParams.get("limit"), DEFAULT_DEALS_LIMIT, MAX_DEALS_LIMIT),
         offset: parseOffset(url.searchParams.get("offset")),
         scopeFilter:
           ctx.permissions.crmScope !== "all"
