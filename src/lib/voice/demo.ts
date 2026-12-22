@@ -111,31 +111,51 @@ export async function getDemoVoiceSecondsUsed(
   return Math.max(0, Math.round(total));
 }
 
-/** Проверяет, свободен ли demo_slug в БД. */
+/** Проверяет, свободен ли demo_slug в БД (и среди голосовых, и среди текстовых агентов). */
 export async function isDemoSlugAvailable(slug: string, excludeAgentId?: string | null): Promise<boolean> {
   const normalized = normalizeDemoSlug(slug);
   if (!normalized) return false;
   const admin = createSupabaseAdminClient();
 
-  let query = admin
+  let voiceQuery = admin
     .from("voice_agent_configs")
     .select("agent_id")
     .ilike("demo_slug", normalized)
     .limit(1);
 
   if (excludeAgentId) {
-    query = query.neq("agent_id", excludeAgentId);
+    voiceQuery = voiceQuery.neq("agent_id", excludeAgentId);
   }
 
-  const { data, error } = await query;
-  if (error) {
+  let textQuery = admin
+    .from("agents")
+    .select("id")
+    .ilike("demo_slug", normalized)
+    .limit(1);
+
+  if (excludeAgentId) {
+    textQuery = textQuery.neq("id", excludeAgentId);
+  }
+
+  const [voiceRes, textRes] = await Promise.all([voiceQuery, textQuery]);
+  if (voiceRes.error) {
     // Если колонка demo_slug ещё не добавлена миграцией — не блокируем базовое сохранение агента.
-    if (/demo_slug|schema cache/i.test(error.message)) {
-      return true;
+    if (!/demo_slug|schema cache/i.test(voiceRes.error.message)) {
+      return false;
     }
+  } else if (voiceRes.data && voiceRes.data.length > 0) {
     return false;
   }
-  return !data || data.length === 0;
+
+  if (textRes.error) {
+    if (!/demo_slug|schema cache/i.test(textRes.error.message)) {
+      return false;
+    }
+  } else if (textRes.data && textRes.data.length > 0) {
+    return false;
+  }
+
+  return true;
 }
 
 /** Загружает голосового агента по публичному demo_slug (без приватного вывода наружу). */

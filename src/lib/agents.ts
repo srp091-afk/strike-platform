@@ -24,6 +24,7 @@ import { readPublicAnalytics } from "@/lib/widget-analytics";
 import type { ChatAgentOption } from "@/lib/chat-types";
 import { readAntiBot } from "@/lib/agents/anti-bot";
 import { readHumanize } from "@/lib/agents/humanize-text";
+import { readTextDemoConfig } from "@/lib/demo/text-demo-config";
 import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -288,6 +289,7 @@ export async function listAgents(): Promise<AgentRecord[]> {
     messengerRows,
     paymentRows,
     bookingRows,
+    demoRows,
   ] = await Promise.all([
     loadBaseAgentRows(supabase, userId),
     supabase.from("agents").select("id, agent_type").eq("user_id", userId),
@@ -309,7 +311,14 @@ export async function listAgents(): Promise<AgentRecord[]> {
     supabase.from("agents").select("id, fb_messenger_enabled, fb_page_id, fb_page_name, fb_page_access_token").eq("user_id", userId),
     supabase.from("agents").select("id, stripe_secret_key, stripe_currency, yookassa_shop_id, yookassa_secret_key, prodamus_shop_url, prodamus_secret_key, payment_success_message, payment_return_url").eq("user_id", userId),
     supabase.from("agents").select("id, yclients_platform, yclients_company_id, yclients_partner_token, dikidi_booking_url").eq("user_id", userId),
+    supabase.from("agents").select("id, demo_enabled, demo_slug, demo_config").eq("user_id", userId),
   ]);
+
+  const demoById = new Map<string, ReturnType<typeof readTextDemoConfig>>(
+    demoRows.error
+      ? []
+      : (demoRows.data ?? []).map((row) => [String(row.id), readTextDemoConfig(row)] as const),
+  );
 
   const agentTypes = new Map<string, AgentType>(
     typeRows.error ? [] : (typeRows.data ?? []).map((row) => [String(row.id), readAgentType(row.agent_type)] as const),
@@ -536,10 +545,20 @@ export async function listAgents(): Promise<AgentRecord[]> {
         ] as const),
   );
 
-  const records = (listed.data ?? []).map((row) => ({
+  const records = (listed.data ?? []).map((row) => {
+    const resolvedDemo = demoRows.error
+      ? readTextDemoConfig({ active_channels: "active_channels" in row ? row.active_channels : undefined })
+      : (demoById.get(String(row.id)) ??
+          readTextDemoConfig({ active_channels: "active_channels" in row ? row.active_channels : undefined }));
+    return {
     id: row.id as string,
     agent_type: agentTypes.get(String(row.id)) ?? "text",
     voiceSummary: voiceSummaryById.get(String(row.id)) ?? null,
+    textDemo: {
+      enabled: resolvedDemo.enabled,
+      slug: resolvedDemo.slug,
+      config: resolvedDemo,
+    },
     order_index: orders.get(String(row.id)) ?? 0,
     name: row.name as string,
     system_prompt: row.system_prompt as string,
@@ -638,7 +657,8 @@ export async function listAgents(): Promise<AgentRecord[]> {
     fb_page_id: messenger.get(String(row.id))?.pageId ?? null,
     fb_page_name: messenger.get(String(row.id))?.pageName ?? null,
     ...readWidgetSettings(row as Record<string, unknown>),
-  }));
+  };
+  });
 
   return records.sort((a, b) => a.order_index - b.order_index || b.created_at.localeCompare(a.created_at));
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, Copy, GripVertical, Info, Link2, Loader2, Maximize, MessageSquareHeart, MessageSquareText, Mic, Pause, Play, Shield, ShieldAlert, Sparkles, TextQuote, Timer, Trash, Trash2 } from "lucide-react";
+import { Bell, Check, Copy, GripVertical, Info, Link2, Loader2, Maximize, MessageSquareHeart, MessageSquareText, Mic, Pause, Play, Share2, Shield, ShieldAlert, Sparkles, TextQuote, Timer, Trash, Trash2 } from "lucide-react";
 import {
   DndContext,
   KeyboardSensor,
@@ -32,6 +32,9 @@ import { deleteAgent, reorderAgents, saveAgent, saveAgentDirect, type SaveState 
 import { disconnectInstagram, disconnectTelegram, disconnectWhatsApp, saveWhatsAppPhone } from "@/app/agents/channels";
 import { TelegramConnectModal } from "@/components/TelegramConnectModal";
 import { WidgetConnectModal } from "@/components/WidgetConnectModal";
+import { TextDemoConfigModal } from "@/components/agents/text-demo-modal";
+import { buildTextDemoUrl, type TextDemoSummary } from "@/lib/demo/text-demo-config";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import {
   ANTI_BOT_LIMITS,
   DEFAULT_ANTI_BOT,
@@ -164,7 +167,9 @@ function sameChannelState(a: AgentRecord, b: AgentRecord) {
       a.widget_color_header_text === b.widget_color_header_text &&
       a.widget_greeting === b.widget_greeting &&
       a.widget_avatar_agent === b.widget_avatar_agent &&
-      a.widget_avatar_operator === b.widget_avatar_operator
+      a.widget_avatar_operator === b.widget_avatar_operator &&
+      a.textDemo?.enabled === b.textDemo?.enabled &&
+      a.textDemo?.slug === b.textDemo?.slug
   );
 }
 
@@ -182,6 +187,7 @@ function compactPromptPreview(raw: string): string {
 function SortableAgentCard({
   agent,
   onTest,
+  onOpenDemo,
   onEdit,
   onDuplicate,
   duplicating,
@@ -189,11 +195,13 @@ function SortableAgentCard({
 }: {
   agent: AgentRecord;
   onTest: () => void;
+  onOpenDemo?: () => void;
   onEdit: () => void;
   onDuplicate: () => void;
   duplicating: boolean;
   duplicateDisabled: boolean;
 }) {
+  const { t } = useI18n();
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: agent.id,
   });
@@ -295,6 +303,24 @@ function SortableAgentCard({
               <Play className="size-3.5" strokeWidth={2} />
               Тестировать
             </Button>
+            {!isVoice && onOpenDemo ? (
+              <Button
+                type="button"
+                variant="outline"
+                aria-label={t("textDemo.cardButtonAria", { name: agent.name })}
+                className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+                onClick={onOpenDemo}
+              >
+                <Share2 className="size-3.5" strokeWidth={2} />
+                {t("textDemo.cardButton")}
+                {agent.textDemo?.enabled ? (
+                  <span
+                    aria-hidden
+                    className="ml-0.5 size-1.5 rounded-full bg-emerald-500"
+                  />
+                ) : null}
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="outline"
@@ -381,6 +407,8 @@ export function AgentManager({
   const closeTesting = useCallback(() => setTesting(null), []);
   const [testingVoice, setTestingVoice] = useState<AgentRecord | null>(null);
   const closeTestingVoice = useCallback(() => setTestingVoice(null), []);
+  const [demoModalAgent, setDemoModalAgent] = useState<AgentRecord | null>(null);
+  const closeDemoModal = useCallback(() => setDemoModalAgent(null), []);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [createPickerOpen, setCreatePickerOpen] = useState(false);
   const [voiceDialog, setVoiceDialog] = useState<{ open: boolean; agentId: string | null }>({
@@ -662,6 +690,7 @@ export function AgentManager({
                       key={agent.id}
                       agent={agent}
                       onTest={() => (agent.agent_type === "voice" ? setTestingVoice(agent) : setTesting(agent))}
+                      onOpenDemo={agent.agent_type === "voice" ? undefined : () => setDemoModalAgent(agent)}
                       onEdit={() => openEdit(agent)}
                       onDuplicate={() => void handleDuplicate(agent)}
                       duplicating={duplicatingId === agent.id}
@@ -721,6 +750,23 @@ export function AgentManager({
       {testing ? <SimulatorDialog agent={testing} agents={agents} onClose={closeTesting} /> : null}
       {testingVoice ? (
         <VoiceTestDialog agentId={testingVoice.id} agentName={testingVoice.name} onClose={closeTestingVoice} />
+      ) : null}
+      {demoModalAgent ? (
+        <TextDemoConfigModal
+          agent={demoModalAgent}
+          agentId={demoModalAgent.id}
+          agentName={demoModalAgent.name}
+          initialDemo={demoModalAgent.textDemo ?? null}
+          allowWhiteLabel={agentAccess?.allowWhiteLabel ?? false}
+          onClose={closeDemoModal}
+          onSaved={() => {
+            if (onSaved) onSaved();
+            else {
+              void swrMutate("/api/agents");
+              router.refresh();
+            }
+          }}
+        />
       ) : null}
       {templatesOpen ? (
         <AgentTemplatesDialog
@@ -3610,10 +3656,76 @@ function ChannelSettings({
   onMessengerChange: (patch: { fb_messenger_enabled?: boolean }) => void;
   onMessengerCleared: () => void;
 }) {
+  const { t } = useI18n();
   const [whatsappOpen, setWhatsappOpen] = useState(initialOpenChannel === "whatsapp");
   const [telegramOpen, setTelegramOpen] = useState(initialOpenChannel === "telegram");
   const [widgetOpen, setWidgetOpen] = useState(initialOpenChannel === "widget");
+  const [demoModalOpen, setDemoModalOpen] = useState(false);
+  const [demoTargetId, setDemoTargetId] = useState<string>("");
+  const [demoCopied, setDemoCopied] = useState(false);
+  const [demoToggling, setDemoToggling] = useState(false);
+  const [demoSummary, setDemoSummary] = useState<TextDemoSummary | null>(agent?.textDemo ?? null);
   const [connectingChannel, setConnectingChannel] = useState<"whatsapp" | "telegram" | "widget" | null>(null);
+
+  const effectiveDemoEnabled = demoSummary?.enabled ?? agent?.textDemo?.enabled ?? false;
+  const effectiveDemoSlug = demoSummary?.slug ?? agent?.textDemo?.slug ?? "";
+  const demoOrigin = typeof window !== "undefined" ? window.location.origin : "https://www.strikeplatform.io";
+  const effectiveDemoUrl = effectiveDemoSlug ? buildTextDemoUrl(demoOrigin, effectiveDemoSlug) : "";
+
+  async function handleOpenTextDemo() {
+    const id = agentId || (await onEnsureSaved());
+    if (!id) return;
+    setDemoTargetId(id);
+    setDemoModalOpen(true);
+  }
+
+  async function handleToggleTextDemo(checked: boolean) {
+    if (demoToggling) return;
+    setDemoToggling(true);
+    try {
+      const id = agentId || (await onEnsureSaved());
+      if (!id) return;
+      const headers = new Headers({ "Content-Type": "application/json" });
+      const accountId = activeAccountHeader();
+      if (accountId) headers.set("x-account-id", accountId);
+      const res = await fetch(`/api/agents/${encodeURIComponent(id)}/demo`, {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers,
+        body: JSON.stringify({ enabled: checked }),
+      });
+      const payload = (await res.json().catch(() => null)) as {
+        demo?: TextDemoSummary["config"];
+        error?: string;
+      } | null;
+      if (!res.ok || !payload?.demo) {
+        toast.error(payload?.error ?? t("textDemo.channelToggleError"));
+        return;
+      }
+      setDemoSummary({
+        enabled: payload.demo.enabled,
+        slug: payload.demo.slug,
+        config: payload.demo,
+      });
+      void swrMutate("/api/agents");
+    } catch {
+      toast.error(t("textDemo.channelToggleError"));
+    } finally {
+      setDemoToggling(false);
+    }
+  }
+
+  async function handleQuickCopyDemo() {
+    if (!effectiveDemoUrl) return;
+    try {
+      await navigator.clipboard.writeText(effectiveDemoUrl);
+      setDemoCopied(true);
+      window.setTimeout(() => setDemoCopied(false), 1800);
+      toast.success(t("textDemo.channelCopied"));
+    } catch {
+      toast.error(t("textDemo.linkCopyError"));
+    }
+  }
 
   // Физическое подключение: есть инстанс/номер WhatsApp или токен/сессия Telegram.
   // Пока канала нет, его тумблер заблокирован и принудительно выключен.
@@ -3788,6 +3900,60 @@ function ChannelSettings({
         </button>
       </ChannelAccordionCard>
       <ChannelAccordionCard
+        title={t("textDemo.channelTitle")}
+        description={t("textDemo.channelDescription")}
+        connected={effectiveDemoEnabled}
+        icon={
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#D91E48]/15 text-[#FF5C80]">
+            <Share2 className="size-4" strokeWidth={2} />
+          </span>
+        }
+        enabled={effectiveDemoEnabled}
+        switchDisabled={demoToggling}
+        onEnabledChange={(checked) => void handleToggleTextDemo(checked)}
+      >
+        <div className="grid gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-medium ${
+                effectiveDemoEnabled
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                  : "border-zinc-700 bg-zinc-900 text-zinc-400"
+              }`}
+            >
+              <span
+                className={`size-1.5 rounded-full ${
+                  effectiveDemoEnabled ? "bg-emerald-400" : "bg-zinc-500"
+                }`}
+              />
+              {effectiveDemoEnabled ? t("textDemo.channelStatusActive") : t("textDemo.channelStatusOff")}
+            </span>
+            {effectiveDemoUrl ? (
+              <button
+                type="button"
+                onClick={() => void handleQuickCopyDemo()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-black px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition-colors hover:border-zinc-500 hover:text-white"
+              >
+                {demoCopied ? <Check className="size-3" /> : <Copy className="size-3" />}
+                {demoCopied ? t("textDemo.copiedBtn") : t("textDemo.channelQuickCopy")}
+              </button>
+            ) : null}
+          </div>
+          {effectiveDemoUrl ? (
+            <p className="truncate rounded-lg border border-zinc-800 bg-black px-3 py-1.5 font-mono text-[11px] text-zinc-400">
+              {effectiveDemoUrl}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => void handleOpenTextDemo()}
+            className="w-full rounded-xl bg-strike px-4 py-2.5 text-sm font-semibold text-white transition-shadow duration-200 hover:shadow-[0_0_15px_rgba(207,2,52,0.45)]"
+          >
+            {t("textDemo.channelConfigure")}
+          </button>
+        </div>
+      </ChannelAccordionCard>
+      <ChannelAccordionCard
         title="SMS (Twilio)"
         description="Автоответы на входящие SMS и пропущенные звонки через Twilio"
         connected={smsConnected}
@@ -3909,6 +4075,17 @@ function ChannelSettings({
           onSaved={() => {
             if (!channels.widget) onChannelsChange({ ...channels, widget: true });
           }}
+        />
+      ) : null}
+      {demoModalOpen && (demoTargetId || agentId) ? (
+        <TextDemoConfigModal
+          agent={agent}
+          agentId={demoTargetId || agentId}
+          agentName={agentName || agent?.name || ""}
+          initialDemo={demoSummary ?? agent?.textDemo ?? null}
+          allowWhiteLabel={allowWhiteLabel}
+          onClose={() => setDemoModalOpen(false)}
+          onSaved={(summary) => setDemoSummary(summary)}
         />
       ) : null}
     </section>

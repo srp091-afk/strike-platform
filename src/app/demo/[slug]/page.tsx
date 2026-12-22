@@ -7,6 +7,8 @@ import { Suspense } from "react";
 import { AgentDemoClient } from "@/components/demo/agent-demo-client";
 import { DemoBrandHeader } from "@/components/demo/demo-brand-header";
 import { DemoPoweredBadge } from "@/components/demo/demo-powered-badge";
+import { TextAgentDemoClient } from "@/components/demo/text-agent-demo-client";
+import { loadPublicTextAgentByDemoSlug } from "@/lib/demo/text-demo";
 import { evaluateDemoAvailability, loadVoiceAgentByDemoSlug, type DemoUnavailableReason } from "@/lib/voice/demo";
 import {
   DEFAULT_DEMO_LANGUAGE,
@@ -18,8 +20,8 @@ import {
 } from "@/lib/voice/demo-i18n";
 
 export const metadata: Metadata = {
-  title: "Voice AI Agent Demo — STRIKE",
-  description: "Interactive voice AI agent demonstration powered by STRIKE.",
+  title: "AI Agent Demo — STRIKE",
+  description: "Interactive AI agent demonstration powered by STRIKE.",
   robots: { index: false, follow: false },
 };
 
@@ -64,25 +66,62 @@ async function AgentDemoSlugContent({
   const [{ slug }, resolvedSearchParams] = await Promise.all([params, searchParams]);
   const initialLang = parseDemoLangParam(resolvedSearchParams?.lang);
 
-  const agent = await loadVoiceAgentByDemoSlug(slug);
-  const availability = await evaluateDemoAvailability(agent);
-
-  if (availability.ok) {
-    return <AgentDemoClient demo={availability.publicDemo} initialLang={initialLang} />;
+  const voiceAgent = await loadVoiceAgentByDemoSlug(slug);
+  if (voiceAgent) {
+    const availability = await evaluateDemoAvailability(voiceAgent);
+    if (availability.ok) {
+      return <AgentDemoClient demo={availability.publicDemo} initialLang={initialLang} />;
+    }
+    return renderUnavailableScreen({
+      reason: availability.reason,
+      theme: availability.theme,
+      accentColor: availability.accentColor,
+      brandName: availability.brandName,
+      logoUrl: availability.logoUrl,
+      showPoweredBy: availability.showPoweredBy,
+      initialLang,
+    });
   }
 
+  const textAvailability = await loadPublicTextAgentByDemoSlug(slug);
+  if (textAvailability.ok) {
+    return <TextAgentDemoClient demo={textAvailability.publicDemo} initialLang={initialLang} />;
+  }
+
+  return renderUnavailableScreen({
+    reason: textAvailability.reason,
+    theme: "dark",
+    accentColor: textAvailability.accentColor,
+    brandName: textAvailability.brandName,
+    logoUrl: textAvailability.logoUrl,
+    showPoweredBy: textAvailability.showPoweredBy,
+    initialLang,
+  });
+}
+
+async function renderUnavailableScreen(input: {
+  reason: DemoUnavailableReason;
+  theme: "dark" | "light";
+  accentColor: string;
+  brandName: string;
+  logoUrl: string | null;
+  showPoweredBy: boolean;
+  initialLang: ReturnType<typeof parseDemoLangParam>;
+}) {
   const reqHeaders = await headers();
   const unavailableLang =
-    initialLang ?? resolveDemoLangFromAcceptLanguage(reqHeaders.get("accept-language")) ?? DEFAULT_DEMO_LANGUAGE;
+    input.initialLang ??
+    resolveDemoLangFromAcceptLanguage(reqHeaders.get("accept-language")) ??
+    DEFAULT_DEMO_LANGUAGE;
   const dict = getDemoDictionary(unavailableLang);
   const dir = getDemoDirection(unavailableLang);
 
-  const isLight = availability.theme === "light";
-  const copy = getUnavailableCopy(availability.reason, dict);
+  const isLight = input.theme === "light";
+  const copy = getUnavailableCopy(input.reason, dict);
   const Icon =
-    availability.reason === "expired"
+    input.reason === "expired"
       ? Clock
-      : availability.reason === "limit_reached"
+      : input.reason === "limit_reached"
         ? VolumeX
         : ShieldAlert;
 
@@ -95,9 +134,9 @@ async function AgentDemoSlugContent({
       }
     >
       <DemoBrandHeader
-        logoUrl={availability.logoUrl}
-        brandName={availability.brandName}
-        theme={availability.theme}
+        logoUrl={input.logoUrl}
+        brandName={input.brandName}
+        theme={input.theme}
         logoAltFallback={dict.logoAltFallback}
       />
 
@@ -114,9 +153,9 @@ async function AgentDemoSlugContent({
         <div
           className="mx-auto grid size-12 place-items-center rounded-2xl border"
           style={{
-            borderColor: `${availability.accentColor}40`,
-            backgroundColor: `${availability.accentColor}15`,
-            color: availability.accentColor,
+            borderColor: `${input.accentColor}40`,
+            backgroundColor: `${input.accentColor}15`,
+            color: input.accentColor,
           }}
         >
           <Icon className="size-5" />
@@ -136,7 +175,7 @@ async function AgentDemoSlugContent({
       </div>
 
       <div>
-        {availability.showPoweredBy ? <DemoPoweredBadge theme={availability.theme} /> : null}
+        {input.showPoweredBy ? <DemoPoweredBadge theme={input.theme} /> : null}
       </div>
     </div>
   );

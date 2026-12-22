@@ -1,5 +1,6 @@
 import type { AntiBotSettings } from "@/lib/agents/anti-bot";
 import type { HumanizeSettings } from "@/lib/agents/humanize-text";
+import type { TextDemoSummary } from "@/lib/demo/text-demo-config";
 
 export type AgentType = "text" | "voice";
 
@@ -175,6 +176,7 @@ export type AgentRecord = {
   id: string;
   agent_type: AgentType;
   voiceSummary?: VoiceAgentSummary | null;
+  textDemo?: TextDemoSummary | null;
   /** Позиция в списке (drag-and-drop), меньше — выше. */
   order_index: number;
   name: string;

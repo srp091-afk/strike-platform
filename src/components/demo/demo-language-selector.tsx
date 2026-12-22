@@ -276,11 +276,17 @@ export function DemoLanguageStartOverlay({
   accentColor,
   isClosing,
   onSelect,
+  badgeLabel = "AI Voice Demo",
+  title = "Hi! Pick your language to start",
+  subtitle = "Choose how you'd like to talk — I'll adapt the interface, greeting, and voice conversation to your language instantly.",
 }: {
   theme: VoiceDemoTheme;
   accentColor: string;
   isClosing: boolean;
   onSelect: (lang: DemoLanguageCode) => void;
+  badgeLabel?: string;
+  title?: string;
+  subtitle?: string;
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const isLight = theme === "light";
@@ -290,7 +296,7 @@ export function DemoLanguageStartOverlay({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Hi! Pick your language to start"
+        aria-label={title}
         className={cn(
           "fixed inset-0 z-40 flex items-center justify-center overflow-y-auto px-4 py-6 transition-opacity duration-300",
           isLight ? "bg-white/45 backdrop-blur-md" : "bg-[#050507]/50 backdrop-blur-md",
@@ -336,7 +342,7 @@ export function DemoLanguageStartOverlay({
                 />
                 <span className="relative inline-flex size-2 rounded-full" style={{ backgroundColor: accentColor }} />
               </span>
-              AI Voice Demo
+              {badgeLabel}
             </span>
 
             <h2
@@ -345,7 +351,7 @@ export function DemoLanguageStartOverlay({
                 isLight ? "text-slate-900" : "text-white",
               )}
             >
-              Hi! Pick your language to start
+              {title}
             </h2>
 
             <p
@@ -354,8 +360,7 @@ export function DemoLanguageStartOverlay({
                 isLight ? "text-slate-500" : "text-zinc-400",
               )}
             >
-              Choose how you&apos;d like to talk — I&apos;ll adapt the interface, greeting, and voice conversation to
-              your language instantly.
+              {subtitle}
             </p>
 
             {/* Один аккуратный ряд из 5 ключевых языков */}
