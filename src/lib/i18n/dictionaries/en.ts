@@ -437,6 +437,7 @@ export const en = {
       copyEmail: "Copy email",
       copied: "Copied",
       call: "Call",
+      callShort: "Call",
       whatsapp: "WhatsApp",
       telegram: "Telegram",
       noPhoneHint: "No phone number",

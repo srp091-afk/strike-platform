@@ -21,6 +21,7 @@ import {
   User,
   UserCheck,
   X,
+  XCircle,
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -379,9 +380,15 @@ export function DealDrawer({
   }, []);
 
   const activeStages = pipeline.stages.filter((s) => s.stageType === "active");
-  const wonStage = pipeline.stages.find((s) => s.stageType === "won") ?? null;
-  const lostStage = pipeline.stages.find((s) => s.stageType === "lost") ?? null;
+  const wonStages = pipeline.stages.filter((s) => s.stageType === "won");
+  const lostStages = pipeline.stages.filter((s) => s.stageType === "lost");
   const currentStage = pipeline.stages.find((s) => s.id === deal.stageId) ?? null;
+  const currentActiveIndex =
+    currentStage?.stageType === "active"
+      ? activeStages.findIndex((s) => s.id === deal.stageId)
+      : currentStage?.stageType === "won"
+        ? activeStages.length
+        : -1;
 
   const taskBarState = useMemo(() => {
     if (!tasksLoaded || nowMs === null) {
@@ -945,15 +952,6 @@ export function DealDrawer({
               {deal.sourceLabel ? (
                 <span className="text-[12px] text-zinc-500">{deal.sourceLabel}</span>
               ) : null}
-              {formattedDealDate ? (
-                <span
-                  title={t("crm.drawer.dealDateLabel")}
-                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200/80 bg-zinc-50 px-2 py-0.5 text-[11px] font-medium tabular-nums text-zinc-600"
-                >
-                  <Calendar className="h-3 w-3 shrink-0 text-zinc-400" aria-hidden="true" />
-                  <span>{formattedDealDate}</span>
-                </span>
-              ) : null}
               {currentStage?.stageType === "won" ? (
                 <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
                   <span>{t("crm.filters.statusWon")}</span>
@@ -988,50 +986,104 @@ export function DealDrawer({
             />
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
-            {canDeleteDeals ? (
-              <div ref={actionsMenuRef} className="relative">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {wonStages.map((stage) => {
+              const stageLabel = localizeDefaultCrmLabel(stage.name, locale);
+              const isSelected = deal.stageId === stage.id;
+              return (
                 <button
+                  key={stage.id}
                   type="button"
-                  aria-label={t("crm.drawer.moreActions")}
-                  aria-haspopup="menu"
-                  aria-expanded={actionsMenuOpen}
-                  onClick={() => setActionsMenuOpen((prev) => !prev)}
-                  className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+                  title={stageLabel}
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    if (stage.id !== deal.stageId) onMoveDeal(deal, stage);
+                  }}
+                  className={`inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-all ${
+                    isSelected
+                      ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
+                      : "border-emerald-200/90 bg-emerald-50/70 text-emerald-700 hover:border-emerald-300 hover:bg-emerald-100/80"
+                  }`}
                 >
-                  <MoreHorizontal className="h-4 w-4" />
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" />
+                  <span>{stageLabel}</span>
                 </button>
-                {actionsMenuOpen ? (
-                  <div
-                    role="menu"
-                    className="animate-in absolute right-0 z-30 mt-1.5 w-48 rounded-xl border border-zinc-200/90 bg-white p-1 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.2)]"
-                  >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setActionsMenuOpen(false);
-                        setDeleteModalOpen(true);
-                      }}
-                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-zinc-700 transition-colors hover:bg-red-50 hover:text-red-600"
-                    >
-                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                      <span>{t("crm.drawer.deleteDeal")}</span>
-                    </button>
-                  </div>
-                ) : null}
-              </div>
+              );
+            })}
+
+            {lostStages.map((stage) => {
+              const stageLabel = localizeDefaultCrmLabel(stage.name, locale);
+              const isSelected = deal.stageId === stage.id;
+              return (
+                <button
+                  key={stage.id}
+                  type="button"
+                  title={stageLabel}
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    if (stage.id !== deal.stageId) onMoveDeal(deal, stage);
+                  }}
+                  className={`inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-all ${
+                    isSelected
+                      ? "border-rose-600 bg-rose-600 text-white shadow-sm"
+                      : "border-zinc-200 bg-white text-zinc-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                  }`}
+                >
+                  <XCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" />
+                  <span>{stageLabel}</span>
+                </button>
+              );
+            })}
+
+            {wonStages.length > 0 || lostStages.length > 0 ? (
+              <span className="mx-1 hidden h-5 w-px bg-zinc-200 sm:block" aria-hidden="true" />
             ) : null}
 
-            <button
-              type="button"
-              aria-label={t("crm.drawer.close")}
-              disabled={deletingDeal}
-              onClick={onClose}
-              className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {canDeleteDeals ? (
+                <div ref={actionsMenuRef} className="relative">
+                  <button
+                    type="button"
+                    aria-label={t("crm.drawer.moreActions")}
+                    aria-haspopup="menu"
+                    aria-expanded={actionsMenuOpen}
+                    onClick={() => setActionsMenuOpen((prev) => !prev)}
+                    className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </button>
+                  {actionsMenuOpen ? (
+                    <div
+                      role="menu"
+                      className="animate-in absolute right-0 z-30 mt-1.5 w-48 rounded-xl border border-zinc-200/90 bg-white p-1 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.2)]"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setActionsMenuOpen(false);
+                          setDeleteModalOpen(true);
+                        }}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-zinc-700 transition-colors hover:bg-red-50 hover:text-red-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>{t("crm.drawer.deleteDeal")}</span>
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <button
+                type="button"
+                aria-label={t("crm.drawer.close")}
+                disabled={deletingDeal}
+                onClick={onClose}
+                className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </header>
 
@@ -1082,64 +1134,50 @@ export function DealDrawer({
           </div>
         ) : null}
 
-        {/* Прогресс-бар этапов воронки */}
-        <div className="border-b border-zinc-200/80 bg-zinc-50/70 px-5 py-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {activeStages.map((stage) => {
-              const isCurrent = deal.stageId === stage.id;
+        {/* Цельная однострочная полоса рабочих этапов воронки */}
+        <div className="border-b border-zinc-200/80 bg-zinc-50/60 px-6 py-2.5">
+          <div className="flex w-full items-stretch gap-1 rounded-xl bg-zinc-100/85 p-1 ring-1 ring-inset ring-zinc-200/80">
+            {activeStages.map((stage, index) => {
+              const stageLabel = localizeDefaultCrmLabel(stage.name, locale);
+              const isCurrent = currentStage?.stageType === "active" && index === currentActiveIndex;
+              const isPassed = currentActiveIndex > index;
               return (
                 <button
                   key={stage.id}
                   type="button"
+                  title={stageLabel}
+                  aria-current={isCurrent ? "step" : undefined}
                   onClick={() => {
                     if (stage.id !== deal.stageId) onMoveDeal(deal, stage);
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-all ${
+                  className={`relative flex h-8 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/15 ${
                     isCurrent
-                      ? "border-zinc-900 bg-zinc-900 text-white shadow-xs"
-                      : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
+                      ? "bg-zinc-950 text-white shadow-[0_1px_3px_rgba(0,0,0,0.16)]"
+                      : isPassed
+                        ? "bg-zinc-900/[0.06] text-zinc-700 hover:bg-zinc-900/[0.1] hover:text-zinc-950"
+                        : "bg-white/65 text-zinc-500 hover:bg-white hover:text-zinc-900"
                   }`}
                 >
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: stage.color }}
-                  />
-                  <span>{localizeDefaultCrmLabel(stage.name, locale)}</span>
+                  {isPassed ? (
+                    <Check className="h-3 w-3 shrink-0 text-emerald-600" strokeWidth={2.5} aria-hidden="true" />
+                  ) : (
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${isCurrent ? "ring-1 ring-white/35" : ""}`}
+                      style={{ backgroundColor: stage.color || "#a1a1aa" }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="truncate">{stageLabel}</span>
+                  {isPassed ? (
+                    <span
+                      className="pointer-events-none absolute inset-x-2 bottom-0 h-[2px] rounded-full opacity-75"
+                      style={{ backgroundColor: stage.color || "#10b981" }}
+                      aria-hidden="true"
+                    />
+                  ) : null}
                 </button>
               );
             })}
-
-            {wonStage ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (wonStage.id !== deal.stageId) onMoveDeal(deal, wonStage);
-                }}
-                className={`ml-auto inline-flex items-center rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors ${
-                  deal.stageId === wonStage.id
-                    ? "border-emerald-600 bg-emerald-600 text-white"
-                    : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                }`}
-              >
-                <span>{localizeDefaultCrmLabel(wonStage.name, locale)}</span>
-              </button>
-            ) : null}
-
-            {lostStage ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (lostStage.id !== deal.stageId) onMoveDeal(deal, lostStage);
-                }}
-                className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors ${
-                  deal.stageId === lostStage.id
-                    ? "border-[#cf0234] bg-[#cf0234] text-white"
-                    : "border-rose-200 bg-rose-50 text-[#cf0234] hover:bg-rose-100"
-                }`}
-              >
-                <span>{localizeDefaultCrmLabel(lostStage.name, locale)}</span>
-              </button>
-            ) : null}
           </div>
         </div>
 
@@ -1444,7 +1482,7 @@ export function DealDrawer({
                     </label>
                   </div>
 
-                  {/* Единый ряд быстрых действий: Позвонить / WhatsApp / Telegram */}
+                  {/* Единый ряд вертикальных мини-плиток связи: Звонок / WhatsApp / Telegram */}
                   <div className="space-y-1.5 pt-1">
                     <div className="grid grid-cols-3 gap-2">
                       {contactPhone.trim() ? (
@@ -1452,6 +1490,7 @@ export function DealDrawer({
                           <button
                             type="button"
                             disabled={callingPhone}
+                            title={t("crm.drawer.call")}
                             onClick={() => {
                               setCallStatusMsg("");
                               setCallingPhone(true);
@@ -1474,28 +1513,34 @@ export function DealDrawer({
                                 })
                                 .finally(() => setCallingPhone(false));
                             }}
-                            className="flex h-9 min-w-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
+                            className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-1.5 py-2.5 text-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950 disabled:opacity-50"
                           >
-                            <Phone className="h-[14px] w-[14px] shrink-0 text-zinc-700" aria-hidden="true" />
-                            <span className="truncate">{callingPhone ? t("crm.drawer.dialing") : t("crm.drawer.call")}</span>
+                            <Phone className="h-4 w-4 shrink-0 text-zinc-700" strokeWidth={1.85} aria-hidden="true" />
+                            <span className="whitespace-nowrap text-[11px] font-medium leading-none">
+                              {callingPhone ? t("crm.drawer.dialing") : t("crm.drawer.callShort")}
+                            </span>
                           </button>
                         ) : (
                           <a
                             href={`tel:${contactPhone.replace(/\s+/g, "")}`}
                             title={t("crm.drawer.call")}
-                            className="flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-zinc-300 hover:bg-zinc-50"
+                            className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-1.5 py-2.5 text-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
                           >
-                            <Phone className="h-[14px] w-[14px] shrink-0 text-zinc-700" aria-hidden="true" />
-                            <span className="truncate">{t("crm.drawer.call")}</span>
+                            <Phone className="h-4 w-4 shrink-0 text-zinc-700" strokeWidth={1.85} aria-hidden="true" />
+                            <span className="whitespace-nowrap text-[11px] font-medium leading-none">
+                              {t("crm.drawer.callShort")}
+                            </span>
                           </a>
                         )
                       ) : (
                         <span
                           title={t("crm.drawer.addPhoneToCall")}
-                          className="pointer-events-none flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                          className="pointer-events-none flex flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-1.5 py-2.5 text-zinc-700 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
                         >
-                          <Phone className="h-[14px] w-[14px] shrink-0 text-zinc-700" aria-hidden="true" />
-                          <span className="truncate">{t("crm.drawer.call")}</span>
+                          <Phone className="h-4 w-4 shrink-0 text-zinc-700" strokeWidth={1.85} aria-hidden="true" />
+                          <span className="whitespace-nowrap text-[11px] font-medium leading-none">
+                            {t("crm.drawer.callShort")}
+                          </span>
                         </span>
                       )}
 
@@ -1505,18 +1550,22 @@ export function DealDrawer({
                           target="_blank"
                           rel="noreferrer"
                           title={t("crm.drawer.writeWhatsapp")}
-                          className="flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-zinc-300 hover:bg-zinc-50"
+                          className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-1.5 py-2.5 text-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
                         >
-                          <MessageCircle className="h-[14px] w-[14px] shrink-0 text-emerald-600" aria-hidden="true" />
-                          <span className="truncate">{t("crm.drawer.whatsapp")}</span>
+                          <MessageCircle className="h-4 w-4 shrink-0 text-emerald-600" strokeWidth={1.85} aria-hidden="true" />
+                          <span className="whitespace-nowrap text-[11px] font-medium leading-none">
+                            {t("crm.drawer.whatsapp")}
+                          </span>
                         </a>
                       ) : (
                         <span
                           title={t("crm.drawer.addPhoneForWhatsapp")}
-                          className="pointer-events-none flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                          className="pointer-events-none flex flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-1.5 py-2.5 text-zinc-700 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
                         >
-                          <MessageCircle className="h-[14px] w-[14px] shrink-0 text-emerald-600" aria-hidden="true" />
-                          <span className="truncate">{t("crm.drawer.whatsapp")}</span>
+                          <MessageCircle className="h-4 w-4 shrink-0 text-emerald-600" strokeWidth={1.85} aria-hidden="true" />
+                          <span className="whitespace-nowrap text-[11px] font-medium leading-none">
+                            {t("crm.drawer.whatsapp")}
+                          </span>
                         </span>
                       )}
 
@@ -1526,18 +1575,22 @@ export function DealDrawer({
                           target="_blank"
                           rel="noreferrer"
                           title={t("crm.drawer.writeTelegram")}
-                          className="flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition hover:border-zinc-300 hover:bg-zinc-50"
+                          className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-1.5 py-2.5 text-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
                         >
-                          <Send className="h-[14px] w-[14px] shrink-0 text-sky-600" aria-hidden="true" />
-                          <span className="truncate">{t("crm.drawer.telegram")}</span>
+                          <Send className="h-4 w-4 shrink-0 text-sky-600" strokeWidth={1.85} aria-hidden="true" />
+                          <span className="whitespace-nowrap text-[11px] font-medium leading-none">
+                            {t("crm.drawer.telegram")}
+                          </span>
                         </a>
                       ) : (
                         <span
                           title={t("crm.drawer.addPhoneOrTg")}
-                          className="pointer-events-none flex h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200/80 bg-white px-2 text-xs font-medium text-zinc-800 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                          className="pointer-events-none flex flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-1.5 py-2.5 text-zinc-700 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
                         >
-                          <Send className="h-[14px] w-[14px] shrink-0 text-sky-600" aria-hidden="true" />
-                          <span className="truncate">{t("crm.drawer.telegram")}</span>
+                          <Send className="h-4 w-4 shrink-0 text-sky-600" strokeWidth={1.85} aria-hidden="true" />
+                          <span className="whitespace-nowrap text-[11px] font-medium leading-none">
+                            {t("crm.drawer.telegram")}
+                          </span>
                         </span>
                       )}
                     </div>

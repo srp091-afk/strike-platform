@@ -131,9 +131,9 @@ export function DealTimeline({
         if (dropped.length > 0) onDropFiles(dropped);
       }}
     >
-      {/* Шапка фильтров + кнопка AI-сводки */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/80 px-5 py-3">
-        <div className="flex flex-wrap items-center gap-1">
+      {/* Шапка фильтров + кнопка AI-сводки в одну строку */}
+      <div className="flex items-center justify-between gap-2 border-b border-zinc-200/80 px-5 py-2.5">
+        <div className="scrollbar-crm flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
           {FILTER_TAB_IDS.map((tabId) => {
             const count = countsByFilter[tabId] ?? 0;
             const active = filter === tabId;
@@ -142,7 +142,7 @@ export function DealTimeline({
                 key={tabId}
                 type="button"
                 onClick={() => onChangeFilter(tabId)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] transition-colors ${
+                className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-[12px] transition-colors ${
                   active
                     ? "bg-zinc-900 font-medium text-white"
                     : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
@@ -151,7 +151,7 @@ export function DealTimeline({
                 <span>{filterLabel(tabId)}</span>
                 {count > 0 ? (
                   <span
-                    className={`rounded-full px-1.5 py-0.2 text-[10.5px] ${
+                    className={`rounded-full px-1.5 py-0.5 text-[10.5px] leading-none tabular-nums ${
                       active ? "bg-white/20 text-white" : "bg-zinc-100 text-zinc-500"
                     }`}
                   >
@@ -167,14 +167,15 @@ export function DealTimeline({
           type="button"
           disabled={generatingSummary}
           onClick={onGenerateSummary}
-          className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[12px] font-medium text-zinc-900 transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-60"
+          title={t("crm.drawer.makeAiSummary")}
+          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-200/90 bg-white px-3 text-xs font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-all hover:border-rose-300 hover:bg-rose-50/40 hover:text-rose-700 disabled:cursor-wait disabled:opacity-60"
         >
           {generatingSummary ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-600" />
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-rose-600" aria-hidden="true" />
           ) : (
-            <Sparkles className="h-3.5 w-3.5 text-[#cf0234]" />
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-rose-600" aria-hidden="true" />
           )}
-          <span>{latestAiSummary ? t("crm.drawer.aiSummaryTitle") : t("crm.drawer.makeAiSummary")}</span>
+          <span>{t("crm.drawer.aiSummaryTitle")}</span>
         </button>
       </div>
 

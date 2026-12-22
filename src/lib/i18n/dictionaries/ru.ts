@@ -435,6 +435,7 @@ export const ru = {
       copyEmail: "Копировать email",
       copied: "Скопировано",
       call: "Позвонить",
+      callShort: "Звонок",
       whatsapp: "WhatsApp",
       telegram: "Telegram",
       noPhoneHint: "Телефон не указан",

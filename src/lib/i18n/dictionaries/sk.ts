@@ -437,6 +437,7 @@ export const sk = {
       copyEmail: "Kopírovať e-mail",
       copied: "Skopírované",
       call: "Zavolať",
+      callShort: "Hovor",
       whatsapp: "WhatsApp",
       telegram: "Telegram",
       noPhoneHint: "Telefón nie je zadaný",
