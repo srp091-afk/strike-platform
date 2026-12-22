@@ -6,6 +6,7 @@ import {
   ExternalLink,
   ImagePlus,
   Loader2,
+  Mic,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -187,6 +188,7 @@ export function TextDemoConfigModal({
       suggestedQuestions: demo.suggestedQuestions,
       typingAnimation: demo.typingAnimation,
       showLanguagePicker: demo.showLanguagePicker,
+      voiceInputEnabled: demo.voiceInputEnabled,
       hideBranding: canWhiteLabel ? demo.hideBranding : null,
     };
 
@@ -741,6 +743,17 @@ export function TextDemoConfigModal({
                     />
                   </label>
 
+                  <label className="flex items-center justify-between gap-4 border-t border-zinc-800/80 pt-3">
+                    <div>
+                      <p className="text-sm text-zinc-200">{t("textDemo.voiceInputLabel")}</p>
+                      <p className="text-[11px] text-zinc-500">{t("textDemo.voiceInputHint")}</p>
+                    </div>
+                    <Switch
+                      checked={demo.voiceInputEnabled}
+                      onCheckedChange={(checked) => patch({ voiceInputEnabled: checked })}
+                    />
+                  </label>
+
                   <div className="border-t border-zinc-800/80 pt-3">
                     <label className="flex items-center justify-between gap-4">
                       <p className="text-sm text-zinc-200">{t("textDemo.hideBrandingLabel")}</p>
@@ -877,8 +890,13 @@ export function TextDemoConfigModal({
 
                   {/* Поле ввода + бейдж */}
                   <div className="relative z-10 mt-auto flex flex-col items-center gap-2 pt-2">
-                    <div className="flex w-full items-center justify-between rounded-full border border-white/12 bg-zinc-950/90 py-1.5 pr-1.5 pl-3.5 text-[11px] text-zinc-500">
-                      <span className="truncate">{t("textDemo.previewInputPlaceholder")}</span>
+                    <div className="flex w-full items-center gap-1.5 rounded-full border border-white/12 bg-zinc-950/90 py-1.5 pr-1.5 pl-3.5 text-[11px] text-zinc-500">
+                      <span className="min-w-0 flex-1 truncate">{t("textDemo.previewInputPlaceholder")}</span>
+                      {resolved.voiceInputEnabled ? (
+                        <span className="grid size-7 shrink-0 place-items-center rounded-full border border-white/10 bg-white/[0.04] text-zinc-300">
+                          <Mic className="size-3" />
+                        </span>
+                      ) : null}
                       <span
                         className="grid size-7 shrink-0 place-items-center rounded-full text-white"
                         style={{ backgroundColor: resolved.accentColor }}

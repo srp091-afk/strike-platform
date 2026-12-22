@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Loader2, RotateCcw, Sparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, Loader2, Mic, RotateCcw, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import TextareaAutosize from "react-textarea-autosize";
 
@@ -12,10 +12,21 @@ import { DemoPoweredBadge } from "@/components/demo/demo-powered-badge";
 import { TextDemoMarkdown } from "@/components/demo/text-demo-markdown";
 import { TextDemoSphere, type TextDemoSphereState } from "@/components/demo/text-demo-sphere";
 import {
+  EQUALIZER_BAR_COUNT,
+  VoiceRecordingBar,
+  VoiceTranscribingBar,
+} from "@/components/demo/voice-dictation-bar";
+import {
   computeRevealStep,
   TEXT_DEMO_MAX_MESSAGE_CHARS,
   type PublicTextDemoPayload,
 } from "@/lib/demo/text-demo-config";
+import {
+  mergeDictatedText,
+  selectSupportedRecordingMimeType,
+  VOICE_DICTATION_MAX_DURATION_SEC,
+  VOICE_DICTATION_MIN_DURATION_MS,
+} from "@/lib/demo/voice-dictation";
 import { cn } from "@/lib/utils";
 import {
   DEFAULT_DEMO_LANGUAGE,
@@ -54,6 +65,19 @@ type LocalizedDemoStrings = {
   rateLimitError: string;
   greetingBadge: string;
   newChatConfirm: string;
+  micButtonTooltip: string;
+  micCancelAria: string;
+  micDoneAria: string;
+  micRecordingStatus: string;
+  micProcessingStatus: string;
+  micFormattedBadge: string;
+  micErrorDenied: string;
+  micErrorUnavailable: string;
+  micErrorTooShort: string;
+  micErrorEmpty: string;
+  micErrorMaxDuration: string;
+  micErrorFailed: string;
+  micErrorRateLimit: string;
 };
 
 function getTextDemoStrings(lang: DemoLanguageCode): LocalizedDemoStrings {
@@ -77,6 +101,19 @@ function getTextDemoStrings(lang: DemoLanguageCode): LocalizedDemoStrings {
       rateLimitError: "Слишком много сообщений. Подождите минуту и попробуйте снова.",
       greetingBadge: "Онлайн-консультант",
       newChatConfirm: "Сбросить переписку?",
+      micButtonTooltip: "Надиктовать сообщение",
+      micCancelAria: "Отменить запись",
+      micDoneAria: "Завершить и распознать",
+      micRecordingStatus: "Идёт запись голоса",
+      micProcessingStatus: "Расшифровываем и оформляем текст…",
+      micFormattedBadge: "Текст оформлен",
+      micErrorDenied: "Нет доступа к микрофону. Разрешите его в настройках браузера.",
+      micErrorUnavailable: "Голосовой ввод недоступен в этом браузере.",
+      micErrorTooShort: "Запись слишком короткая — попробуйте ещё раз.",
+      micErrorEmpty: "Речь не распознана. Попробуйте говорить чуть громче.",
+      micErrorMaxDuration: "Достигнут лимит 1:30 — расшифровываем запись…",
+      micErrorFailed: "Не удалось распознать речь. Попробуйте ещё раз.",
+      micErrorRateLimit: "Слишком много голосовых записей. Подождите минуту.",
     };
   }
   if (lang === "sk") {
@@ -99,6 +136,19 @@ function getTextDemoStrings(lang: DemoLanguageCode): LocalizedDemoStrings {
       rateLimitError: "Príliš veľa správ. Počkajte minútu a skúste to znova.",
       greetingBadge: "Online konzultant",
       newChatConfirm: "Vynulovať konverzáciu?",
+      micButtonTooltip: "Hlasový vstup",
+      micCancelAria: "Zrušiť nahrávanie",
+      micDoneAria: "Dokončiť a prepísať",
+      micRecordingStatus: "Prebieha nahrávanie hlasu",
+      micProcessingStatus: "Prepisujeme a upravujeme text…",
+      micFormattedBadge: "Text upravený",
+      micErrorDenied: "Prístup k mikrofónu bol zamietnutý. Povoľte ho v prehliadači.",
+      micErrorUnavailable: "Hlasový vstup nie je v tomto prehliadači dostupný.",
+      micErrorTooShort: "Nahrávka je príliš krátka — skúste to znova.",
+      micErrorEmpty: "Reč sa nepodarilo rozpoznať. Skúste hovoriť hlasnejšie.",
+      micErrorMaxDuration: "Dosiahnutý limit 1:30 — prepisujeme nahrávku…",
+      micErrorFailed: "Nepodarilo sa rozpoznať reč. Skúste to znova.",
+      micErrorRateLimit: "Príliš veľa hlasových nahrávok. Počkajte minútu.",
     };
   }
   return {
@@ -120,6 +170,19 @@ function getTextDemoStrings(lang: DemoLanguageCode): LocalizedDemoStrings {
     rateLimitError: "Too many messages. Please wait a minute and try again.",
     greetingBadge: "Online assistant",
     newChatConfirm: "Reset chat?",
+    micButtonTooltip: "Voice input",
+    micCancelAria: "Cancel recording",
+    micDoneAria: "Finish and transcribe",
+    micRecordingStatus: "Recording voice",
+    micProcessingStatus: "Transcribing and polishing text…",
+    micFormattedBadge: "Text polished",
+    micErrorDenied: "Microphone access denied. Please allow it in browser settings.",
+    micErrorUnavailable: "Voice input is unavailable in this browser.",
+    micErrorTooShort: "Recording is too short — please try again.",
+    micErrorEmpty: "No speech detected. Try speaking a bit louder.",
+    micErrorMaxDuration: "1:30 limit reached — transcribing recording…",
+    micErrorFailed: "Failed to recognize speech. Please try again.",
+    micErrorRateLimit: "Too many voice recordings. Please wait a minute.",
   };
 }
 
@@ -211,6 +274,11 @@ export function TextAgentDemoClient({
   const [streamDone, setStreamDone] = useState<boolean>(true);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [micSupported, setMicSupported] = useState(false);
+  const [dictationStatus, setDictationStatus] = useState<"idle" | "recording" | "transcribing">("idle");
+  const [recordingSec, setRecordingSec] = useState(0);
+  const [dictationNotice, setDictationNotice] = useState<string | null>(null);
+  const [showFormattedBadge, setShowFormattedBadge] = useState(false);
 
   const sessionIdRef = useRef<string>(makeMessageId("sess"));
   const selectedLangRef = useRef<DemoLanguageCode>(selectedLang);
@@ -223,6 +291,22 @@ export function TextAgentDemoClient({
   const streamDoneRef = useRef(true);
   const activeAssistantIdRef = useRef<string | null>(null);
   const skipRevealRef = useRef(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const micLevelRef = useRef(0);
+  const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const eqRafRef = useRef<number | null>(null);
+  const recTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recStartMsRef = useRef(0);
+  const recCancelledRef = useRef(false);
+  const recMimeRef = useRef<string>("audio/webm");
+  const badgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const transcribeAbortRef = useRef<AbortController | null>(null);
+  const draftRef = useRef(draft);
 
   const strings = useMemo(() => getTextDemoStrings(selectedLang), [selectedLang]);
   const dir = useMemo(() => getDemoDirection(selectedLang), [selectedLang]);
@@ -230,6 +314,27 @@ export function TextAgentDemoClient({
   const hasStarted = messages.length > 0;
   const isBusy = phase === "thinking" || phase === "responding";
   const animateTyping = demo.typingAnimation && !prefersReducedMotion;
+  const sphereState: TextDemoSphereState =
+    dictationStatus === "recording"
+      ? "recording"
+      : dictationStatus === "transcribing"
+        ? "thinking"
+        : phase;
+
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      const supported =
+        typeof window !== "undefined" &&
+        typeof MediaRecorder !== "undefined" &&
+        Boolean(navigator.mediaDevices?.getUserMedia);
+      setMicSupported(supported);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
 
   useEffect(() => {
     selectedLangRef.current = selectedLang;
@@ -248,12 +353,55 @@ export function TextAgentDemoClient({
     document.title = `${demo.displayName} — AI Chat Demo`;
   }, [demo.displayName]);
 
+  const showTransientNotice = useCallback((message: string, durationMs = 3600) => {
+    setDictationNotice(message);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => {
+      setDictationNotice(null);
+    }, durationMs);
+  }, []);
+
+  const cleanupRecorder = useCallback(() => {
+    if (eqRafRef.current !== null) {
+      window.cancelAnimationFrame(eqRafRef.current);
+      eqRafRef.current = null;
+    }
+    if (recTimerRef.current) {
+      clearInterval(recTimerRef.current);
+      recTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      for (const track of mediaStreamRef.current.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          // ignore
+        }
+      }
+      mediaStreamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      const ctx = audioCtxRef.current;
+      audioCtxRef.current = null;
+      void ctx.close().catch(() => undefined);
+    }
+    micLevelRef.current = 0;
+    mediaRecorderRef.current = null;
+    for (const bar of barRefs.current) {
+      if (bar) bar.style.transform = "scaleY(0.18)";
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      if (badgeTimerRef.current) clearTimeout(badgeTimerRef.current);
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
       abortRef.current?.abort();
+      transcribeAbortRef.current?.abort();
+      cleanupRecorder();
     };
-  }, []);
+  }, [cleanupRecorder]);
 
   // Плавное появление приветствия на стартовом экране
   useEffect(() => {
@@ -433,6 +581,22 @@ export function TextAgentDemoClient({
   const handleRestart = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    transcribeAbortRef.current?.abort();
+    transcribeAbortRef.current = null;
+    recCancelledRef.current = true;
+    const mr = mediaRecorderRef.current;
+    if (mr && mr.state !== "inactive") {
+      try {
+        mr.stop();
+      } catch {
+        // ignore
+      }
+    }
+    cleanupRecorder();
+    setDictationStatus("idle");
+    setRecordingSec(0);
+    setDictationNotice(null);
+    setShowFormattedBadge(false);
     sessionIdRef.current = makeMessageId("sess");
     setMessages([]);
     setDraft("");
@@ -450,7 +614,247 @@ export function TextAgentDemoClient({
     nearBottomRef.current = true;
     setLastUserPrompt(null);
     setGreetingRevealed(animateTyping ? 0 : copy.greeting.length);
-  }, [animateTyping, copy.greeting.length]);
+  }, [animateTyping, cleanupRecorder, copy.greeting.length]);
+
+  const stopRecording = useCallback(
+    (cancel: boolean) => {
+      recCancelledRef.current = cancel;
+      const recorder = mediaRecorderRef.current;
+      if (!recorder || recorder.state === "inactive") {
+        cleanupRecorder();
+        setDictationStatus("idle");
+        setRecordingSec(0);
+        return;
+      }
+      try {
+        recorder.stop();
+      } catch {
+        cleanupRecorder();
+        setDictationStatus("idle");
+        setRecordingSec(0);
+      }
+    },
+    [cleanupRecorder],
+  );
+
+  const transcribeAudioBlob = useCallback(
+    async (blob: Blob, durationMs: number) => {
+      if (durationMs < VOICE_DICTATION_MIN_DURATION_MS || blob.size === 0) {
+        setDictationStatus("idle");
+        showTransientNotice(strings.micErrorTooShort);
+        return;
+      }
+
+      setDictationStatus("transcribing");
+      transcribeAbortRef.current?.abort();
+      const controller = new AbortController();
+      transcribeAbortRef.current = controller;
+
+      try {
+        const mime = (blob.type || recMimeRef.current || "audio/webm").split(";")[0]?.trim() || "audio/webm";
+        const ext = mime.includes("mp4") ? "mp4" : mime.includes("ogg") ? "ogg" : mime.includes("wav") ? "wav" : "webm";
+        const formData = new FormData();
+        formData.append("audio", new File([blob], `dictation.${ext}`, { type: mime }));
+        formData.append("lang", selectedLangRef.current);
+        formData.append("sessionId", sessionIdRef.current);
+        formData.append("durationMs", String(Math.round(durationMs)));
+
+        const response = await fetch(`/api/demo/${encodeURIComponent(demo.slug)}/transcribe`, {
+          method: "POST",
+          body: formData,
+          signal: controller.signal,
+        });
+
+        const payload = (await response.json().catch(() => null)) as {
+          text?: string;
+          formatted?: boolean;
+          tooShort?: boolean;
+          error?: string;
+        } | null;
+
+        if (!response.ok) {
+          const msg =
+            response.status === 429
+              ? payload?.error || strings.micErrorRateLimit
+              : payload?.error || strings.micErrorFailed;
+          showTransientNotice(msg, 4500);
+          return;
+        }
+
+        if (payload?.tooShort) {
+          showTransientNotice(strings.micErrorTooShort);
+          return;
+        }
+
+        const dictated = typeof payload?.text === "string" ? payload.text.trim() : "";
+        if (!dictated) {
+          showTransientNotice(strings.micErrorEmpty);
+          return;
+        }
+
+        const merged = mergeDictatedText(draftRef.current, dictated, TEXT_DEMO_MAX_MESSAGE_CHARS);
+        setDraft(merged);
+
+        if (payload?.formatted) {
+          setShowFormattedBadge(true);
+          if (badgeTimerRef.current) clearTimeout(badgeTimerRef.current);
+          badgeTimerRef.current = setTimeout(() => {
+            setShowFormattedBadge(false);
+          }, 3000);
+        }
+
+        window.requestAnimationFrame(() => {
+          const el = textareaRef.current;
+          if (!el) return;
+          el.focus();
+          try {
+            el.setSelectionRange(merged.length, merged.length);
+          } catch {
+            // ignore
+          }
+        });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        console.error("[text demo dictate]", error);
+        showTransientNotice(strings.micErrorFailed);
+      } finally {
+        if (transcribeAbortRef.current === controller) {
+          transcribeAbortRef.current = null;
+        }
+        setDictationStatus("idle");
+        setRecordingSec(0);
+      }
+    },
+    [demo.slug, showTransientNotice, strings.micErrorEmpty, strings.micErrorFailed, strings.micErrorRateLimit, strings.micErrorTooShort],
+  );
+
+  const startRecording = useCallback(async () => {
+    if (!demo.voiceInputEnabled || !micSupported || isBusy || dictationStatus !== "idle") return;
+    setDictationNotice(null);
+    setShowFormattedBadge(false);
+
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "";
+      const isDenied = name === "NotAllowedError" || name === "PermissionDeniedError";
+      showTransientNotice(isDenied ? strings.micErrorDenied : strings.micErrorUnavailable, 4500);
+      return;
+    }
+
+    mediaStreamRef.current = stream;
+    recChunksRef.current = [];
+    recCancelledRef.current = false;
+    recStartMsRef.current = Date.now();
+    setRecordingSec(0);
+
+    const chosenMime = selectSupportedRecordingMimeType(
+      typeof MediaRecorder.isTypeSupported === "function"
+        ? (m) => MediaRecorder.isTypeSupported(m)
+        : undefined,
+    );
+    recMimeRef.current = chosenMime ?? "audio/webm";
+
+    let recorder: MediaRecorder;
+    try {
+      recorder = chosenMime
+        ? new MediaRecorder(stream, { mimeType: chosenMime })
+        : new MediaRecorder(stream);
+    } catch {
+      cleanupRecorder();
+      showTransientNotice(strings.micErrorUnavailable, 4500);
+      return;
+    }
+
+    mediaRecorderRef.current = recorder;
+
+    // Web Audio AnalyserNode для живого эквалайзера и реакции PlasmaSphere на громкость голоса.
+    try {
+      const AudioCtxCtor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtxCtor) {
+        const audioCtx = new AudioCtxCtor();
+        if (audioCtx.state === "suspended") {
+          void audioCtx.resume().catch(() => undefined);
+        }
+        const source = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 128;
+        analyser.smoothingTimeConstant = 0.72;
+        source.connect(analyser);
+        audioCtxRef.current = audioCtx;
+
+        const freqData = new Uint8Array(analyser.frequencyBinCount);
+        const tickEq = () => {
+          analyser.getByteFrequencyData(freqData);
+          let sum = 0;
+          const usableBins = Math.min(freqData.length, 44);
+          for (let i = 0; i < usableBins; i += 1) {
+            sum += freqData[i] ?? 0;
+          }
+          const avg = sum / Math.max(1, usableBins) / 255;
+          const normalizedLevel = Math.min(1, avg * 2.6);
+          micLevelRef.current = normalizedLevel;
+
+          // Симметричная красивая волна из 20 полос
+          const half = EQUALIZER_BAR_COUNT / 2;
+          for (let i = 0; i < EQUALIZER_BAR_COUNT; i += 1) {
+            const bar = barRefs.current[i];
+            if (!bar) continue;
+            const distFromCenter = Math.abs(i - (half - 0.5)) / half;
+            const binIdx = Math.min(usableBins - 1, Math.floor(distFromCenter * usableBins * 0.75));
+            const binVal = (freqData[binIdx] ?? 0) / 255;
+            const shaped = Math.max(0.16, Math.min(1, 0.16 + binVal * 0.95 * (1 - distFromCenter * 0.25)));
+            bar.style.transform = `scaleY(${shaped.toFixed(3)})`;
+            bar.style.opacity = String((0.45 + shaped * 0.55).toFixed(2));
+          }
+
+          eqRafRef.current = window.requestAnimationFrame(tickEq);
+        };
+        eqRafRef.current = window.requestAnimationFrame(tickEq);
+      }
+    } catch {
+      // Эквалайзер опционален — запись продолжается без него.
+    }
+
+    recorder.ondataavailable = (event: BlobEvent) => {
+      if (event.data && event.data.size > 0) {
+        recChunksRef.current.push(event.data);
+      }
+    };
+
+    recorder.onstop = () => {
+      const durationMs = Date.now() - recStartMsRef.current;
+      const wasCancelled = recCancelledRef.current;
+      const blobType = recorder.mimeType || recMimeRef.current || "audio/webm";
+      const chunks = recChunksRef.current;
+      recChunksRef.current = [];
+      cleanupRecorder();
+
+      if (wasCancelled) {
+        setDictationStatus("idle");
+        setRecordingSec(0);
+        return;
+      }
+
+      const blob = new Blob(chunks, { type: blobType });
+      void transcribeAudioBlob(blob, durationMs);
+    };
+
+    recorder.start(250);
+    setDictationStatus("recording");
+
+    recTimerRef.current = setInterval(() => {
+      const elapsedSec = Math.floor((Date.now() - recStartMsRef.current) / 1000);
+      setRecordingSec(elapsedSec);
+      if (elapsedSec >= VOICE_DICTATION_MAX_DURATION_SEC) {
+        showTransientNotice(strings.micErrorMaxDuration, 3500);
+        stopRecording(false);
+      }
+    }, 250);
+  }, [cleanupRecorder, demo.voiceInputEnabled, dictationStatus, isBusy, micSupported, showTransientNotice, stopRecording, strings.micErrorDenied, strings.micErrorMaxDuration, strings.micErrorUnavailable, transcribeAudioBlob]);
 
   const sendMessage = useCallback(
     async (rawText: string) => {
@@ -463,6 +867,7 @@ export function TextAgentDemoClient({
 
       setErrorBanner(null);
       setDraft("");
+      setShowFormattedBadge(false);
       setLastUserPrompt(text);
       nearBottomRef.current = true;
       skipRevealRef.current = false;
@@ -633,7 +1038,12 @@ export function TextAgentDemoClient({
           {/* Компактная живая PlasmaSphere монтируется только в активном диалоге */}
           {hasStarted ? (
             <div className="demo-msg-in flex shrink-0 items-center">
-              <TextDemoSphere state={phase} accentColor={demo.accentColor} size="compact" />
+              <TextDemoSphere
+                state={sphereState}
+                accentColor={demo.accentColor}
+                audioLevelRef={micLevelRef}
+                size="compact"
+              />
             </div>
           ) : null}
 
@@ -706,7 +1116,12 @@ export function TextAgentDemoClient({
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-3 sm:px-6 sm:py-5">
             <div className="flex w-full max-w-5xl flex-col items-center text-center">
               <div className="flex w-full items-center justify-center">
-                <TextDemoSphere state={phase} accentColor={demo.accentColor} size="hero" />
+                <TextDemoSphere
+                  state={sphereState}
+                  accentColor={demo.accentColor}
+                  audioLevelRef={micLevelRef}
+                  size="hero"
+                />
               </div>
 
               <div className="mt-1 flex max-w-xl flex-col items-center gap-1.5">
@@ -896,51 +1311,121 @@ export function TextAgentDemoClient({
         {/* Плавающая строка ввода + футер */}
         <footer className="relative z-20 shrink-0 px-3 pt-2 pb-[max(0.85rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-[max(1rem,env(safe-area-inset-bottom))]">
           <div className="mx-auto flex w-full max-w-3xl flex-col items-center gap-2">
+            {/* Микро-бейдж «Текст оформлен» или деликатная ошибка диктофона */}
+            {showFormattedBadge ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="demo-msg-in inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-zinc-900/90 px-3 py-1 text-[11.5px] font-medium text-zinc-200 shadow-lg backdrop-blur-md"
+              >
+                <Sparkles className="size-3" style={{ color: demo.accentColor }} strokeWidth={2} />
+                <span>{strings.micFormattedBadge}</span>
+              </div>
+            ) : dictationNotice ? (
+              <div
+                role="alert"
+                className="demo-msg-in inline-flex max-w-full items-center gap-1.5 rounded-full border border-amber-400/25 bg-amber-950/50 px-3.5 py-1 text-center text-[11.5px] font-medium text-amber-200 backdrop-blur-md"
+              >
+                <span>{dictationNotice}</span>
+              </div>
+            ) : null}
+
             <form
               onSubmit={(event) => {
                 event.preventDefault();
+                if (dictationStatus !== "idle") return;
                 void sendMessage(draft);
               }}
-              className="flex w-full items-end gap-2 rounded-[26px] border border-white/[0.12] bg-zinc-950/85 p-2 pl-4 shadow-[0_18px_50px_-14px_rgba(0,0,0,0.85)] backdrop-blur-2xl transition-colors focus-within:border-white/25"
+              style={
+                dictationStatus === "recording"
+                  ? {
+                      borderColor: `${demo.accentColor}88`,
+                      boxShadow: `0 0 0 1px ${demo.accentColor}40, 0 18px 50px -14px ${demo.accentColor}55`,
+                    }
+                  : undefined
+              }
+              className="flex w-full items-end gap-2 rounded-[26px] border border-white/[0.12] bg-zinc-950/85 p-2 pl-4 shadow-[0_18px_50px_-14px_rgba(0,0,0,0.85)] backdrop-blur-2xl transition-all duration-200 focus-within:border-white/25"
             >
-              <TextareaAutosize
-                minRows={1}
-                maxRows={4}
-                value={draft}
-                maxLength={TEXT_DEMO_MAX_MESSAGE_CHARS}
-                disabled={isBusy}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder={strings.placeholder}
-                aria-label={strings.placeholder}
-                className="max-h-32 min-h-[24px] flex-1 resize-none bg-transparent py-2 text-[14.5px] leading-snug text-white outline-none placeholder:text-zinc-500 disabled:opacity-60 sm:text-[15px]"
-              />
-              <button
-                type="submit"
-                disabled={!draft.trim() || isBusy}
-                aria-label={strings.sendAria}
-                style={
-                  draft.trim() && !isBusy
-                    ? {
-                        backgroundColor: demo.accentColor,
-                        color: accentFg,
-                        boxShadow: `0 0 24px -4px ${demo.accentColor}CC`,
-                      }
-                    : undefined
-                }
-                className={cn(
-                  "grid size-10 shrink-0 place-items-center rounded-full transition-all duration-150",
-                  draft.trim() && !isBusy
-                    ? "hover:brightness-110 active:scale-95"
-                    : "cursor-not-allowed bg-white/[0.06] text-zinc-500",
-                )}
-              >
-                {isBusy ? (
-                  <Loader2 className="size-4 animate-spin" strokeWidth={2.2} />
-                ) : (
-                  <ArrowUp className="size-4" strokeWidth={2.25} />
-                )}
-              </button>
+              {dictationStatus === "recording" ? (
+                <VoiceRecordingBar
+                  recordingSec={recordingSec}
+                  accentColor={demo.accentColor}
+                  accentFg={accentFg}
+                  barRefs={barRefs}
+                  statusLabel={strings.micRecordingStatus}
+                  cancelAria={strings.micCancelAria}
+                  doneAria={strings.micDoneAria}
+                  onCancel={() => stopRecording(true)}
+                  onDone={() => stopRecording(false)}
+                />
+              ) : dictationStatus === "transcribing" ? (
+                <VoiceTranscribingBar
+                  accentColor={demo.accentColor}
+                  label={strings.micProcessingStatus}
+                />
+              ) : (
+                <>
+                  <TextareaAutosize
+                    ref={textareaRef}
+                    minRows={1}
+                    maxRows={4}
+                    value={draft}
+                    maxLength={TEXT_DEMO_MAX_MESSAGE_CHARS}
+                    disabled={isBusy}
+                    onChange={(event) => {
+                      setDraft(event.target.value);
+                      if (showFormattedBadge) setShowFormattedBadge(false);
+                    }}
+                    onKeyDown={handleKeyDown}
+                    placeholder={strings.placeholder}
+                    aria-label={strings.placeholder}
+                    className="max-h-32 min-h-[24px] flex-1 resize-none bg-transparent py-2 text-[14.5px] leading-snug text-white outline-none placeholder:text-zinc-500 disabled:opacity-60 sm:text-[15px]"
+                  />
+
+                  {demo.voiceInputEnabled && micSupported ? (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void startRecording()}
+                      aria-label={strings.micButtonTooltip}
+                      title={strings.micButtonTooltip}
+                      className="group grid size-9 shrink-0 place-items-center rounded-full border border-white/10 bg-white/[0.04] text-zinc-300 transition-all duration-150 hover:border-white/25 hover:bg-white/[0.1] hover:text-white active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Mic
+                        className="size-4 transition-colors group-hover:text-white"
+                        strokeWidth={1.9}
+                      />
+                    </button>
+                  ) : null}
+
+                  <button
+                    type="submit"
+                    disabled={!draft.trim() || isBusy}
+                    aria-label={strings.sendAria}
+                    style={
+                      draft.trim() && !isBusy
+                        ? {
+                            backgroundColor: demo.accentColor,
+                            color: accentFg,
+                            boxShadow: `0 0 24px -4px ${demo.accentColor}CC`,
+                          }
+                        : undefined
+                    }
+                    className={cn(
+                      "grid size-10 shrink-0 place-items-center rounded-full transition-all duration-150",
+                      draft.trim() && !isBusy
+                        ? "hover:brightness-110 active:scale-95"
+                        : "cursor-not-allowed bg-white/[0.06] text-zinc-500",
+                    )}
+                  >
+                    {isBusy ? (
+                      <Loader2 className="size-4 animate-spin" strokeWidth={2.2} />
+                    ) : (
+                      <ArrowUp className="size-4" strokeWidth={2.25} />
+                    )}
+                  </button>
+                </>
+              )}
             </form>
 
             {demo.showPoweredBy ? <DemoPoweredBadge theme="dark" /> : null}

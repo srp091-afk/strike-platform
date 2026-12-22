@@ -119,7 +119,23 @@ test("readTextDemoConfig supports both DB columns and active_channels fallback",
   assert.deepEqual(fromColumns.suggestedQuestions, ["A", "B", "C", "D"]);
   assert.equal(fromColumns.typingAnimation, false);
   assert.equal(fromColumns.showLanguagePicker, false);
+  assert.equal(fromColumns.voiceInputEnabled, true);
   assert.equal(fromColumns.hideBranding, true);
+
+  const voiceDisabled = readTextDemoConfig({
+    demo_enabled: true,
+    demo_slug: "no-mic",
+    demo_config: { voiceInputEnabled: false },
+  });
+  assert.equal(voiceDisabled.voiceInputEnabled, false);
+
+  const resolvedDisabled = resolvePublicTextDemoConfig({
+    agentName: "Bot",
+    widget: makeWidget(),
+    demo: voiceDisabled,
+    allowWhiteLabel: false,
+  });
+  assert.equal(resolvedDisabled.voiceInputEnabled, false);
 
   const fromFallback = readTextDemoConfig({
     active_channels: {

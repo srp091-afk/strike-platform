@@ -98,6 +98,7 @@ function serializeDemoJson(config: TextDemoConfig): Record<string, unknown> {
     suggestedQuestions: config.suggestedQuestions,
     typingAnimation: config.typingAnimation,
     showLanguagePicker: config.showLanguagePicker,
+    voiceInputEnabled: config.voiceInputEnabled,
     hideBranding: config.hideBranding,
   };
 }
@@ -348,6 +349,10 @@ export async function saveWorkspaceTextAgentDemo(
       typeof patch.showLanguagePicker === "boolean"
         ? patch.showLanguagePicker
         : existing.showLanguagePicker,
+    voiceInputEnabled:
+      typeof patch.voiceInputEnabled === "boolean"
+        ? patch.voiceInputEnabled
+        : existing.voiceInputEnabled,
     hideBranding: nextHideBranding,
   };
 

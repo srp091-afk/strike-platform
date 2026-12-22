@@ -15,7 +15,7 @@ import {
 
 import { cn } from "@/lib/utils";
 
-export type PlasmaState = "idle" | "listening" | "thinking" | "speaking" | "responding";
+export type PlasmaState = "idle" | "listening" | "recording" | "thinking" | "speaking" | "responding";
 export type PlasmaTheme = "dark" | "light";
 export type PlasmaVariant = "default" | "hero" | "compact" | "preview";
 
@@ -410,6 +410,7 @@ const VARIANT_PRESETS: Record<PlasmaVariant, VariantPreset> = {
 function Plasma({
   state,
   analyserRef,
+  audioLevelRef,
   palette,
   theme,
   variant,
@@ -417,6 +418,7 @@ function Plasma({
 }: {
   state: PlasmaState;
   analyserRef?: RefObject<AnalyserNode | null>;
+  audioLevelRef?: RefObject<number>;
   palette: SpherePalette;
   theme: PlasmaTheme;
   variant: PlasmaVariant;
@@ -527,6 +529,12 @@ function Plasma({
       target = { level: wave, bass: wave * 0.9, treble: wave * 0.7 };
       targetScale = 1.04;
       targetSpeed = 2.1;
+    } else if (state === "recording") {
+      const mic = Math.max(0, Math.min(1, audioLevelRef?.current ?? 0));
+      const pulse = 0.08 + mic * 0.85;
+      target = { level: pulse, bass: 0.06 + mic * 0.92, treble: 0.05 + mic * 0.78 };
+      targetScale = 0.96 + mic * 0.14;
+      targetSpeed = 1.4 + mic * 2.2;
     } else if (state === "listening") {
       // Пользователь говорит: сфера сжимается и мелко «дрожит».
       const tremble = 0.12 + 0.1 * Math.abs(Math.sin(clock * 21));
@@ -668,6 +676,7 @@ function hasWebGL() {
 export function PlasmaSphere({
   state,
   analyserRef,
+  audioLevelRef,
   accentColor = DEFAULT_CRIMSON_HEX,
   theme = "dark",
   variant = "default",
@@ -675,6 +684,7 @@ export function PlasmaSphere({
 }: {
   state: PlasmaState;
   analyserRef?: RefObject<AnalyserNode | null>;
+  audioLevelRef?: RefObject<number>;
   accentColor?: string;
   theme?: PlasmaTheme;
   variant?: PlasmaVariant;
@@ -719,6 +729,7 @@ export function PlasmaSphere({
           <Plasma
             state={state}
             analyserRef={analyserRef}
+            audioLevelRef={audioLevelRef}
             palette={palette}
             theme={theme}
             variant={variant}

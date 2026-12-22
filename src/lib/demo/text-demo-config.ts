@@ -48,6 +48,8 @@ export type TextDemoConfig = {
   typingAnimation: boolean;
   /** Показывать экран выбора языка перед стартом, если не передан `?lang=`. */
   showLanguagePicker: boolean;
+  /** Голосовой ввод (диктофон) с автоматическим AI-форматированием. */
+  voiceInputEnabled: boolean;
   /** `null` — наследовать `widget_hide_branding`, boolean — явное переопределение. */
   hideBranding: boolean | null;
 };
@@ -64,6 +66,7 @@ export const DEFAULT_TEXT_DEMO_CONFIG: TextDemoConfig = {
   suggestedQuestions: [],
   typingAnimation: true,
   showLanguagePicker: true,
+  voiceInputEnabled: true,
   hideBranding: null,
 };
 
@@ -84,6 +87,7 @@ export type PublicTextDemoPayload = {
   suggestedQuestions: string[];
   typingAnimation: boolean;
   showLanguagePicker: boolean;
+  voiceInputEnabled: boolean;
   showPoweredBy: boolean;
   responseDelaySec: number;
 };
@@ -184,6 +188,7 @@ export function readTextDemoConfig(rawRowOrJson: unknown): TextDemoConfig {
     suggestedQuestions: normalizeSuggestedQuestions(nestedConfig.suggestedQuestions),
     typingAnimation: nestedConfig.typingAnimation !== false,
     showLanguagePicker: nestedConfig.showLanguagePicker !== false,
+    voiceInputEnabled: nestedConfig.voiceInputEnabled !== false,
     hideBranding,
   };
 }
@@ -246,6 +251,7 @@ export function resolvePublicTextDemoConfig(input: {
     suggestedQuestions: normalizeSuggestedQuestions(demo.suggestedQuestions),
     typingAnimation: demo.typingAnimation !== false,
     showLanguagePicker: demo.showLanguagePicker !== false,
+    voiceInputEnabled: demo.voiceInputEnabled !== false,
     showPoweredBy,
     responseDelaySec,
   };
