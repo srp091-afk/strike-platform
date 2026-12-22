@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, ArrowRightLeft, ArrowUpRight, Check, ChevronDown, Copy, FilePlus2, Globe, Inbox, Loader2, MoreHorizontal, Settings, Sparkles, Trash2 } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, ArrowUpRight, BarChart3, Check, ChevronDown, Copy, FilePlus2, Globe, Inbox, Loader2, MoreHorizontal, Settings, Sparkles, Trash2 } from "lucide-react";
 
 import { createManualLanding, createManualQuiz, deleteSite, duplicateSite } from "@/app/funnels/site-actions";
 import { SITES_ONBOARDING_STORAGE_KEY } from "@/components/sites/sites-landing";
@@ -102,7 +102,7 @@ export function SitesHub({
   const incoming = sites.map((site) => site.id).join("\n");
   const [seen, setSeen] = useState(incoming);
   const [openingId, setOpeningId] = useState<string | null>(null);
-  const [openingKind, setOpeningKind] = useState<"editor" | "leads" | "settings" | null>(null);
+  const [openingKind, setOpeningKind] = useState<"editor" | "leads" | "settings" | "analytics" | null>(null);
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [target, setTarget] = useState<LandingListItem | null>(null);
@@ -137,7 +137,7 @@ export function SitesHub({
     router.refresh();
   }
 
-  function open(site: LandingListItem, kind: "editor" | "leads" | "settings") {
+  function open(site: LandingListItem, kind: "editor" | "leads" | "settings" | "analytics") {
     setOpeningId(site.id);
     setOpeningKind(kind);
     const quiz = site.siteType === "quiz";
@@ -151,6 +151,10 @@ export function SitesHub({
     }
     if (kind === "settings") {
       router.push(`/funnels/${site.id}?tab=settings`);
+      return;
+    }
+    if (kind === "analytics") {
+      router.push(`/funnels/${site.id}?tab=analytics`);
       return;
     }
     router.push(`/funnels/${site.id}`);
@@ -480,7 +484,20 @@ export function SitesHub({
                         </button>
                       ) : null}
                     </div>
-                    <p className="mt-2.5 text-[12.5px] text-zinc-500"><span>{`${site.views} просмотров · ${site.leads} лидов · ${conversion}% · ${site.agentName ?? "Агент не выбран"}`}</span></p>
+                    <p className="mt-2.5 text-[12.5px] text-zinc-500">
+                      {site.siteType === "quiz" ? (
+                        <Link
+                          href={`/funnels/${site.id}?tab=analytics`}
+                          title="Открыть аналитику воронки"
+                          className="underline-offset-2 transition-colors hover:text-zinc-900 hover:underline"
+                        >
+                          <span>{`${site.views} просмотров · ${site.leads} лидов · ${conversion}%`}</span>
+                        </Link>
+                      ) : (
+                        <span>{`${site.views} просмотров · ${site.leads} лидов · ${conversion}%`}</span>
+                      )}
+                      <span>{` · ${site.agentName ?? "Агент не выбран"}`}</span>
+                    </p>
                     <div className="mt-4 flex items-center justify-between gap-2 border-t border-zinc-100 pt-3.5">
                       <div className="flex min-w-0 items-center gap-1.5">
                         <button type="button" className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-zinc-900 px-3 text-[12.5px] font-medium text-white transition-all hover:bg-zinc-800 active:scale-[0.98]" onClick={() => open(site, "editor")}>
@@ -502,6 +519,7 @@ export function SitesHub({
                         onClose={() => setOpenMenuId((current) => (current === site.id ? null : current))}
                         onDuplicate={() => void duplicate(site)}
                         onTransfer={() => setTransferTarget(site)}
+                        onAnalytics={() => open(site, "analytics")}
                         onSettings={() => open(site, "settings")}
                         onDelete={() => setTarget(site)}
                       />
@@ -662,6 +680,7 @@ function SiteCardMenu({
   onClose,
   onDuplicate,
   onTransfer,
+  onAnalytics,
   onSettings,
   onDelete,
 }: {
@@ -672,6 +691,7 @@ function SiteCardMenu({
   onClose: () => void;
   onDuplicate: () => void;
   onTransfer: () => void;
+  onAnalytics: () => void;
   onSettings: () => void;
   onDelete: () => void;
 }) {
@@ -747,6 +767,20 @@ function SiteCardMenu({
             <ArrowRightLeft className="h-4 w-4 shrink-0 text-zinc-500" />
             <span>Отправить копию</span>
           </button>
+          {site.siteType === "quiz" ? (
+            <button
+              type="button"
+              role="menuitem"
+              className={itemClass}
+              onClick={() => {
+                onClose();
+                onAnalytics();
+              }}
+            >
+              <BarChart3 className="h-4 w-4 shrink-0 text-zinc-500" />
+              <span>Аналитика</span>
+            </button>
+          ) : null}
           <button
             type="button"
             role="menuitem"

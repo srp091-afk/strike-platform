@@ -31,6 +31,7 @@ import {
   settingsLabelClass,
   settingsTextareaClass,
 } from "@/components/sites/settings-accordion";
+import { QuizAnalyticsPanel } from "@/components/sites/quiz-analytics-panel";
 import { QuizRunner } from "@/components/sites/quiz-runner";
 import { StartInspector } from "@/components/sites/start-inspector";
 import { ThanksInspector } from "@/components/sites/thanks-inspector";
@@ -79,7 +80,7 @@ type StudioSite = {
   agentId: string | null;
 };
 
-type Panel = "flow" | "design" | "settings";
+type Panel = "flow" | "design" | "settings" | "analytics";
 type Screen = "start" | "lead" | "thanks" | string;
 
 const field = "h-11 w-full min-w-0 max-w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-sm text-[#09090b] outline-none";
@@ -350,8 +351,24 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
     }
   }
 
-  const showLeft = leftOpen && panel !== "settings";
-  const showRight = rightOpen && panel !== "settings";
+  const fullPage = panel === "settings" || panel === "analytics";
+  const showLeft = leftOpen && !fullPage;
+  const showRight = rightOpen && !fullPage;
+
+  function selectPanel(next: Panel) {
+    setPanel(next);
+    if (typeof window !== "undefined") {
+      try {
+        const url = new URL(window.location.href);
+        if (next === "flow") url.searchParams.delete("tab");
+        else url.searchParams.set("tab", next);
+        url.searchParams.delete("panel");
+        window.history.replaceState(null, "", url.toString());
+      } catch {
+        // Ignore history errors
+      }
+    }
+  }
   const settings = (
     <Settings
       siteId={site.id}
@@ -430,7 +447,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
           <span className="shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-500">
             {currentLangConfig.shortLabel}
           </span>
-          {panel !== "settings" ? (
+          {!fullPage ? (
             <button
               type="button"
               title="Скрыть / показать левую панель"
@@ -445,23 +462,31 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
 
         <div className="flex shrink-0 items-center justify-center">
           <div className="inline-flex items-center rounded-lg bg-neutral-100 p-0.5" role="tablist" aria-label="Режим студии">
-            {(["flow", "design", "settings"] as Panel[]).map((item) => (
+            {(["flow", "design", "settings", "analytics"] as Panel[]).map((item) => (
               <button
                 key={item}
                 type="button"
                 role="tab"
                 aria-selected={panel === item}
                 className={`cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1 text-xs transition ${panel === item ? "bg-white font-semibold text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.06)]" : "text-neutral-500 hover:text-neutral-800"}`}
-                onClick={() => setPanel(item)}
+                onClick={() => selectPanel(item)}
               >
-                <span>{item === "flow" ? "Сценарий" : item === "design" ? "Дизайн" : "Настройки"}</span>
+                <span>
+                  {item === "flow"
+                    ? "Сценарий"
+                    : item === "design"
+                      ? "Дизайн"
+                      : item === "settings"
+                        ? "Настройки"
+                        : "Аналитика"}
+                </span>
               </button>
             ))}
           </div>
         </div>
 
         <div className="flex flex-[1_0_0%] items-center justify-end gap-1.5 2xl:gap-2">
-          {panel !== "settings" ? (
+          {!fullPage ? (
             <>
               <div className="inline-flex shrink-0 items-center rounded-lg bg-neutral-100 p-0.5">
                 <button
@@ -497,7 +522,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
 
           <div
             className={`h-8 shrink-0 items-center overflow-hidden rounded-full border border-neutral-200 bg-white pl-2.5 ${
-              panel === "settings"
+              fullPage
                 ? "hidden min-w-[168px] max-w-[260px] md:flex"
                 : "hidden w-[180px] xl:flex min-[1440px]:w-[210px] 2xl:w-[248px]"
             }`}
@@ -517,7 +542,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
               <button
                 type="button"
                 className="inline-flex min-w-0 flex-1 cursor-pointer items-center text-left text-[11px] text-neutral-500"
-                onClick={() => setPanel("settings")}
+                onClick={() => selectPanel("settings")}
               >
                 <span className="min-w-0 truncate">{hostLabel}</span>
               </button>
@@ -534,7 +559,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
           </div>
-          {panel !== "settings" ? (
+          {!fullPage ? (
             <button
               type="button"
               title="Скопировать ссылку"
@@ -555,7 +580,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
           </Link>
           <span
             className={`shrink-0 whitespace-nowrap text-[11px] text-neutral-400 ${
-              panel === "settings" ? "hidden sm:inline" : "hidden min-[1440px]:inline"
+              fullPage ? "hidden sm:inline" : "hidden min-[1440px]:inline"
             }`}
           >
             <span>{saved ? "Сохранено" : "Сохраняем…"}</span>
@@ -569,7 +594,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
             {publishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             <span>{publishLabel}</span>
           </button>
-          {panel !== "settings" ? (
+          {!fullPage ? (
             <button
               type="button"
               title="Скрыть / показать инспектор"
@@ -686,6 +711,18 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
           {panel === "settings" ? (
             <main className="studio-ink min-h-0 min-w-0 flex-1 overflow-y-auto bg-zinc-50/70">
               {settings}
+            </main>
+          ) : panel === "analytics" ? (
+            <main className="studio-ink min-h-0 min-w-0 flex-1 overflow-y-auto bg-zinc-50/70">
+              <QuizAnalyticsPanel
+                siteId={site.id}
+                publicUrl={publicUrl}
+                isPublished={status === "published"}
+                onOpenStep={(targetStepScreen) => {
+                  selectPanel("flow");
+                  if (targetStepScreen) setScreen(targetStepScreen);
+                }}
+              />
             </main>
           ) : (
             <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4">

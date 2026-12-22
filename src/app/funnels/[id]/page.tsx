@@ -23,7 +23,14 @@ export default async function SiteStudioPage({
   if (site.siteType !== "quiz") redirect(`/funnels/builder?id=${site.id}`);
   if (query.panel === "leads") redirect(`/crm?siteId=${site.id}`);
   const rawTab = (query.tab ?? query.panel ?? "").toLowerCase();
-  const initialPanel = rawTab === "settings" ? "settings" : rawTab === "design" ? "design" : "flow";
+  const initialPanel =
+    rawTab === "settings"
+      ? "settings"
+      : rawTab === "design"
+        ? "design"
+        : rawTab === "analytics"
+          ? "analytics"
+          : "flow";
   const [agents, entitlement] = await Promise.all([listAgents(), readUserSitesEntitlement(site.userId)]);
   return (
     <QuizStudio

@@ -17,6 +17,7 @@ import {
 } from "@/lib/sites/i18n";
 import { contrastInk, quizPalette } from "@/lib/sites/theme";
 import { MAX_OPTION_DESCRIPTION_LENGTH, resolveCalculating, stepAllowsMultiple, stepShowsCards, type FileAccept, type QuizConsultant, type QuizGift, type QuizSchema, type QuizStep, type ThemeConfig } from "@/lib/sites/quiz-schema";
+import { shouldTrackQuizEvent } from "@/lib/sites/quiz-analytics";
 import { computeQuizResult } from "@/lib/sites/quiz-calculator";
 import { CalculationLoader, ResultPreviewCard } from "@/components/sites/result-preview";
 import { ConsultantHost, ExpertSign, noteTone, resolveConsultant } from "@/components/sites/step-consultant";
@@ -125,6 +126,7 @@ export function QuizRunner({
   const [sending, setSending] = useState(false);
   const submittingRef = useRef(false);
   const leadTrackedRef = useRef(false);
+  const sentEventsRef = useRef<Set<string>>(new Set());
   const [calculating, setCalculating] = useState(false);
   const forced = screen === "start" || screen === "lead" || screen === "thanks" ? screen : screen ? "step" : null;
   const shownPhase = forced ?? phase;
@@ -138,9 +140,66 @@ export function QuizRunner({
     [schema, answers, live, hasAnswers],
   );
 
+  function trackFunnelEvent(
+    eventType: "start_view" | "quiz_start" | "step_view" | "step_answer" | "contact_view",
+    options?: {
+      stepId?: string;
+      stepIndex?: number;
+      metadata?: Record<string, unknown>;
+      dedupe?: boolean;
+    },
+  ) {
+    if (!siteId || typeof window === "undefined") return;
+    if (
+      !shouldTrackQuizEvent({
+        live,
+        editable,
+        forced: Boolean(forced),
+        search: window.location.search,
+        userAgent: typeof navigator !== "undefined" ? navigator.userAgent : null,
+      })
+    ) {
+      return;
+    }
+    const dedupeKey = `${eventType}:${options?.stepId ?? ""}`;
+    if (options?.dedupe !== false) {
+      if (sentEventsRef.current.has(dedupeKey)) return;
+      sentEventsRef.current.add(dedupeKey);
+    }
+    void sendEvent(siteId, eventType, {
+      stepId: options?.stepId,
+      stepIndex: options?.stepIndex,
+      metadata: options?.metadata,
+    });
+  }
+
   useEffect(() => {
-    if (live && siteId) void sendEvent(siteId, "view");
-  }, [live, siteId]);
+    if (!siteId || !live || editable || forced) return;
+    getQuizSessionStartedAt(siteId);
+    getQuizSessionUtm(siteId);
+    trackFunnelEvent("start_view", { stepId: "start", stepIndex: 0 });
+    if (!schema.startScreen.enabled) {
+      trackFunnelEvent("quiz_start", { stepId: "start", stepIndex: 0 });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, editable, forced, siteId]);
+
+  useEffect(() => {
+    if (!siteId || !live || editable || forced) return;
+    if (shownPhase === "step" && step) {
+      const stepIdx = schema.steps.findIndex((item) => item.id === step.id);
+      trackFunnelEvent("step_view", {
+        stepId: step.id,
+        stepIndex: stepIdx >= 0 ? stepIdx : index,
+      });
+    } else if (shownPhase === "lead" && !calculating) {
+      trackFunnelEvent("contact_view", {
+        stepId: "contact",
+        stepIndex: schema.steps.length,
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, editable, forced, siteId, shownPhase, step?.id, calculating]);
 
   useEffect(() => {
     if (live && !editable && !forced && phase !== "thanks") {
@@ -213,7 +272,29 @@ export function QuizRunner({
     const option = step.options.find((item) => item.id === optionId);
     const jump = option?.nextStepId ? schema.steps.findIndex((item) => item.id === option.nextStepId) : -1;
     const next = jump >= 0 ? jump : index + 1;
-    if (live && siteId) void sendEvent(siteId, "step_complete", step.id);
+    const currentAnswer = answers[step.id];
+    const effectiveOptionIds = optionId && (!currentAnswer || !currentAnswer.optionIds.includes(optionId) || !stepAllowsMultiple(step))
+      ? stepAllowsMultiple(step)
+        ? [...(currentAnswer?.optionIds ?? []), optionId]
+        : [optionId]
+      : (currentAnswer?.optionIds ?? []);
+    const optionLabels = effectiveOptionIds
+      .map((id) => step.options.find((item) => item.id === id)?.label?.trim() ?? "")
+      .filter(Boolean);
+    const answerText = currentAnswer?.file
+      ? currentAnswer.file.name
+      : currentAnswer?.text?.trim() || (step.type === "range_slider" && currentAnswer ? String(currentAnswer.value) : "");
+    const stepIdx = schema.steps.findIndex((item) => item.id === step.id);
+    trackFunnelEvent("step_answer", {
+      stepId: step.id,
+      stepIndex: stepIdx >= 0 ? stepIdx : index,
+      dedupe: false,
+      metadata: {
+        ...(effectiveOptionIds.length > 0 ? { optionIds: effectiveOptionIds } : {}),
+        ...(optionLabels.length > 0 ? { optionLabels } : {}),
+        ...(answerText ? { answerText: answerText.slice(0, 120) } : {}),
+      },
+    });
     if (next >= schema.steps.length) {
       setPhase("lead");
       const custom = schema.calculatingScreen?.enabled === true;
@@ -317,10 +398,11 @@ export function QuizRunner({
       result: schema.calculator.enabled ? { label: schema.calculator.label, amount: estimate, currency: schema.calculator.currency } : null,
       bonusTitle: resolveSubmittedBonus(schema),
       pageUrl: window.location.href,
-      utm: readUtm(),
+      utm: getQuizSessionUtm(siteId),
       referrer: document.referrer,
-      device: window.innerWidth < 768 ? "mobile" : "desktop",
-      sessionId: sessionId(),
+      device: detectDeviceType(),
+      sessionId: getQuizSessionId(siteId),
+      elapsedMs: Math.max(0, Date.now() - getQuizSessionStartedAt(siteId)),
     };
     let response: Response;
     try {
@@ -424,7 +506,10 @@ export function QuizRunner({
           compact={compact}
           framed={embedded}
           pinnedSplit={embedded && !compact}
-          onStart={() => { setPhase("step"); if (live && siteId) void sendEvent(siteId, "quiz_start"); }}
+          onStart={() => {
+            setPhase("step");
+            trackFunnelEvent("quiz_start", { stepId: "start", stepIndex: 0 });
+          }}
           onSchemaChange={onSchemaChange}
         />
       </div>,
@@ -2236,19 +2321,129 @@ function readUtm() {
   };
 }
 
-function sessionId() {
-  const key = "strike-quiz-session";
-  const existing = window.sessionStorage.getItem(key);
-  if (existing) return existing;
-  const next = Math.random().toString(36).slice(2);
-  window.sessionStorage.setItem(key, next);
-  return next;
+const memorySessionIds = new Map<string, string>();
+const memorySessionStarts = new Map<string, number>();
+const memorySessionUtms = new Map<string, Record<string, string>>();
+
+function detectDeviceType(): "mobile" | "desktop" {
+  return typeof window !== "undefined" && window.innerWidth < 768 ? "mobile" : "desktop";
 }
 
-function sendEvent(siteId: string, eventType: string, stepId?: string) {
+function getQuizSessionId(siteId?: string): string {
+  const scope = siteId || "default";
+  const key = `strike-quiz-session:${scope}`;
+  try {
+    const existing = window.sessionStorage.getItem(key);
+    if (existing) return existing;
+    const next = typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    window.sessionStorage.setItem(key, next);
+    return next;
+  } catch {
+    const cached = memorySessionIds.get(scope);
+    if (cached) return cached;
+    const next = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    memorySessionIds.set(scope, next);
+    return next;
+  }
+}
+
+function getQuizSessionStartedAt(siteId?: string): number {
+  const scope = siteId || "default";
+  const key = `strike-quiz-started:${scope}`;
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    const parsed = raw ? Number(raw) : Number.NaN;
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    const now = Date.now();
+    window.sessionStorage.setItem(key, String(now));
+    return now;
+  } catch {
+    const cached = memorySessionStarts.get(scope);
+    if (cached) return cached;
+    const now = Date.now();
+    memorySessionStarts.set(scope, now);
+    return now;
+  }
+}
+
+function getQuizSessionUtm(siteId?: string) {
+  const scope = siteId || "default";
+  const key = `strike-quiz-utm:${scope}`;
+  const fromUrl = readUtm();
+  const hasUrlUtm = Object.values(fromUrl).some(Boolean);
+  if (hasUrlUtm) {
+    try {
+      window.sessionStorage.setItem(key, JSON.stringify(fromUrl));
+    } catch {
+      memorySessionUtms.set(scope, fromUrl);
+    }
+    return fromUrl;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, string>;
+      return {
+        utm_source: parsed.utm_source ?? "",
+        utm_medium: parsed.utm_medium ?? "",
+        utm_campaign: parsed.utm_campaign ?? "",
+        utm_content: parsed.utm_content ?? "",
+        utm_term: parsed.utm_term ?? "",
+      };
+    }
+  } catch {
+    const cached = memorySessionUtms.get(scope);
+    if (cached) {
+      return {
+        utm_source: cached.utm_source ?? "",
+        utm_medium: cached.utm_medium ?? "",
+        utm_campaign: cached.utm_campaign ?? "",
+        utm_content: cached.utm_content ?? "",
+        utm_term: cached.utm_term ?? "",
+      };
+    }
+  }
+  return fromUrl;
+}
+
+function sendEvent(
+  siteId: string,
+  eventType: string,
+  options?: {
+    stepId?: string;
+    stepIndex?: number;
+    metadata?: Record<string, unknown>;
+  },
+) {
+  const utm = getQuizSessionUtm(siteId);
+  const payload = JSON.stringify({
+    siteId,
+    eventType,
+    stepId: options?.stepId,
+    stepIndex: options?.stepIndex,
+    sessionId: getQuizSessionId(siteId),
+    deviceType: detectDeviceType(),
+    utmSource: utm.utm_source || undefined,
+    utmMedium: utm.utm_medium || undefined,
+    utmCampaign: utm.utm_campaign || undefined,
+    metadata: options?.metadata,
+  });
+
+  try {
+    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+      const blob = new Blob([payload], { type: "application/json" });
+      if (navigator.sendBeacon("/api/sites/event", blob)) return Promise.resolve(null);
+    }
+  } catch {
+    // Fallback to fetch below
+  }
+
   return fetch("/api/sites/event", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ siteId, eventType, stepId, sessionId: sessionId() }),
+    body: payload,
+    keepalive: true,
   }).catch(() => null);
 }
