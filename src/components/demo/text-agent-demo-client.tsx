@@ -630,17 +630,12 @@ export function TextAgentDemoClient({
       {/* Шапка */}
       <header className="relative z-20 flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#050507]/75 px-4 py-3 backdrop-blur-xl sm:px-6 sm:py-3.5">
         <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-          {/* Компактная живая сфера появляется в шапке при старте диалога */}
-          <div
-            className={cn(
-              "flex shrink-0 items-center transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
-              hasStarted
-                ? "w-10 scale-100 opacity-100"
-                : "pointer-events-none -mr-2.5 w-0 scale-50 opacity-0 sm:-mr-3",
-            )}
-          >
-            <TextDemoSphere state={phase} accentColor={demo.accentColor} size="compact" />
-          </div>
+          {/* Компактная живая PlasmaSphere монтируется только в активном диалоге */}
+          {hasStarted ? (
+            <div className="demo-msg-in flex shrink-0 items-center">
+              <TextDemoSphere state={phase} accentColor={demo.accentColor} size="compact" />
+            </div>
+          ) : null}
 
           <AgentAvatar
             avatarUrl={demo.avatarUrl}
@@ -708,13 +703,13 @@ export function TextAgentDemoClient({
       >
         {!hasStarted ? (
           /* HERO СОСТОЯНИЕ */
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-6 sm:px-6">
-            <div className="flex w-full max-w-2xl flex-col items-center text-center">
-              <div className="transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]">
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-3 sm:px-6 sm:py-5">
+            <div className="flex w-full max-w-5xl flex-col items-center text-center">
+              <div className="flex w-full items-center justify-center">
                 <TextDemoSphere state={phase} accentColor={demo.accentColor} size="hero" />
               </div>
 
-              <div className="mt-2 flex flex-col items-center gap-1.5">
+              <div className="mt-1 flex max-w-xl flex-col items-center gap-1.5">
                 <h2 className="font-sans text-2xl font-semibold tracking-tight text-white sm:text-3xl">
                   {demo.displayName}
                 </h2>
@@ -724,7 +719,7 @@ export function TextAgentDemoClient({
               </div>
 
               {copy.greeting ? (
-                <div className="demo-msg-in mt-6 w-full max-w-xl rounded-3xl border border-white/[0.11] bg-white/[0.04] px-5 py-4 text-left shadow-[0_24px_60px_-20px_rgba(0,0,0,0.8)] backdrop-blur-xl sm:px-6 sm:py-5">
+                <div className="demo-msg-in mt-4 w-full max-w-xl rounded-3xl border border-white/[0.11] bg-white/[0.04] px-5 py-4 text-left shadow-[0_24px_60px_-20px_rgba(0,0,0,0.8)] backdrop-blur-xl sm:mt-5 sm:px-6 sm:py-4.5">
                   <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-zinc-400">
                     <AgentAvatar
                       avatarUrl={demo.avatarUrl}
@@ -743,7 +738,7 @@ export function TextAgentDemoClient({
               ) : null}
 
               {copy.suggestedQuestions.length > 0 ? (
-                <div className="mt-5 flex w-full max-w-xl flex-wrap items-center justify-center gap-2">
+                <div className="mt-4 flex w-full max-w-xl flex-wrap items-center justify-center gap-2">
                   {copy.suggestedQuestions.map((question, idx) => (
                     <button
                       key={`${idx}-${question}`}

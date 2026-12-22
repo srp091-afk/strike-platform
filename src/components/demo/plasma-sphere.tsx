@@ -13,10 +13,15 @@ import {
   type ShaderMaterial,
 } from "three";
 
-export type PlasmaState = "idle" | "listening" | "thinking" | "speaking";
+import { cn } from "@/lib/utils";
+
+export type PlasmaState = "idle" | "listening" | "thinking" | "speaking" | "responding";
 export type PlasmaTheme = "dark" | "light";
+export type PlasmaVariant = "default" | "hero" | "compact" | "preview";
 
 const HEX_PATTERN = /^#[0-9a-fA-F]{6}$/;
+const DEFAULT_CRIMSON_HEX = "#ff1f45";
+const TEXT_DEMO_DEFAULT_CRIMSON_HEX = "#d91e48";
 
 export type SpherePalette = {
   deep: Color;
@@ -39,7 +44,12 @@ export type SpherePalette = {
  * контраст / яркость под тёмную или светлую тему (без выгорания в белый).
  */
 export function buildSpherePalette(accentColor: string | undefined, theme: PlasmaTheme): SpherePalette {
-  const safeHex = typeof accentColor === "string" && HEX_PATTERN.test(accentColor.trim()) ? accentColor.trim() : "#ff1f45";
+  const rawHex =
+    typeof accentColor === "string" && HEX_PATTERN.test(accentColor.trim())
+      ? accentColor.trim()
+      : DEFAULT_CRIMSON_HEX;
+  const safeHex =
+    rawHex.toLowerCase() === TEXT_DEMO_DEFAULT_CRIMSON_HEX ? DEFAULT_CRIMSON_HEX : rawHex;
   const base = new Color(safeHex);
   const hsl = { h: 0, s: 0, l: 0 };
   base.getHSL(hsl);
@@ -339,17 +349,80 @@ function readAudio(analyser: AnalyserNode | null, data: Uint8Array<ArrayBuffer>,
   return { level: Math.min(1, average(0, data.length) * 2.4), bass, treble };
 }
 
+type VariantPreset = {
+  showWaves: boolean;
+  showParticles: boolean;
+  sparkCount: number;
+  bokehCount: number;
+  sphereSegments: number;
+  wrapperClass: string;
+  cameraPosition: [number, number, number];
+  cameraFov: number;
+};
+
+const VARIANT_PRESETS: Record<PlasmaVariant, VariantPreset> = {
+  default: {
+    showWaves: true,
+    showParticles: true,
+    sparkCount: 1500,
+    bokehCount: 90,
+    sphereSegments: 192,
+    wrapperClass:
+      "relative h-full max-h-[26rem] min-h-40 w-full max-w-6xl [mask-image:radial-gradient(ellipse_at_center,black_60%,transparent_98%)]",
+    cameraPosition: [0, 0, 4.2],
+    cameraFov: 45,
+  },
+  hero: {
+    showWaves: true,
+    showParticles: true,
+    sparkCount: 1500,
+    bokehCount: 90,
+    sphereSegments: 160,
+    wrapperClass:
+      "relative h-[220px] w-full max-w-5xl sm:h-[270px] md:h-[310px] [mask-image:radial-gradient(ellipse_at_center,black_60%,transparent_98%)]",
+    cameraPosition: [0, 0, 4.2],
+    cameraFov: 45,
+  },
+  preview: {
+    showWaves: true,
+    showParticles: true,
+    sparkCount: 650,
+    bokehCount: 48,
+    sphereSegments: 96,
+    wrapperClass:
+      "relative h-[168px] w-full [mask-image:radial-gradient(ellipse_at_center,black_58%,transparent_98%)]",
+    cameraPosition: [0, 0, 4.15],
+    cameraFov: 45,
+  },
+  compact: {
+    showWaves: false,
+    showParticles: false,
+    sparkCount: 0,
+    bokehCount: 0,
+    sphereSegments: 64,
+    wrapperClass:
+      "relative size-[42px] shrink-0 overflow-hidden rounded-full [mask-image:radial-gradient(circle_at_center,black_60%,transparent_98%)]",
+    cameraPosition: [0, 0, 2.95],
+    cameraFov: 42,
+  },
+};
+
 function Plasma({
   state,
   analyserRef,
   palette,
   theme,
+  variant,
+  reducedMotion,
 }: {
   state: PlasmaState;
-  analyserRef: RefObject<AnalyserNode | null>;
+  analyserRef?: RefObject<AnalyserNode | null>;
   palette: SpherePalette;
   theme: PlasmaTheme;
+  variant: PlasmaVariant;
+  reducedMotion: boolean;
 }) {
+  const preset = VARIANT_PRESETS[variant];
   const viewport = useThree((s) => s.viewport);
   const group = useRef<Group>(null);
   const core = useRef<ShaderMaterial>(null);
@@ -358,7 +431,7 @@ function Plasma({
   const orbit = useRef<Group>(null);
   const data = useRef(new Uint8Array(new ArrayBuffer(128)));
   const smooth = useRef({ level: 0, bass: 0, treble: 0, turb: 0, scale: 1, speed: 1, time: 0 });
-  const sparks = useOrbitPoints(1500, 7, 1.4, 0.6);
+  const sparks = useOrbitPoints(Math.max(1, preset.sparkCount), 7, 1.4, 0.6);
   const softDot = useMemo(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 64;
@@ -372,7 +445,7 @@ function Plasma({
     ctx.fillRect(0, 0, 64, 64);
     return new CanvasTexture(canvas);
   }, []);
-  const bokeh = useOrbitPoints(90, 21, 1.3, 0.9);
+  const bokeh = useOrbitPoints(Math.max(1, preset.bokehCount), 21, 1.3, 0.9);
 
   const blendMode = theme === "light" ? NormalBlending : AdditiveBlending;
 
@@ -432,9 +505,10 @@ function Plasma({
     }
   }, [blendMode, palette]);
 
-  useFrame((frame, delta) => {
+  useFrame((frame, rawDelta) => {
+    const delta = reducedMotion ? rawDelta * 0.08 : rawDelta;
     const s = smooth.current;
-    const analyser = analyserRef.current;
+    const analyser = analyserRef?.current ?? null;
     const clock = frame.clock.elapsedTime;
 
     let target = { level: 0, bass: 0, treble: 0 };
@@ -445,6 +519,14 @@ function Plasma({
       target = readAudio(analyser, data.current, clock);
       targetScale = 1.05;
       targetSpeed = 2;
+    } else if (state === "responding") {
+      const wave =
+        0.38 +
+        0.22 * Math.sin(clock * 5.8) * Math.sin(clock * 2.1) +
+        0.1 * Math.cos(clock * 9.2);
+      target = { level: wave, bass: wave * 0.9, treble: wave * 0.7 };
+      targetScale = 1.04;
+      targetSpeed = 2.1;
     } else if (state === "listening") {
       // Пользователь говорит: сфера сжимается и мелко «дрожит».
       const tremble = 0.12 + 0.1 * Math.abs(Math.sin(clock * 21));
@@ -505,22 +587,24 @@ function Plasma({
 
   return (
     <>
-      <mesh position={[0, 0, -0.8]}>
-        <planeGeometry args={[wavesWidth, 2.2]} />
-        <shaderMaterial
-          ref={waves}
-          vertexShader={WAVES_VERTEX}
-          fragmentShader={WAVES_FRAGMENT}
-          uniforms={waveUniforms}
-          transparent
-          depthWrite={false}
-          blending={blendMode}
-        />
-      </mesh>
+      {preset.showWaves ? (
+        <mesh position={[0, 0, -0.8]}>
+          <planeGeometry args={[wavesWidth, 2.2]} />
+          <shaderMaterial
+            ref={waves}
+            vertexShader={WAVES_VERTEX}
+            fragmentShader={WAVES_FRAGMENT}
+            uniforms={waveUniforms}
+            transparent
+            depthWrite={false}
+            blending={blendMode}
+          />
+        </mesh>
+      ) : null}
 
       <group ref={group}>
         <mesh>
-          <sphereGeometry args={[1, 192, 192]} />
+          <sphereGeometry args={[1, preset.sphereSegments, preset.sphereSegments]} />
           <shaderMaterial ref={core} vertexShader={CORE_VERTEX} fragmentShader={CORE_FRAGMENT} uniforms={coreUniforms} />
         </mesh>
         <mesh scale={1.4}>
@@ -538,33 +622,35 @@ function Plasma({
         </mesh>
       </group>
 
-      <group ref={orbit}>
-        <Points positions={sparks} stride={3} frustumCulled={false}>
-          <PointMaterial
-            transparent
-            map={softDot}
-            opacity={palette.sparksOpacity}
-            color={palette.sparksHex}
-            size={0.045}
-            sizeAttenuation
-            depthWrite={false}
-            blending={blendMode}
-          />
-        </Points>
-        {/* Крупные размытые частицы по краям — «боке». */}
-        <Points positions={bokeh} stride={3} frustumCulled={false}>
-          <PointMaterial
-            transparent
-            map={softDot}
-            opacity={palette.bokehOpacity}
-            color={palette.bokehHex}
-            size={0.38}
-            sizeAttenuation
-            depthWrite={false}
-            blending={blendMode}
-          />
-        </Points>
-      </group>
+      {preset.showParticles ? (
+        <group ref={orbit}>
+          <Points positions={sparks} stride={3} frustumCulled={false}>
+            <PointMaterial
+              transparent
+              map={softDot}
+              opacity={palette.sparksOpacity}
+              color={palette.sparksHex}
+              size={0.045}
+              sizeAttenuation
+              depthWrite={false}
+              blending={blendMode}
+            />
+          </Points>
+          {/* Крупные размытые частицы по краям — «боке». */}
+          <Points positions={bokeh} stride={3} frustumCulled={false}>
+            <PointMaterial
+              transparent
+              map={softDot}
+              opacity={palette.bokehOpacity}
+              color={palette.bokehHex}
+              size={0.38}
+              sizeAttenuation
+              depthWrite={false}
+              blending={blendMode}
+            />
+          </Points>
+        </group>
+      ) : null}
     </>
   );
 }
@@ -582,37 +668,62 @@ function hasWebGL() {
 export function PlasmaSphere({
   state,
   analyserRef,
-  accentColor = "#ff1f45",
+  accentColor = DEFAULT_CRIMSON_HEX,
   theme = "dark",
+  variant = "default",
+  className,
 }: {
   state: PlasmaState;
-  analyserRef: RefObject<AnalyserNode | null>;
+  analyserRef?: RefObject<AnalyserNode | null>;
   accentColor?: string;
   theme?: PlasmaTheme;
+  variant?: PlasmaVariant;
+  className?: string;
 }) {
   const [webgl, setWebgl] = useState<boolean | null>(null);
+  const [reducedMotion, setReducedMotion] = useState(false);
   const palette = useMemo(() => buildSpherePalette(accentColor, theme), [accentColor, theme]);
+  const preset = VARIANT_PRESETS[variant];
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setWebgl(hasWebGL());
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = () => setReducedMotion(mq.matches);
+    const raf = window.requestAnimationFrame(onChange);
+    mq.addEventListener?.("change", onChange);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      mq.removeEventListener?.("change", onChange);
+    };
   }, []);
 
   return (
-    <div aria-hidden className="relative h-full max-h-[26rem] min-h-40 w-full max-w-6xl [mask-image:radial-gradient(ellipse_at_center,black_60%,transparent_98%)]">
+    <div aria-hidden className={cn(preset.wrapperClass, className)}>
       {webgl === false ? (
         <div
-          className="absolute inset-x-[20%] inset-y-[8%] rounded-full opacity-80 blur-2xl"
+          className={cn(
+            "absolute rounded-full opacity-80",
+            variant === "compact" ? "inset-0 blur-xs" : "inset-x-[20%] inset-y-[8%] blur-2xl",
+          )}
           style={{ background: palette.fallbackGradient }}
         />
       ) : null}
       {webgl ? (
         <Canvas
-          camera={{ position: [0, 0, 4.2], fov: 45 }}
+          camera={{ position: preset.cameraPosition, fov: preset.cameraFov }}
           dpr={[1, 2]}
           gl={{ alpha: true, antialias: true, powerPreference: "high-performance" }}
         >
-          <Plasma state={state} analyserRef={analyserRef} palette={palette} theme={theme} />
+          <Plasma
+            state={state}
+            analyserRef={analyserRef}
+            palette={palette}
+            theme={theme}
+            variant={variant}
+            reducedMotion={reducedMotion}
+          />
         </Canvas>
       ) : null}
     </div>

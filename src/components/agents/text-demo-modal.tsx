@@ -781,10 +781,10 @@ export function TextDemoConfigModal({
                         key={st.id}
                         type="button"
                         onClick={() => setPreviewState(st.id)}
-                        className={`rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition-colors ${
                           previewState === st.id
-                            ? "border-white/30 bg-white/15 text-white"
-                            : "border-zinc-800 bg-black text-zinc-500 hover:text-zinc-200"
+                            ? "border-white bg-white text-black"
+                            : "border-zinc-800 bg-black text-zinc-400 hover:border-zinc-600 hover:text-white"
                         }`}
                       >
                         {st.label}
@@ -793,7 +793,7 @@ export function TextDemoConfigModal({
                   </div>
                 </div>
 
-                <div className="relative flex min-h-[470px] flex-col overflow-hidden rounded-[26px] border border-white/10 bg-[#050507] p-3.5 text-white shadow-2xl">
+                <div className="theme-dark relative flex min-h-[490px] flex-col overflow-hidden rounded-[26px] border border-white/10 bg-[#050507] p-3.5 text-white shadow-2xl">
                   <div
                     aria-hidden
                     className="pointer-events-none absolute -top-20 left-1/2 h-44 w-64 -translate-x-1/2 rounded-full opacity-25 blur-3xl"
@@ -838,19 +838,21 @@ export function TextDemoConfigModal({
                   </div>
 
                   {/* Центр превью со сферой */}
-                  <div className="relative z-10 flex flex-1 flex-col items-center justify-center py-4 text-center">
-                    <TextDemoSphere
-                      state={previewState}
-                      accentColor={resolved.accentColor}
-                      size="preview"
-                    />
+                  <div className="relative z-10 flex flex-1 flex-col items-center justify-center py-2 text-center">
+                    <div className="-mx-3.5 w-[calc(100%+1.75rem)]">
+                      <TextDemoSphere
+                        state={previewState}
+                        accentColor={resolved.accentColor}
+                        size="preview"
+                      />
+                    </div>
                     <p className="mt-1 text-sm font-semibold text-white">{resolved.displayName}</p>
                     {resolved.subtitle ? (
                       <p className="mt-0.5 text-[11px] text-zinc-400">{resolved.subtitle}</p>
                     ) : null}
 
                     {/* Стеклянное приветствие */}
-                    <div className="mt-3.5 w-full rounded-2xl border border-white/10 bg-white/[0.045] px-3.5 py-2.5 text-left text-xs leading-relaxed text-zinc-200 backdrop-blur-md">
+                    <div className="mt-3 w-full rounded-2xl border border-white/10 bg-white/[0.05] px-3.5 py-2.5 text-left text-xs leading-relaxed text-zinc-100 backdrop-blur-md">
                       <p className="line-clamp-4">{resolved.greeting}</p>
                     </div>
 
@@ -860,7 +862,7 @@ export function TextDemoConfigModal({
                         {resolved.suggestedQuestions.map((chip, idx) => (
                           <span
                             key={`${idx}-${chip}`}
-                            className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.05] px-2.5 py-1 text-[10.5px] text-zinc-200"
+                            className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[10.5px] text-zinc-200"
                           >
                             <span
                               className="size-1 rounded-full"
