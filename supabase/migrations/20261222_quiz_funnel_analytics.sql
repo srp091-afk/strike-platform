@@ -21,6 +21,7 @@ alter table public.site_events
       'step_view',
       'step_answer',
       'step_complete',
+      'preloader_view',
       'contact_view',
       'lead_submit'
     )

@@ -17,7 +17,7 @@ import {
 } from "@/lib/sites/i18n";
 import { contrastInk, quizPalette } from "@/lib/sites/theme";
 import { MAX_OPTION_DESCRIPTION_LENGTH, resolveCalculating, stepAllowsMultiple, stepShowsCards, type FileAccept, type QuizConsultant, type QuizGift, type QuizSchema, type QuizStep, type ThemeConfig } from "@/lib/sites/quiz-schema";
-import { shouldTrackQuizEvent } from "@/lib/sites/quiz-analytics";
+import { ANALYTICS_MAX_COMPLETION_MS, shouldTrackQuizEvent } from "@/lib/sites/quiz-analytics";
 import { computeQuizResult } from "@/lib/sites/quiz-calculator";
 import { CalculationLoader, ResultPreviewCard } from "@/components/sites/result-preview";
 import { ConsultantHost, ExpertSign, noteTone, resolveConsultant } from "@/components/sites/step-consultant";
@@ -127,6 +127,7 @@ export function QuizRunner({
   const submittingRef = useRef(false);
   const leadTrackedRef = useRef(false);
   const sentEventsRef = useRef<Set<string>>(new Set());
+  const calcTimerRef = useRef<number | null>(null);
   const [calculating, setCalculating] = useState(false);
   const forced = screen === "start" || screen === "lead" || screen === "thanks" ? screen : screen ? "step" : null;
   const shownPhase = forced ?? phase;
@@ -141,7 +142,7 @@ export function QuizRunner({
   );
 
   function trackFunnelEvent(
-    eventType: "start_view" | "quiz_start" | "step_view" | "step_answer" | "contact_view",
+    eventType: "start_view" | "quiz_start" | "step_view" | "step_answer" | "preloader_view" | "contact_view",
     options?: {
       stepId?: string;
       stepIndex?: number;
@@ -155,6 +156,8 @@ export function QuizRunner({
         live,
         editable,
         forced: Boolean(forced),
+        embedded,
+        inIframe: isInIframe(),
         search: window.location.search,
         userAgent: typeof navigator !== "undefined" ? navigator.userAgent : null,
       })
@@ -175,6 +178,9 @@ export function QuizRunner({
 
   useEffect(() => {
     if (!siteId || !live || editable || forced) return;
+    if (ensureFreshQuizSession(siteId)) {
+      sentEventsRef.current.clear();
+    }
     getQuizSessionStartedAt(siteId);
     getQuizSessionUtm(siteId);
     trackFunnelEvent("start_view", { stepId: "start", stepIndex: 0 });
@@ -192,6 +198,11 @@ export function QuizRunner({
         stepId: step.id,
         stepIndex: stepIdx >= 0 ? stepIdx : index,
       });
+    } else if (shownPhase === "lead" && calculating) {
+      trackFunnelEvent("preloader_view", {
+        stepId: "preloader",
+        stepIndex: schema.steps.length,
+      });
     } else if (shownPhase === "lead" && !calculating) {
       trackFunnelEvent("contact_view", {
         stepId: "contact",
@@ -200,6 +211,15 @@ export function QuizRunner({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, editable, forced, siteId, shownPhase, step?.id, calculating]);
+
+  useEffect(() => {
+    return () => {
+      if (calcTimerRef.current !== null) {
+        window.clearTimeout(calcTimerRef.current);
+        calcTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (live && !editable && !forced && phase !== "thanks") {
@@ -302,7 +322,11 @@ export function QuizRunner({
       if (!forced && (custom || legacy)) {
         setCalculating(true);
         const wait = custom ? resolveCalculating(schema.calculatingScreen, language).durationMs : schema.resultPreview.loader.durationMs;
-        window.setTimeout(() => setCalculating(false), wait);
+        if (calcTimerRef.current !== null) window.clearTimeout(calcTimerRef.current);
+        calcTimerRef.current = window.setTimeout(() => {
+          calcTimerRef.current = null;
+          setCalculating(false);
+        }, wait);
       }
     } else setIndex(next);
   }
@@ -422,6 +446,11 @@ export function QuizRunner({
     if (live && !editable && !leadTrackedRef.current) {
       leadTrackedRef.current = true;
       trackLeadConversion({ siteTitle });
+    }
+    // Rotate session after successful submission so any subsequent replay starts fresh
+    if (siteId) {
+      resetQuizSession(siteId);
+      sentEventsRef.current.clear();
     }
     setPhase("thanks");
   }
@@ -2325,8 +2354,56 @@ const memorySessionIds = new Map<string, string>();
 const memorySessionStarts = new Map<string, number>();
 const memorySessionUtms = new Map<string, Record<string, string>>();
 
+function isInIframe(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 function detectDeviceType(): "mobile" | "desktop" {
   return typeof window !== "undefined" && window.innerWidth < 768 ? "mobile" : "desktop";
+}
+
+function newSessionToken(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function resetQuizSession(siteId?: string): void {
+  const scope = siteId || "default";
+  try {
+    window.sessionStorage.removeItem(`strike-quiz-session:${scope}`);
+    window.sessionStorage.removeItem(`strike-quiz-started:${scope}`);
+  } catch {
+    // Ignore storage failures
+  }
+  memorySessionIds.delete(scope);
+  memorySessionStarts.delete(scope);
+}
+
+/** Rotates sessionId and resets startedAt if the previous session is older than 30 minutes. */
+function ensureFreshQuizSession(siteId?: string): boolean {
+  const scope = siteId || "default";
+  const startedKey = `strike-quiz-started:${scope}`;
+  try {
+    const raw = window.sessionStorage.getItem(startedKey);
+    const started = raw ? Number(raw) : Number.NaN;
+    if (Number.isFinite(started) && started > 0 && Date.now() - started > ANALYTICS_MAX_COMPLETION_MS) {
+      resetQuizSession(siteId);
+      return true;
+    }
+  } catch {
+    const started = memorySessionStarts.get(scope);
+    if (started && Date.now() - started > ANALYTICS_MAX_COMPLETION_MS) {
+      resetQuizSession(siteId);
+      return true;
+    }
+  }
+  return false;
 }
 
 function getQuizSessionId(siteId?: string): string {
@@ -2335,15 +2412,13 @@ function getQuizSessionId(siteId?: string): string {
   try {
     const existing = window.sessionStorage.getItem(key);
     if (existing) return existing;
-    const next = typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const next = newSessionToken();
     window.sessionStorage.setItem(key, next);
     return next;
   } catch {
     const cached = memorySessionIds.get(scope);
     if (cached) return cached;
-    const next = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const next = newSessionToken();
     memorySessionIds.set(scope, next);
     return next;
   }
@@ -2355,13 +2430,15 @@ function getQuizSessionStartedAt(siteId?: string): number {
   try {
     const raw = window.sessionStorage.getItem(key);
     const parsed = raw ? Number(raw) : Number.NaN;
-    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    if (Number.isFinite(parsed) && parsed > 0 && Date.now() - parsed <= ANALYTICS_MAX_COMPLETION_MS) {
+      return parsed;
+    }
     const now = Date.now();
     window.sessionStorage.setItem(key, String(now));
     return now;
   } catch {
     const cached = memorySessionStarts.get(scope);
-    if (cached) return cached;
+    if (cached && Date.now() - cached <= ANALYTICS_MAX_COMPLETION_MS) return cached;
     const now = Date.now();
     memorySessionStarts.set(scope, now);
     return now;

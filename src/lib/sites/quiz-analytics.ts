@@ -14,6 +14,7 @@ export const ALLOWED_SITE_EVENT_TYPES = [
   "step_view",
   "step_answer",
   "step_complete",
+  "preloader_view",
   "contact_view",
   "lead_submit",
 ] as const;
@@ -34,7 +35,7 @@ export type RawSiteEvent = {
   created_at: string;
 };
 
-export type FunnelStepKind = "start" | "quiz_start" | "question" | "contact" | "lead_submit";
+export type FunnelStepKind = "start" | "quiz_start" | "question" | "preloader" | "contact" | "lead_submit";
 
 export type FunnelStepMetric = {
   key: string;
@@ -43,6 +44,7 @@ export type FunnelStepMetric = {
   editorScreen: string;
   label: string;
   orderIndex: number;
+  questionNumber?: number;
   sessions: number;
   conversionFromStart: number;
   conversionFromPrev: number;
@@ -132,7 +134,7 @@ export type QuizAnalyticsReport = {
 };
 
 const BOT_UA_PATTERN =
-  /bot|crawl|spider|slurp|mediapartners|facebookexternalhit|whatsapp|telegrambot|preview|headlesschrome|phantomjs|puppeteer|playwright|lighthouse|pagespeed|curl|wget|python-requests|go-http-client|uptime|pingdom|datadog|monitor|semrush|ahrefs|mj12bot|yandexbot|googlebot|bingbot|duckduckbot|applebot/i;
+  /facebookexternalhit|facebot|whatsapp|telegrambot|slackbot|discordbot|twitterbot|linkedinbot|pinterestbot|googlebot|bingbot|yandexbot|duckduckbot|applebot|headlesschrome|lighthouse|pagespeed|puppeteer|playwright|phantomjs|crawler|crawl|spider|slurp|mediapartners|preview|curl|wget|python-requests|go-http-client|uptime|pingdom|datadog|monitor|semrush|ahrefs|mj12bot|\bbot\b/i;
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -142,15 +144,39 @@ export function isLikelyBotUserAgent(userAgent?: string | null): boolean {
   return BOT_UA_PATTERN.test(userAgent);
 }
 
-/** Strict client-side guard to exclude editor previews, `?preview=1`, and bots. */
+/** Detects browser prefetch / prerender requests that should not be counted as visits. */
+export function isPrefetchRequest(headers: {
+  purpose?: string | null;
+  secPurpose?: string | null;
+  xPurpose?: string | null;
+  nextRouterPrefetch?: string | null;
+}): boolean {
+  const values = [
+    headers.purpose,
+    headers.secPurpose,
+    headers.xPurpose,
+    headers.nextRouterPrefetch,
+  ];
+  for (const raw of values) {
+    if (!raw) continue;
+    if (/prefetch|prerender|preview|^1$/i.test(raw.trim())) return true;
+  }
+  return false;
+}
+
+/** Strict client-side guard to exclude editor previews, iframes, `?preview=1`, and bots. */
 export function shouldTrackQuizEvent(input: {
   live: boolean;
   editable: boolean;
   forced: boolean;
+  embedded?: boolean;
+  inIframe?: boolean;
   search?: string;
   userAgent?: string | null;
 }): boolean {
-  if (!input.live || input.editable || input.forced) return false;
+  if (!input.live || input.editable || input.forced || input.embedded || input.inIframe) {
+    return false;
+  }
   if (input.search) {
     try {
       const params = new URLSearchParams(input.search);
@@ -371,6 +397,7 @@ type SessionRecord = {
   started: boolean;
   viewedSteps: Set<string>;
   answersByStep: Map<string, SessionAnswer>;
+  preloaderViewed: boolean;
   contactViewed: boolean;
   submitted: boolean;
   completionMs: number | null;
@@ -433,6 +460,12 @@ export function aggregateQuizAnalytics(input: {
   const sessionsMap = new Map<string, SessionRecord>();
   let anonCounter = 0;
 
+  const hasPreloader =
+    input.schema.calculatingScreen?.enabled === true ||
+    (input.schema.resultPreview.enabled && input.schema.resultPreview.loader.enabled);
+  const lastStepId =
+    input.schema.steps.length > 0 ? input.schema.steps[input.schema.steps.length - 1]!.id : null;
+
   for (const { event, ts } of sortedEvents) {
     const rawSession = (event.session_id ?? "").trim();
     const sessionKey = rawSession || `__anon_${event.id ?? (anonCounter += 1)}`;
@@ -447,6 +480,7 @@ export function aggregateQuizAnalytics(input: {
         started: false,
         viewedSteps: new Set<string>(),
         answersByStep: new Map<string, SessionAnswer>(),
+        preloaderViewed: false,
         contactViewed: false,
         submitted: false,
         completionMs: null,
@@ -498,7 +532,7 @@ export function aggregateQuizAnalytics(input: {
       case "step_complete": {
         session.visited = true;
         session.started = true;
-        if (stepId && stepId !== "start" && stepId !== "contact" && stepId !== "thank_you") {
+        if (stepId && stepId !== "start" && stepId !== "preloader" && stepId !== "contact" && stepId !== "thank_you") {
           session.viewedSteps.add(stepId);
           if (meta) {
             const optionIds = extractStringArray(meta.optionIds);
@@ -513,18 +547,34 @@ export function aggregateQuizAnalytics(input: {
               });
             }
           }
+          // When the visitor answers the last question, attribute passage into the preloader (or contact screen for legacy events)
+          if (lastStepId && stepId === lastStepId) {
+            if (hasPreloader) {
+              session.preloaderViewed = true;
+            } else if (event.event_type === "step_complete") {
+              session.contactViewed = true;
+            }
+          }
         }
+        break;
+      }
+      case "preloader_view": {
+        session.visited = true;
+        session.started = true;
+        session.preloaderViewed = true;
         break;
       }
       case "contact_view": {
         session.visited = true;
         session.started = true;
+        if (hasPreloader) session.preloaderViewed = true;
         session.contactViewed = true;
         break;
       }
       case "lead_submit": {
         session.visited = true;
         session.started = true;
+        if (hasPreloader) session.preloaderViewed = true;
         session.contactViewed = true;
         if (!session.submitted) {
           session.submitted = true;
@@ -566,6 +616,7 @@ export function aggregateQuizAnalytics(input: {
   // KPIs
   const visits = filteredSessions.length;
   const quizStarts = filteredSessions.filter((s) => s.started).length;
+  const preloaderViews = filteredSessions.filter((s) => s.preloaderViewed).length;
   const contactViews = filteredSessions.filter((s) => s.contactViewed).length;
   const leads = filteredSessions.filter((s) => s.submitted).length;
 
@@ -590,39 +641,50 @@ export function aggregateQuizAnalytics(input: {
           )
       : null;
 
-  // Funnel steps
+  // Funnel steps — real screens only (no duplicate "Начали квиз" row; quizStarts stays in KPIs)
+  const showPreloaderRow = hasPreloader || preloaderViews > 0;
   const funnelRaw: Array<{
     key: string;
     kind: FunnelStepKind;
     stepId: string;
     editorScreen: string;
     label: string;
+    questionNumber?: number;
     sessions: number;
   }> = [
-    {
-      key: "start",
-      kind: "start",
-      stepId: "start",
-      editorScreen: "start",
-      label: "Старт",
-      sessions: visits,
-    },
-    {
-      key: "quiz_start",
-      kind: "quiz_start",
-      stepId: "start",
-      editorScreen: "start",
-      label: "Начали квиз",
-      sessions: quizStarts,
-    },
+    ...(input.schema.startScreen.enabled !== false
+      ? [
+          {
+            key: "start",
+            kind: "start" as const,
+            stepId: "start",
+            editorScreen: "start",
+            label: "Старт",
+            sessions: visits,
+          },
+        ]
+      : []),
     ...input.schema.steps.map((step, index) => ({
       key: `step:${step.id}`,
       kind: "question" as const,
       stepId: step.id,
       editorScreen: step.id,
       label: step.title.trim() || `Вопрос ${index + 1}`,
+      questionNumber: index + 1,
       sessions: filteredSessions.filter((s) => s.viewedSteps.has(step.id)).length,
     })),
+    ...(showPreloaderRow
+      ? [
+          {
+            key: "preloader",
+            kind: "preloader" as const,
+            stepId: "preloader",
+            editorScreen: "lead",
+            label: "Предзагрузка (расчёт)",
+            sessions: preloaderViews,
+          },
+        ]
+      : []),
     {
       key: "contact",
       kind: "contact",
@@ -641,10 +703,13 @@ export function aggregateQuizAnalytics(input: {
     },
   ];
 
+  // Drop-off is strictly attributed to THIS step (how many visitors who reached row `i` did NOT reach row `i + 1`).
   const funnel: FunnelStepMetric[] = funnelRaw.map((row, idx) => {
+    const isLast = idx === funnelRaw.length - 1;
+    const nextSessions = isLast ? row.sessions : funnelRaw[idx + 1]!.sessions;
     const prevSessions = idx === 0 ? row.sessions : funnelRaw[idx - 1]!.sessions;
-    const dropOffCount = idx === 0 ? 0 : Math.max(0, prevSessions - row.sessions);
-    const dropOffRate = idx === 0 || prevSessions <= 0 ? 0 : roundPct(dropOffCount, prevSessions);
+    const dropOffCount = isLast ? 0 : Math.max(0, row.sessions - nextSessions);
+    const dropOffRate = isLast || row.sessions <= 0 ? 0 : roundPct(dropOffCount, row.sessions);
     const conversionFromPrev = idx === 0 ? 100 : roundPct(row.sessions, prevSessions);
     const conversionFromStart = visits <= 0 ? 0 : roundPct(row.sessions, visits);
     return {
@@ -658,42 +723,40 @@ export function aggregateQuizAnalytics(input: {
     };
   });
 
-  // Identify bottleneck (step where users leave before reaching the next step)
+  // Identify bottleneck on the EXACT same row whose `dropOffRate` / `dropOffCount` represents losses leaving that step.
   let bottleneck: AnalyticsBottleneck | null = null;
   if (visits >= 3) {
     let bestDropRate = 0;
     let bestDropCount = 0;
-    let bestTransitionIdx = -1;
+    let bestStepIdx = -1;
 
-    for (let i = 1; i < funnel.length; i += 1) {
+    for (let i = 0; i < funnel.length - 1; i += 1) {
       const curr = funnel[i]!;
-      const prev = funnel[i - 1]!;
-      if (prev.sessions < 2 || curr.dropOffCount <= 0) continue;
+      if (curr.sessions < 2 || curr.dropOffCount <= 0) continue;
       if (
         curr.dropOffRate > bestDropRate ||
         (curr.dropOffRate === bestDropRate && curr.dropOffCount > bestDropCount)
       ) {
         bestDropRate = curr.dropOffRate;
         bestDropCount = curr.dropOffCount;
-        bestTransitionIdx = i;
+        bestStepIdx = i;
       }
     }
 
-    if (bestTransitionIdx >= 1) {
-      const prev = funnel[bestTransitionIdx - 1]!;
-      const curr = funnel[bestTransitionIdx]!;
-      // Attribute drop between start -> quiz_start or quiz_start -> first question cleanly
-      prev.isBottleneck = true;
+    if (bestStepIdx >= 0) {
+      const curr = funnel[bestStepIdx]!;
+      const next = funnel[bestStepIdx + 1]!;
+      curr.isBottleneck = true;
       bottleneck = {
-        stepKey: prev.key,
-        stepId: prev.stepId,
-        editorScreen: prev.editorScreen,
-        label: prev.label,
+        stepKey: curr.key,
+        stepId: curr.stepId,
+        editorScreen: curr.editorScreen,
+        label: curr.label,
         dropOffCount: curr.dropOffCount,
         dropOffRate: curr.dropOffRate,
-        fromSessions: prev.sessions,
-        toSessions: curr.sessions,
-        nextLabel: curr.label,
+        fromSessions: curr.sessions,
+        toSessions: next.sessions,
+        nextLabel: next.label,
       };
     }
   }

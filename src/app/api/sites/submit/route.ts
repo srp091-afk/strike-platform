@@ -75,28 +75,42 @@ export async function POST(request: Request) {
   const rawElapsed = typeof body?.elapsedMs === "number" ? body.elapsedMs : Number(body?.elapsedMs);
   const elapsedMs = Number.isFinite(rawElapsed) && rawElapsed > 0 && rawElapsed <= 30 * 60 * 1000 ? Math.round(rawElapsed) : null;
   const submitSessionId = text(body?.sessionId).slice(0, 80) || null;
-  const leadEventInsert = await admin.from("site_events").insert({
-    site_id: siteId,
-    event_type: "lead_submit",
-    step_id: "thank_you",
-    step_index: schema.steps.length + 1,
-    session_id: submitSessionId,
-    device_type: submitDevice,
-    utm_source: text(submitUtm.utm_source).slice(0, 120) || null,
-    utm_medium: text(submitUtm.utm_medium).slice(0, 120) || null,
-    utm_campaign: text(submitUtm.utm_campaign).slice(0, 120) || null,
-    metadata: elapsedMs !== null ? { elapsedMs } : null,
-  });
-  if (
-    leadEventInsert.error &&
-    (leadEventInsert.error.code === "42703" ||
-      /step_index|device_type|utm_source|utm_medium|utm_campaign|metadata/i.test(leadEventInsert.error.message))
-  ) {
-    await admin.from("site_events").insert({
+  let alreadyRecordedLead = false;
+  if (submitSessionId) {
+    const existingLead = await admin
+      .from("site_events")
+      .select("id")
+      .eq("site_id", siteId)
+      .eq("session_id", submitSessionId)
+      .eq("event_type", "lead_submit")
+      .limit(1)
+      .maybeSingle();
+    alreadyRecordedLead = Boolean(existingLead.data?.id);
+  }
+  if (!alreadyRecordedLead) {
+    const leadEventInsert = await admin.from("site_events").insert({
       site_id: siteId,
       event_type: "lead_submit",
+      step_id: "thank_you",
+      step_index: schema.steps.length + 1,
       session_id: submitSessionId,
+      device_type: submitDevice,
+      utm_source: text(submitUtm.utm_source).slice(0, 120) || null,
+      utm_medium: text(submitUtm.utm_medium).slice(0, 120) || null,
+      utm_campaign: text(submitUtm.utm_campaign).slice(0, 120) || null,
+      metadata: elapsedMs !== null ? { elapsedMs } : null,
     });
+    if (
+      leadEventInsert.error &&
+      (leadEventInsert.error.code === "42703" ||
+        /step_index|device_type|utm_source|utm_medium|utm_campaign|metadata/i.test(leadEventInsert.error.message))
+    ) {
+      await admin.from("site_events").insert({
+        site_id: siteId,
+        event_type: "lead_submit",
+        session_id: submitSessionId,
+      });
+    }
   }
 
   const [quota, totalOwnerLeads] = await Promise.all([

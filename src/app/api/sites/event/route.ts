@@ -3,12 +3,20 @@ import { connection } from "next/server";
 import {
   ALLOWED_SITE_EVENT_TYPES,
   isLikelyBotUserAgent,
+  isPrefetchRequest,
 } from "@/lib/sites/quiz-analytics";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 const TYPES = new Set<string>(ALLOWED_SITE_EVENT_TYPES.filter((t) => t !== "lead_submit"));
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const DEDUP_EVENT_TYPES = new Set(["view", "start_view", "quiz_start", "step_view", "contact_view"]);
+const DEDUP_EVENT_TYPES = new Set([
+  "view",
+  "start_view",
+  "quiz_start",
+  "step_view",
+  "preloader_view",
+  "contact_view",
+]);
 
 function sanitizeText(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;
@@ -30,7 +38,15 @@ function sanitizeMetadata(value: unknown): Record<string, unknown> | null {
 export async function POST(request: Request) {
   await connection();
 
-  if (isLikelyBotUserAgent(request.headers.get("user-agent"))) {
+  if (
+    isLikelyBotUserAgent(request.headers.get("user-agent")) ||
+    isPrefetchRequest({
+      purpose: request.headers.get("purpose"),
+      secPurpose: request.headers.get("sec-purpose"),
+      xPurpose: request.headers.get("x-purpose"),
+      nextRouterPrefetch: request.headers.get("next-router-prefetch"),
+    })
+  ) {
     return Response.json({ ok: true, ignored: true });
   }
 

@@ -443,7 +443,7 @@ export function QuizAnalyticsPanel({
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#fecaca] bg-[#fef2f2] px-3 py-1 text-[11.5px] font-medium text-[#cf0234] transition hover:bg-[#fee2e2]"
                 >
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  <span>{`Главный отвал: −${report.bottleneck.dropOffRate}%`}</span>
+                  <span>{`Главный отвал: ${report.bottleneck.label} (−${report.bottleneck.dropOffRate}%)`}</span>
                 </button>
               ) : null}
             </div>
@@ -456,13 +456,13 @@ export function QuizAnalyticsPanel({
                 const badgeText =
                   step.kind === "start"
                     ? "СТАРТ"
-                    : step.kind === "quiz_start"
-                      ? "КЛИК"
+                    : step.kind === "preloader"
+                      ? "РАСЧЁТ"
                       : step.kind === "contact"
                         ? "ФОРМА"
                         : step.kind === "lead_submit"
                           ? "ЛИД"
-                          : `В${index - 1}`;
+                          : `В${step.questionNumber ?? index}`;
 
                 return (
                   <div
@@ -512,16 +512,16 @@ export function QuizAnalyticsPanel({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2.5 text-xs tabular-nums">
-                        {index > 0 && step.dropOffCount > 0 ? (
+                        {step.kind !== "lead_submit" && step.dropOffCount > 0 ? (
                           <span
-                            title={`Ушло ${step.dropOffCount} чел. относительно предыдущего шага`}
+                            title={`Из ${step.sessions} чел. на этом шаге не перешли дальше ${step.dropOffCount} (${step.dropOffRate}%)`}
                             className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                              step.dropOffRate >= 40
+                              step.isBottleneck || step.dropOffRate >= 40
                                 ? "bg-[#fee2e2] text-[#cf0234]"
                                 : "bg-neutral-100 text-neutral-600"
                             }`}
                           >
-                            {`−${step.dropOffRate}%`}
+                            {`ушло −${step.dropOffRate}% (${step.dropOffCount})`}
                           </span>
                         ) : null}
                         <span className="font-semibold text-neutral-900">{step.sessions}</span>
