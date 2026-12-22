@@ -5,6 +5,7 @@ import {
   BarChart3,
   ChevronDown,
   Download,
+  HelpCircle,
   Loader2,
   Plus,
   Settings2,
@@ -19,9 +20,11 @@ import { CrmSettingsModal, type CrmSettingsTab } from "@/components/crm/crm-sett
 import { CsvImportModal } from "@/components/crm/csv-import-modal";
 import { DealDrawer } from "@/components/crm/deal-drawer";
 import { DealsView, type DealsFilterSnapshot } from "@/components/crm/deals-view";
+import { CrmGuideModal } from "@/components/crm/guide/crm-guide-modal";
 import { IncomingCallBanner } from "@/components/crm/incoming-call-banner";
 import { NewDealModal } from "@/components/crm/new-deal-modal";
 import { TasksView } from "@/components/crm/tasks-view";
+import { CRM_GUIDE_SEEN_KEY } from "@/lib/crm/crm-guide";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import type {
   CrmFieldDefinition,
@@ -71,6 +74,8 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
   const [newDealStageId, setNewDealStageId] = useState<string | null | undefined>(undefined);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<CrmSettingsTab>("pipelines");
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [showGuideDot, setShowGuideDot] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [csvMenuOpen, setCsvMenuOpen] = useState(false);
   const csvMenuRef = useRef<HTMLDivElement | null>(null);
@@ -100,6 +105,53 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     void crmFetch<{ telephonyEnabled: boolean }>("/api/crm/telephony/active")
       .then((res) => setTelephonyEnabled(Boolean(res.telephonyEnabled)))
       .catch(() => {});
+  }, []);
+
+  const openGuide = useCallback(() => {
+    setGuideOpen(true);
+    setShowGuideDot(false);
+    try {
+      window.localStorage.setItem(CRM_GUIDE_SEEN_KEY, "1");
+    } catch {
+      // Ignore storage restrictions.
+    }
+  }, []);
+
+  const closeGuide = useCallback(() => {
+    setGuideOpen(false);
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("guide")) {
+        url.searchParams.delete("guide");
+        window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+      }
+    } catch {
+      // Ignore URL errors.
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      let seen = false;
+      try {
+        seen = window.localStorage.getItem(CRM_GUIDE_SEEN_KEY) === "1";
+      } catch {
+        seen = true;
+      }
+      const wantsGuide = new URLSearchParams(window.location.search).get("guide") === "1";
+      if (wantsGuide) {
+        setGuideOpen(true);
+        setShowGuideDot(false);
+        try {
+          window.localStorage.setItem(CRM_GUIDE_SEEN_KEY, "1");
+        } catch {
+          // Ignore storage restrictions.
+        }
+      } else {
+        setShowGuideDot(!seen);
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
@@ -333,11 +385,27 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
                 setSettingsInitialTab(canManageSettings ? "pipelines" : "team");
                 setSettingsOpen(true);
               }}
-              className="grid h-9 w-9 place-items-center rounded-xl border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+              className="grid h-9 w-9 cursor-pointer place-items-center rounded-xl border border-zinc-200/90 bg-white text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
             >
               <Settings2 className="h-4 w-4" />
             </button>
           ) : null}
+
+          <button
+            type="button"
+            title={t("crm.guide.buttonTooltip")}
+            aria-label={t("crm.guide.buttonTooltip")}
+            onClick={openGuide}
+            className="relative grid h-9 w-9 cursor-pointer place-items-center rounded-xl border border-zinc-200/90 bg-white text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
+          >
+            <HelpCircle className="h-4 w-4" strokeWidth={1.8} />
+            {showGuideDot ? (
+              <span
+                aria-hidden="true"
+                className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#D91E48] ring-2 ring-white"
+              />
+            ) : null}
+          </button>
         </div>
       </div>
 
@@ -508,6 +576,16 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           initialPipelineId={activePipelineId}
           onClose={() => setImportOpen(false)}
           onImported={() => setRefreshNonce((n) => n + 1)}
+        />
+      ) : null}
+
+      {guideOpen ? (
+        <CrmGuideModal
+          onClose={closeGuide}
+          onNavigateTab={(nextTab) => {
+            setTab(nextTab);
+            closeGuide();
+          }}
         />
       ) : null}
     </div>
