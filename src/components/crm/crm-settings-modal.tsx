@@ -42,6 +42,7 @@ type CrmSettingsModalProps = {
   canManageSettings: boolean;
   canManageTeam?: boolean;
   actorRole?: TeamRole;
+  isPlatformAdmin?: boolean;
   initialTab?: CrmSettingsTab;
   onClose: () => void;
   onPipelinesChanged: (pipelines: CrmPipeline[], preferredPipelineId?: string) => void;
@@ -74,6 +75,7 @@ export function CrmSettingsModal({
   canManageSettings,
   canManageTeam = false,
   actorRole = "owner",
+  isPlatformAdmin = false,
   initialTab = "pipelines",
   onClose,
   onPipelinesChanged,
@@ -723,6 +725,7 @@ export function CrmSettingsModal({
               teamMembers={teamMembers}
               teamSettings={teamSettings}
               actorRole={actorRole}
+              isPlatformAdmin={isPlatformAdmin}
               canManageTeam={canManageSettings || canManageTeam}
               onTeamSettingsChanged={onTeamSettingsChanged}
               onMembersChanged={onMembersChanged}

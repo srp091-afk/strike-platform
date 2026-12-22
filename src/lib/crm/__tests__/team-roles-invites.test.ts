@@ -5,6 +5,7 @@ import {
   canAccessSection,
   canClaimUnassignedDeal,
   canInviteRole,
+  canManageCrmSettings,
   canModifyTeamMember,
   evaluateInviteStatus,
   generateInviteToken,
@@ -41,13 +42,24 @@ async function runTests() {
     assert.equal(fullDelegate.crmScope, "all");
     assert.equal(fullDelegate.canAccessBilling, false);
     assert.equal(fullDelegate.canSeeCreditsBalance, true);
-    assert.equal(fullDelegate.canManageCrmStructure, false);
-    assert.equal(fullDelegate.canManageTeam, false);
+    assert.equal(fullDelegate.canManageCrmStructure, true);
+    assert.equal(fullDelegate.canManageTeam, true);
     assert.equal(fullDelegate.canViewAnalytics, true);
     assert.equal(fullDelegate.canExportCsv, true);
     assert.equal(fullDelegate.canDeleteDeals, true);
     assert.equal(canAccessSection(fullDelegate, "agents"), true);
     assert.equal(canAccessSection(fullDelegate, "billing"), false);
+
+    const platformAdminInDelegate = resolveTeamPermissions({
+      isOwner: false,
+      role: "manager",
+      isPlatformAdmin: true,
+    });
+    assert.equal(platformAdminInDelegate.canAccessBilling, false);
+    assert.equal(platformAdminInDelegate.canManageCrmStructure, true);
+    assert.equal(platformAdminInDelegate.canManageTeam, true);
+    assert.equal(platformAdminInDelegate.crmScope, "all");
+    assert.equal(platformAdminInDelegate.canViewAnalytics, true);
 
     const rop = resolveTeamPermissions({ isOwner: false, role: "rop" });
     assert.equal(rop.role, "rop");
@@ -134,12 +146,19 @@ async function runTests() {
   {
     assert.equal(canInviteRole("owner", "manager"), true);
     assert.equal(canInviteRole("owner", "rop"), true);
+    assert.equal(canInviteRole("full_delegate", "manager"), true);
+    assert.equal(canInviteRole("full_delegate", "rop"), true);
+    assert.equal(canInviteRole("manager", "rop", true), true);
     assert.equal(canInviteRole("rop", "manager"), true);
     assert.equal(canInviteRole("rop", "rop"), false);
     assert.equal(canInviteRole("manager", "manager"), false);
 
     assert.equal(canModifyTeamMember("owner", "rop", "manager"), true);
     assert.equal(canModifyTeamMember("owner", "owner"), false);
+    assert.equal(canModifyTeamMember("full_delegate", "rop", "manager"), true);
+    assert.equal(canModifyTeamMember("full_delegate", "owner"), false);
+    assert.equal(canModifyTeamMember("manager", "rop", "manager", true), true);
+    assert.equal(canModifyTeamMember("manager", "owner", undefined, true), false);
     assert.equal(canModifyTeamMember("rop", "manager"), true);
     assert.equal(canModifyTeamMember("rop", "manager", "rop"), false);
     assert.equal(canModifyTeamMember("rop", "rop"), false);
@@ -147,6 +166,110 @@ async function runTests() {
     assert.equal(canModifyTeamMember("rop", "full_delegate"), false);
     assert.equal(canModifyTeamMember("manager", "manager"), false);
     pass("enforces role hierarchy for inviting and modifying team members");
+  }
+
+  // 3b. canManageCrmSettings (owner, platform admin, delegated full access, restricted/unauthorized)
+  {
+    assert.equal(
+      canManageCrmSettings({ authUserId: "u1", effectiveUserId: "u1" }),
+      true,
+    );
+    assert.equal(
+      canManageCrmSettings({ authUserId: "u1", effectiveUserId: "u1", role: "manager" }),
+      false,
+    );
+    assert.equal(
+      canManageCrmSettings({
+        authUserId: "admin-1",
+        effectiveUserId: "client-1",
+        isPlatformAdmin: true,
+        role: "manager",
+        hasDelegation: true,
+      }),
+      true,
+    );
+    assert.equal(
+      canManageCrmSettings({
+        authUserId: "admin-1",
+        effectiveUserId: "client-1",
+        isPlatformAdmin: true,
+        role: "rop",
+        hasDelegation: true,
+      }),
+      true,
+    );
+    assert.equal(
+      canManageCrmSettings({
+        authUserId: "delegate-1",
+        effectiveUserId: "client-1",
+        role: "full_delegate",
+        hasDelegation: true,
+      }),
+      true,
+    );
+    assert.equal(
+      canManageCrmSettings({
+        authUserId: "delegate-1",
+        effectiveUserId: "client-1",
+        role: "admin",
+        hasDelegation: true,
+      }),
+      true,
+    );
+    assert.equal(
+      canManageCrmSettings({
+        authUserId: "delegate-1",
+        effectiveUserId: "client-1",
+        role: "rop",
+        hasDelegation: true,
+      }),
+      false,
+    );
+    assert.equal(
+      canManageCrmSettings({
+        authUserId: "delegate-1",
+        effectiveUserId: "client-1",
+        role: "manager",
+        hasDelegation: true,
+      }),
+      false,
+    );
+    assert.equal(
+      canManageCrmSettings({
+        authUserId: "delegate-1",
+        effectiveUserId: "client-1",
+        role: "viewer",
+        hasDelegation: true,
+      }),
+      false,
+    );
+    assert.equal(
+      canManageCrmSettings({
+        authUserId: "delegate-1",
+        effectiveUserId: "client-1",
+        role: null,
+        hasDelegation: true,
+      }),
+      false,
+    );
+    assert.equal(
+      canManageCrmSettings({
+        authUserId: "stranger-1",
+        effectiveUserId: "client-1",
+        role: "full_delegate",
+        hasDelegation: false,
+      }),
+      false,
+    );
+    assert.equal(
+      canManageCrmSettings({
+        authUserId: "",
+        effectiveUserId: "client-1",
+        isPlatformAdmin: true,
+      }),
+      false,
+    );
+    pass("canManageCrmSettings accurately handles owner, platform admin, full_delegate, restricted, and unauthorized contexts");
   }
 
   // 4. Invite tokens, hashing, expiry/revocation & email masking

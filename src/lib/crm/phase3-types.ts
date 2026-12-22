@@ -134,6 +134,7 @@ export type CrmTeamResponse = {
   settings: CrmTeamSettings;
   canManageSettings: boolean;
   canManageTeam?: boolean;
+  isPlatformAdmin?: boolean;
   actorId?: string;
   permissions?: TeamPermissions;
 };

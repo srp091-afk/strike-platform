@@ -37,6 +37,7 @@ export type WorkspaceContext = {
   sessionUserId: string;
   effectiveUserId: string;
   isSeatOnly: boolean;
+  isPlatformAdmin: boolean;
   delegationId: string | null;
   permissions: TeamPermissions;
 };
@@ -106,13 +107,42 @@ async function loadDelegationForOwner(
   return res.data ? mapDelegationRow(res.data as Record<string, unknown>) : null;
 }
 
+async function loadSessionProfileFlags(
+  admin: ReturnType<typeof createSupabaseAdminClient>,
+  sessionId: string,
+): Promise<{ isSeatOnly: boolean; isPlatformAdmin: boolean }> {
+  const full = await admin
+    .from("profiles")
+    .select("is_seat_only, is_admin")
+    .eq("id", sessionId)
+    .maybeSingle();
+
+  if (!full.error) {
+    return {
+      isSeatOnly: Boolean(full.data?.is_seat_only),
+      isPlatformAdmin: Boolean(full.data?.is_admin),
+    };
+  }
+
+  const [seatRes, adminRes] = await Promise.all([
+    admin.from("profiles").select("is_seat_only").eq("id", sessionId).maybeSingle(),
+    admin.from("profiles").select("is_admin").eq("id", sessionId).maybeSingle(),
+  ]);
+
+  return {
+    isSeatOnly: !seatRes.error && Boolean(seatRes.data?.is_seat_only),
+    isPlatformAdmin: !adminRes.error && Boolean(adminRes.data?.is_admin),
+  };
+}
+
 async function loadSeatAutoWorkspace(sessionId: string): Promise<{
   isSeatOnly: boolean;
+  isPlatformAdmin: boolean;
   delegations: DelegationRecord[];
 }> {
   const admin = createSupabaseAdminClient();
-  const [profileRes, delegationsRes] = await Promise.all([
-    admin.from("profiles").select("is_seat_only").eq("id", sessionId).maybeSingle(),
+  const [profileFlags, delegationsRes] = await Promise.all([
+    loadSessionProfileFlags(admin, sessionId),
     admin
       .from("account_delegations")
       .select("id, owner_id, role, crm_scope, can_export_csv, display_name")
@@ -121,11 +151,11 @@ async function loadSeatAutoWorkspace(sessionId: string): Promise<{
       .limit(20),
   ]);
 
-  const isSeatOnly = !profileRes.error && Boolean(profileRes.data?.is_seat_only);
+  const { isSeatOnly, isPlatformAdmin } = profileFlags;
 
   if (!delegationsRes.error) {
     const delegations = ((delegationsRes.data ?? []) as Array<Record<string, unknown>>).map(mapDelegationRow);
-    return { isSeatOnly, delegations };
+    return { isSeatOnly, isPlatformAdmin, delegations };
   }
 
   if (isMissingTeamColumnError(delegationsRes.error.message)) {
@@ -135,10 +165,10 @@ async function loadSeatAutoWorkspace(sessionId: string): Promise<{
       .eq("delegate_id", sessionId)
       .limit(20);
     const delegations = ((legacy.data ?? []) as Array<Record<string, unknown>>).map(mapDelegationRow);
-    return { isSeatOnly, delegations };
+    return { isSeatOnly, isPlatformAdmin, delegations };
   }
 
-  return { isSeatOnly, delegations: [] };
+  return { isSeatOnly, isPlatformAdmin, delegations: [] };
 }
 
 /**
@@ -154,24 +184,25 @@ export const getWorkspaceContext = cache(async (): Promise<WorkspaceContext> => 
     const delegation = await loadDelegationForOwner(requested, sessionId);
     if (!delegation) throw new AccountAccessError();
     const admin = createSupabaseAdminClient();
-    const profileRes = await admin.from("profiles").select("is_seat_only").eq("id", sessionId).maybeSingle();
-    const isSeatOnly = !profileRes.error && Boolean(profileRes.data?.is_seat_only);
+    const { isSeatOnly, isPlatformAdmin } = await loadSessionProfileFlags(admin, sessionId);
     return {
       sessionUserId: sessionId,
       effectiveUserId: requested,
       isSeatOnly,
+      isPlatformAdmin,
       delegationId: delegation.id,
       permissions: resolveTeamPermissions({
         isOwner: false,
         role: delegation.role,
         crmScope: delegation.crmScope,
         canExportCsv: delegation.canExportCsv,
+        isPlatformAdmin,
       }),
     };
   }
 
   // Нет явного переключения на чужой кабинет -> проверяем seat_only или единственную командную делегацию
-  const { isSeatOnly, delegations } = await loadSeatAutoWorkspace(sessionId);
+  const { isSeatOnly, isPlatformAdmin, delegations } = await loadSeatAutoWorkspace(sessionId);
 
   if (isSeatOnly && delegations.length > 0) {
     const chosen = delegations[0]!;
@@ -179,12 +210,14 @@ export const getWorkspaceContext = cache(async (): Promise<WorkspaceContext> => 
       sessionUserId: sessionId,
       effectiveUserId: chosen.ownerId,
       isSeatOnly: true,
+      isPlatformAdmin,
       delegationId: chosen.id,
       permissions: resolveTeamPermissions({
         isOwner: false,
         role: chosen.role,
         crmScope: chosen.crmScope,
         canExportCsv: chosen.canExportCsv,
+        isPlatformAdmin,
       }),
     };
   }
@@ -195,12 +228,14 @@ export const getWorkspaceContext = cache(async (): Promise<WorkspaceContext> => 
       sessionUserId: sessionId,
       effectiveUserId: chosen.ownerId,
       isSeatOnly,
+      isPlatformAdmin,
       delegationId: chosen.id,
       permissions: resolveTeamPermissions({
         isOwner: false,
         role: chosen.role,
         crmScope: chosen.crmScope,
         canExportCsv: chosen.canExportCsv,
+        isPlatformAdmin,
       }),
     };
   }
@@ -210,12 +245,14 @@ export const getWorkspaceContext = cache(async (): Promise<WorkspaceContext> => 
       sessionUserId: sessionId,
       effectiveUserId: sessionId,
       isSeatOnly: true,
+      isPlatformAdmin,
       delegationId: null,
       permissions: resolveTeamPermissions({
         isOwner: false,
         role: "manager",
         crmScope: "own_only",
         canExportCsv: false,
+        isPlatformAdmin,
       }),
     };
   }
@@ -224,6 +261,7 @@ export const getWorkspaceContext = cache(async (): Promise<WorkspaceContext> => 
     sessionUserId: sessionId,
     effectiveUserId: sessionId,
     isSeatOnly,
+    isPlatformAdmin,
     delegationId: null,
     permissions: resolveTeamPermissions({ isOwner: true }),
   };

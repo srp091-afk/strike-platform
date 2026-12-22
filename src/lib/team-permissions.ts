@@ -67,11 +67,47 @@ export function normalizeCrmScope(value: unknown, fallback: CrmScope = "all"): C
   return fallback;
 }
 
+export type CrmSettingsAccessInput = {
+  authUserId: string;
+  effectiveUserId: string;
+  isPlatformAdmin?: boolean | null;
+  role?: TeamRole | string | null;
+  hasDelegation?: boolean;
+};
+
+const RESTRICTED_NON_OWNER_ROLES = new Set(["manager", "rop", "viewer", "read_only"]);
+const DELEGATED_CRM_ADMIN_ROLES = new Set(["full_delegate", "admin", "owner"]);
+
+/**
+ * Единая проверка прав на управление настройками и структурой CRM
+ * (воронки, этапы, кастомные поля, интеграции, автоматизации, телефония).
+ */
+export function canManageCrmSettings(ctx: CrmSettingsAccessInput): boolean {
+  const authUserId = ctx.authUserId.trim();
+  const effectiveUserId = ctx.effectiveUserId.trim();
+  if (!authUserId || !effectiveUserId) return false;
+
+  if (authUserId === effectiveUserId) {
+    const normalizedRole = typeof ctx.role === "string" ? ctx.role.trim().toLowerCase() : "";
+    if (normalizedRole && RESTRICTED_NON_OWNER_ROLES.has(normalizedRole)) {
+      return false;
+    }
+    return true;
+  }
+
+  if (ctx.hasDelegation === false) return false;
+  if (ctx.isPlatformAdmin === true) return true;
+
+  const normalizedRole = typeof ctx.role === "string" ? ctx.role.trim().toLowerCase() : "";
+  return DELEGATED_CRM_ADMIN_ROLES.has(normalizedRole);
+}
+
 export function resolveTeamPermissions(input: {
   isOwner: boolean;
   role?: TeamRole | string | null;
   crmScope?: CrmScope | string | null;
   canExportCsv?: boolean | null;
+  isPlatformAdmin?: boolean | null;
 }): TeamPermissions {
   if (input.isOwner) {
     return {
@@ -89,6 +125,21 @@ export function resolveTeamPermissions(input: {
   }
 
   const role = normalizeTeamRole(input.role, "full_delegate");
+  if (input.isPlatformAdmin === true) {
+    return {
+      role,
+      crmScope: "all",
+      allowedSections: FULL_DELEGATE_SECTIONS,
+      canAccessBilling: false,
+      canSeeCreditsBalance: true,
+      canManageCrmStructure: true,
+      canManageTeam: true,
+      canViewAnalytics: true,
+      canExportCsv: true,
+      canDeleteDeals: true,
+    };
+  }
+
   if (role === "full_delegate") {
     return {
       role: "full_delegate",
@@ -96,8 +147,8 @@ export function resolveTeamPermissions(input: {
       allowedSections: FULL_DELEGATE_SECTIONS,
       canAccessBilling: false,
       canSeeCreditsBalance: true,
-      canManageCrmStructure: false,
-      canManageTeam: false,
+      canManageCrmStructure: true,
+      canManageTeam: true,
       canViewAnalytics: true,
       canExportCsv: true,
       canDeleteDeals: true,
@@ -180,8 +231,14 @@ export function canClaimUnassignedDeal(input: {
   return !input.dealOwnerId && (input.crmScope === "own_and_unassigned" || input.crmScope === "all");
 }
 
-export function canInviteRole(actorRole: TeamRole, targetRole: InviteRole): boolean {
-  if (actorRole === "owner") return targetRole === "manager" || targetRole === "rop";
+export function canInviteRole(
+  actorRole: TeamRole,
+  targetRole: InviteRole,
+  isPlatformAdmin = false,
+): boolean {
+  if (isPlatformAdmin || actorRole === "owner" || actorRole === "full_delegate") {
+    return targetRole === "manager" || targetRole === "rop";
+  }
   if (actorRole === "rop") return targetRole === "manager";
   return false;
 }
@@ -190,9 +247,10 @@ export function canModifyTeamMember(
   actorRole: TeamRole,
   targetRole: TeamRole,
   nextRole?: TeamRole,
+  isPlatformAdmin = false,
 ): boolean {
   if (targetRole === "owner") return false;
-  if (actorRole === "owner") {
+  if (isPlatformAdmin || actorRole === "owner" || actorRole === "full_delegate") {
     return !nextRole || nextRole === "manager" || nextRole === "rop" || nextRole === "full_delegate";
   }
   if (actorRole === "rop") {

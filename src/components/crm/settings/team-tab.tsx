@@ -11,6 +11,7 @@ import type {
   CrmTeamSettings,
 } from "@/lib/crm/phase3-types";
 import {
+  canInviteRole,
   canModifyTeamMember,
   crmScopeLabel,
   teamRoleLabel,
@@ -23,6 +24,7 @@ type TeamTabProps = {
   teamMembers: CrmTeamMember[];
   teamSettings: CrmTeamSettings;
   actorRole: TeamRole;
+  isPlatformAdmin?: boolean;
   canManageTeam: boolean;
   onTeamSettingsChanged: (settings: CrmTeamSettings) => void;
   onMembersChanged?: (members: CrmTeamMember[]) => void;
@@ -32,10 +34,12 @@ export function TeamTab({
   teamMembers,
   teamSettings,
   actorRole,
+  isPlatformAdmin = false,
   canManageTeam,
   onTeamSettingsChanged,
   onMembersChanged,
 }: TeamTabProps) {
+  const canInviteRop = canInviteRole(actorRole, "rop", isPlatformAdmin);
   const [members, setMembers] = useState<CrmTeamMember[]>(teamMembers);
   const [invites, setInvites] = useState<CrmTeamInvite[]>([]);
   const [loadingInvites, setLoadingInvites] = useState(canManageTeam);
@@ -148,6 +152,7 @@ export function TeamTab({
     setNotice("");
     setCreatingInvite(true);
     try {
+      const effectiveRole: InviteRole = canInviteRop ? role : "manager";
       const res = await crmFetch<{ invite: CrmTeamInvite; inviteUrl: string }>(
         "/api/crm/team/invites",
         {
@@ -155,9 +160,9 @@ export function TeamTab({
           body: JSON.stringify({
             email: email.trim(),
             displayName: displayName.trim() || null,
-            role: actorRole === "rop" ? "manager" : role,
-            crmScope: role === "rop" ? "all" : crmScope,
-            canExportCsv: role === "rop" ? true : canExportCsv,
+            role: effectiveRole,
+            crmScope: effectiveRole === "rop" ? "all" : crmScope,
+            canExportCsv: effectiveRole === "rop" ? true : canExportCsv,
             addToRoundRobin,
             sipExtension: sipExtension.trim() || null,
           }),
@@ -332,19 +337,19 @@ export function TeamTab({
             <label className="grid gap-1">
               <span className="text-[12px] font-medium text-zinc-600">Роль в CRM</span>
               <select
-                value={actorRole === "rop" ? "manager" : role}
-                disabled={actorRole === "rop"}
+                value={canInviteRop ? role : "manager"}
+                disabled={!canInviteRop}
                 onChange={(e) => setRole(e.target.value === "rop" ? "rop" : "manager")}
                 className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] outline-none disabled:bg-zinc-50"
               >
                 <option value="manager">Менеджер (CRM и Чаты)</option>
-                {actorRole === "owner" ? (
+                {canInviteRop ? (
                   <option value="rop">РОП (Дашборд, CRM, Аналитика, Чаты)</option>
                 ) : null}
               </select>
             </label>
 
-            {role === "manager" || actorRole === "rop" ? (
+            {role === "manager" || !canInviteRop ? (
               <label className="grid gap-1">
                 <span className="text-[12px] font-medium text-zinc-600">Видимость сделок</span>
                 <select
@@ -384,7 +389,7 @@ export function TeamTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-5 pt-1">
-            {role === "manager" || actorRole === "rop" ? (
+            {role === "manager" || !canInviteRop ? (
               <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-zinc-700">
                 <input
                   type="checkbox"
@@ -500,7 +505,7 @@ export function TeamTab({
             const memberRole: TeamRole = member.teamRole ?? (member.role === "owner" ? "owner" : "full_delegate");
             const rrEntry = rrMembers.find((r) => r.userId === member.userId);
             const inQueue = rrEntry ? rrEntry.active : true;
-            const editable = canManageTeam && canModifyTeamMember(actorRole, memberRole);
+            const editable = canManageTeam && canModifyTeamMember(actorRole, memberRole, undefined, isPlatformAdmin);
 
             return (
               <div

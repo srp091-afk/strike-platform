@@ -55,6 +55,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     updatedAt: "",
   });
   const [canManageSettings, setCanManageSettings] = useState(true);
+  const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [permissions, setPermissions] = useState<TeamPermissions>(() =>
     resolveTeamPermissions({ isOwner: true }),
   );
@@ -114,10 +115,11 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           setTeamMembers(teamRes.members);
           setTeamSettings(teamRes.settings);
           setCanManageSettings(teamRes.canManageSettings);
+          setIsPlatformAdmin(Boolean(teamRes.isPlatformAdmin));
           if (teamRes.permissions) {
             setPermissions(teamRes.permissions);
           } else if (!teamRes.canManageSettings) {
-            setPermissions(resolveTeamPermissions({ isOwner: false, role: "full_delegate" }));
+            setPermissions(resolveTeamPermissions({ isOwner: false, role: "manager" }));
           }
           if (teamRes.actorId) {
             setActorId(teamRes.actorId);
@@ -462,6 +464,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           canManageSettings={canManageSettings}
           canManageTeam={permissions.canManageTeam}
           actorRole={permissions.role}
+          isPlatformAdmin={isPlatformAdmin}
           initialTab={settingsInitialTab}
           onClose={() => setSettingsOpen(false)}
           onPipelinesChanged={(nextPipelines, preferredId) => {

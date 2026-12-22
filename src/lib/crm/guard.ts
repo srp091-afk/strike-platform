@@ -6,16 +6,22 @@ import { AccountAccessError, getWorkspaceContext } from "@/lib/account-context";
 import { canUseModule, readAccess } from "@/lib/access";
 import { isCrmUuid } from "@/lib/crm/normalize";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
-import { canAccessDealByScope, type CrmScope, type TeamPermissions } from "@/lib/team-permissions";
+import {
+  canAccessDealByScope,
+  canManageCrmSettings,
+  type CrmScope,
+  type TeamPermissions,
+} from "@/lib/team-permissions";
 
 export type CrmContext = {
   userId: string;
   actorId: string;
   sessionUserId: string;
+  isPlatformAdmin: boolean;
   permissions: TeamPermissions;
-  /** Полное управление структурой CRM (воронки, поля, интеграции, триггеры, телефония) — только владелец. */
+  /** Полное управление структурой CRM (воронки, поля, интеграции, триггеры, телефония) — владелец, full_delegate или platform admin. */
   canManageSettings: boolean;
-  /** Управление составом менеджеров и очередью Round-Robin — владелец и РОП. */
+  /** Управление составом менеджеров и очередью Round-Robin — владелец, full_delegate, platform admin и РОП. */
   canManageTeam: boolean;
   canViewAnalytics: boolean;
   canExportCsv: boolean;
@@ -36,13 +42,23 @@ export async function requireCrmContext(): Promise<CrmContext> {
     throw new AccountAccessError("Этот модуль недоступен в вашем тарифе.");
   }
 
+  const canManageSettings = canManageCrmSettings({
+    authUserId: workspace.sessionUserId,
+    effectiveUserId: workspace.effectiveUserId,
+    isPlatformAdmin: workspace.isPlatformAdmin,
+    role: workspace.permissions.role,
+    hasDelegation:
+      workspace.sessionUserId === workspace.effectiveUserId || Boolean(workspace.delegationId),
+  });
+
   return {
     userId: workspace.effectiveUserId,
     actorId: workspace.sessionUserId,
     sessionUserId: workspace.sessionUserId,
+    isPlatformAdmin: workspace.isPlatformAdmin,
     permissions: workspace.permissions,
-    canManageSettings: workspace.permissions.canManageCrmStructure,
-    canManageTeam: workspace.permissions.canManageTeam,
+    canManageSettings,
+    canManageTeam: workspace.permissions.canManageTeam || canManageSettings,
     canViewAnalytics: workspace.permissions.canViewAnalytics,
     canExportCsv: workspace.permissions.canExportCsv,
     canDeleteDeals: workspace.permissions.canDeleteDeals,

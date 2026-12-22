@@ -46,7 +46,7 @@ export async function PATCH(
     const nextRole: TeamRole | undefined =
       typeof body?.teamRole === "string" ? normalizeTeamRole(body.teamRole, currentRole) : undefined;
 
-    if (!canModifyTeamMember(ctx.permissions.role, currentRole, nextRole)) {
+    if (!canModifyTeamMember(ctx.permissions.role, currentRole, nextRole, ctx.isPlatformAdmin)) {
       return Response.json(
         { error: "Недостаточно прав для изменения этого участника команды." },
         { status: 403 },
@@ -127,7 +127,7 @@ export async function DELETE(
     }
 
     const targetRole = normalizeTeamRole(delegation.role, "full_delegate");
-    if (!canModifyTeamMember(ctx.permissions.role, targetRole)) {
+    if (!canModifyTeamMember(ctx.permissions.role, targetRole, undefined, ctx.isPlatformAdmin)) {
       return Response.json(
         { error: "Недостаточно прав для удаления этого участника команды." },
         { status: 403 },

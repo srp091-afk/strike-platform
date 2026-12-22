@@ -22,6 +22,7 @@ export async function GET() {
       settings,
       canManageSettings: ctx.canManageSettings,
       canManageTeam: ctx.canManageTeam,
+      isPlatformAdmin: ctx.isPlatformAdmin,
       actorId: ctx.actorId,
       permissions: ctx.permissions,
     });

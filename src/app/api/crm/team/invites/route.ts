@@ -60,7 +60,7 @@ export async function POST(request: Request) {
     }
 
     const requestedRole = normalizeInviteRole(body?.role);
-    if (!canInviteRole(ctx.permissions.role, requestedRole)) {
+    if (!canInviteRole(ctx.permissions.role, requestedRole, ctx.isPlatformAdmin)) {
       return Response.json(
         { error: "РОП может приглашать только сотрудников с ролью «Менеджер»." },
         { status: 403 },
