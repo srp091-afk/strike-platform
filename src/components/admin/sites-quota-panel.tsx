@@ -4,11 +4,15 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
   Loader2,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
+  Sparkles,
   User,
   X,
 } from "lucide-react";
@@ -22,7 +26,13 @@ import {
   toDatetimeLocalValue,
   type AdminSitesUserSummary,
 } from "@/lib/admin/sites-access";
+import {
+  formatLoginCredentialsSnippet,
+  generateReadablePassword,
+  validateSinglePassword,
+} from "@/lib/auth/password-utils";
 import { FREE_SITES_LEAD_LIMIT, SITES_PLANS, type SitesPlanId } from "@/lib/billing/sites-plans";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import { cn } from "@/lib/utils";
 
 const LIMIT_PRESETS = [20, 30, 50, 100] as const;
@@ -56,6 +66,7 @@ function planBadgeClass(plan: SitesPlanId): string {
 }
 
 export function SitesQuotaPanel() {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [activeQuery, setActiveQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -63,6 +74,7 @@ export function SitesQuotaPanel() {
   const [users, setUsers] = useState<AdminSitesUserSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [passwordModalUser, setPasswordModalUser] = useState<AdminSitesUserSummary | null>(null);
 
   // Editable form state for selected user
   const [limitInput, setLimitInput] = useState("");
@@ -472,6 +484,15 @@ export function SitesQuotaPanel() {
                     )}
                   </button>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalUser(selected)}
+                  className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-[#e4e4e7] bg-[#ffffff] px-3 text-xs font-medium text-[#111113] transition hover:border-[#111113] hover:bg-[#fafafa]"
+                >
+                  <KeyRound className="size-3.5 text-[#52525b]" />
+                  <span>{t("admin.userPassword.button")}</span>
+                </button>
               </div>
 
               {/* Warnings */}
@@ -686,6 +707,246 @@ export function SitesQuotaPanel() {
             </div>
           )}
         </section>
+      </div>
+
+      {passwordModalUser ? (
+        <AdminUserPasswordModal
+          user={passwordModalUser}
+          onClose={() => setPasswordModalUser(null)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function AdminUserPasswordModal({
+  user,
+  onClose,
+}: {
+  user: AdminSitesUserSummary;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const [password, setPassword] = useState("");
+  const [visible, setVisible] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [savedPassword, setSavedPassword] = useState<string | null>(null);
+  const [copiedAccess, setCopiedAccess] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  function handleGenerate() {
+    setPassword(generateReadablePassword(12));
+    setVisible(true);
+    setError(null);
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    const check = validateSinglePassword(password);
+    if (!check.ok) {
+      setError(
+        check.code === "too_short"
+          ? t("auth.errPasswordTooShort")
+          : t("auth.errPasswordTooLong"),
+      );
+      return;
+    }
+
+    setError(null);
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(user.userId)}/password`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        setError(data.error || t("admin.userPassword.errSave"));
+        return;
+      }
+      setSavedPassword(password);
+      toast.success(t("admin.userPassword.successTitle"));
+    } catch {
+      setError(t("admin.userPassword.errNetwork"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCopyCredentials() {
+    if (!savedPassword) return;
+    const loginUrl = `${window.location.origin}/login`;
+    const snippet = formatLoginCredentialsSnippet({
+      loginUrl,
+      email: user.email || user.userId,
+      password: savedPassword,
+      urlLabel: t("admin.userPassword.urlLabel"),
+      emailLabel: t("admin.userPassword.emailLabel"),
+      passwordLabel: t("admin.userPassword.passwordFieldLabel"),
+    });
+    try {
+      await navigator.clipboard.writeText(snippet);
+      setCopiedAccess(true);
+      toast.success(t("admin.userPassword.copied"));
+      window.setTimeout(() => setCopiedAccess(false), 1800);
+    } catch {
+      toast.error(t("admin.userPassword.errNetwork"));
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[95] flex items-center justify-center p-4">
+      <button
+        type="button"
+        aria-label={t("admin.userPassword.close")}
+        className="absolute inset-0 bg-black/45 backdrop-blur-[1px]"
+        onClick={onClose}
+      />
+
+      <div className="relative w-full max-w-[460px] rounded-2xl border border-[#e4e4e7] bg-[#ffffff] p-5 text-[#111113] shadow-2xl">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="grid size-8 place-items-center rounded-xl bg-[#111113] text-[#ffffff]">
+                <KeyRound className="size-4" />
+              </span>
+              <h3 className="text-base font-semibold">{t("admin.userPassword.title")}</h3>
+            </div>
+            <p className="mt-2 truncate font-mono text-xs text-[#52525b]">
+              {user.email || user.userId}
+            </p>
+            <p className="mt-1 text-xs leading-5 text-[#71717a]">
+              {t("admin.userPassword.subtitle")}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label={t("admin.userPassword.close")}
+            onClick={onClose}
+            className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg text-[#71717a] transition hover:bg-[#f4f4f5] hover:text-[#111113]"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+
+        {savedPassword ? (
+          <div className="mt-5 space-y-4">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-900">
+              <p className="font-semibold">{t("admin.userPassword.successTitle")}</p>
+              <p className="mt-1 leading-5 text-emerald-800">{t("admin.userPassword.successHint")}</p>
+            </div>
+
+            <div className="space-y-1.5 rounded-xl border border-[#e4e4e7] bg-[#fafafa] p-3.5 font-mono text-xs text-[#111113]">
+              <p>
+                <span className="text-[#71717a]">{t("admin.userPassword.urlLabel")}: </span>
+                <span>{typeof window !== "undefined" ? `${window.location.origin}/login` : "https://www.strikeplatform.io/login"}</span>
+              </p>
+              <p className="break-all">
+                <span className="text-[#71717a]">{t("admin.userPassword.emailLabel")}: </span>
+                <span>{user.email || user.userId}</span>
+              </p>
+              <p>
+                <span className="text-[#71717a]">{t("admin.userPassword.passwordFieldLabel")}: </span>
+                <span className="font-semibold">{savedPassword}</span>
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-9 cursor-pointer rounded-xl border border-[#e4e4e7] bg-[#ffffff] px-3.5 text-xs font-medium text-[#3f3f46] hover:bg-[#fafafa]"
+              >
+                {t("admin.userPassword.close")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyCredentials()}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[#111113] px-4 text-xs font-medium text-[#ffffff] transition hover:bg-[#27272a]"
+              >
+                {copiedAccess ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
+                <span>{copiedAccess ? t("admin.userPassword.copied") : t("admin.userPassword.copyAccess")}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={(event) => void handleSubmit(event)} className="mt-5 space-y-4">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="admin-client-password" className="text-xs font-medium text-[#3f3f46]">
+                  {t("admin.userPassword.passwordLabel")}
+                </label>
+                <button
+                  type="button"
+                  onClick={handleGenerate}
+                  className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[#cf0234] hover:underline"
+                >
+                  <Sparkles className="size-3" />
+                  <span>{t("admin.userPassword.generate")}</span>
+                </button>
+              </div>
+              <div className="relative">
+                <input
+                  id="admin-client-password"
+                  type={visible ? "text" : "password"}
+                  minLength={8}
+                  maxLength={72}
+                  required
+                  value={password}
+                  onChange={(event) => {
+                    setPassword(event.target.value);
+                    setError(null);
+                  }}
+                  placeholder={t("admin.userPassword.passwordPlaceholder")}
+                  className="h-10 w-full rounded-xl border border-[#e4e4e7] bg-[#ffffff] pl-3 pr-10 font-mono text-sm text-[#111113] outline-none placeholder:font-sans placeholder:text-[#a1a1aa] focus:border-[#111113]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setVisible((prev) => !prev)}
+                  aria-label={visible ? t("auth.hidePassword") : t("auth.showPassword")}
+                  className="absolute right-2 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-md text-[#71717a] hover:bg-[#f4f4f5] hover:text-[#111113]"
+                >
+                  {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                </button>
+              </div>
+            </div>
+
+            {error ? (
+              <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                {error}
+              </p>
+            ) : null}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-9 cursor-pointer rounded-xl border border-[#e4e4e7] bg-[#ffffff] px-3.5 text-xs font-medium text-[#3f3f46] hover:bg-[#fafafa]"
+              >
+                {t("admin.userPassword.close")}
+              </button>
+              <button
+                type="submit"
+                disabled={saving || !password}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[#111113] px-4 text-xs font-medium text-[#ffffff] transition hover:bg-[#27272a] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {saving ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                <span>{saving ? t("admin.userPassword.saving") : t("admin.userPassword.submit")}</span>
+              </button>
+            </div>
+          </form>
+        )}
       </div>
     </div>
   );

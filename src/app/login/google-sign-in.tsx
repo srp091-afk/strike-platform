@@ -3,22 +3,25 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
 
 export function GoogleSignInButton({
   canProceed = true,
   nextPath = "/",
+  label,
   onBlocked,
 }: {
   canProceed?: boolean;
   nextPath?: string;
+  label?: string;
   onBlocked?: () => void;
 }) {
+  const { t } = useI18n();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   async function signIn() {
-    // Без согласия с условиями вход не начинаем.
     if (!canProceed) {
       onBlocked?.();
       return;
@@ -36,27 +39,27 @@ export function GoogleSignInButton({
       });
       if (signInError) {
         setPending(false);
-        setError(signInError.message);
+        setError(signInError.message || t("auth.errGoogleFailed"));
       }
     } catch (caught) {
       setPending(false);
-      setError(caught instanceof Error ? caught.message : "Не удалось начать вход.");
+      setError(caught instanceof Error ? caught.message : t("auth.errGoogleFailed"));
     }
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       <Button
         type="button"
         size="lg"
-        className="w-full bg-white text-black hover:bg-zinc-100 hover:shadow-none hover:brightness-100"
+        className="w-full cursor-pointer bg-white font-medium text-black hover:bg-zinc-100 hover:shadow-none hover:brightness-100"
         disabled={pending}
         onClick={signIn}
       >
         <GoogleIcon className="size-5 shrink-0" />
-        Войти через Google
+        <span>{label ?? t("auth.googleSignIn")}</span>
       </Button>
-      {error ? <p className="text-sm text-red-300">{error}</p> : null}
+      {error ? <p className="text-xs text-rose-300">{error}</p> : null}
     </div>
   );
 }

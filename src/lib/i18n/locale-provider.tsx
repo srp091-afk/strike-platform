@@ -71,6 +71,11 @@ export function LocaleProvider({
 
       setLocaleState(next);
       writeLocaleCookieClient(next);
+      try {
+        window.localStorage.setItem(LOCALE_COOKIE_NAME, next);
+      } catch {
+        // Ignore storage errors (e.g. private browsing).
+      }
       document.documentElement.lang = next;
       setPending(true);
 
@@ -82,6 +87,10 @@ export function LocaleProvider({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ locale: next }),
         });
+        if (res.status === 401) {
+          router.refresh();
+          return;
+        }
         const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
         if (!res.ok || !data.ok) {
           toast.error(data.error || nextDict.settings.language.error);

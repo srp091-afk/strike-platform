@@ -3,32 +3,28 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { LoginPanel } from "@/app/login/login-panel";
+import { AuthLocaleSwitcher } from "@/components/auth/auth-locale-switcher";
 import { LegalLinks } from "@/components/legal-links";
 import { Logo } from "@/components/ui/Logo";
 
 export const metadata: Metadata = {
-  title: "Вход",
+  title: "Вход — STRIKE",
 };
 
 export default function LoginPage() {
   return (
-    <div className="flex min-h-dvh flex-col">
-      <header className="flex h-14 shrink-0 items-center px-4 sm:px-5">
+    <div className="flex min-h-dvh flex-col bg-black text-white">
+      <header className="flex h-16 shrink-0 items-center justify-between px-5 sm:px-8">
         <Link href="/" aria-label="STRIKE" className="flex items-center">
           <Logo className="text-white" />
         </Link>
+        <AuthLocaleSwitcher />
       </header>
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-4 py-8">
-        <div className="rounded-2xl border border-zinc-800/50 bg-zinc-900/50 p-6 backdrop-blur-md sm:p-8">
-          <h1 className="text-3xl text-balance">Вход или регистрация</h1>
-          <p className="mt-2 text-sm leading-6 text-zinc-400">
-            Авторизуйтесь через Google или введите email. Мы автоматически создадим вам аккаунт или откроем существующий.
-          </p>
-          <div className="mt-8">
-            <Suspense fallback={<div className="h-48" />}>
-              <LoginPanel />
-            </Suspense>
-          </div>
+      <div className="mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center px-4 py-8">
+        <div className="rounded-2xl border border-zinc-800/70 bg-zinc-900/60 p-6 shadow-2xl backdrop-blur-md sm:p-8">
+          <Suspense fallback={<div className="h-80" />}>
+            <LoginPanel />
+          </Suspense>
         </div>
         <LegalLinks className="mt-6" />
       </div>

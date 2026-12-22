@@ -44,7 +44,7 @@ async function SettingsContent() {
 }
 
 async function SettingsData() {
-  await requireWorkspaceSection("settings");
+  const workspace = await requireWorkspaceSection("settings");
   const [account, locale] = await Promise.all([getAccountProfile(), getServerLocale()]);
   const dict = getDictionary(locale);
   if (!account) {
@@ -54,6 +54,9 @@ async function SettingsData() {
       </p>
     );
   }
+  const isDelegated = Boolean(
+    workspace && workspace.sessionUserId !== workspace.effectiveUserId,
+  );
   const access = await listOwnedDelegations();
 
   return (
@@ -81,7 +84,12 @@ async function SettingsData() {
         />
       </TabsContent>
       <TabsContent value="security">
-        <SecurityPanel methods={account.signInMethods} />
+        <SecurityPanel
+          methods={account.signInMethods}
+          isDelegated={isDelegated}
+          ownEmail={account.email}
+          isPlatformAdmin={Boolean(workspace?.isPlatformAdmin)}
+        />
       </TabsContent>
       <TabsContent value="notifications">
         <PreferencesPanel notifications={account.notifications} timezone={account.timezone} />

@@ -110,6 +110,7 @@ export async function middleware(request: NextRequest) {
 
   const isPublic =
     pathname === "/login" ||
+    pathname === "/auth/reset-password" ||
     // Публичный лендинг, юридические страницы и манифест PWA.
     pathname === "/" ||
     pathname === "/privacy" ||

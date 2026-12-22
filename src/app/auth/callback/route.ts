@@ -8,10 +8,13 @@ export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
   const origin = resolveAuthOrigin(request);
   const code = requestUrl.searchParams.get("code");
+  const tokenHash = requestUrl.searchParams.get("token_hash");
+  const type = requestUrl.searchParams.get("type");
+  const fallbackNext = type === "recovery" ? "/auth/reset-password" : "/";
   const next = safeNextPath(
     requestUrl.searchParams.get("next") ?? requestUrl.searchParams.get("redirect_to"),
     origin,
-    "/",
+    fallbackNext,
   );
 
   const errorParam = requestUrl.searchParams.get("error");
@@ -25,6 +28,13 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL(`/login?error=${encodeURIComponent(normalized)}`, origin));
   }
 
+  if (tokenHash && type) {
+    const confirmUrl = new URL("/auth/confirm", origin);
+    confirmUrl.search = requestUrl.search;
+    confirmUrl.searchParams.set("next", next);
+    return NextResponse.redirect(confirmUrl);
+  }
+
   if (!code) {
     return NextResponse.redirect(new URL("/login?error=no_code", origin));
   }
@@ -34,9 +44,11 @@ export async function GET(request: NextRequest) {
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
 
     if (error) {
-      const { data: existing } = await supabase.auth.getUser();
-      if (existing.user) {
-        return NextResponse.redirect(new URL(next, origin));
+      if (type !== "recovery" && next !== "/auth/reset-password") {
+        const { data: existing } = await supabase.auth.getUser();
+        if (existing.user) {
+          return NextResponse.redirect(new URL(next, origin));
+        }
       }
       console.error("Auth error:", error.message);
       const normalized = classifyAuthErrorCode(error);

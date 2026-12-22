@@ -1,9 +1,12 @@
 "use client";
 
-import { useActionState, useRef, useState, type Ref } from "react";
+import { AlertTriangle, Eye, EyeOff } from "lucide-react";
+import Link from "next/link";
+import { useActionState, useEffect, useRef, useState, type Ref } from "react";
 
 import { updatePassword, type NoticeState } from "@/app/settings/actions";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toaster";
 import type { SignInMethod } from "@/lib/auth-user";
 import { useI18n } from "@/lib/i18n/locale-provider";
 
@@ -11,13 +14,30 @@ import { cardClass, fieldClass, SettingsStatus } from "./settings-ui";
 
 const initialState: NoticeState = { ok: false, error: null, notice: null };
 
-export function SecurityPanel({ methods }: { methods: SignInMethod[] }) {
+export function SecurityPanel({
+  methods,
+  isDelegated = false,
+  ownEmail = "",
+  isPlatformAdmin = false,
+}: {
+  methods: SignInMethod[];
+  isDelegated?: boolean;
+  ownEmail?: string;
+  isPlatformAdmin?: boolean;
+}) {
   const { t } = useI18n();
   const [state, action, pending] = useActionState(updatePassword, initialState);
   const [visible, setVisible] = useState(false);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const passwordReady = methods.includes("email");
   const googleReady = methods.includes("google");
+
+  useEffect(() => {
+    if (!state.ok || !state.notice) return;
+    toast.success(state.notice);
+    formRef.current?.reset();
+  }, [state]);
 
   function focusNewPassword() {
     const field = passwordRef.current;
@@ -61,58 +81,81 @@ export function SecurityPanel({ methods }: { methods: SignInMethod[] }) {
             </span>
           </li>
         </ul>
-        {passwordReady ? null : (
-          <button type="button" onClick={focusNewPassword} className="text-left text-sm font-medium text-strike">
+        {!isDelegated && !passwordReady ? (
+          <button type="button" onClick={focusNewPassword} className="cursor-pointer text-left text-sm font-medium text-strike">
             <span>{t("settings.security.setBackupPasswordLink")}</span>
           </button>
-        )}
+        ) : null}
       </section>
 
-      <form action={action} className={cardClass}>
-        <div>
-          <p className="text-sm font-medium text-white">
-            <span>{passwordReady ? t("settings.security.changePasswordTitle") : t("settings.security.setPasswordTitle")}</span>
-          </p>
-          <p className="mt-1 text-sm text-zinc-400">
-            <span>{t("settings.security.passwordHint")}</span>
-          </p>
-        </div>
-        <label className="block space-y-2">
-          <span className="text-sm font-medium text-zinc-400">{t("settings.security.newPasswordLabel")}</span>
-          <PasswordField
-            inputRef={passwordRef}
-            id="settings-new-password"
-            name="password"
-            visible={visible}
-            autoComplete="new-password"
-          />
-        </label>
-        <label className="block space-y-2">
-          <span className="text-sm font-medium text-zinc-400">{t("settings.security.confirmPasswordLabel")}</span>
-          <PasswordField name="confirm" visible={visible} autoComplete="new-password" />
-        </label>
-        <div className="flex flex-col gap-6 pt-2">
-          <label className="flex items-center gap-2 text-sm font-medium text-zinc-300">
-            <input
-              type="checkbox"
-              checked={visible}
-              onChange={(event) => setVisible(event.target.checked)}
-              className="size-4 accent-[#cf0234]"
+      {isDelegated ? (
+        <section className={cardClass}>
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-500" />
+            <div className="space-y-2">
+              <p className="text-sm font-medium text-white">
+                <span>{t("settings.security.delegatedTitle")}</span>
+              </p>
+              <p className="text-sm leading-6 text-zinc-400">
+                <span>{t("settings.security.delegatedDescription", { email: ownEmail || "auth.uid()" })}</span>
+              </p>
+              {isPlatformAdmin ? (
+                <Link
+                  href="/admin/support"
+                  className="inline-flex text-sm font-medium text-[#D91E48] underline underline-offset-4 transition-colors hover:text-rose-400"
+                >
+                  {t("settings.security.delegatedAdminLink")}
+                </Link>
+              ) : null}
+            </div>
+          </div>
+        </section>
+      ) : (
+        <form ref={formRef} action={action} className={cardClass}>
+          <div>
+            <p className="text-sm font-medium text-white">
+              <span>{passwordReady ? t("settings.security.changePasswordTitle") : t("settings.security.setPasswordTitle")}</span>
+            </p>
+            <p className="mt-1 text-sm text-zinc-400">
+              <span>{t("settings.security.passwordHint")}</span>
+            </p>
+          </div>
+          <label className="block space-y-2">
+            <span className="text-sm font-medium text-zinc-400">{t("settings.security.newPasswordLabel")}</span>
+            <PasswordField
+              inputRef={passwordRef}
+              id="settings-new-password"
+              name="password"
+              visible={visible}
+              onToggleVisible={() => setVisible((prev) => !prev)}
+              toggleLabel={visible ? t("settings.security.hidePassword") : t("settings.security.showPassword")}
+              autoComplete="new-password"
             />
-            <span>{visible ? t("settings.security.hidePassword") : t("settings.security.showPassword")}</span>
           </label>
-          <SettingsStatus error={state.error} notice={state.notice} />
-          <Button type="submit" disabled={pending}>
-            <span>
-              {pending
-                ? t("settings.security.savingPassword")
-                : passwordReady
-                  ? t("settings.security.updatePassword")
-                  : t("settings.security.setPasswordTitle")}
-            </span>
-          </Button>
-        </div>
-      </form>
+          <label className="block space-y-2">
+            <span className="text-sm font-medium text-zinc-400">{t("settings.security.confirmPasswordLabel")}</span>
+            <PasswordField
+              name="confirm"
+              visible={visible}
+              onToggleVisible={() => setVisible((prev) => !prev)}
+              toggleLabel={visible ? t("settings.security.hidePassword") : t("settings.security.showPassword")}
+              autoComplete="new-password"
+            />
+          </label>
+          <div className="flex flex-col gap-4 pt-2">
+            <SettingsStatus error={state.error} notice={state.notice} />
+            <Button type="submit" disabled={pending}>
+              <span>
+                {pending
+                  ? t("settings.security.savingPassword")
+                  : passwordReady
+                    ? t("settings.security.updatePassword")
+                    : t("settings.security.setPasswordTitle")}
+              </span>
+            </Button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }
@@ -120,27 +163,41 @@ export function SecurityPanel({ methods }: { methods: SignInMethod[] }) {
 function PasswordField({
   name,
   visible,
+  onToggleVisible,
+  toggleLabel,
   autoComplete,
   id,
   inputRef,
 }: {
   name: string;
   visible: boolean;
+  onToggleVisible: () => void;
+  toggleLabel: string;
   autoComplete: string;
   id?: string;
   inputRef?: Ref<HTMLInputElement>;
 }) {
   return (
-    <input
-      ref={inputRef}
-      id={id}
-      name={name}
-      type={visible ? "text" : "password"}
-      required
-      minLength={8}
-      maxLength={72}
-      autoComplete={autoComplete}
-      className={fieldClass}
-    />
+    <div className="relative">
+      <input
+        ref={inputRef}
+        id={id}
+        name={name}
+        type={visible ? "text" : "password"}
+        required
+        minLength={8}
+        maxLength={72}
+        autoComplete={autoComplete}
+        className={`${fieldClass} pr-10`}
+      />
+      <button
+        type="button"
+        onClick={onToggleVisible}
+        aria-label={toggleLabel}
+        className="absolute right-2.5 top-1/2 grid size-7 -translate-y-1/2 cursor-pointer place-items-center rounded-md text-zinc-400 transition-colors hover:text-zinc-200"
+      >
+        {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+      </button>
+    </div>
   );
 }
