@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 
 import { inferContactChannelIcon, resolveContactChannelIcon } from "@/lib/sites/contact-channel-icons";
-import { defaultMessengerOptions, messengerPresets, resolveMessengerOptions, sameMessengerOptions } from "@/lib/sites/contact-channels";
+import {
+  MESSENGER_PRESETS,
+  channelAppearance,
+  defaultMessengerOptions,
+  isEmailContactChannel,
+  messengerPresets,
+  resolveContactFieldRequirements,
+  resolveMessengerOptions,
+  sameMessengerOptions,
+} from "@/lib/sites/contact-channels";
 import { getContactFormCopy } from "@/lib/sites/contact-form-copy";
 import { SITE_LANGUAGES } from "@/lib/sites/i18n";
 import {
@@ -262,6 +271,90 @@ function runTests() {
     const emptied = parseQuizSchema({ language: "sk", leadScreen: { askMessenger: true, messengerOptions: [] }, steps: [] });
     assert.equal(resolveMessengerOptions(emptied.leadScreen, "sk").length, defaultMessengerOptions("sk").length);
     pass("Reduced messenger option lists (1-2) persist and removed presets are offered again");
+  }
+  // 7. Email contact channel preset & smart resolveContactFieldRequirements helper
+  {
+    assert.ok(MESSENGER_PRESETS.some((item) => item.id === "email" && item.label === "Email"));
+    for (const lang of ["ru", "en", "sk"] as const) {
+      const presets = messengerPresets(lang);
+      const emailPreset = presets.find((item) => item.id === "email");
+      assert.ok(emailPreset, `Expected email preset for ${lang}`);
+      assert.equal(emailPreset.label, "Email");
+      assert.equal(resolveContactChannelIcon(emailPreset), "email");
+    }
+    assert.equal(channelAppearance("email").label, "Email");
+    assert.match(channelAppearance("email").tone, /bg-\[/);
+
+    // Quick-add hides email once added and restores it after removal
+    const withEmail = [{ id: "whatsapp", label: "WhatsApp" }, { id: "email", label: "Email" }];
+    const usedWithEmail = new Set(withEmail.map((item) => item.id));
+    assert.equal(messengerPresets("ru").filter((p) => !usedWithEmail.has(p.id)).some((p) => p.id === "email"), false);
+    const withoutEmail = [{ id: "whatsapp", label: "WhatsApp" }];
+    const usedWithoutEmail = new Set(withoutEmail.map((item) => item.id));
+    assert.equal(messengerPresets("ru").filter((p) => !usedWithoutEmail.has(p.id)).some((p) => p.id === "email"), true);
+
+    const baseConfig = {
+      askName: true,
+      nameRequired: false,
+      askPhone: true,
+      phoneRequired: true,
+      askEmail: false,
+      emailRequired: false,
+      askMessenger: true,
+    };
+
+    // Static Email off + WhatsApp selected -> Email hidden & optional
+    const waReq = resolveContactFieldRequirements(baseConfig, { id: "whatsapp", label: "WhatsApp" });
+    assert.equal(waReq.showEmail, false);
+    assert.equal(waReq.emailRequired, false);
+    assert.equal(waReq.emailForcedByChannel, false);
+
+    // Static Email off + Email selected (by id, even if icon="none" or renamed label) -> visible & required
+    const emailReq = resolveContactFieldRequirements(baseConfig, { id: "email", label: "Почта", icon: "none" });
+    assert.equal(emailReq.showEmail, true);
+    assert.equal(emailReq.emailRequired, true);
+    assert.equal(emailReq.emailForcedByChannel, true);
+
+    // Switching back to Phone -> hidden & optional again
+    const phoneReq = resolveContactFieldRequirements(baseConfig, { id: "phone", label: "Звонок" });
+    assert.equal(phoneReq.showEmail, false);
+    assert.equal(phoneReq.emailRequired, false);
+    assert.equal(phoneReq.emailForcedByChannel, false);
+
+    // Static Email on (optional) + WhatsApp -> visible & optional; + Email -> visible & required
+    const staticOn = { ...baseConfig, askEmail: true, emailRequired: false };
+    assert.deepEqual(
+      resolveContactFieldRequirements(staticOn, "whatsapp"),
+      {
+        showName: true,
+        nameRequired: false,
+        showPhone: true,
+        phoneRequired: true,
+        showEmail: true,
+        emailRequired: false,
+        emailForcedByChannel: false,
+      },
+    );
+    const staticOnEmail = resolveContactFieldRequirements(staticOn, "email");
+    assert.equal(staticOnEmail.showEmail, true);
+    assert.equal(staticOnEmail.emailRequired, true);
+    assert.equal(staticOnEmail.emailForcedByChannel, true);
+
+    // askMessenger disabled -> channel never forces Email field
+    const noMessenger = resolveContactFieldRequirements({ ...baseConfig, askMessenger: false }, "email");
+    assert.equal(noMessenger.showEmail, false);
+    assert.equal(noMessenger.emailRequired, false);
+    assert.equal(noMessenger.emailForcedByChannel, false);
+
+    // Custom channel with icon: "email" also triggers Email field requirement
+    const customEmail = { id: "custom-1", label: "На почту", icon: "email" as const };
+    assert.equal(isEmailContactChannel(customEmail), true);
+    const customReq = resolveContactFieldRequirements(baseConfig, customEmail);
+    assert.equal(customReq.showEmail, true);
+    assert.equal(customReq.emailRequired, true);
+    assert.equal(customReq.emailForcedByChannel, true);
+
+    pass("Email preset, quick-add visibility, and resolveContactFieldRequirements work across all channel combinations");
   }
   console.log(`\nALL ${passed} CONTACT ENHANCEMENTS TESTS PASSED`);
 }

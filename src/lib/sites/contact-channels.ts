@@ -1,7 +1,27 @@
-import type { ContactChannelIconKey } from "@/lib/sites/contact-channel-icons";
+import { resolveContactChannelIcon, type ContactChannelIconKey } from "@/lib/sites/contact-channel-icons";
 import { SITE_DICTIONARIES, getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 
 export type MessengerOption = { id: string; label: string; icon?: ContactChannelIconKey };
+
+export type ContactFieldConfig = {
+  askName: boolean;
+  nameRequired: boolean;
+  askPhone: boolean;
+  phoneRequired: boolean;
+  askEmail: boolean;
+  emailRequired: boolean;
+  askMessenger: boolean;
+};
+
+export type ContactFieldRequirements = {
+  showName: boolean;
+  nameRequired: boolean;
+  showPhone: boolean;
+  phoneRequired: boolean;
+  showEmail: boolean;
+  emailRequired: boolean;
+  emailForcedByChannel: boolean;
+};
 
 export const DEFAULT_MESSENGER_OPTIONS: MessengerOption[] = [
   { id: "whatsapp", label: "WhatsApp" },
@@ -15,6 +35,7 @@ export const MESSENGER_PRESETS: MessengerOption[] = [
   { id: "viber", label: "Viber" },
   { id: "wechat", label: "WeChat" },
   { id: "line", label: "LINE" },
+  { id: "email", label: "Email" },
   { id: "phone", label: "Звонок" },
 ];
 
@@ -35,16 +56,18 @@ export function messengerPresets(language: SiteLanguage = "ru"): MessengerOption
     { id: "viber", label: "Viber" },
     { id: "wechat", label: "WeChat" },
     { id: "line", label: "LINE" },
+    { id: "email", label: "Email" },
     { id: "phone", label: dict.messengerPhone },
   ];
 }
 
 const LOCALIZED_PHONE_WORDS = Object.values(SITE_DICTIONARIES).map((dict) => dict.messengerPhone);
-const CHANNEL_WORDS = ["WhatsApp", "Telegram", "Viber", "WeChat", "LINE", "Звонок", "звонку", "звонок", ...LOCALIZED_PHONE_WORDS];
+const CHANNEL_WORDS = ["WhatsApp", "Telegram", "Viber", "WeChat", "LINE", "Email", "E-mail", "Звонок", "звонку", "звонок", ...LOCALIZED_PHONE_WORDS];
 
 const LEGACY_LABELS: Record<string, string> = {
   whatsapp: "WhatsApp",
   telegram: "Telegram",
+  email: "Email",
   phone: "Звонок",
 };
 
@@ -53,7 +76,42 @@ const CHANNEL_TONES: Record<string, string> = {
   telegram: "bg-[#e7f5fd] text-[#0369a1]",
   viber: "bg-[#f3e8ff] text-[#6d28d9]",
   wechat: "bg-[#d1fae5] text-[#047857]",
+  email: "bg-[#eff6ff] text-[#1d4ed8]",
 };
+
+/** Checks whether a contact channel represents Email (by ID or resolved icon). */
+export function isEmailContactChannel(
+  channel?: string | Pick<MessengerOption, "id" | "label" | "icon"> | null,
+): boolean {
+  if (!channel) return false;
+  if (typeof channel === "string") {
+    return channel.trim().toLowerCase() === "email";
+  }
+  return channel.id.trim().toLowerCase() === "email" || resolveContactChannelIcon(channel) === "email";
+}
+
+/**
+ * Resolves effective visibility and required flags for contact step inputs.
+ * When `askMessenger` is enabled and the visitor selects an Email channel,
+ * the Email input is automatically shown and required even if static `askEmail` is off.
+ */
+export function resolveContactFieldRequirements(
+  contactConfig: ContactFieldConfig,
+  selectedChannel?: string | Pick<MessengerOption, "id" | "label" | "icon"> | null,
+): ContactFieldRequirements {
+  const emailForcedByChannel = contactConfig.askMessenger && isEmailContactChannel(selectedChannel);
+  const showEmail = contactConfig.askEmail || emailForcedByChannel;
+  const emailRequired = emailForcedByChannel || (contactConfig.askEmail && contactConfig.emailRequired);
+  return {
+    showName: contactConfig.askName,
+    nameRequired: contactConfig.askName && contactConfig.nameRequired,
+    showPhone: contactConfig.askPhone,
+    phoneRequired: contactConfig.askPhone && contactConfig.phoneRequired,
+    showEmail,
+    emailRequired,
+    emailForcedByChannel,
+  };
+}
 
 export const DEFAULT_TELEGRAM_TEMPLATE = `🔥 Новая заявка — {site}
 

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import { adaptContactCta, defaultMessengerOptions, resolveMessengerOptions, sameMessengerOptions } from "@/lib/sites/contact-channels";
+import { adaptContactCta, defaultMessengerOptions, resolveContactFieldRequirements, resolveMessengerOptions, sameMessengerOptions } from "@/lib/sites/contact-channels";
 import { getContactFormCopy } from "@/lib/sites/contact-form-copy";
 import { clearStaleThankYouParam, trackLeadConversion } from "@/lib/sites/conversion-tracking";
 import {
@@ -256,6 +256,8 @@ export function QuizRunner({
 
   async function submit() {
     const lead = schema.leadScreen;
+    const selectedChannel = lead.askMessenger ? (channels.find((item) => item.id === messenger) ?? channels[0] ?? null) : null;
+    const contactFields = resolveContactFieldRequirements(lead, selectedChannel);
     const nextErrors: ContactFieldErrors = {};
     if (lead.askName && lead.nameRequired && name.trim().length < 2) {
       nextErrors.name = dict.validationNameRequired;
@@ -270,9 +272,9 @@ export function QuizRunner({
         nextErrors.phone = dict.validationPhoneRequired;
       }
     }
-    if (lead.askEmail) {
+    if (contactFields.showEmail) {
       const hasEmailInput = email.trim().length > 0;
-      if ((lead.emailRequired || hasEmailInput) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      if ((contactFields.emailRequired || hasEmailInput) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
         nextErrors.email = dict.validationEmailRequired;
       }
     }
@@ -299,8 +301,8 @@ export function QuizRunner({
       siteId,
       name,
       phone: submittedPhone,
-      email,
-      messenger: lead.askMessenger ? channels.find((item) => item.id === messenger)?.label ?? "" : "",
+      email: contactFields.showEmail ? email.trim() : "",
+      messenger: lead.askMessenger ? selectedChannel?.label ?? "" : "",
       answers: schema.steps.map((item) => {
         const answer = answers[item.id];
         return {
@@ -504,7 +506,15 @@ export function QuizRunner({
             onPhone={(value) => { setPhone(value); clearFieldError("phone"); }}
             onPhoneCountryChange={(nextCountry) => { handlePhoneCountryChange(nextCountry); clearFieldError("phone"); }}
             onEmail={(value) => { setEmail(value); clearFieldError("email"); }}
-            onMessenger={(value) => { channelPicked.current = true; setMessenger(value); }}
+            onMessenger={(value) => {
+              channelPicked.current = true;
+              setMessenger(value);
+              const nextChannel = channels.find((item) => item.id === value) ?? null;
+              const nextFields = resolveContactFieldRequirements(schema.leadScreen, nextChannel);
+              if (!nextFields.showEmail || (!nextFields.emailRequired && !email.trim())) {
+                clearFieldError("email");
+              }
+            }}
             onBack={() => { setCalculating(false); setPhase("step"); setIndex(Math.max(0, schema.steps.length - 1)); }}
             onSubmit={() => void submit()}
             onLeadChange={patchLead}
@@ -1363,6 +1373,7 @@ function Lead(props: {
   const lead = props.schema.leadScreen;
   const channels = resolveMessengerOptions(lead, props.language);
   const selected = channels.find((item) => item.id === props.messenger) ?? channels[0];
+  const contactFields = resolveContactFieldRequirements(lead, lead.askMessenger ? selected ?? null : null);
   const preview = props.schema.resultPreview.enabled;
   const dark = props.theme.preset === "dark_premium";
   const warm = props.theme.preset === "editorial_warm";
@@ -1468,6 +1479,28 @@ function Lead(props: {
         <span>{message}</span>
       </p>
     ) : null;
+  const renderEmailField = () => (
+    <div className="grid gap-1.5">
+      {renderFieldLabel(emailId, formCopy.labelEmail, contactFields.emailRequired)}
+      <input
+        ref={emailInputRef}
+        id={emailId}
+        type="email"
+        inputMode="email"
+        autoComplete="email"
+        aria-invalid={Boolean(props.fieldErrors.email) || undefined}
+        aria-describedby={props.fieldErrors.email ? `${emailId}-error` : undefined}
+        className={`${inputBaseClass} ${props.shakeField === "email" ? "animate-quiz-shake" : ""}`}
+        style={fieldStyleFor("email")}
+        placeholder="name@example.com"
+        value={props.email}
+        onFocus={() => setFocusedField("email")}
+        onBlur={() => setFocusedField((current) => (current === "email" ? null : current))}
+        onChange={(event) => props.onEmail(event.target.value)}
+      />
+      {renderFieldError(`${emailId}-error`, props.fieldErrors.email)}
+    </div>
+  );
   return (
     <form noValidate className="flex flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); if (!editable) props.onSubmit(); }}>
       {preview ? (
@@ -1628,34 +1661,13 @@ function Lead(props: {
             {renderFieldError(`${phoneId}-error`, props.fieldErrors.phone)}
           </div>
         ) : null}
-        {lead.askEmail ? (
-          <div className="grid gap-1.5">
-            {renderFieldLabel(emailId, formCopy.labelEmail, lead.emailRequired)}
-            <input
-              ref={emailInputRef}
-              id={emailId}
-              type="email"
-              inputMode="email"
-              autoComplete="email"
-              aria-invalid={Boolean(props.fieldErrors.email) || undefined}
-              aria-describedby={props.fieldErrors.email ? `${emailId}-error` : undefined}
-              className={`${inputBaseClass} ${props.shakeField === "email" ? "animate-quiz-shake" : ""}`}
-              style={fieldStyleFor("email")}
-              placeholder={dict.placeholderEmail}
-              value={props.email}
-              onFocus={() => setFocusedField("email")}
-              onBlur={() => setFocusedField((current) => (current === "email" ? null : current))}
-              onChange={(event) => props.onEmail(event.target.value)}
-            />
-            {renderFieldError(`${emailId}-error`, props.fieldErrors.email)}
-          </div>
-        ) : null}
+        {lead.askEmail ? renderEmailField() : null}
         {lead.askMessenger ? (
           <div className="grid gap-2 pt-1">
             <p className="text-xs font-medium tracking-[0.01em]" style={{ color: labelColor }}>
               <span>{formCopy.labelMessenger}</span>
             </p>
-            <div className={`grid gap-2 ${channels.length === 1 ? "grid-cols-1" : channels.length === 2 ? "grid-cols-2" : "grid-cols-2 @min-[420px]/quiz:grid-cols-3"}`}>
+            <div className={`grid gap-2 ${channels.length === 1 ? "grid-cols-1" : channels.length === 2 || channels.length === 4 ? "grid-cols-2" : "grid-cols-2 @min-[420px]/quiz:grid-cols-3"}`}>
               {channels.map((item) => {
                 const iconKey = lead.contactChannelIconsEnabled ? resolveContactChannelIcon(item) : "none";
                 const showIcon = iconKey !== "none";
@@ -1678,7 +1690,8 @@ function Lead(props: {
                   return (
                     <div
                       key={item.id}
-                      className={`flex min-h-12 items-center justify-center border px-2 text-center text-[14.5px] font-medium transition-colors ${showIcon ? "gap-2 px-2.5" : ""} ${hoverClass}`}
+                      onClick={() => props.onMessenger(item.id)}
+                      className={`flex min-h-12 cursor-pointer items-center justify-center border px-2 text-center text-[14.5px] font-medium transition-colors ${showIcon ? "gap-2 px-2.5" : ""} ${hoverClass}`}
                       style={buttonStyle}
                     >
                       {showIcon ? <ContactChannelIcon icon={iconKey} size={16} className="shrink-0 opacity-90" /> : null}
@@ -1712,6 +1725,7 @@ function Lead(props: {
             </div>
           </div>
         ) : null}
+        {!lead.askEmail && contactFields.showEmail ? renderEmailField() : null}
       </div>
       {props.submitError ? (
         <div
