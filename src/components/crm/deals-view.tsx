@@ -1,6 +1,16 @@
 "use client";
 
-import { ArrowUpDown, Inbox, Loader2, Search, SlidersHorizontal, X } from "lucide-react";
+import {
+  ArrowUpDown,
+  Columns3,
+  Inbox,
+  Layers,
+  List,
+  Loader2,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { crmFetch, formatMoney, periodStartIso } from "@/components/crm/crm-api";
@@ -926,30 +936,41 @@ export function DealsView({
 
       {/* Чистая панель управления (первая линия: Воронка · Поиск · Фильтры · Сортировка · Канбан/Список) */}
       <div className="mt-3.5 flex flex-wrap items-center gap-2">
-        <select
-          aria-label={t("crm.filters.pipelineLabel")}
-          value={activePipeline?.id ?? ""}
-          onChange={(e) => {
-            setStageFilterIds([]);
-            setPage(1);
-            onSelectPipeline(e.target.value);
-          }}
-          className="h-10 shrink-0 cursor-pointer rounded-xl border border-zinc-200 bg-white px-3 text-[13.5px] font-medium text-zinc-950 outline-none transition-colors hover:border-zinc-300"
-        >
-          {pipelines.map((p) => (
-            <option key={p.id} value={p.id}>
-              {localizeDefaultCrmLabel(p.name, locale)}
-            </option>
-          ))}
-        </select>
+        <div className="relative inline-flex shrink-0 items-center">
+          <Layers
+            className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-400"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <select
+            aria-label={t("crm.filters.pipelineLabel")}
+            value={activePipeline?.id ?? ""}
+            onChange={(e) => {
+              setStageFilterIds([]);
+              setPage(1);
+              onSelectPipeline(e.target.value);
+            }}
+            className="h-10 max-w-[200px] cursor-pointer rounded-xl border border-zinc-200/90 bg-white pl-9 pr-3 text-[13.5px] font-medium text-zinc-950 outline-none transition-colors hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+          >
+            {pipelines.map((p) => (
+              <option key={p.id} value={p.id}>
+                {localizeDefaultCrmLabel(p.name, locale)}
+              </option>
+            ))}
+          </select>
+        </div>
 
-        <label className="relative min-w-[240px] flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+        <label className="relative min-w-[220px] flex-1">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
           <input
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder={t("crm.filters.searchDealsPlaceholder")}
-            className="h-10 w-full rounded-xl border border-zinc-200 bg-white pl-9 pr-8 text-[13.5px] text-zinc-950 outline-none transition-colors placeholder:text-zinc-400 focus:border-zinc-400"
+            className="h-10 w-full rounded-xl border border-zinc-200/90 bg-white pl-9 pr-8 text-[13.5px] text-zinc-950 outline-none transition-colors placeholder:text-zinc-400 hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
           />
           {searchInput ? (
             <button
@@ -973,13 +994,13 @@ export function DealsView({
             type="button"
             aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen((prev) => !prev)}
-            className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3.5 text-[13px] font-medium transition-colors ${
+            className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3.5 text-[13px] font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-zinc-900/5 ${
               filtersOpen || activePopoverCount > 0
                 ? "border-zinc-900 bg-zinc-900 text-white"
-                : "border-zinc-200 bg-white text-zinc-800 hover:border-zinc-300 hover:bg-zinc-50"
+                : "border-zinc-200/90 bg-white text-zinc-800 hover:border-zinc-300 hover:bg-zinc-50"
             }`}
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+            <SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             <span>{t("crm.filters.filtersButton")}</span>
             {activePopoverCount > 0 ? (
               <span
@@ -1217,14 +1238,15 @@ export function DealsView({
         {/* Единый селект сортировки */}
         <div className="relative inline-flex shrink-0 items-center">
           <ArrowUpDown
-            className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-zinc-400"
+            className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-400"
+            strokeWidth={1.75}
             aria-hidden="true"
           />
           <select
             aria-label={t("crm.filters.sortLabel")}
             value={sort}
             onChange={(e) => updateSort(normalizeDealSort(e.target.value))}
-            className="h-10 cursor-pointer rounded-xl border border-zinc-200 bg-white pl-8 pr-3 text-[13px] text-zinc-800 outline-none transition-colors hover:border-zinc-300"
+            className="h-10 max-w-[215px] cursor-pointer rounded-xl border border-zinc-200/90 bg-white pl-9 pr-3 text-[13px] font-medium text-zinc-800 outline-none transition-colors hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
           >
             {sortOptions.map((key) => (
               <option key={key} value={key}>
@@ -1234,27 +1256,48 @@ export function DealsView({
           </select>
         </div>
 
+        <span
+          className="mx-0.5 hidden h-5 w-px shrink-0 bg-zinc-200/90 sm:block"
+          aria-hidden="true"
+        />
+
         {/* Переключатель Канбан | Список */}
-        <div className="inline-flex shrink-0 rounded-xl bg-zinc-100 p-0.5 text-[13px]">
+        <div
+          role="group"
+          aria-label={`${t("crm.actions.viewKanban")} / ${t("crm.actions.viewList")}`}
+          className="inline-flex h-10 shrink-0 items-center rounded-xl bg-zinc-100/90 p-1 ring-1 ring-inset ring-zinc-200/80"
+        >
           {(
             [
-              ["kanban", t("crm.actions.viewKanban")],
-              ["list", t("crm.actions.viewList")],
+              { id: "kanban", label: t("crm.actions.viewKanban"), Icon: Columns3 },
+              { id: "list", label: t("crm.actions.viewList"), Icon: List },
             ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => updateViewMode(id)}
-              className={`cursor-pointer rounded-[10px] px-3 py-1.5 transition-colors ${
-                viewMode === id
-                  ? "bg-white font-medium text-zinc-950 shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
-                  : "text-zinc-500 hover:text-zinc-800"
-              }`}
-            >
-              <span>{label}</span>
-            </button>
-          ))}
+          ).map(({ id, label, Icon }) => {
+            const active = viewMode === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={active}
+                title={label}
+                onClick={() => updateViewMode(id)}
+                className={`inline-flex h-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/15 ${
+                  active
+                    ? "bg-white font-medium text-zinc-950 ring-1 ring-zinc-950/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.06),0_1px_1px_rgba(0,0,0,0.04)]"
+                    : "text-zinc-500 hover:bg-white/60 hover:text-zinc-900"
+                }`}
+              >
+                <Icon
+                  className={`h-4 w-4 shrink-0 transition-colors ${
+                    active ? "text-[#D91E48]" : "text-zinc-400"
+                  }`}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span>{label}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
