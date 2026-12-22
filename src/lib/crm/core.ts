@@ -34,6 +34,7 @@ import {
   validateAndCoerceCustomFields,
 } from "@/lib/crm/phase3";
 import type { CrmTask } from "@/lib/crm/phase3-types";
+import type { CrmDealPickerItem } from "@/lib/crm/task-helpers";
 import { recordDealActivityCore } from "@/lib/crm/timeline";
 import type { CrmScope } from "@/lib/team-permissions";
 import type {
@@ -1351,6 +1352,98 @@ async function findMatchingContactIdsForDealsSearch(
   return ((res.data ?? []) as Array<Record<string, unknown>>)
     .map((r) => str(r.id))
     .filter((id) => isCrmUuid(id));
+}
+
+export async function searchDealsForPickerCore(
+  supabase: SupabaseClient,
+  userId: string,
+  options?: {
+    q?: string | null;
+    limit?: number;
+    scopeFilter?: { crmScope: CrmScope; actorId: string } | null;
+  },
+): Promise<Array<CrmDealPickerItem & { siteSubmissionId: string | null }>> {
+  const q = options?.q?.trim() ?? "";
+  const limit = Math.min(50, Math.max(1, options?.limit ?? 20));
+
+  const matchingContactIds = q
+    ? await findMatchingContactIdsForDealsSearch(supabase, userId, q)
+    : [];
+  const searchOr = buildDealsSearchOr(q, matchingContactIds);
+
+  let query = supabase
+    .from("crm_deals")
+    .select("id, title, amount, currency, stage_id, contact_id, site_submission_id, created_at, updated_at")
+    .eq("user_id", userId);
+
+  query = applyDealsOwnerAndScope(query, null, options?.scopeFilter);
+  if (searchOr) query = query.or(searchOr);
+
+  const res = await query.order("updated_at", { ascending: false }).limit(limit);
+  if (res.error) throwDbError(res.error.message);
+
+  const rows = (res.data ?? []) as Array<Record<string, unknown>>;
+  if (rows.length === 0) return [];
+
+  const stageIds = [...new Set(rows.map((r) => str(r.stage_id)).filter((id) => isCrmUuid(id)))];
+  const contactIds = [...new Set(rows.map((r) => str(r.contact_id)).filter((id) => isCrmUuid(id)))];
+
+  const [stagesRes, contactsRes] = await Promise.all([
+    stageIds.length > 0
+      ? supabase
+          .from("crm_stages")
+          .select("id, name, color")
+          .eq("user_id", userId)
+          .in("id", stageIds)
+      : Promise.resolve({ data: [], error: null }),
+    contactIds.length > 0
+      ? supabase
+          .from("crm_contacts")
+          .select("id, name, phone, email")
+          .eq("user_id", userId)
+          .in("id", contactIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  const stageMap = new Map<string, { name: string; color: string }>();
+  for (const s of (stagesRes.data ?? []) as Array<Record<string, unknown>>) {
+    stageMap.set(str(s.id), {
+      name: str(s.name),
+      color: str(s.color) || "#71717a",
+    });
+  }
+
+  const contactMap = new Map<string, { name: string | null; phone: string | null; email: string | null }>();
+  for (const c of (contactsRes.data ?? []) as Array<Record<string, unknown>>) {
+    contactMap.set(str(c.id), {
+      name: strOrNull(c.name),
+      phone: strOrNull(c.phone),
+      email: strOrNull(c.email),
+    });
+  }
+
+  return rows.map((r) => {
+    const stageId = str(r.stage_id);
+    const contactId = strOrNull(r.contact_id);
+    const stage = stageMap.get(stageId);
+    const contact = contactId ? contactMap.get(contactId) : undefined;
+    return {
+      id: str(r.id),
+      title: str(r.title) || "Сделка",
+      amount: normalizeAmount(r.amount),
+      currency: normalizeCurrency(r.currency),
+      stageId,
+      stageName: stage?.name ?? "",
+      stageColor: stage?.color ?? "#71717a",
+      contactId,
+      contactName: contact?.name ?? null,
+      contactPhone: contact?.phone ?? null,
+      contactEmail: contact?.email ?? null,
+      createdAt: str(r.created_at),
+      updatedAt: str(r.updated_at) || str(r.created_at),
+      siteSubmissionId: strOrNull(r.site_submission_id),
+    };
+  });
 }
 
 export async function listDealsCore(

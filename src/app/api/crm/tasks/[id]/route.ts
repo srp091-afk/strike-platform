@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 
-import { assertTaskScopeAccess, requireCrmContext } from "@/lib/crm/guard";
+import { assertDealScopeAccess, assertTaskScopeAccess, requireCrmContext } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { isCrmUuid } from "@/lib/crm/normalize";
 import { deleteTaskCore, updateTaskCore } from "@/lib/crm/phase3";
@@ -18,6 +18,17 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     const admin = createSupabaseAdminClient();
     const scopeCheck = await assertTaskScopeAccess(admin, ctx, id);
     if (!scopeCheck) return Response.json({ error: "Задача не найдена." }, { status: 404 });
+
+    const rawDealId =
+      body?.dealId === null
+        ? null
+        : typeof body?.dealId === "string"
+          ? body.dealId.trim() || null
+          : undefined;
+    if (typeof rawDealId === "string") {
+      const dealScope = await assertDealScopeAccess(admin, ctx, rawDealId);
+      if (!dealScope) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
+    }
 
     const task = await updateTaskCore(admin, ctx.userId, id, {
       title: typeof body?.title === "string" ? body.title : undefined,
@@ -40,6 +51,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
           ? null
           : typeof body?.assigneeName === "string"
             ? body.assigneeName
+            : undefined,
+      dealId: rawDealId,
+      contactId:
+        body?.contactId === null
+          ? null
+          : typeof body?.contactId === "string"
+            ? body.contactId
             : undefined,
     });
 

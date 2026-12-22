@@ -387,8 +387,10 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
         ) : tab === "tasks" ? (
           <TasksView
             teamMembers={teamMembers}
+            refreshNonce={refreshNonce}
             onOpenDeal={(dealId) => void openDealById(dealId)}
             onCountsChanged={handleTasksCountsChanged}
+            onTasksMutated={() => setRefreshNonce((n) => n + 1)}
           />
         ) : tab === "analytics" ? (
           <AnalyticsView

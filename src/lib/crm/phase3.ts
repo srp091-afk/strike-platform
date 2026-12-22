@@ -29,6 +29,7 @@ import {
   CRM_TASK_TYPES,
 } from "@/lib/crm/phase3-types";
 import type { CrmScope } from "@/lib/team-permissions";
+import { matchesTaskSearch } from "@/lib/crm/task-helpers";
 import { recordDealActivityCore } from "@/lib/crm/timeline";
 import type { CrmContact, CrmContactWithStats } from "@/lib/crm/types";
 
@@ -449,6 +450,7 @@ export async function listTasksCore(
     contactId?: string | null;
     type?: string | null;
     date?: string | null;
+    q?: string | null;
     limit?: number;
     offset?: number;
     nowMs?: number;
@@ -466,6 +468,7 @@ export async function listTasksCore(
       ? (options.type as CrmTaskType)
       : null;
   const dateFilter = options?.date && /^\d{4}-\d{2}-\d{2}$/.test(options.date) ? options.date : null;
+  const searchQuery = options?.q?.trim() || "";
   const limit = Math.min(MAX_TASKS_LIMIT, Math.max(1, options?.limit ?? DEFAULT_TASKS_LIMIT));
   const offset = Math.max(0, options?.offset ?? 0);
   const scopeFilter =
@@ -524,8 +527,30 @@ export async function listTasksCore(
   if (contactId) openStatsQuery = openStatsQuery.eq("contact_id", contactId);
   if (taskType) openStatsQuery = openStatsQuery.eq("type", taskType);
 
-  const openStatsRes = await openStatsQuery.limit(1000);
+  let completedStatsQuery = supabase
+    .from("crm_tasks")
+    .select("assignee_id, deal_id")
+    .eq("user_id", userId)
+    .not("completed_at", "is", null);
+  if (scopeFilter?.crmScope === "own_only" && actorDealIds.size === 0) {
+    completedStatsQuery = completedStatsQuery.eq("assignee_id", scopeFilter.actorId);
+  } else if (!scopeFilter && assigneeId && isCrmUuid(assigneeId)) {
+    completedStatsQuery = completedStatsQuery.eq("assignee_id", assigneeId);
+  } else if (scopeFilter && assigneeId === scopeFilter.actorId) {
+    completedStatsQuery = completedStatsQuery.eq("assignee_id", assigneeId);
+  } else if (scopeFilter && assigneeId === "unassigned") {
+    completedStatsQuery = completedStatsQuery.is("assignee_id", null);
+  }
+  if (dealId) completedStatsQuery = completedStatsQuery.eq("deal_id", dealId);
+  if (contactId) completedStatsQuery = completedStatsQuery.eq("contact_id", contactId);
+  if (taskType) completedStatsQuery = completedStatsQuery.eq("type", taskType);
+
+  const [openStatsRes, completedStatsRes] = await Promise.all([
+    openStatsQuery.limit(1000),
+    completedStatsQuery.limit(1000),
+  ]);
   if (openStatsRes.error) throwPhase3DbError(openStatsRes.error.message);
+  if (completedStatsRes.error) throwPhase3DbError(completedStatsRes.error.message);
 
   const today = dayBounds(nowDate, 0);
   const tomorrow = dayBounds(nowDate, 1);
@@ -537,6 +562,7 @@ export async function listTasksCore(
     tomorrow: 0,
     week: 0,
     allOpen: 0,
+    completed: 0,
   };
 
   for (const row of (openStatsRes.data ?? []) as Array<Record<string, unknown>>) {
@@ -548,6 +574,11 @@ export async function listTasksCore(
     if (dueMs >= today.startMs && dueMs < today.endMs) counts.today += 1;
     if (dueMs >= tomorrow.startMs && dueMs < tomorrow.endMs) counts.tomorrow += 1;
     if (dueMs >= today.startMs && dueMs < weekEnd) counts.week += 1;
+  }
+
+  for (const row of (completedStatsRes.data ?? []) as Array<Record<string, unknown>>) {
+    if (!taskAllowedByScope(row)) continue;
+    counts.completed = (counts.completed ?? 0) + 1;
   }
 
   let query = supabase
@@ -605,6 +636,18 @@ export async function listTasksCore(
         .lt("due_at", new Date(weekEnd).toISOString());
     }
     query = query.order("due_at", { ascending: true });
+  }
+
+  if (searchQuery) {
+    const res = await query.limit(300);
+    if (res.error) throwPhase3DbError(res.error.message);
+    const rawRows = ((res.data ?? []) as Array<Record<string, unknown>>).filter(taskAllowedByScope);
+    const hydratedAll = await hydrateTaskRelations(supabase, userId, rawRows);
+    const filtered = hydratedAll.filter((task) => matchesTaskSearch(task, searchQuery));
+    const pageTasks = filtered.slice(offset, offset + limit);
+    const hasMore = filtered.length > offset + limit;
+    const nextOffset = hasMore ? offset + limit : null;
+    return { tasks: pageTasks, counts, hasMore, nextOffset };
   }
 
   const res = await query.range(offset, offset + limit);
@@ -736,18 +779,23 @@ export async function updateTaskCore(
     dueAt?: string;
     assigneeId?: string | null;
     assigneeName?: string | null;
+    dealId?: string | null;
+    contactId?: string | null;
   },
 ): Promise<CrmTask | null> {
   if (!isCrmUuid(taskId)) return null;
 
   const existing = await supabase
     .from("crm_tasks")
-    .select("id, deal_id")
+    .select("id, deal_id, contact_id")
     .eq("id", taskId)
     .eq("user_id", userId)
     .maybeSingle();
   if (existing.error) throwPhase3DbError(existing.error.message);
   if (!existing.data) return null;
+
+  const oldDealId = strOrNull((existing.data as Record<string, unknown>).deal_id);
+  let newDealId: string | null = oldDealId;
 
   const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (patch.title !== undefined) {
@@ -770,6 +818,34 @@ export async function updateTaskCore(
   if (patch.assigneeName !== undefined) {
     row.assignee_name = strOrNull(patch.assigneeName)?.slice(0, 120) ?? null;
   }
+  if (patch.dealId !== undefined) {
+    if (patch.dealId && isCrmUuid(patch.dealId)) {
+      const dealRes = await supabase
+        .from("crm_deals")
+        .select("id, contact_id")
+        .eq("id", patch.dealId)
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (dealRes.error) throw new Error(dealRes.error.message);
+      if (!dealRes.data) throw new CrmPhase3Error("Сделка не найдена.", 404);
+      newDealId = patch.dealId;
+      row.deal_id = patch.dealId;
+      if (patch.contactId === undefined) {
+        row.contact_id = strOrNull((dealRes.data as Record<string, unknown>).contact_id);
+      }
+    } else if (patch.dealId === null || patch.dealId === "") {
+      newDealId = null;
+      row.deal_id = null;
+      if (patch.contactId === undefined) {
+        row.contact_id = null;
+      }
+    } else {
+      throw new CrmPhase3Error("Сделка не найдена.", 404);
+    }
+  }
+  if (patch.contactId !== undefined) {
+    row.contact_id = patch.contactId && isCrmUuid(patch.contactId) ? patch.contactId : null;
+  }
 
   const upd = await supabase
     .from("crm_tasks")
@@ -783,8 +859,14 @@ export async function updateTaskCore(
   if (upd.error) throwPhase3DbError(upd.error.message);
   if (!upd.data) return null;
 
-  const dealId = strOrNull((existing.data as Record<string, unknown>).deal_id);
-  if (dealId) await syncDealNextTaskAtCore(supabase, userId, dealId);
+  const syncTargets = new Set<string>();
+  if (oldDealId) syncTargets.add(oldDealId);
+  if (newDealId) syncTargets.add(newDealId);
+  if (syncTargets.size > 0) {
+    await Promise.all(
+      [...syncTargets].map((id) => syncDealNextTaskAtCore(supabase, userId, id)),
+    );
+  }
 
   const hydrated = await hydrateTaskRelations(supabase, userId, [
     upd.data as Record<string, unknown>,

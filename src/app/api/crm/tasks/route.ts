@@ -40,6 +40,7 @@ export async function GET(request: Request) {
       contactId: url.searchParams.get("contactId"),
       type: url.searchParams.get("type"),
       date: url.searchParams.get("date"),
+      q: url.searchParams.get("q"),
       limit: parseLimit(url.searchParams.get("limit"), DEFAULT_TASKS_LIMIT, MAX_TASKS_LIMIT),
       offset: parseOffset(url.searchParams.get("offset")),
       scopeFilter:

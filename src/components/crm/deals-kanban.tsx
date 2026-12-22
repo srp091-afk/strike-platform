@@ -14,8 +14,6 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Globe,
   Lock,
   MapPin,
@@ -29,8 +27,6 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import {
-  useCallback,
-  useEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -64,15 +60,12 @@ export function DealsKanban({
   onMoveDeal,
   onQuickCreateInStage,
 }: DealsKanbanProps) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
   const [visibleLimits, setVisibleLimits] = useState<Record<string, number>>({});
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const columnRefs = useRef<Map<string, HTMLElement>>(new Map());
   const panStateRef = useRef<{ active: boolean; startX: number; scrollLeft: number } | null>(null);
 
   const sensors = useSensors(
@@ -85,42 +78,6 @@ export function DealsKanban({
   const wonStage = pipeline.stages.find((stage) => stage.stageType === "won") ?? null;
   const lostStage = pipeline.stages.find((stage) => stage.stageType === "lost") ?? null;
   const activeDeal = activeDealId ? deals.find((d) => d.id === activeDealId) ?? null : null;
-
-  const updateScrollButtons = useCallback(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    setCanScrollLeft(el.scrollLeft > 4);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
-  }, []);
-
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    updateScrollButtons();
-    const onScroll = () => updateScrollButtons();
-    el.addEventListener("scroll", onScroll, { passive: true });
-    let resizeObserver: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(() => updateScrollButtons());
-      resizeObserver.observe(el);
-    }
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      resizeObserver?.disconnect();
-    };
-  }, [activeStages.length, updateScrollButtons]);
-
-  function scrollByColumns(direction: -1 | 1) {
-    const el = scrollerRef.current;
-    if (!el) return;
-    el.scrollBy({ left: direction * 596, behavior: "smooth" });
-  }
-
-  function jumpToStage(stageId: string) {
-    const col = columnRefs.current.get(stageId);
-    if (!col) return;
-    col.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-  }
 
   function handleBoardWheel(event: ReactWheelEvent<HTMLDivElement>) {
     const el = scrollerRef.current;
@@ -203,8 +160,6 @@ export function DealsKanban({
     }
   }
 
-  const showScrollBar = canScrollLeft || canScrollRight;
-
   return (
     <DndContext
       sensors={sensors}
@@ -212,59 +167,6 @@ export function DealsKanban({
       onDragEnd={handleDragEnd}
       onDragCancel={() => setActiveDealId(null)}
     >
-      {/* Компактная навигация по этапам и кнопки горизонтальной прокрутки сверху */}
-      <div className="mt-3 flex items-center justify-between gap-2">
-        <div className="scrollbar-crm flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5">
-          {activeStages.map((stage) => {
-            const statCount =
-              stageStats[stage.id]?.count ??
-              deals.reduce((acc, d) => (d.stageId === stage.id ? acc + 1 : acc), 0);
-            return (
-              <button
-                key={stage.id}
-                type="button"
-                onClick={() => jumpToStage(stage.id)}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-zinc-200/80 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
-              >
-                <span
-                  className="h-2 w-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: stage.color || "#111113" }}
-                />
-                <span className="max-w-[140px] truncate">
-                  {localizeDefaultCrmLabel(stage.name, locale)}
-                </span>
-                <span className="tabular-nums text-[10.5px] text-zinc-400">{statCount}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {showScrollBar ? (
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              disabled={!canScrollLeft}
-              onClick={() => scrollByColumns(-1)}
-              aria-label={t("crm.deals.scrollLeft")}
-              title={t("crm.deals.scrollLeft")}
-              className="grid h-8 w-8 cursor-pointer place-items-center rounded-xl border border-zinc-200 bg-white text-zinc-700 shadow-2xs transition-colors hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              disabled={!canScrollRight}
-              onClick={() => scrollByColumns(1)}
-              aria-label={t("crm.deals.scrollRight")}
-              title={t("crm.deals.scrollRight")}
-              className="grid h-8 w-8 cursor-pointer place-items-center rounded-xl border border-zinc-200 bg-white text-zinc-700 shadow-2xs transition-colors hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-        ) : null}
-      </div>
-
       {/* Viewport-locked контейнер доски: горизонтальный скролл всегда в поле зрения */}
       <div
         ref={scrollerRef}
@@ -273,7 +175,7 @@ export function DealsKanban({
         onPointerMove={handleBoardPointerMove}
         onPointerUp={handleBoardPointerEnd}
         onPointerCancel={handleBoardPointerEnd}
-        className={`relative mt-2.5 flex h-[calc(100vh-300px)] min-h-[460px] gap-3 overflow-x-auto overflow-y-hidden pb-3 ${
+        className={`relative mt-3 flex h-[calc(100vh-254px)] min-h-[500px] gap-3 overflow-x-auto overflow-y-hidden pb-3 ${
           isPanning ? "cursor-grabbing select-none" : "cursor-default"
         }`}
       >
@@ -292,10 +194,6 @@ export function DealsKanban({
               count={stat.count}
               totalAmount={stat.totalAmount}
               currency={dominantCurrency}
-              onRegisterRef={(node) => {
-                if (node) columnRefs.current.set(stage.id, node);
-                else columnRefs.current.delete(stage.id);
-              }}
               onQuickCreate={() => onQuickCreateInStage(stage.id)}
             >
               {visibleCards.length === 0 ? (
@@ -374,7 +272,6 @@ function KanbanColumn({
   count,
   totalAmount,
   currency,
-  onRegisterRef,
   onQuickCreate,
   children,
 }: {
@@ -382,24 +279,15 @@ function KanbanColumn({
   count: number;
   totalAmount: number;
   currency: string;
-  onRegisterRef: (node: HTMLElement | null) => void;
   onQuickCreate: () => void;
   children: ReactNode;
 }) {
   const { locale, t } = useI18n();
   const { setNodeRef, isOver } = useDroppable({ id: `stage:${stage.id}` });
 
-  const combinedRef = useCallback(
-    (node: HTMLElement | null) => {
-      setNodeRef(node);
-      onRegisterRef(node);
-    },
-    [setNodeRef, onRegisterRef],
-  );
-
   return (
     <section
-      ref={combinedRef}
+      ref={setNodeRef}
       className={`flex h-full w-[288px] shrink-0 flex-col overflow-hidden rounded-2xl border bg-zinc-50/75 transition-colors ${
         isOver ? "border-[#cf0234] bg-rose-50/30" : "border-zinc-200/80"
       }`}

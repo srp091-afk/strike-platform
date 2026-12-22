@@ -1,29 +1,37 @@
 "use client";
 
 import {
+  AlertCircle,
+  ArrowUpRight,
   Briefcase,
   Calendar,
+  CalendarClock,
+  CalendarDays,
   Check,
   ChevronLeft,
   ChevronRight,
   Clock,
   FileText,
+  List,
   ListChecks,
   Loader2,
+  MessageSquare,
+  Pencil,
   Phone,
   Plus,
   Repeat,
+  Search,
+  Tag,
   Trash2,
   Users,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   crmFetch,
   formatMoney,
   formatTaskDueShort,
-  presetDueDate,
   taskTypeLabel,
   toLocalDateTimeInput,
 } from "@/components/crm/crm-api";
@@ -37,7 +45,16 @@ import {
   type CrmTasksPageResult,
   type CrmTeamMember,
 } from "@/lib/crm/phase3-types";
-import { getIntlLocale } from "@/lib/i18n";
+import {
+  filterDealsForTaskPicker,
+  formatAssigneeDisplayName,
+  groupDayTasks,
+  matchesTaskSearch,
+  presetDueDateExtended,
+  type CrmDealPickerItem,
+  type CrmExtendedDuePreset,
+} from "@/lib/crm/task-helpers";
+import { getIntlLocale, localizeDefaultCrmLabel } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/locale-provider";
 
 const BUCKETS: Array<{ id: CrmTaskBucket; key?: keyof CrmTaskCounts }> = [
@@ -46,13 +63,17 @@ const BUCKETS: Array<{ id: CrmTaskBucket; key?: keyof CrmTaskCounts }> = [
   { id: "tomorrow", key: "tomorrow" },
   { id: "week", key: "week" },
   { id: "all", key: "allOpen" },
-  { id: "completed" },
+  { id: "completed", key: "completed" },
 ];
+
+const DUE_PRESETS: CrmExtendedDuePreset[] = ["2h", "today18", "tomorrow10", "3d"];
 
 type TasksViewProps = {
   teamMembers: CrmTeamMember[];
+  refreshNonce?: number;
   onOpenDeal: (dealId: string) => void;
   onCountsChanged?: (counts: CrmTaskCounts) => void;
+  onTasksMutated?: () => void;
 };
 
 function toDayIso(date: Date): string {
@@ -60,13 +81,88 @@ function toDayIso(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+function isSameLocalDay(iso: string, baseMs: number): boolean {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return false;
+  return toDayIso(new Date(ts)) === toDayIso(new Date(baseMs));
+}
+
+function taskTypeTone(type: CrmTaskType): string {
+  switch (type) {
+    case "call":
+      return "bg-sky-50 text-sky-700 ring-sky-200/70";
+    case "meeting":
+      return "bg-violet-50 text-violet-700 ring-violet-200/70";
+    case "proposal":
+      return "bg-amber-50 text-amber-800 ring-amber-200/70";
+    case "follow_up":
+      return "bg-emerald-50 text-emerald-700 ring-emerald-200/70";
+    default:
+      return "bg-zinc-100 text-zinc-700 ring-zinc-200/80";
+  }
+}
+
+function TaskTypeIcon({ type, className = "h-3 w-3" }: { type: CrmTaskType; className?: string }) {
+  switch (type) {
+    case "call":
+      return <Phone className={className} strokeWidth={1.9} aria-hidden="true" />;
+    case "meeting":
+      return <Calendar className={className} strokeWidth={1.9} aria-hidden="true" />;
+    case "proposal":
+      return <FileText className={className} strokeWidth={1.9} aria-hidden="true" />;
+    case "follow_up":
+      return <Repeat className={className} strokeWidth={1.9} aria-hidden="true" />;
+    default:
+      return <MessageSquare className={className} strokeWidth={1.9} aria-hidden="true" />;
+  }
+}
+
 export function TasksView({
   teamMembers,
+  refreshNonce = 0,
   onOpenDeal,
   onCountsChanged,
+  onTasksMutated,
 }: TasksViewProps) {
   const { locale, t } = useI18n();
   const [mode, setMode] = useState<"list" | "day">("list");
+  const [bucket, setBucket] = useState<CrmTaskBucket>("today");
+  const [dayDate, setDayDate] = useState(() => toDayIso(new Date()));
+  const [assigneeId, setAssigneeId] = useState("");
+  const [taskType, setTaskType] = useState("");
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+
+  const [tasks, setTasks] = useState<CrmTask[]>([]);
+  const [dayOverdueTasks, setDayOverdueTasks] = useState<CrmTask[]>([]);
+  const [counts, setCounts] = useState<CrmTaskCounts>({
+    overdue: 0,
+    today: 0,
+    tomorrow: 0,
+    week: 0,
+    allOpen: 0,
+    completed: 0,
+  });
+  const [hasMore, setHasMore] = useState(false);
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState("");
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [localRefreshNonce, setLocalRefreshNonce] = useState(0);
+
+  const [completeTarget, setCompleteTarget] = useState<CrmTask | null>(null);
+  const [editorState, setEditorState] = useState<{ open: boolean; task: CrmTask | null }>({
+    open: false,
+    task: null,
+  });
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(searchInput.trim());
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
 
   const bucketLabel = (id: CrmTaskBucket): string => {
     switch (id) {
@@ -84,52 +180,61 @@ export function TasksView({
         return t("crm.tasks.completed");
     }
   };
-  const [bucket, setBucket] = useState<CrmTaskBucket>("today");
-  const [dayDate, setDayDate] = useState(() => toDayIso(new Date()));
-  const [assigneeId, setAssigneeId] = useState("");
-  const [taskType, setTaskType] = useState("");
 
-  const [tasks, setTasks] = useState<CrmTask[]>([]);
-  const [counts, setCounts] = useState<CrmTaskCounts>({
-    overdue: 0,
-    today: 0,
-    tomorrow: 0,
-    week: 0,
-    allOpen: 0,
-  });
-  const [hasMore, setHasMore] = useState(false);
-  const [nextOffset, setNextOffset] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState("");
-  const [nowMs, setNowMs] = useState<number | null>(null);
-  const [refreshNonce, setRefreshNonce] = useState(0);
-
-  const [completeTarget, setCompleteTarget] = useState<CrmTask | null>(null);
-  const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const presetLabel = useCallback(
+    (preset: CrmExtendedDuePreset): string => {
+      switch (preset) {
+        case "2h":
+          return t("crm.tasks.preset2h");
+        case "today18":
+          return t("crm.tasks.presetToday18");
+        case "tomorrow10":
+          return t("crm.tasks.presetTomorrow10");
+        case "3d":
+          return t("crm.tasks.preset3d");
+      }
+    },
+    [t],
+  );
 
   const buildUrl = useCallback(
-    (offset: number) => {
+    (offset: number, overrideBucket?: CrmTaskBucket, customLimit = 60) => {
       const params = new URLSearchParams();
-      if (mode === "day") {
+      if (overrideBucket) {
+        params.set("bucket", overrideBucket);
+      } else if (mode === "day") {
         params.set("date", dayDate);
       } else {
         params.set("bucket", bucket);
       }
       if (assigneeId) params.set("assigneeId", assigneeId);
       if (taskType) params.set("type", taskType);
-      params.set("limit", "60");
+      if (debouncedQuery) params.set("q", debouncedQuery);
+      params.set("limit", String(customLimit));
       params.set("offset", String(offset));
       return `/api/crm/tasks?${params.toString()}`;
     },
-    [mode, dayDate, bucket, assigneeId, taskType],
+    [mode, dayDate, bucket, assigneeId, taskType, debouncedQuery],
   );
+
+  const todayIso = toDayIso(new Date(nowMs));
+  const combinedRefresh = refreshNonce + localRefreshNonce;
 
   useEffect(() => {
     const controller = new AbortController();
-    void crmFetch<CrmTasksPageResult>(buildUrl(0), { signal: controller.signal })
-      .then((res) => {
+    const shouldFetchOverdue = mode === "day" && dayDate === toDayIso(new Date());
+
+    const mainPromise = crmFetch<CrmTasksPageResult>(buildUrl(0), { signal: controller.signal });
+    const overduePromise = shouldFetchOverdue
+      ? crmFetch<CrmTasksPageResult>(buildUrl(0, "overdue", 50), { signal: controller.signal }).catch(
+          () => null,
+        )
+      : Promise.resolve(null);
+
+    void Promise.all([mainPromise, overduePromise])
+      .then(([res, overdueRes]) => {
         setTasks(res.tasks);
+        setDayOverdueTasks(overdueRes ? overdueRes.tasks : []);
         setCounts(res.counts);
         setHasMore(res.hasMore);
         setNextOffset(res.nextOffset);
@@ -143,8 +248,33 @@ export function TasksView({
         setError(err instanceof Error ? err.message : t("crm.errors.loadTasks"));
         setLoading(false);
       });
+
     return () => controller.abort();
-  }, [buildUrl, refreshNonce, onCountsChanged, t]);
+  }, [buildUrl, mode, dayDate, combinedRefresh, onCountsChanged, t]);
+
+  const visibleTasks = useMemo(
+    () => (searchInput.trim() ? tasks.filter((item) => matchesTaskSearch(item, searchInput)) : tasks),
+    [tasks, searchInput],
+  );
+
+  const visibleOverdueTasks = useMemo(
+    () =>
+      searchInput.trim()
+        ? dayOverdueTasks.filter((item) => matchesTaskSearch(item, searchInput))
+        : dayOverdueTasks,
+    [dayOverdueTasks, searchInput],
+  );
+
+  const groupedDay = useMemo(
+    () => groupDayTasks(visibleTasks, visibleOverdueTasks, dayDate, nowMs),
+    [visibleTasks, visibleOverdueTasks, dayDate, nowMs],
+  );
+
+  const dayTotalCount =
+    groupedDay.overdue.length +
+    groupedDay.morning.length +
+    groupedDay.afternoon.length +
+    groupedDay.evening.length;
 
   async function loadMore() {
     if (nextOffset === null || loadingMore) return;
@@ -162,14 +292,32 @@ export function TasksView({
   }
 
   async function handleDelete(taskId: string) {
-    const prev = tasks;
-    setTasks((curr) => curr.filter((tItem) => tItem.id !== taskId));
+    const prevTasks = tasks;
+    const prevOverdue = dayOverdueTasks;
+    setTasks((curr) => curr.filter((item) => item.id !== taskId));
+    setDayOverdueTasks((curr) => curr.filter((item) => item.id !== taskId));
     try {
       await crmFetch(`/api/crm/tasks/${taskId}`, { method: "DELETE" });
-      setRefreshNonce((n) => n + 1);
+      setLocalRefreshNonce((n) => n + 1);
+      onTasksMutated?.();
     } catch (err) {
-      setTasks(prev);
+      setTasks(prevTasks);
+      setDayOverdueTasks(prevOverdue);
       setError(err instanceof Error ? err.message : t("crm.tasks.errDelete"));
+    }
+  }
+
+  async function handleReschedule(taskId: string, preset: CrmExtendedDuePreset) {
+    const dueIso = presetDueDateExtended(preset).toISOString();
+    try {
+      await crmFetch(`/api/crm/tasks/${taskId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ dueAt: dueIso }),
+      });
+      setLocalRefreshNonce((n) => n + 1);
+      onTasksMutated?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("crm.tasks.errUpdate"));
     }
   }
 
@@ -180,42 +328,95 @@ export function TasksView({
     setDayDate(toDayIso(next));
   }
 
-  return (
-    <div className="mt-5">
-      {/* Панель управления Задачами */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setNewTaskOpen(true)}
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#cf0234] px-3.5 text-[13px] font-medium text-white hover:bg-[#b5022d]"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{t("crm.tasks.newTask")}</span>
-          </button>
+  function resetFilters() {
+    setSearchInput("");
+    setDebouncedQuery("");
+    setAssigneeId("");
+    setTaskType("");
+  }
 
-          {teamMembers.length > 1 ? (
+  const hasActiveFilters = Boolean(searchInput.trim() || assigneeId || taskType);
+
+  const formattedDayTitle = useMemo(() => {
+    const [y, m, d] = dayDate.split("-").map(Number);
+    if (!y || !m || !d) return dayDate;
+    return new Date(y, m - 1, d).toLocaleDateString(getIntlLocale(locale), {
+      weekday: "short",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+  }, [dayDate, locale]);
+
+  const showEmptyState =
+    !loading && (mode === "day" ? dayTotalCount === 0 : visibleTasks.length === 0);
+
+  return (
+    <div className="mt-4">
+      {/* Единый премиальный тулбар раздела «Задачи» */}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="relative min-w-[220px] flex-1">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <input
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder={t("crm.tasks.searchPlaceholder")}
+            className="h-10 w-full rounded-xl border border-zinc-200/90 bg-white pl-9 pr-8 text-[13.5px] text-zinc-950 outline-none transition-colors placeholder:text-zinc-400 hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+          />
+          {searchInput ? (
+            <button
+              type="button"
+              aria-label={t("common.close")}
+              onClick={() => {
+                setSearchInput("");
+                setDebouncedQuery("");
+              }}
+              className="absolute right-2.5 top-1/2 grid h-5 w-5 -translate-y-1/2 cursor-pointer place-items-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+        </label>
+
+        {teamMembers.length > 0 ? (
+          <div className="relative inline-flex shrink-0 items-center">
+            <Users
+              className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-400"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
             <select
               aria-label={t("crm.tasks.assigneeFilter")}
               value={assigneeId}
               onChange={(e) => setAssigneeId(e.target.value)}
-              className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-800 outline-none"
+              className="h-10 max-w-[190px] cursor-pointer rounded-xl border border-zinc-200/90 bg-white pl-9 pr-3 text-[13px] font-medium text-zinc-800 outline-none transition-colors hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
             >
               <option value="">{t("crm.filters.allManagers")}</option>
               <option value="unassigned">{t("crm.deals.unassigned")}</option>
               {teamMembers.map((m) => (
                 <option key={m.userId} value={m.userId}>
-                  {m.name}
+                  {formatAssigneeDisplayName(m.name, teamMembers, m.userId).displayName ?? m.name}
                 </option>
               ))}
             </select>
-          ) : null}
+          </div>
+        ) : null}
 
+        <div className="relative inline-flex shrink-0 items-center">
+          <Tag
+            className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-400"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
           <select
             aria-label={t("crm.tasks.typeFilter")}
             value={taskType}
             onChange={(e) => setTaskType(e.target.value)}
-            className="h-10 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-800 outline-none"
+            className="h-10 max-w-[175px] cursor-pointer rounded-xl border border-zinc-200/90 bg-white pl-9 pr-3 text-[13px] font-medium text-zinc-800 outline-none transition-colors hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
           >
             <option value="">{t("crm.tasks.allTypes")}</option>
             {CRM_TASK_TYPES.map((type) => (
@@ -226,34 +427,65 @@ export function TasksView({
           </select>
         </div>
 
-        <div className="inline-flex rounded-xl bg-zinc-100 p-0.5 text-[13px]">
+        <button
+          type="button"
+          onClick={() => setEditorState({ open: true, task: null })}
+          className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-zinc-800"
+        >
+          <Plus className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+          <span>{t("crm.tasks.newTask")}</span>
+        </button>
+
+        <span
+          className="mx-0.5 hidden h-5 w-px shrink-0 bg-zinc-200/90 sm:block"
+          aria-hidden="true"
+        />
+
+        {/* Премиальный segmented-переключатель Список | День */}
+        <div
+          role="group"
+          aria-label={`${t("crm.tasks.modeList")} / ${t("crm.tasks.modeDay")}`}
+          className="inline-flex h-10 shrink-0 items-center rounded-xl bg-zinc-100/90 p-1 ring-1 ring-inset ring-zinc-200/80"
+        >
           {(
             [
-              ["list", t("crm.tasks.modeList")],
-              ["day", t("crm.tasks.modeDay")],
+              { id: "list", label: t("crm.tasks.modeList"), Icon: List },
+              { id: "day", label: t("crm.tasks.modeDay"), Icon: CalendarDays },
             ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setMode(id)}
-              className={`rounded-[10px] px-3 py-1.5 transition-colors ${
-                mode === id
-                  ? "bg-white font-medium text-zinc-950 shadow-xs"
-                  : "text-zinc-500 hover:text-zinc-900"
-              }`}
-            >
-              <span>{label}</span>
-            </button>
-          ))}
+          ).map(({ id, label, Icon }) => {
+            const active = mode === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={active}
+                title={label}
+                onClick={() => setMode(id)}
+                className={`inline-flex h-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/15 ${
+                  active
+                    ? "bg-white font-medium text-zinc-950 ring-1 ring-zinc-950/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.06),0_1px_1px_rgba(0,0,0,0.04)]"
+                    : "text-zinc-500 hover:bg-white/60 hover:text-zinc-900"
+                }`}
+              >
+                <Icon
+                  className={`h-4 w-4 shrink-0 transition-colors ${
+                    active ? "text-[#D91E48]" : "text-zinc-400"
+                  }`}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span>{label}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Сегменты по срокам (Список) или Календарь дня */}
+      {/* Вкладки периодов со счётчиками (Список) или панель выбора дня (День) */}
       {mode === "list" ? (
-        <div className="mt-4 flex flex-wrap gap-1.5">
+        <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
           {BUCKETS.map((item) => {
-            const count = item.key ? counts[item.key] : null;
+            const count = item.key ? (counts[item.key] ?? 0) : 0;
             const active = bucket === item.id;
             const isOverdue = item.id === "overdue";
 
@@ -262,209 +494,245 @@ export function TasksView({
                 key={item.id}
                 type="button"
                 onClick={() => setBucket(item.id)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
                   active
                     ? isOverdue
                       ? "border-[#cf0234] bg-[#cf0234] text-white"
                       : "border-zinc-900 bg-zinc-900 text-white"
-                    : isOverdue && (count ?? 0) > 0
-                      ? "border-rose-200 bg-rose-50 text-[#cf0234] hover:bg-rose-100"
-                      : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
+                    : isOverdue && count > 0
+                      ? "border-rose-200 bg-rose-50 text-[#cf0234] hover:bg-rose-100/80"
+                      : "border-zinc-200/90 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50"
                 }`}
               >
                 <span>{bucketLabel(item.id)}</span>
-                {count !== null && count > 0 ? (
-                  <span
-                    className={`rounded-full px-1.5 py-0.2 text-[11px] ${
-                      active ? "bg-white/20 text-white" : "bg-zinc-100 text-zinc-700"
-                    }`}
-                  >
-                    {count}
-                  </span>
-                ) : null}
+                <span
+                  className={`inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums leading-none ${
+                    active
+                      ? "bg-white/20 text-white"
+                      : isOverdue && count > 0
+                        ? "bg-rose-100 text-[#cf0234]"
+                        : "bg-zinc-100 text-zinc-600"
+                  }`}
+                >
+                  {count}
+                </span>
               </button>
             );
           })}
         </div>
       ) : (
-        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-200/80 bg-white px-4 py-2.5">
-          <button
-            type="button"
-            onClick={() => shiftDay(-1)}
-            className="grid h-8 w-8 place-items-center rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setDayDate(toDayIso(new Date()))}
-            className="h-8 rounded-lg border border-zinc-200 px-3 text-[12.5px] font-medium text-zinc-800 hover:bg-zinc-50"
-          >
-            <span>{t("crm.tasks.today")}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => shiftDay(1)}
-            className="grid h-8 w-8 place-items-center rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200/90 bg-white px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="Previous day"
+              onClick={() => shiftDay(-1)}
+              className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-zinc-200 text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-950"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setDayDate(todayIso)}
+              className={`h-8 cursor-pointer rounded-lg border px-3 text-[12.5px] font-medium transition-colors ${
+                dayDate === todayIso
+                  ? "border-zinc-900 bg-zinc-900 text-white"
+                  : "border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50"
+              }`}
+            >
+              <span>{t("crm.tasks.today")}</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Next day"
+              onClick={() => shiftDay(1)}
+              className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-zinc-200 text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-950"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+            <span className="ml-2 text-[14px] font-semibold capitalize text-zinc-900">
+              {formattedDayTitle}
+            </span>
+          </div>
+
           <input
             type="date"
             value={dayDate}
             onChange={(e) => e.target.value && setDayDate(e.target.value)}
-            className="ml-auto h-8 rounded-lg border border-zinc-200 px-2.5 text-[12.5px] outline-none"
+            className="h-8 cursor-pointer rounded-lg border border-zinc-200/90 bg-white px-2.5 text-[12.5px] text-zinc-800 outline-none transition-colors hover:border-zinc-300 focus:border-zinc-400"
           />
         </div>
       )}
 
-      {error ? <p className="mt-4 text-sm text-[#cf0234]">{error}</p> : null}
+      {error ? (
+        <div className="mt-3.5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[13px] text-[#cf0234]">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      ) : null}
 
       {loading && tasks.length === 0 ? (
-        <div className="mt-8 flex items-center gap-2 text-sm text-zinc-500">
+        <div className="mt-8 flex items-center justify-center gap-2 py-10 text-sm text-zinc-500">
           <Loader2 className="h-4 w-4 animate-spin" />
           <span>{t("common.loading")}</span>
         </div>
       ) : null}
 
-      {!loading && tasks.length === 0 ? (
-        <div className="mt-5 rounded-2xl border border-dashed border-zinc-200 bg-white px-6 py-16 text-center">
-          <ListChecks className="mx-auto h-5 w-5 text-zinc-400" />
-          <p className="mt-3 text-sm text-zinc-500">
+      {showEmptyState ? (
+        <div className="mt-5 flex flex-col items-center justify-center rounded-2xl border border-zinc-200/80 bg-white px-6 py-16 text-center">
+          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-zinc-100 text-zinc-500">
+            <ListChecks className="h-6 w-6" strokeWidth={1.6} aria-hidden="true" />
+          </div>
+          <h3 className="mt-4 text-[15px] font-semibold text-zinc-950">
             <span>
-              {mode === "day" ? t("crm.tasks.emptyDay") : t("crm.tasks.empty")}
+              {hasActiveFilters
+                ? t("crm.tasks.emptySearch")
+                : mode === "day"
+                  ? t("crm.tasks.emptyDay")
+                  : t("crm.tasks.empty")}
             </span>
+          </h3>
+          <p className="mt-1.5 max-w-[380px] text-[13px] text-zinc-500">
+            <span>{t("crm.tasks.emptyHint")}</span>
           </p>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+            {hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3.5 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50"
+              >
+                <span>{t("crm.tasks.resetFilters")}</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setEditorState({ open: true, task: null })}
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 text-[13px] font-medium text-white hover:bg-zinc-800"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{t("crm.tasks.newTask")}</span>
+            </button>
+          </div>
         </div>
       ) : null}
 
-      {tasks.length > 0 ? (
+      {/* Вид «Список» */}
+      {mode === "list" && visibleTasks.length > 0 ? (
         <div className="mt-4 space-y-2">
-          {tasks.map((task) => {
-            const isCompleted = Boolean(task.completedAt);
-            const isOverdue =
-              !isCompleted && nowMs !== null && Date.parse(task.dueAt) < nowMs;
+          {visibleTasks.map((task) => (
+            <TaskRow
+              key={task.id}
+              task={task}
+              mode="list"
+              nowMs={nowMs}
+              teamMembers={teamMembers}
+              presetLabel={presetLabel}
+              onComplete={() => setCompleteTarget(task)}
+              onEdit={() => setEditorState({ open: true, task })}
+              onOpenDeal={onOpenDeal}
+              onReschedule={(preset) => void handleReschedule(task.id, preset)}
+              onDelete={() => void handleDelete(task.id)}
+            />
+          ))}
+        </div>
+      ) : null}
 
-            return (
-              <div
-                key={task.id}
-                className={`group flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white px-4 py-3 transition-colors ${
-                  isOverdue ? "border-rose-200/90" : "border-zinc-200/80"
-                }`}
-              >
-                <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <button
-                    type="button"
-                    disabled={isCompleted}
-                    aria-label={t("crm.tasks.completeTitle")}
-                    onClick={() => setCompleteTarget(task)}
-                    className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border transition-colors ${
-                      isCompleted
-                        ? "border-emerald-600 bg-emerald-600 text-white"
-                        : isOverdue
-                          ? "border-[#cf0234] hover:bg-rose-50"
-                          : "border-zinc-300 hover:border-zinc-500"
+      {/* Вид «День» с группировкой Просроченные / Утро / День / Вечер */}
+      {mode === "day" && dayTotalCount > 0 ? (
+        <div className="mt-4 space-y-5">
+          {(
+            [
+              {
+                id: "overdue",
+                label: t("crm.tasks.overdue"),
+                sub: "",
+                items: groupedDay.overdue,
+                tone: "danger" as const,
+              },
+              {
+                id: "morning",
+                label: t("crm.tasks.dayMorning"),
+                sub: "00:00 – 12:00",
+                items: groupedDay.morning,
+                tone: "neutral" as const,
+              },
+              {
+                id: "afternoon",
+                label: t("crm.tasks.dayAfternoon"),
+                sub: "12:00 – 17:00",
+                items: groupedDay.afternoon,
+                tone: "neutral" as const,
+              },
+              {
+                id: "evening",
+                label: t("crm.tasks.dayEvening"),
+                sub: "17:00 – 24:00",
+                items: groupedDay.evening,
+                tone: "neutral" as const,
+              },
+            ] as const
+          )
+            .filter((section) => section.items.length > 0)
+            .map((section) => (
+              <section key={section.id}>
+                <div className="mb-2 flex items-center gap-2 px-1">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      section.tone === "danger" ? "bg-[#cf0234]" : "bg-zinc-300"
+                    }`}
+                  />
+                  <h3
+                    className={`text-[12.5px] font-semibold uppercase tracking-wider ${
+                      section.tone === "danger" ? "text-[#cf0234]" : "text-zinc-600"
                     }`}
                   >
-                    {isCompleted ? <Check className="h-3 w-3" /> : null}
-                  </button>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] font-medium text-zinc-600">
-                        <TaskTypeIcon type={task.type} />
-                        <span>{taskTypeLabel(task.type, locale)}</span>
-                      </span>
-                      <p
-                        className={`text-[14px] font-medium ${
-                          isCompleted ? "text-zinc-400 line-through" : "text-zinc-950"
-                        }`}
-                      >
-                        <span>{task.title}</span>
-                      </p>
-                    </div>
-
-                    {task.resultNote ? (
-                      <p className="mt-1 text-[12.5px] text-zinc-500">
-                        <span>{t("crm.tasks.resultPrefix", { note: task.resultNote })}</span>
-                      </p>
-                    ) : null}
-
-                    <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[12px] text-zinc-500">
-                      {task.dealId && task.dealTitle ? (
-                        <button
-                          type="button"
-                          onClick={() => onOpenDeal(task.dealId!)}
-                          className="inline-flex items-center gap-1 font-medium text-zinc-800 hover:text-[#cf0234]"
-                        >
-                          <Briefcase className="h-3 w-3 text-zinc-400" />
-                          <span>{task.dealTitle}</span>
-                          {task.dealAmount && task.dealAmount > 0 ? (
-                            <span className="text-zinc-400">
-                              · {formatMoney(task.dealAmount, task.dealCurrency ?? "USD")}
-                            </span>
-                          ) : null}
-                        </button>
-                      ) : null}
-                      {task.contactName ? (
-                        <span>
-                          {task.contactName}
-                          {task.contactPhone ? ` (${task.contactPhone})` : ""}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-3">
-                  {task.assigneeName ? (
-                    <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11.5px] font-medium text-zinc-700">
-                      {task.assigneeName}
+                    {section.label}
+                  </h3>
+                  {section.sub ? (
+                    <span className="text-[11.5px] tabular-nums text-zinc-400">
+                      {section.sub}
                     </span>
                   ) : null}
-
                   <span
-                    className={`inline-flex items-center gap-1 text-[12.5px] font-medium ${
-                      isOverdue
-                        ? "text-[#cf0234]"
-                        : isCompleted
-                          ? "text-zinc-400"
-                          : "text-zinc-700"
+                    className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums ${
+                      section.tone === "danger"
+                        ? "bg-rose-100 text-[#cf0234]"
+                        : "bg-zinc-100 text-zinc-600"
                     }`}
                   >
-                    <Clock className="h-3.5 w-3.5" />
-                    <span>
-                      {mode === "day"
-                        ? new Date(task.dueAt).toLocaleTimeString(getIntlLocale(locale), {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })
-                        : formatTaskDueShort(task.dueAt, nowMs, locale)}
-                    </span>
+                    {section.items.length}
                   </span>
-
-                  <button
-                    type="button"
-                    aria-label={t("common.delete")}
-                    onClick={() => void handleDelete(task.id)}
-                    className="text-zinc-300 opacity-0 transition-opacity hover:text-[#cf0234] group-hover:opacity-100"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
                 </div>
-              </div>
-            );
-          })}
+                <div className="space-y-2">
+                  {section.items.map((task) => (
+                    <TaskRow
+                      key={task.id}
+                      task={task}
+                      mode="day"
+                      nowMs={nowMs}
+                      teamMembers={teamMembers}
+                      presetLabel={presetLabel}
+                      onComplete={() => setCompleteTarget(task)}
+                      onEdit={() => setEditorState({ open: true, task })}
+                      onOpenDeal={onOpenDeal}
+                      onReschedule={(preset) => void handleReschedule(task.id, preset)}
+                      onDelete={() => void handleDelete(task.id)}
+                    />
+                  ))}
+                </div>
+              </section>
+            ))}
         </div>
       ) : null}
 
-      {hasMore && nextOffset !== null ? (
+      {mode === "list" && hasMore && nextOffset !== null ? (
         <div className="mt-4 flex justify-center">
           <button
             type="button"
             disabled={loadingMore}
             onClick={() => void loadMore()}
-            className="inline-flex h-9 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50"
+            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50"
           >
             {loadingMore ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             <span>{loadingMore ? t("common.loading") : t("crm.deals.loadMore")}</span>
@@ -479,18 +747,22 @@ export function TasksView({
           onClose={() => setCompleteTarget(null)}
           onCompleted={() => {
             setCompleteTarget(null);
-            setRefreshNonce((n) => n + 1);
+            setLocalRefreshNonce((n) => n + 1);
+            onTasksMutated?.();
           }}
         />
       ) : null}
 
-      {newTaskOpen ? (
-        <NewTaskModal
+      {editorState.open ? (
+        <TaskEditorModal
+          task={editorState.task}
           teamMembers={teamMembers}
-          onClose={() => setNewTaskOpen(false)}
-          onCreated={() => {
-            setNewTaskOpen(false);
-            setRefreshNonce((n) => n + 1);
+          presetLabel={presetLabel}
+          onClose={() => setEditorState({ open: false, task: null })}
+          onSaved={() => {
+            setEditorState({ open: false, task: null });
+            setLocalRefreshNonce((n) => n + 1);
+            onTasksMutated?.();
           }}
         />
       ) : null}
@@ -498,37 +770,494 @@ export function TasksView({
   );
 }
 
-function TaskTypeIcon({ type }: { type: CrmTaskType }) {
-  switch (type) {
-    case "call":
-      return <Phone className="h-3 w-3" />;
-    case "meeting":
-      return <Users className="h-3 w-3" />;
-    case "proposal":
-      return <FileText className="h-3 w-3" />;
-    case "follow_up":
-      return <Repeat className="h-3 w-3" />;
-    default:
-      return <Calendar className="h-3 w-3" />;
-  }
-}
-
-function NewTaskModal({
+function TaskRow({
+  task,
+  mode,
+  nowMs,
   teamMembers,
-  onClose,
-  onCreated,
+  presetLabel,
+  onComplete,
+  onEdit,
+  onOpenDeal,
+  onReschedule,
+  onDelete,
 }: {
+  task: CrmTask;
+  mode: "list" | "day";
+  nowMs: number;
   teamMembers: CrmTeamMember[];
-  onClose: () => void;
-  onCreated: () => void;
+  presetLabel: (preset: CrmExtendedDuePreset) => string;
+  onComplete: () => void;
+  onEdit: () => void;
+  onOpenDeal: (dealId: string) => void;
+  onReschedule: (preset: CrmExtendedDuePreset) => void;
+  onDelete: () => void;
 }) {
   const { locale, t } = useI18n();
-  const [type, setType] = useState<CrmTaskType>("call");
-  const [title, setTitle] = useState("");
-  const [dueLocal, setDueLocal] = useState(() =>
-    toLocalDateTimeInput(presetDueDate("2h")),
+  const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  const rescheduleRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!rescheduleOpen) return;
+    function onClickOutside(event: MouseEvent) {
+      if (rescheduleRef.current && !rescheduleRef.current.contains(event.target as Node)) {
+        setRescheduleOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onClickOutside);
+    return () => document.removeEventListener("mousedown", onClickOutside);
+  }, [rescheduleOpen]);
+
+  const isCompleted = Boolean(task.completedAt);
+  const dueMs = Date.parse(task.dueAt);
+  const isOverdue = !isCompleted && Number.isFinite(dueMs) && dueMs < nowMs;
+  const isDueToday = !isCompleted && !isOverdue && isSameLocalDay(task.dueAt, nowMs);
+  const assignee = formatAssigneeDisplayName(task.assigneeName, teamMembers, task.assigneeId);
+
+  const dueDisplay =
+    mode === "day" && !isOverdue
+      ? new Date(task.dueAt).toLocaleTimeString(getIntlLocale(locale), {
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : formatTaskDueShort(task.dueAt, nowMs, locale);
+
+  return (
+    <div
+      className={`group flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white px-4 py-3 transition-all ${
+        isOverdue
+          ? "border-rose-200/90 hover:border-rose-300"
+          : "border-zinc-200/80 hover:border-zinc-300 hover:shadow-[0_2px_8px_rgba(0,0,0,0.03)]"
+      }`}
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <button
+          type="button"
+          disabled={isCompleted}
+          aria-label={t("crm.tasks.completeTitle")}
+          onClick={onComplete}
+          className={`mt-0.5 grid h-5 w-5 shrink-0 cursor-pointer place-items-center rounded-full border transition-colors disabled:cursor-default ${
+            isCompleted
+              ? "border-emerald-600 bg-emerald-600 text-white"
+              : isOverdue
+                ? "border-[#cf0234] hover:bg-rose-50"
+                : "border-zinc-300 hover:border-zinc-900 hover:bg-zinc-50"
+          }`}
+        >
+          {isCompleted ? <Check className="h-3 w-3" strokeWidth={2.5} /> : null}
+        </button>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${taskTypeTone(task.type)}`}
+            >
+              <TaskTypeIcon type={task.type} />
+              <span>{taskTypeLabel(task.type, locale)}</span>
+            </span>
+            <p
+              className={`min-w-0 text-[14px] font-medium ${
+                isCompleted ? "text-zinc-400 line-through" : "text-zinc-950"
+              }`}
+            >
+              <span>{task.title}</span>
+            </p>
+          </div>
+
+          {task.resultNote ? (
+            <p className="mt-1 text-[12.5px] text-zinc-500">
+              <span>{t("crm.tasks.resultPrefix", { note: task.resultNote })}</span>
+            </p>
+          ) : null}
+
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
+            {task.dealId && task.dealTitle ? (
+              <button
+                type="button"
+                onClick={() => onOpenDeal(task.dealId!)}
+                className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50/80 px-2.5 py-1 text-left transition-colors hover:border-zinc-300 hover:bg-white"
+              >
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: task.stageColor || "#71717a" }}
+                />
+                <span className="truncate font-medium text-zinc-900">{task.dealTitle}</span>
+                {task.stageName ? (
+                  <span className="hidden shrink-0 text-zinc-400 sm:inline">
+                    · {localizeDefaultCrmLabel(task.stageName, locale)}
+                  </span>
+                ) : null}
+                {task.dealAmount && task.dealAmount > 0 ? (
+                  <span className="hidden shrink-0 tabular-nums text-zinc-500 md:inline">
+                    · {formatMoney(task.dealAmount, task.dealCurrency ?? "USD")}
+                  </span>
+                ) : null}
+                {task.contactName || task.contactPhone ? (
+                  <span className="truncate text-zinc-500">
+                    · {[task.contactName, task.contactPhone].filter(Boolean).join(" ")}
+                  </span>
+                ) : null}
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-zinc-100/80 px-2 py-0.5 text-[11.5px] text-zinc-400">
+                <Briefcase className="h-3 w-3" aria-hidden="true" />
+                <span>{t("crm.tasks.noDeal")}</span>
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        {assignee.displayName ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/80 bg-zinc-50 py-0.5 pl-0.5 pr-2.5 text-[11.5px] font-medium text-zinc-700">
+            <span className="grid h-5 w-5 place-items-center rounded-full bg-zinc-200/90 text-[9.5px] font-semibold text-zinc-700">
+              {assignee.initials}
+            </span>
+            <span className="max-w-[110px] truncate">{assignee.displayName}</span>
+          </span>
+        ) : null}
+
+        <span
+          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-medium tabular-nums ${
+            isOverdue
+              ? "bg-rose-50 text-[#cf0234] ring-1 ring-inset ring-rose-200/80"
+              : isDueToday
+                ? "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200/80"
+                : isCompleted
+                  ? "bg-zinc-50 text-zinc-400"
+                  : "bg-zinc-50 text-zinc-700 ring-1 ring-inset ring-zinc-200/70"
+          }`}
+        >
+          <Clock className="h-3 w-3" aria-hidden="true" />
+          <span>{dueDisplay}</span>
+        </span>
+
+        {/* Быстрые действия по наведению */}
+        <div className="flex items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100">
+          {!isCompleted ? (
+            <div ref={rescheduleRef} className="relative">
+              <button
+                type="button"
+                title={t("crm.tasks.rescheduleAction")}
+                aria-label={t("crm.tasks.rescheduleAction")}
+                onClick={() => setRescheduleOpen((prev) => !prev)}
+                className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+              >
+                <CalendarClock className="h-3.5 w-3.5" />
+              </button>
+              {rescheduleOpen ? (
+                <div className="absolute right-0 z-30 mt-1 w-44 rounded-xl border border-zinc-200 bg-white p-1 shadow-xl">
+                  {DUE_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        setRescheduleOpen(false);
+                        onReschedule(preset);
+                      }}
+                      className="flex w-full cursor-pointer items-center rounded-lg px-2.5 py-1.5 text-left text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950"
+                    >
+                      {presetLabel(preset)}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <button
+            type="button"
+            title={t("crm.tasks.editAction")}
+            aria-label={t("crm.tasks.editAction")}
+            onClick={onEdit}
+            className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+
+          {task.dealId ? (
+            <button
+              type="button"
+              title={t("crm.tasks.openDeal")}
+              aria-label={t("crm.tasks.openDeal")}
+              onClick={() => onOpenDeal(task.dealId!)}
+              className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+            >
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            title={t("common.delete")}
+            aria-label={t("common.delete")}
+            onClick={onDelete}
+            className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-rose-50 hover:text-[#cf0234]"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
   );
-  const [assigneeId, setAssigneeId] = useState(teamMembers[0]?.userId ?? "");
+}
+
+function DealCombobox({
+  selectedDeal,
+  onSelect,
+}: {
+  selectedDeal: CrmDealPickerItem | null;
+  onSelect: (deal: CrmDealPickerItem | null) => void;
+}) {
+  const { locale, t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [options, setOptions] = useState<CrmDealPickerItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [fetchedOnce, setFetchedOnce] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onOutside(event: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onOutside);
+    return () => document.removeEventListener("mousedown", onOutside);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open && fetchedOnce) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      const params = new URLSearchParams({ picker: "1", limit: "20" });
+      if (query.trim()) params.set("q", query.trim());
+      void crmFetch<{ deals: CrmDealPickerItem[] }>(`/api/crm/deals?${params.toString()}`, {
+        signal: controller.signal,
+      })
+        .then((res) => {
+          setOptions(Array.isArray(res.deals) ? res.deals : []);
+          setFetchedOnce(true);
+          setLoading(false);
+        })
+        .catch((err) => {
+          if ((err as { name?: string }).name === "AbortError") return;
+          setLoading(false);
+        });
+    }, query.trim() ? 180 : 0);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, query, fetchedOnce]);
+
+  const filteredOptions = useMemo(
+    () => filterDealsForTaskPicker(options, query, 20),
+    [options, query],
+  );
+
+  return (
+    <div ref={containerRef} className="relative">
+      {selectedDeal && !open ? (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/90 bg-zinc-50/70 px-3 py-2.5">
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
+          >
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-full"
+              style={{ backgroundColor: selectedDeal.stageColor || "#71717a" }}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[13.5px] font-medium text-zinc-950">
+                {selectedDeal.title}
+              </p>
+              <p className="truncate text-[12px] text-zinc-500">
+                {[
+                  selectedDeal.stageName
+                    ? localizeDefaultCrmLabel(selectedDeal.stageName, locale)
+                    : null,
+                  selectedDeal.contactName,
+                  selectedDeal.contactPhone,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || t("crm.tasks.changeDeal")}
+              </p>
+            </div>
+          </button>
+          <button
+            type="button"
+            title={t("crm.tasks.clearDeal")}
+            aria-label={t("crm.tasks.clearDeal")}
+            onClick={() => {
+              onSelect(null);
+              setQuery("");
+            }}
+            className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-lg text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-900"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : (
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <input
+            value={query}
+            onFocus={() => setOpen(true)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              if (!open) setOpen(true);
+            }}
+            placeholder={t("crm.tasks.dealSearchPlaceholder")}
+            className="h-10 w-full rounded-xl border border-zinc-200/90 bg-white pl-9 pr-8 text-[13px] text-zinc-950 outline-none transition-colors placeholder:text-zinc-400 hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+          />
+          {loading ? (
+            <Loader2 className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-zinc-400" />
+          ) : query ? (
+            <button
+              type="button"
+              aria-label={t("common.close")}
+              onClick={() => setQuery("")}
+              className="absolute right-2.5 top-1/2 grid h-5 w-5 -translate-y-1/2 cursor-pointer place-items-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+        </div>
+      )}
+
+      {selectedDeal && !open ? (
+        <p className="mt-1 text-[11.5px] text-zinc-400">{t("crm.tasks.dealSelectedHint")}</p>
+      ) : null}
+
+      {open ? (
+        <div className="absolute inset-x-0 z-40 mt-1.5 max-h-[260px] overflow-y-auto rounded-xl border border-zinc-200 bg-white p-1.5 shadow-2xl">
+          <button
+            type="button"
+            onClick={() => {
+              onSelect(null);
+              setQuery("");
+              setOpen(false);
+            }}
+            className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors ${
+              !selectedDeal
+                ? "bg-zinc-100 font-medium text-zinc-950"
+                : "text-zinc-600 hover:bg-zinc-50 hover:text-zinc-950"
+            }`}
+          >
+            <Briefcase className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            <span>{t("crm.tasks.noDealOption")}</span>
+          </button>
+
+          <div className="my-1 border-t border-zinc-100" />
+
+          {filteredOptions.length === 0 && !loading ? (
+            <p className="px-2.5 py-3 text-center text-[12.5px] text-zinc-400">
+              {t("crm.tasks.noDealsFound")}
+            </p>
+          ) : (
+            filteredOptions.map((deal) => {
+              const isSelected = selectedDeal?.id === deal.id;
+              return (
+                <button
+                  key={deal.id}
+                  type="button"
+                  onClick={() => {
+                    onSelect(deal);
+                    setQuery("");
+                    setOpen(false);
+                  }}
+                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                    isSelected
+                      ? "bg-zinc-100 text-zinc-950"
+                      : "hover:bg-zinc-50"
+                  }`}
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: deal.stageColor || "#71717a" }}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13px] font-medium text-zinc-900">
+                        {deal.title}
+                      </p>
+                      <p className="truncate text-[11.5px] text-zinc-500">
+                        {[deal.contactName, deal.contactPhone, deal.contactEmail]
+                          .filter(Boolean)
+                          .join(" · ") || localizeDefaultCrmLabel(deal.stageName, locale)}
+                      </p>
+                    </div>
+                  </div>
+                  {deal.stageName ? (
+                    <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-[10.5px] font-medium text-zinc-600">
+                      {localizeDefaultCrmLabel(deal.stageName, locale)}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function TaskEditorModal({
+  task,
+  teamMembers,
+  presetLabel,
+  onClose,
+  onSaved,
+}: {
+  task: CrmTask | null;
+  teamMembers: CrmTeamMember[];
+  presetLabel: (preset: CrmExtendedDuePreset) => string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { locale, t } = useI18n();
+  const isEdit = Boolean(task);
+
+  const [selectedDeal, setSelectedDeal] = useState<CrmDealPickerItem | null>(() => {
+    if (!task?.dealId || !task.dealTitle) return null;
+    return {
+      id: task.dealId,
+      title: task.dealTitle,
+      amount: task.dealAmount ?? 0,
+      currency: task.dealCurrency ?? "USD",
+      stageId: "",
+      stageName: task.stageName ?? "",
+      stageColor: task.stageColor ?? "#71717a",
+      contactId: task.contactId,
+      contactName: task.contactName,
+      contactPhone: task.contactPhone,
+      contactEmail: null,
+      createdAt: task.createdAt,
+      updatedAt: task.updatedAt,
+    };
+  });
+  const [type, setType] = useState<CrmTaskType>(task?.type ?? "call");
+  const [title, setTitle] = useState(task?.title ?? "");
+  const [dueLocal, setDueLocal] = useState(() => {
+    if (task?.dueAt) {
+      const parsed = Date.parse(task.dueAt);
+      if (Number.isFinite(parsed)) return toLocalDateTimeInput(new Date(parsed));
+    }
+    return toLocalDateTimeInput(presetDueDateExtended("2h"));
+  });
+  const [assigneeId, setAssigneeId] = useState(task?.assigneeId ?? teamMembers[0]?.userId ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -557,19 +1286,41 @@ function NewTaskModal({
     setError("");
     const assignee = teamMembers.find((m) => m.userId === assigneeId) ?? null;
     try {
-      await crmFetch<{ task: CrmTask }>("/api/crm/tasks", {
-        method: "POST",
-        body: JSON.stringify({
-          type,
-          title: title.trim(),
-          dueAt: new Date(dueMs).toISOString(),
-          assigneeId: assignee?.userId ?? null,
-          assigneeName: assignee?.name ?? null,
-        }),
-      });
-      onCreated();
+      if (isEdit && task) {
+        await crmFetch<{ task: CrmTask }>(`/api/crm/tasks/${task.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            dealId: selectedDeal?.id ?? null,
+            type,
+            title: title.trim(),
+            dueAt: new Date(dueMs).toISOString(),
+            assigneeId: assignee?.userId ?? null,
+            assigneeName: assignee?.name ?? null,
+          }),
+        });
+      } else {
+        await crmFetch<{ task: CrmTask }>("/api/crm/tasks", {
+          method: "POST",
+          body: JSON.stringify({
+            dealId: selectedDeal?.id ?? null,
+            contactId: selectedDeal?.contactId ?? null,
+            type,
+            title: title.trim(),
+            dueAt: new Date(dueMs).toISOString(),
+            assigneeId: assignee?.userId ?? null,
+            assigneeName: assignee?.name ?? null,
+          }),
+        });
+      }
+      onSaved();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("crm.tasks.errCreate"));
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEdit
+            ? t("crm.tasks.errUpdate")
+            : t("crm.tasks.errCreate"),
+      );
     } finally {
       setSaving(false);
     }
@@ -584,99 +1335,145 @@ function NewTaskModal({
         onClick={onClose}
       />
 
-      <div className="studio-ink relative w-full max-w-[460px] rounded-2xl border border-zinc-200 bg-white p-5 text-zinc-950 shadow-2xl">
-        <div className="flex items-center justify-between">
-          <h3 className="text-[17px] font-semibold">
-            <span>{t("crm.tasks.createTitle")}</span>
-          </h3>
+      <div className="studio-ink relative w-full max-w-[520px] rounded-2xl border border-zinc-200 bg-white text-zinc-950 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="grid h-8 w-8 place-items-center rounded-xl bg-zinc-900 text-white">
+              <ListChecks className="h-4 w-4" />
+            </div>
+            <h3 className="text-[16px] font-semibold text-zinc-950">
+              <span>{isEdit ? t("crm.tasks.editTitle") : t("crm.tasks.createTitle")}</span>
+            </h3>
+          </div>
           <button
             type="button"
+            aria-label={t("common.close")}
             onClick={onClose}
-            className="grid h-7 w-7 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-100"
+            className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-3.5">
-          <div className="grid grid-cols-[140px_1fr] gap-2">
-            <select
-              value={type}
-              onChange={(e) => setType(e.target.value as CrmTaskType)}
-              className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
-            >
-              {CRM_TASK_TYPES.map((taskTypeItem) => (
-                <option key={taskTypeItem} value={taskTypeItem}>
-                  {taskTypeLabel(taskTypeItem, locale)}
-                </option>
-              ))}
-            </select>
-            <input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={t("crm.tasks.taskTitlePlaceholder")}
-              className="h-9 rounded-xl border border-zinc-200 px-3 text-[13.5px] outline-none"
-              autoFocus
-            />
+        <form onSubmit={(e) => void handleSubmit(e)}>
+          <div className="space-y-4 px-5 py-4">
+            {/* 1. Привязка к сделке */}
+            <div>
+              <label className="mb-1.5 block text-[12px] font-medium text-zinc-600">
+                <span>{t("crm.tasks.dealLabel")}</span>
+              </label>
+              <DealCombobox selectedDeal={selectedDeal} onSelect={setSelectedDeal} />
+            </div>
+
+            {/* 2. Тип задачи + Что нужно сделать */}
+            <div>
+              <span className="mb-1.5 block text-[12px] font-medium text-zinc-600">
+                {t("crm.tasks.taskTypeLabel")}
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {CRM_TASK_TYPES.map((itemType) => {
+                  const active = type === itemType;
+                  return (
+                    <button
+                      key={itemType}
+                      type="button"
+                      onClick={() => setType(itemType)}
+                      className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors ${
+                        active
+                          ? "border-zinc-900 bg-zinc-900 text-white"
+                          : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50"
+                      }`}
+                    >
+                      <TaskTypeIcon type={itemType} className="h-3.5 w-3.5" />
+                      <span>{taskTypeLabel(itemType, locale)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-[12px] font-medium text-zinc-600">
+                <span>{t("crm.tasks.whatToDoLabel")}</span>
+              </label>
+              <input
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={t("crm.tasks.whatToDoPlaceholder")}
+                className="h-10 w-full rounded-xl border border-zinc-200/90 bg-white px-3 text-[13.5px] text-zinc-950 outline-none transition-colors placeholder:text-zinc-400 hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+                autoFocus
+              />
+            </div>
+
+            {/* 3. Срок с быстрыми пресетами */}
+            <div>
+              <label className="mb-1.5 block text-[12px] font-medium text-zinc-600">
+                <span>{t("crm.tasks.dueDateLabel")}</span>
+              </label>
+              <div className="mb-2 flex flex-wrap gap-1.5">
+                {DUE_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setDueLocal(toLocalDateTimeInput(presetDueDateExtended(preset)))}
+                    className="cursor-pointer rounded-full border border-zinc-200/90 bg-zinc-50 px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-100"
+                  >
+                    <span>{presetLabel(preset)}</span>
+                  </button>
+                ))}
+              </div>
+              <input
+                type="datetime-local"
+                value={dueLocal}
+                onChange={(e) => setDueLocal(e.target.value)}
+                className="h-10 w-full rounded-xl border border-zinc-200/90 bg-white px-3 text-[13px] text-zinc-900 outline-none transition-colors hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+              />
+            </div>
+
+            {/* 4. Ответственный */}
+            <div>
+              <label className="mb-1.5 block text-[12px] font-medium text-zinc-600">
+                <span>{t("crm.tasks.assigneeLabel")}</span>
+              </label>
+              <div className="relative inline-flex w-full items-center">
+                <Users
+                  className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-400"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <select
+                  value={assigneeId}
+                  onChange={(e) => setAssigneeId(e.target.value)}
+                  className="h-10 w-full cursor-pointer rounded-xl border border-zinc-200/90 bg-white pl-9 pr-3 text-[13px] text-zinc-900 outline-none transition-colors hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+                >
+                  <option value="">{t("crm.tasks.noAssignee")}</option>
+                  {teamMembers.map((m) => (
+                    <option key={m.userId} value={m.userId}>
+                      {formatAssigneeDisplayName(m.name, teamMembers, m.userId).displayName ?? m.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {error ? <p className="text-[12.5px] font-medium text-[#cf0234]">{error}</p> : null}
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                ["2h", t("crm.tasks.preset2h")],
-                ["tomorrow10", t("crm.tasks.presetTomorrow10")],
-                ["3d", t("crm.tasks.preset3d")],
-              ] as const
-            ).map(([preset, label]) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => setDueLocal(toLocalDateTimeInput(presetDueDate(preset)))}
-                className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 hover:border-zinc-300"
-              >
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <input
-              type="datetime-local"
-              value={dueLocal}
-              onChange={(e) => setDueLocal(e.target.value)}
-              className="h-9 rounded-xl border border-zinc-200 px-3 text-[12.5px] outline-none"
-            />
-            <select
-              value={assigneeId}
-              onChange={(e) => setAssigneeId(e.target.value)}
-              className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[12.5px] outline-none"
-            >
-              <option value="">{t("crm.tasks.noAssignee")}</option>
-              {teamMembers.map((m) => (
-                <option key={m.userId} value={m.userId}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {error ? <p className="text-[12.5px] font-medium text-[#cf0234]">{error}</p> : null}
-
-          <div className="flex justify-end gap-2 pt-1">
+          <div className="flex items-center justify-end gap-2 border-t border-zinc-100 px-5 py-3.5">
             <button
               type="button"
               onClick={onClose}
-              className="h-9 rounded-xl border border-zinc-200 bg-white px-3.5 text-[13px] font-medium text-zinc-700"
+              className="h-9 cursor-pointer rounded-xl border border-zinc-200 bg-white px-3.5 text-[13px] font-medium text-zinc-700 hover:bg-zinc-50"
             >
               <span>{t("common.cancel")}</span>
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-zinc-900 px-4 text-[13px] font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              <span>{t("common.create")}</span>
+              <span>{isEdit ? t("crm.tasks.saveButton") : t("crm.tasks.createButton")}</span>
             </button>
           </div>
         </form>

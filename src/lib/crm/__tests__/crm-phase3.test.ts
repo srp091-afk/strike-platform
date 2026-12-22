@@ -445,6 +445,63 @@ async function runTests() {
     pass("computes task traffic light (overdue, no_task, scheduled) accurately");
   }
 
+  // 6. Re-linking a task between deals & unlinking syncs next_task_at on both deals
+  {
+    const DEAL_2 = "99999999-9999-4999-8999-999999999999";
+    const { supabase, db } = createPhase3MockSupabase({
+      crm_deals: [
+        {
+          id: DEAL_ID,
+          user_id: USER_ID,
+          stage_id: "s1",
+          contact_id: CONTACT_1,
+          title: "Сделка А",
+          amount: 1000,
+          currency: "EUR",
+          next_task_at: null,
+        },
+        {
+          id: DEAL_2,
+          user_id: USER_ID,
+          stage_id: "s1",
+          contact_id: CONTACT_2,
+          title: "Сделка Б",
+          amount: 2000,
+          currency: "EUR",
+          next_task_at: null,
+        },
+      ],
+      crm_contacts: [
+        { id: CONTACT_1, user_id: USER_ID, name: "Иван", phone: "+421900111222" },
+        { id: CONTACT_2, user_id: USER_ID, name: "Анна", phone: "+421900333444" },
+      ],
+    });
+
+    const task = await createTaskCore(supabase, USER_ID, {
+      dealId: DEAL_ID,
+      type: "call",
+      title: "Позвонить",
+      dueAt: "2026-12-24T10:00:00.000Z",
+    });
+    assert.equal(db.crm_deals[0]!.next_task_at, "2026-12-24T10:00:00.000Z");
+    assert.equal(db.crm_deals[1]!.next_task_at, null);
+
+    // Re-link from DEAL_ID -> DEAL_2
+    const relinked = await updateTaskCore(supabase, USER_ID, task.id, { dealId: DEAL_2 });
+    assert.equal(relinked?.dealId, DEAL_2);
+    assert.equal(relinked?.contactId, CONTACT_2);
+    assert.equal(db.crm_deals[0]!.next_task_at, null);
+    assert.equal(db.crm_deals[1]!.next_task_at, "2026-12-24T10:00:00.000Z");
+
+    // Unlink to null
+    const unlinked = await updateTaskCore(supabase, USER_ID, task.id, { dealId: null });
+    assert.equal(unlinked?.dealId, null);
+    assert.equal(unlinked?.contactId, null);
+    assert.equal(db.crm_deals[1]!.next_task_at, null);
+
+    pass("re-links and unlinks task deal_id/contact_id while syncing next_task_at on both deals");
+  }
+
   console.log(`\nALL ${passed} CRM PHASE 3 TESTS PASSED`);
 }
 

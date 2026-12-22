@@ -9,6 +9,7 @@ import {
   listDealsCore,
   parseLimit,
   parseOffset,
+  searchDealsForPickerCore,
 } from "@/lib/crm/core";
 import { normalizeDealSort } from "@/lib/crm/deal-filters";
 import {
@@ -23,6 +24,30 @@ export async function GET(request: Request) {
   try {
     const ctx = await requireCrmContext();
     const url = new URL(request.url);
+    const scopeFilter =
+      ctx.permissions.crmScope !== "all"
+        ? { crmScope: ctx.permissions.crmScope, actorId: ctx.actorId }
+        : null;
+    const admin = createSupabaseAdminClient();
+
+    if (url.searchParams.get("picker") === "1") {
+      const [pickerDeals, lockedIds] = await Promise.all([
+        searchDealsForPickerCore(admin, ctx.userId, {
+          q: url.searchParams.get("q"),
+          limit: parseLimit(url.searchParams.get("limit"), 20, 50),
+          scopeFilter,
+        }),
+        getLockedSiteSubmissionIds(admin, ctx.userId),
+      ]);
+      const sanitized = pickerDeals.map(({ siteSubmissionId, ...rest }) => {
+        if (siteSubmissionId && lockedIds.has(siteSubmissionId)) {
+          return { ...rest, contactPhone: null, contactEmail: null };
+        }
+        return rest;
+      });
+      return Response.json({ deals: sanitized });
+    }
+
     const viewParam = url.searchParams.get("view");
     const view = viewParam === "list" ? "list" : "kanban";
     const rawStatus = url.searchParams.get("status");
@@ -55,7 +80,6 @@ export async function GET(request: Request) {
         : null;
     const sort = normalizeDealSort(url.searchParams.get("sort"));
 
-    const admin = createSupabaseAdminClient();
     const [result, lockedIds] = await Promise.all([
       listDealsCore(admin, ctx.userId, {
         pipelineId: url.searchParams.get("pipelineId"),
@@ -79,10 +103,7 @@ export async function GET(request: Request) {
             ? parseLimit(url.searchParams.get("limit"), 1000, 1000)
             : parseLimit(url.searchParams.get("limit"), DEFAULT_DEALS_LIMIT, MAX_DEALS_LIMIT),
         offset: parseOffset(url.searchParams.get("offset")),
-        scopeFilter:
-          ctx.permissions.crmScope !== "all"
-            ? { crmScope: ctx.permissions.crmScope, actorId: ctx.actorId }
-            : null,
+        scopeFilter,
       }),
       getLockedSiteSubmissionIds(admin, ctx.userId),
     ]);

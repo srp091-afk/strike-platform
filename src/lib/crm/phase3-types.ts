@@ -55,6 +55,7 @@ export type CrmTaskCounts = {
   tomorrow: number;
   week: number;
   allOpen: number;
+  completed?: number;
 };
 
 export type CrmTasksPageResult = {
