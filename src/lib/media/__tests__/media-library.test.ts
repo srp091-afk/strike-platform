@@ -16,6 +16,11 @@ import {
   type FocalPoint,
   type UserMediaAsset,
 } from "@/lib/media/media-library";
+import {
+  buildSiteAssetStoragePath,
+  SITE_ASSET_LIMITS,
+  validateSiteAssetFile,
+} from "@/lib/sites/site-asset-upload";
 
 function runTests() {
   let passed = 0;
@@ -320,6 +325,145 @@ function runTests() {
     assert.equal(clean400, "Изображение слишком большое (максимум 10 МБ).");
 
     pass("formatMediaErrorMessage produces clear, actionable Russian messages for 413, 415, 401/403, 5xx, and network errors");
+  }
+
+  // 9. 1.jpeg (2.27 MB), image/jpg, gif, and site-asset signed upload validation
+  {
+    const size227Mb = Math.round(2.27 * 1024 * 1024);
+
+    // Media library accepts 1.jpeg at 2.27 MB with image/jpeg and image/jpg, plus gif
+    const jpeg227 = validateMediaFile({ name: "1.jpeg", type: "image/jpeg", size: size227Mb });
+    assert.equal(jpeg227.ok, true);
+    const jpeg227Alt = validateMediaFile({ name: "1.jpeg", type: "image/jpg", size: size227Mb });
+    assert.equal(jpeg227Alt.ok, true);
+    const gifMedia = validateMediaFile({ name: "anim.gif", type: "image/gif", size: 1_500_000 });
+    assert.equal(gifMedia.ok, true);
+    if (gifMedia.ok) {
+      assert.equal(gifMedia.mediaType, "image");
+      assert.equal(gifMedia.mimeType, "image/gif");
+      assert.equal(gifMedia.normalizedExtension, "gif");
+    }
+
+    const mediaTooBigImg = validateMediaFile({
+      name: "oversize.jpeg",
+      type: "image/jpeg",
+      size: MEDIA_MAX_BYTES.image + 1,
+    });
+    assert.equal(mediaTooBigImg.ok, false);
+    if (!mediaTooBigImg.ok) assert.match(mediaTooBigImg.error, /10 МБ/);
+
+    const mediaTooBigVid = validateMediaFile({
+      name: "oversize.mp4",
+      type: "video/mp4",
+      size: MEDIA_MAX_BYTES.video + 1,
+    });
+    assert.equal(mediaTooBigVid.ok, false);
+    if (!mediaTooBigVid.ok) assert.match(mediaTooBigVid.error, /25 МБ/);
+
+    // Site asset validation accepts 1.jpeg (2.27 MB) across all image/hero kinds
+    for (const kind of [
+      "hero_media",
+      "option_image",
+      "match_image",
+      "logo",
+      "consultant_avatar",
+      "gift_cover",
+      "trust_avatar",
+    ]) {
+      const okRes = validateSiteAssetFile({
+        kind,
+        name: "1.jpeg",
+        type: "image/jpeg",
+        size: size227Mb,
+      });
+      assert.equal(okRes.ok, true, `Expected 1.jpeg (2.27 MB) to pass for ${kind}`);
+    }
+
+    // Site asset accepts image/jpg and image/gif
+    const siteGifHero = validateSiteAssetFile({
+      kind: "hero_media",
+      name: "loop.gif",
+      type: "image/gif",
+      size: 1_200_000,
+    });
+    assert.equal(siteGifHero.ok, true);
+
+    const siteGifOption = validateSiteAssetFile({
+      kind: "option_image",
+      name: "card.gif",
+      type: "image/gif",
+      size: 500_000,
+    });
+    assert.equal(siteGifOption.ok, true);
+
+    const siteJpgMime = validateSiteAssetFile({
+      kind: "option_image",
+      name: "1.jpeg",
+      type: "image/jpg",
+      size: size227Mb,
+    });
+    assert.equal(siteJpgMime.ok, true);
+
+    // Site asset rejects files above limits with clear Russian errors
+    const tooBigImg = validateSiteAssetFile({
+      kind: "option_image",
+      name: "huge.jpeg",
+      type: "image/jpeg",
+      size: SITE_ASSET_LIMITS.image + 1,
+    });
+    assert.equal(tooBigImg.ok, false);
+    if (!tooBigImg.ok) assert.match(tooBigImg.error, /10 МБ/);
+
+    const tooBigVid = validateSiteAssetFile({
+      kind: "consultant_video",
+      name: "huge.mp4",
+      type: "video/mp4",
+      size: SITE_ASSET_LIMITS.video + 1,
+    });
+    assert.equal(tooBigVid.ok, false);
+    if (!tooBigVid.ok) assert.match(tooBigVid.error, /25 МБ/);
+
+    const tooBigFile = validateSiteAssetFile({
+      kind: "gift_file",
+      name: "huge.pdf",
+      type: "application/pdf",
+      size: SITE_ASSET_LIMITS.file + 1,
+    });
+    assert.equal(tooBigFile.ok, false);
+    if (!tooBigFile.ok) assert.match(tooBigFile.error, /20 МБ/);
+
+    // Kind/type mismatches rejected
+    assert.equal(
+      validateSiteAssetFile({ kind: "option_image", name: "clip.mp4", type: "video/mp4", size: 500_000 }).ok,
+      false,
+    );
+    assert.equal(
+      validateSiteAssetFile({ kind: "hero_media", name: "doc.pdf", type: "application/pdf", size: 500_000 }).ok,
+      false,
+    );
+
+    // Storage path scoping and traversal safety
+    const userId = "11111111-1111-4111-8111-111111111111";
+    const siteId = "22222222-2222-4222-8222-222222222222";
+    const sitePath = buildSiteAssetStoragePath({
+      userId,
+      siteId,
+      kind: "hero_media",
+      fileName: "../../secret/1.jpeg",
+      normalizedExtension: "jpg",
+      timestamp: 1700000000000,
+      uniqueId: "a1b2c3",
+    });
+    assert.equal(sitePath, `${userId}/${siteId}/hero_media/1700000000000-a1b2c3-1.jpg`);
+    assert.equal(sitePath.includes(".."), false);
+
+    // 413 message does not mention outdated "до 4 МБ" limit
+    const err413Updated = formatMediaErrorMessage(413, "upload");
+    assert.equal(/до 4 МБ/i.test(err413Updated), false);
+    assert.match(err413Updated, /10 МБ/);
+    assert.match(err413Updated, /25 МБ/);
+
+    pass("1.jpeg (2.27 MB), image/jpg, GIF, size limits, kind checks, and site-asset storage path validation pass");
   }
 
   console.log(`\nALL ${passed} MEDIA LIBRARY TESTS PASSED`);

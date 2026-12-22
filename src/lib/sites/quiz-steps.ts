@@ -126,3 +126,37 @@ export function removeStepOption(step: QuizStep, optionId: string): QuizStep | n
   if (nextOptions.length === step.options.length) return null;
   return { ...step, options: nextOptions };
 }
+
+/** Переставляет элемент массива на одну позицию вверх или вниз без мутации исходного массива. */
+export function moveOption<T>(
+  options: readonly T[],
+  index: number,
+  direction: "up" | "down",
+): T[] {
+  const target = direction === "up" ? index - 1 : index + 1;
+  if (
+    !Number.isInteger(index) ||
+    index < 0 ||
+    index >= options.length ||
+    target < 0 ||
+    target >= options.length
+  ) {
+    return [...options];
+  }
+  const next = [...options];
+  [next[index], next[target]] = [next[target]!, next[index]!];
+  return next;
+}
+
+/** Переставляет вариант ответа шага на одну позицию вверх или вниз; возвращает null, если сдвиг невозможен. */
+export function moveStepOption(
+  step: QuizStep,
+  index: number,
+  direction: "up" | "down",
+): QuizStep | null {
+  const nextOptions = moveOption(step.options, index, direction);
+  if (nextOptions.every((item, itemIndex) => item === step.options[itemIndex])) {
+    return null;
+  }
+  return { ...step, options: nextOptions };
+}

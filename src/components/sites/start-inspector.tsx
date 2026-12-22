@@ -14,6 +14,8 @@ import {
   validateMediaFile,
   type UserMediaAsset,
 } from "@/lib/media/media-library";
+import { uploadHeroMediaDirect, uploadSiteAssetDirect } from "@/lib/sites/client-upload";
+import type { SiteAssetKind } from "@/lib/sites/site-asset-upload";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 import { shouldShowDeliveryFields } from "@/lib/sites/thank-you";
 
@@ -185,37 +187,22 @@ export function StartInspector({
     setBgError("");
     setError("");
     try {
-      const body = new FormData();
-      body.set("file", file);
-      body.set("funnelId", siteId);
-      const response = await fetch("/api/media-library/upload", { method: "POST", body });
-      const payload = (await response.json().catch(() => null)) as {
-        url?: string;
-        mediaType?: "image" | "video";
-        asset?: UserMediaAsset | null;
-        migrationPending?: boolean;
-        error?: string;
-      } | null;
-
-      if (!response.ok || !payload?.url) {
-        const message = formatMediaErrorMessage(
-          { status: response.status, serverMessage: payload?.error },
-          "upload",
-        );
-        setBgError(message);
-        appToast.error(message);
+      const result = await uploadHeroMediaDirect({ file, funnelId: siteId });
+      if (!result.ok) {
+        setBgError(result.error);
+        appToast.error(result.error);
         return;
       }
 
       patch({
         media: {
           ...start.media,
-          type: payload.mediaType === "video" ? "video" : "image",
-          url: payload.url,
+          type: result.mediaType === "video" ? "video" : "image",
+          url: result.url,
         },
       });
-      if (payload.migrationPending) setMediaMigrationPending(true);
-      prependMediaAsset(payload.asset);
+      if (result.migrationPending) setMediaMigrationPending(true);
+      prependMediaAsset(result.asset);
       appToast.success("Фон загружен");
     } catch (caughtError) {
       const message = formatMediaErrorMessage(caughtError, "upload");
@@ -600,7 +587,7 @@ function GiftsEditor({
       {gifts.items.map((item) => {
         const coverBusy = busy === `cover-${item.id}`;
         const coverName = resolveCoverFileName(item);
-        const coverAccept = "image/png,image/webp,image/jpeg,image/svg+xml,image/avif";
+        const coverAccept = "image/png,image/webp,image/jpeg,image/gif,image/svg+xml,image/avif";
         return (
           <div key={item.id} className="grid grid-cols-1 min-w-0 gap-2 rounded-xl border border-[#e4e4e7] p-3">
             <StudioSelect ariaLabel="Тип бонуса" value={item.type} onChange={(type) => update(item.id, { type: type as GiftType })} options={[{ value: "file", label: "Файл / PDF" }, { value: "link", label: "Ссылка / Каталог" }, { value: "discount", label: "Скидка / Расчёт" }]} />
@@ -863,27 +850,22 @@ function wrapAccent(value: string, input: HTMLTextAreaElement | null) {
 
 async function upload(
   siteId: string,
-  kind: string,
+  kind: SiteAssetKind,
   file: File,
   setBusy: (value: string) => void,
   setError: (value: string) => void,
   apply: (asset: { url: string; fileName: string; mimeType: string }) => void,
-  key = kind,
+  key: string = kind,
 ) {
   setBusy(key);
   setError("");
   try {
-    const body = new FormData();
-    body.set("file", file);
-    body.set("siteId", siteId);
-    body.set("kind", kind);
-    const response = await fetch("/api/sites/upload-asset", { method: "POST", body });
-    const payload = (await response.json().catch(() => null)) as { url?: string; fileName?: string; mimeType?: string; error?: string } | null;
-    if (!response.ok || !payload?.url || !payload.fileName || !payload.mimeType) {
-      setError(formatMediaErrorMessage({ status: response.status, serverMessage: payload?.error }, "upload"));
+    const result = await uploadSiteAssetDirect({ siteId, kind, file });
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
-    apply({ url: payload.url, fileName: payload.fileName, mimeType: payload.mimeType });
+    apply({ url: result.url, fileName: result.fileName, mimeType: result.mimeType });
   } catch (caughtError) {
     setError(formatMediaErrorMessage(caughtError, "upload"));
   } finally {

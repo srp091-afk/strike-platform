@@ -44,7 +44,7 @@ export const MEDIA_MAX_BYTES: Record<MediaType, number> = {
 };
 
 export const MEDIA_FILE_ACCEPT =
-  ".jpg,.jpeg,.jfif,.png,.webp,.mp4,.webm,image/jpeg,image/png,image/webp,video/mp4,video/webm";
+  ".jpg,.jpeg,.jfif,.png,.webp,.gif,.mp4,.webm,image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm";
 
 export const FOCAL_POINTS: ReadonlyArray<FocalPointMeta> = [
   { id: "top-left", label: "Сверху слева", x: 0, y: 0, objectPosition: "20% 18%" },
@@ -67,7 +67,7 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-
 type MediaExtensionSpec = {
   mediaType: MediaType;
   mimeType: string;
-  normalizedExtension: "jpg" | "png" | "webp" | "mp4" | "webm";
+  normalizedExtension: "jpg" | "png" | "webp" | "gif" | "mp4" | "webm";
   acceptedMimes: readonly string[];
 };
 
@@ -102,6 +102,12 @@ const ALLOWED_MEDIA_EXTENSIONS: Record<string, MediaExtensionSpec> = {
     normalizedExtension: "webp",
     acceptedMimes: ["image/webp"],
   },
+  gif: {
+    mediaType: "image",
+    mimeType: "image/gif",
+    normalizedExtension: "gif",
+    acceptedMimes: ["image/gif"],
+  },
   mp4: {
     mediaType: "video",
     mimeType: "video/mp4",
@@ -116,41 +122,55 @@ const ALLOWED_MEDIA_EXTENSIONS: Record<string, MediaExtensionSpec> = {
   },
 };
 
+const MIME_TO_EXTENSION: Record<string, keyof typeof ALLOWED_MEDIA_EXTENSIONS> = {
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/pjpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+};
+
 export type MediaValidationResult =
   | {
       ok: true;
       mediaType: MediaType;
       mimeType: string;
       extension: string;
-      normalizedExtension: "jpg" | "png" | "webp" | "mp4" | "webm";
+      normalizedExtension: "jpg" | "png" | "webp" | "gif" | "mp4" | "webm";
     }
   | {
       ok: false;
       error: string;
     };
 
-/** Validates background image/video extensions (including .jfif), MIME types, and file size limits. */
+/** Validates background image/video extensions (including .jfif and .gif), MIME types, and file size limits. */
 export function validateMediaFile(input: {
   name: string;
   type?: string | null;
   size: number;
 }): MediaValidationResult {
   const fileName = input.name.trim();
+  const rawMime = (input.type ?? "").split(";")[0]!.trim().toLowerCase();
   const dotIndex = fileName.lastIndexOf(".");
-  const extension = dotIndex >= 0 ? fileName.slice(dotIndex + 1).toLowerCase() : "";
+  let extension = dotIndex >= 0 ? fileName.slice(dotIndex + 1).toLowerCase() : "";
+  if (!extension && rawMime && MIME_TO_EXTENSION[rawMime]) {
+    extension = MIME_TO_EXTENSION[rawMime];
+  }
   const spec = ALLOWED_MEDIA_EXTENSIONS[extension];
   if (!spec) {
     return {
       ok: false,
-      error: "Неподдерживаемый формат. Разрешены JPG, JPEG, JFIF, PNG, WebP, MP4 и WebM.",
+      error: "Неподдерживаемый формат. Разрешены JPG, JPEG, JFIF, PNG, WebP, GIF, MP4 и WebM.",
     };
   }
 
-  const rawMime = (input.type ?? "").split(";")[0]!.trim().toLowerCase();
   if (rawMime && rawMime !== "application/octet-stream" && !spec.acceptedMimes.includes(rawMime)) {
     return {
       ok: false,
-      error: "Тип файла не соответствует расширению. Загрузите JPG, JFIF, PNG, WebP, MP4 или WebM.",
+      error: "Тип файла не соответствует расширению. Загрузите JPG, JFIF, PNG, WebP, GIF, MP4 или WebM.",
     };
   }
 
@@ -196,7 +216,7 @@ export function buildUserMediaStoragePath(input: {
   }
 
   const ext = input.normalizedExtension.trim().toLowerCase();
-  if (!/^(jpg|png|webp|mp4|webm)$/.test(ext)) {
+  if (!/^(jpg|png|webp|gif|mp4|webm)$/.test(ext)) {
     throw new Error("Недопустимое расширение файла для медиатеки.");
   }
 
@@ -369,7 +389,7 @@ export function formatMediaErrorMessage(
       rawText,
     )
   ) {
-    return "Файл слишком большой для загрузки за один запрос (превышен лимит сервера). Сожмите фото или видео, уменьшите разрешение/длительность или выберите файл меньшего размера (рекомендуется до 4 МБ).";
+    return "Файл слишком большой для загрузки за один запрос (превышен лимит сервера). Допустимый размер: до 10 МБ для фото и до 25 МБ для видео. Сожмите файл или выберите файл меньшего размера.";
   }
 
   if (status === 401 || /нужно войти|unauthorized/i.test(rawText)) {
@@ -381,7 +401,7 @@ export function formatMediaErrorMessage(
   }
 
   if (status === 415 || /unsupported media type/i.test(rawText)) {
-    return "Формат файла не поддерживается. Разрешены JPG, JPEG, JFIF, PNG, WebP, MP4 и WebM.";
+    return "Формат файла не поддерживается. Разрешены JPG, JPEG, JFIF, PNG, WebP, GIF, MP4 и WebM.";
   }
 
   if (status === 429 || /rate limit|too many requests|throttl/i.test(rawText)) {
@@ -428,7 +448,7 @@ export function formatMediaErrorMessage(
   }
 
   const fallbackByContext: Record<MediaErrorContext, string> = {
-    upload: "Не удалось загрузить файл. Проверьте формат (JPG, JFIF, PNG, WebP, MP4, WebM) и размер файла.",
+    upload: "Не удалось загрузить файл. Проверьте формат (JPG, JFIF, PNG, WebP, GIF, MP4, WebM) и размер файла.",
     generate: "Не удалось сгенерировать фон. Попробуйте ещё раз.",
     delete: "Не удалось удалить файл из библиотеки.",
     load: "Не удалось загрузить библиотеку фонов.",

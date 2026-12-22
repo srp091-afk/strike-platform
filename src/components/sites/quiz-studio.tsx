@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { ArrowDown, ArrowLeft, ArrowRightLeft, ArrowUp, Ban, BarChart3, Bot, Check, CheckCircle2, Code2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Lock, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Shield, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRightLeft, ArrowUp, Ban, BarChart3, Bot, Check, CheckCircle2, ChevronDown, ChevronUp, Code2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Lock, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Shield, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
 import {
   DndContext,
   DragOverlay,
@@ -58,8 +58,9 @@ import {
   type ContactBenefitsTemplateId,
 } from "@/lib/sites/contact-benefits";
 import { sanitizeMetaPixelId } from "@/lib/sites/custom-code";
+import { uploadSiteAssetDirect } from "@/lib/sites/client-upload";
 import { emptyFooter, MAX_CUSTOM_CODE_LENGTH, MAX_OPTION_DESCRIPTION_LENGTH, MAX_STEP_OPTIONS, MIN_STEP_OPTIONS, newStep, resolveCalculating, stepAllowsMultiple, type AnalyticsConfig, type QuizSchema, type SeoConfig, type ThemeConfig, type ThemePreset } from "@/lib/sites/quiz-schema";
-import { addStepOption, duplicateQuizStep, removeStepOption, reorderQuizSteps } from "@/lib/sites/quiz-steps";
+import { addStepOption, duplicateQuizStep, moveOption, removeStepOption, reorderQuizSteps } from "@/lib/sites/quiz-steps";
 import { stripMarkers } from "@/lib/sites/quiz-polish";
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { THEME_LABEL } from "@/lib/sites/theme";
@@ -1533,6 +1534,11 @@ function StepInspector({ siteId, title, language, preset, nicheHint, accentColor
     if (!nextStep) return;
     onChange(nextStep);
   }
+  function handleMoveOption(index: number, direction: "up" | "down") {
+    const nextOptions = moveOption(step.options, index, direction);
+    if (nextOptions.every((item, itemIndex) => item === step.options[itemIndex])) return;
+    patchOptions(nextOptions);
+  }
   return (
     <div className="grid gap-3">
       <p className="text-sm font-semibold"><span>Вопрос</span></p>
@@ -1632,13 +1638,13 @@ function StepInspector({ siteId, title, language, preset, nicheHint, accentColor
       ) : null}
       {choice ? step.options.map((option, index) => (
         <div key={option.id} className="grid gap-2 rounded-xl border border-[#e4e4e7] p-3">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             <input
               ref={(node) => {
                 if (node) optionInputRefs.current.set(option.id, node);
                 else optionInputRefs.current.delete(option.id);
               }}
-              className={`${field} flex-1`}
+              className={`${field} min-w-0 flex-1`}
               aria-label="Название варианта"
               placeholder={`${dict.optionPlaceholderPrefix} ${index + 1}`}
               value={option.label}
@@ -1646,16 +1652,38 @@ function StepInspector({ siteId, title, language, preset, nicheHint, accentColor
                 patchOptions(step.options.map((item) => item.id === option.id ? { ...item, label: event.target.value } : item));
               }}
             />
-            <button
-              type="button"
-              aria-label="Удалить вариант"
-              title={canDeleteOption ? "Удалить вариант" : `Минимум ${MIN_STEP_OPTIONS} варианта ответа`}
-              disabled={!canDeleteOption || batch !== null || busy === option.id || busy === `ai:${option.id}`}
-              onClick={() => handleRemoveOption(option.id)}
-              className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-lg border border-transparent text-[#71717a] transition hover:border-[#fecaca] hover:bg-[#fef2f2] hover:text-[#cf0234] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-transparent disabled:hover:bg-transparent disabled:hover:text-[#71717a]"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                aria-label="Переместить вариант выше"
+                title={index === 0 ? "Уже первый вариант" : "Переместить выше"}
+                disabled={index === 0 || batch !== null}
+                onClick={() => handleMoveOption(index, "up")}
+                className="grid h-8 w-7 shrink-0 cursor-pointer place-items-center rounded-lg border border-transparent text-[#71717a] transition hover:border-[#e4e4e7] hover:bg-[#f4f4f5] hover:text-[#09090b] disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:border-transparent disabled:hover:bg-transparent disabled:hover:text-[#71717a]"
+              >
+                <ChevronUp className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Переместить вариант ниже"
+                title={index === step.options.length - 1 ? "Уже последний вариант" : "Переместить ниже"}
+                disabled={index === step.options.length - 1 || batch !== null}
+                onClick={() => handleMoveOption(index, "down")}
+                className="grid h-8 w-7 shrink-0 cursor-pointer place-items-center rounded-lg border border-transparent text-[#71717a] transition hover:border-[#e4e4e7] hover:bg-[#f4f4f5] hover:text-[#09090b] disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:border-transparent disabled:hover:bg-transparent disabled:hover:text-[#71717a]"
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Удалить вариант"
+                title={canDeleteOption ? "Удалить вариант" : `Минимум ${MIN_STEP_OPTIONS} варианта ответа`}
+                disabled={!canDeleteOption || batch !== null || busy === option.id || busy === `ai:${option.id}`}
+                onClick={() => handleRemoveOption(option.id)}
+                className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-transparent text-[#71717a] transition hover:border-[#fecaca] hover:bg-[#fef2f2] hover:text-[#cf0234] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-transparent disabled:hover:bg-transparent disabled:hover:text-[#71717a]"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
           {format === "list" ? (
             <label className="grid gap-1 text-xs text-[#52525b]">
@@ -1925,18 +1953,13 @@ async function requestOptionImage(input: { siteId: string; siteTitle: string; ni
 async function uploadOptionImage(siteId: string, file: File, onBusy: (value: boolean) => void, onError: (value: string) => void, onChange: (imageUrl: string) => void) {
   onBusy(true);
   onError("");
-  const body = new FormData();
-  body.set("file", file);
-  body.set("siteId", siteId);
-  body.set("kind", "option_image");
-  const response = await fetch("/api/sites/upload-asset", { method: "POST", body });
-  const payload = (await response.json()) as { url?: string; error?: string };
+  const result = await uploadSiteAssetDirect({ siteId, kind: "option_image", file });
   onBusy(false);
-  if (!response.ok || !payload.url) {
-    onError(payload.error || "Не удалось загрузить картинку.");
+  if (!result.ok) {
+    onError(result.error);
     return;
   }
-  onChange(payload.url);
+  onChange(result.url);
 }
 
 function messengerPatch(lead: QuizSchema["leadScreen"], next: MessengerOption[], language: SiteLanguage): Partial<QuizSchema["leadScreen"]> {

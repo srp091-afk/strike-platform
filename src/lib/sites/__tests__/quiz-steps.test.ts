@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 import { blankQuiz, MAX_OPTION_DESCRIPTION_LENGTH, MAX_STEP_OPTIONS, MIN_STEP_OPTIONS, parseQuizSchema, type QuizStep } from "@/lib/sites/quiz-schema";
-import { addStepOption, duplicateQuizStep, nextUniqueVariableKey, removeStepOption, reorderQuizSteps } from "@/lib/sites/quiz-steps";
+import { addStepOption, duplicateQuizStep, moveOption, moveStepOption, nextUniqueVariableKey, removeStepOption, reorderQuizSteps } from "@/lib/sites/quiz-steps";
 
 function runTests() {
   let passed = 0;
@@ -185,6 +185,76 @@ function runTests() {
     assert.equal(parsedOptions[2]?.description, "");
     assert.equal(parsedOptions[3]?.description, "");
     pass("parseQuizSchema preserves full option descriptions up to 200 chars and clears empty/whitespace values");
+  }
+
+  // 6. moveOption & moveStepOption reorder immutably, handle boundaries, and preserve all option fields
+  {
+    const options = [
+      {
+        id: "opt-1",
+        label: "Эконом",
+        description: "Базовый пакет",
+        imageUrl: "https://cdn.example.com/1.jpg",
+        nextStepId: "step-a",
+        priceImpact: 1000,
+        numericValue: 1,
+      },
+      {
+        id: "opt-2",
+        label: "Стандарт",
+        description: "Оптимальный выбор",
+        imageUrl: "https://cdn.example.com/2.jpg",
+        nextStepId: "step-b",
+        priceImpact: 2500,
+        numericValue: 2,
+      },
+      {
+        id: "opt-3",
+        label: "Премиум",
+        description: "Максимум опций",
+        imageUrl: "https://cdn.example.com/3.jpg",
+        nextStepId: null,
+        priceImpact: 5000,
+        numericValue: 3,
+      },
+    ];
+    const snapshot = options.map((o) => ({ ...o }));
+
+    // Move middle option up
+    const movedUp = moveOption(options, 1, "up");
+    assert.deepEqual(movedUp.map((o) => o.id), ["opt-2", "opt-1", "opt-3"]);
+    assert.deepEqual(options, snapshot, "Original array must not be mutated");
+    assert.deepEqual(movedUp[0], snapshot[1], "All fields must be preserved when moved up");
+    assert.deepEqual(movedUp[1], snapshot[0], "All fields must be preserved for swapped element");
+
+    // Move middle option down
+    const movedDown = moveOption(options, 1, "down");
+    assert.deepEqual(movedDown.map((o) => o.id), ["opt-1", "opt-3", "opt-2"]);
+    assert.deepEqual(options, snapshot, "Original array must not be mutated");
+    assert.deepEqual(movedDown[2], snapshot[1], "All fields must be preserved when moved down");
+
+    // Boundary: index 0 up -> unchanged copy
+    const boundUp = moveOption(options, 0, "up");
+    assert.deepEqual(boundUp.map((o) => o.id), ["opt-1", "opt-2", "opt-3"]);
+    assert.notEqual(boundUp, options, "Should return a new array copy");
+
+    // Boundary: last index down -> unchanged copy
+    const boundDown = moveOption(options, options.length - 1, "down");
+    assert.deepEqual(boundDown.map((o) => o.id), ["opt-1", "opt-2", "opt-3"]);
+    assert.notEqual(boundDown, options, "Should return a new array copy");
+
+    // moveStepOption wrapper
+    const step: QuizStep = { ...richSteps[1]!, options };
+    assert.equal(moveStepOption(step, 0, "up"), null);
+    assert.equal(moveStepOption(step, options.length - 1, "down"), null);
+    const stepMoved = moveStepOption(step, 2, "up");
+    assert.ok(stepMoved);
+    assert.deepEqual(stepMoved.options.map((o) => o.id), ["opt-1", "opt-3", "opt-2"]);
+    assert.equal(stepMoved.options[1]?.numericValue, 3);
+    assert.equal(stepMoved.options[1]?.imageUrl, "https://cdn.example.com/3.jpg");
+    assert.equal(stepMoved.options[2]?.nextStepId, "step-b");
+
+    pass("moveOption and moveStepOption reorder immutably, guard boundaries, and preserve all fields");
   }
 
   console.log(`\nALL ${passed} QUIZ STEPS TESTS PASSED`);

@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Loader2, Trash2, Upload } from "lucide-react";
 
+import { uploadSiteAssetDirect } from "@/lib/sites/client-upload";
+
 const SWATCHES = ["#cf0234", "#e11d48", "#2563eb", "#059669", "#0d9488", "#d97706", "#7c3aed", "#18181b"];
-const LOGO_TYPES = new Set(["image/png", "image/svg+xml", "image/webp", "image/jpeg"]);
-const LOGO_LIMIT = 2 * 1024 * 1024;
 
 function normalizeHex(raw: string) {
   const value = raw.trim();
@@ -20,13 +20,13 @@ function normalizeHex(raw: string) {
 
 export function AccentField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const parsed = normalizeHex(value) ?? "#cf0234";
-  const [draft, setDraft] = useState(parsed);
-  useEffect(() => setDraft(parsed), [parsed]);
+  const [edited, setEdited] = useState<{ base: string; value: string } | null>(null);
+  const draft = edited?.base === parsed ? edited.value : parsed;
 
   function apply(next: string) {
     const hex = normalizeHex(next);
     if (!hex) return;
-    setDraft(hex);
+    setEdited(null);
     onChange(hex);
   }
 
@@ -50,11 +50,11 @@ export function AccentField({ value, onChange }: { value: string; onChange: (val
           aria-label="HEX акцента"
           className="studio-plain h-full min-w-0 flex-1 bg-transparent font-mono text-[13px] uppercase text-zinc-900 outline-none"
           onChange={(event) => {
-            setDraft(event.target.value);
+            setEdited({ base: parsed, value: event.target.value });
             const hex = normalizeHex(event.target.value);
             if (hex) onChange(hex);
           }}
-          onBlur={() => setDraft(parsed)}
+          onBlur={() => setEdited(null)}
         />
       </div>
       <div className="mt-2 grid grid-cols-8 gap-1.5">
@@ -84,29 +84,15 @@ export function LogoField({ siteId, url, onChange }: { siteId: string; url: stri
   const [error, setError] = useState("");
 
   async function upload(file: File) {
-    const named = LOGO_TYPES.has(file.type) || /\.(png|svg|webp|jpe?g)$/i.test(file.name);
-    if (!named) {
-      setError("Нужен PNG, SVG, WebP или JPEG.");
-      return;
-    }
-    if (file.size > LOGO_LIMIT) {
-      setError("Файл больше 2 МБ.");
-      return;
-    }
     setBusy(true);
     setError("");
-    const body = new FormData();
-    body.set("file", file);
-    body.set("siteId", siteId);
-    body.set("kind", "logo");
-    const response = await fetch("/api/sites/upload-asset", { method: "POST", body });
-    const payload = (await response.json().catch(() => null)) as { url?: string; error?: string } | null;
+    const result = await uploadSiteAssetDirect({ siteId, kind: "logo", file });
     setBusy(false);
-    if (!response.ok || !payload?.url) {
-      setError(payload?.error || "Не удалось загрузить файл.");
+    if (!result.ok) {
+      setError(result.error);
       return;
     }
-    onChange(payload.url);
+    onChange(result.url);
   }
 
   return (
@@ -127,7 +113,7 @@ export function LogoField({ siteId, url, onChange }: { siteId: string; url: stri
       <input
         ref={fileRef}
         type="file"
-        accept="image/png,image/svg+xml,image/webp,image/jpeg,.svg"
+        accept="image/png,image/svg+xml,image/webp,image/jpeg,image/gif,.svg"
         className="hidden"
         onChange={(event) => {
           const file = event.target.files?.[0];
@@ -176,8 +162,8 @@ export function LogoField({ siteId, url, onChange }: { siteId: string; url: stri
       <p className="mt-1.5 text-[11px] leading-snug text-zinc-400">
         <span>
           {mode === "file"
-            ? "PNG, SVG или WebP (лучше с прозрачным фоном). До 2 МБ, рекомендуемый размер ~240×64 px."
-            : "Прямая ссылка на изображение (.png, .svg, .webp). Показывается в шапке квиза вместо текстового названия бренда."}
+            ? "PNG, SVG, WebP, GIF или JPEG (лучше с прозрачным фоном). До 10 МБ, рекомендуемый размер ~240×64 px."
+            : "Прямая ссылка на изображение (.png, .svg, .webp, .gif). Показывается в шапке квиза вместо текстового названия бренда."}
         </span>
       </p>
       {error ? <p className="mt-1 text-[11px] leading-snug text-[#b91c1c]"><span>{error}</span></p> : null}

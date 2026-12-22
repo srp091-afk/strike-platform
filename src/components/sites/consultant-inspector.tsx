@@ -4,6 +4,8 @@ import { useState } from "react";
 
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { AI_AVATARS, consultantPortrait } from "@/lib/sites/ai-avatars";
+import { uploadSiteAssetDirect } from "@/lib/sites/client-upload";
+import type { SiteAssetKind } from "@/lib/sites/site-asset-upload";
 import type { ConsultantMode, QuizConsultant, QuizStep, VoiceLocale, VoiceStyle } from "@/lib/sites/quiz-schema";
 
 const field = "h-11 w-full rounded-xl border border-[#e4e4e7] bg-[#fff] px-3 text-sm text-[#09090b] outline-none";
@@ -337,28 +339,23 @@ function statusLabel(status: QuizStep["helper"]["aiAvatar"]["status"], ready: bo
   return "Скрипт можно озвучить после выбора аватара";
 }
 
-function uploadAsset(siteId: string, kind: string, file: File, setBusy: (value: boolean) => void, setError: (value: string) => void, apply: (url: string) => void, onProgress?: (value: number) => void) {
+async function uploadAsset(
+  siteId: string,
+  kind: SiteAssetKind,
+  file: File,
+  setBusy: (value: boolean) => void,
+  setError: (value: string) => void,
+  apply: (url: string) => void,
+  onProgress?: (value: number) => void,
+) {
   setBusy(true);
   setError("");
   onProgress?.(0);
-  const body = new FormData();
-  body.set("file", file);
-  body.set("siteId", siteId);
-  body.set("kind", kind);
-  const xhr = new XMLHttpRequest();
-  xhr.open("POST", "/api/sites/upload-asset");
-  xhr.upload.onprogress = (event) => {
-    if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100));
-  };
-  xhr.onload = () => {
-    setBusy(false);
-    const payload = JSON.parse(xhr.responseText || "{}") as { url?: string; error?: string };
-    if (xhr.status >= 400 || !payload.url) setError(payload.error || "Не удалось загрузить файл.");
-    else apply(payload.url);
-  };
-  xhr.onerror = () => {
-    setBusy(false);
-    setError("Не удалось загрузить файл.");
-  };
-  xhr.send(body);
+  const result = await uploadSiteAssetDirect({ siteId, kind, file, onProgress });
+  setBusy(false);
+  if (!result.ok) {
+    setError(result.error);
+    return;
+  }
+  apply(result.url);
 }

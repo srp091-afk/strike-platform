@@ -9,6 +9,7 @@ import {
   type MissingQuestionsAdvice,
   type StepBinding,
 } from "@/lib/sites/adapt-result-preview";
+import { uploadSiteAssetDirect } from "@/lib/sites/client-upload";
 import { normalizeSiteLanguage } from "@/lib/sites/i18n";
 import { disabledResult, type QuizSchema, type ResultPreview, type ResultTemplate, type ValueFormat } from "@/lib/sites/quiz-schema";
 import { RESULT_PRESETS, neutralForTemplate, resultPreset, type ResultPresetId } from "@/lib/sites/result-presets";
@@ -380,17 +381,12 @@ function MatchEditor({ siteId, preview, onChange, bind }: { siteId: string; prev
 
 async function uploadMatch(siteId: string, file: File, setError: (value: string) => void, apply: (url: string) => void) {
   setError("");
-  const body = new FormData();
-  body.set("file", file);
-  body.set("siteId", siteId);
-  body.set("kind", "match_image");
-  const response = await fetch("/api/sites/upload-asset", { method: "POST", body });
-  const payload = (await response.json()) as { url?: string; error?: string };
-  if (!response.ok || !payload.url) {
-    setError(payload.error || "Не удалось загрузить фото.");
+  const result = await uploadSiteAssetDirect({ siteId, kind: "match_image", file });
+  if (!result.ok) {
+    setError(result.error);
     return;
   }
-  apply(payload.url);
+  apply(result.url);
 }
 
 function updateMatch(preview: ResultPreview, onChange: (next: ResultPreview) => void, index: number, patch: Partial<NonNullable<ResultPreview["matches"]>["items"][number]>) {

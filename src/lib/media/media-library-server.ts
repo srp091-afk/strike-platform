@@ -20,6 +20,7 @@ const BUCKET_ALLOWED_MIMES = [
   "image/jpeg",
   "image/png",
   "image/webp",
+  "image/gif",
   "image/avif",
   "image/svg+xml",
   "video/mp4",
@@ -32,6 +33,8 @@ const BUCKET_ALLOWED_MIMES = [
   "application/zip",
 ];
 
+let bucketSynced = false;
+
 export class MediaLibraryError extends Error {
   readonly status: number;
 
@@ -43,8 +46,31 @@ export class MediaLibraryError extends Error {
 }
 
 export async function ensureMediaBucket(admin = createSupabaseAdminClient()): Promise<void> {
+  if (bucketSynced) return;
   const existing = await admin.storage.getBucket(MEDIA_LIBRARY_BUCKET);
-  if (existing.data) return;
+  if (existing.data) {
+    const allowed = Array.isArray(existing.data.allowed_mime_types)
+      ? existing.data.allowed_mime_types
+      : [];
+    const missingMime =
+      allowed.length > 0 &&
+      (!allowed.includes("image/gif") || !allowed.includes("image/svg+xml"));
+    const limitTooLow =
+      typeof existing.data.file_size_limit === "number" &&
+      existing.data.file_size_limit < MEDIA_MAX_BYTES.video;
+    if (missingMime || limitTooLow) {
+      const updated = await admin.storage.updateBucket(MEDIA_LIBRARY_BUCKET, {
+        public: true,
+        fileSizeLimit: MEDIA_MAX_BYTES.video,
+        allowedMimeTypes: BUCKET_ALLOWED_MIMES,
+      });
+      if (updated.error) {
+        console.warn("[media-library] updateBucket failed:", updated.error.message);
+      }
+    }
+    bucketSynced = true;
+    return;
+  }
   const created = await admin.storage.createBucket(MEDIA_LIBRARY_BUCKET, {
     public: true,
     fileSizeLimit: MEDIA_MAX_BYTES.video,
@@ -53,6 +79,7 @@ export async function ensureMediaBucket(admin = createSupabaseAdminClient()): Pr
   if (created.error && !/already exists|duplicate/i.test(created.error.message)) {
     throw new MediaLibraryError(created.error.message, 500);
   }
+  bucketSynced = true;
 }
 
 export async function listUserMediaAssets(
@@ -197,6 +224,132 @@ export async function uploadAndRecordUserMedia(input: {
     url: publicUrl,
     mediaType: validation.mediaType,
     mimeType: validation.mimeType,
+    fileName,
+    migrationPending: recorded.migrationPending,
+  };
+}
+
+export async function createSignedUserMediaUpload(input: {
+  userId: string;
+  fileName: string;
+  mimeType?: string | null;
+  size: number;
+  funnelId?: string | null;
+}): Promise<{
+  bucket: string;
+  path: string;
+  token: string;
+  signedUrl: string;
+  publicUrl: string;
+  mediaType: MediaType;
+  mimeType: string;
+  fileName: string;
+  funnelId: string | null;
+}> {
+  const validation = validateMediaFile({
+    name: input.fileName,
+    type: input.mimeType,
+    size: input.size,
+  });
+  if (!validation.ok) {
+    throw new MediaLibraryError(validation.error, 400);
+  }
+
+  const admin = createSupabaseAdminClient();
+  await ensureMediaBucket(admin);
+
+  const storagePath = buildUserMediaStoragePath({
+    userId: input.userId,
+    source: "upload",
+    originalName: input.fileName,
+    normalizedExtension: validation.normalizedExtension,
+    uniqueId: crypto.randomUUID().replace(/-/g, "").slice(0, 8),
+  });
+
+  const { data, error } = await admin.storage
+    .from(MEDIA_LIBRARY_BUCKET)
+    .createSignedUploadUrl(storagePath);
+  if (error || !data) {
+    throw new MediaLibraryError(error?.message || "Не удалось подготовить загрузку файла.", 500);
+  }
+
+  const { data: publicData } = admin.storage.from(MEDIA_LIBRARY_BUCKET).getPublicUrl(storagePath);
+
+  return {
+    bucket: MEDIA_LIBRARY_BUCKET,
+    path: storagePath,
+    token: data.token,
+    signedUrl: data.signedUrl,
+    publicUrl: publicData.publicUrl,
+    mediaType: validation.mediaType,
+    mimeType: validation.mimeType,
+    fileName: input.fileName.slice(0, 180),
+    funnelId: input.funnelId && UUID_REGEX.test(input.funnelId) ? input.funnelId : null,
+  };
+}
+
+export async function completeSignedUserMediaUpload(input: {
+  userId: string;
+  path: string;
+  originalName?: string | null;
+  mimeType: string;
+  sizeBytes: number;
+  mediaType: MediaType;
+  funnelId?: string | null;
+}): Promise<{
+  asset: UserMediaAsset | null;
+  url: string;
+  mediaType: MediaType;
+  mimeType: string;
+  fileName: string;
+  migrationPending: boolean;
+}> {
+  const cleanPath = String(input.path ?? "").trim();
+  const expectedPrefix = `${input.userId}/media-library/upload/`;
+  if (!cleanPath.startsWith(expectedPrefix) || cleanPath.includes("..") || cleanPath.includes("\\")) {
+    throw new MediaLibraryError("Некорректный путь загруженного файла.", 400);
+  }
+
+  const slashIndex = cleanPath.lastIndexOf("/");
+  const folder = cleanPath.slice(0, slashIndex);
+  const leaf = cleanPath.slice(slashIndex + 1);
+  if (!leaf) {
+    throw new MediaLibraryError("Некорректное имя загруженного файла.", 400);
+  }
+
+  const admin = createSupabaseAdminClient();
+  const { data: listed, error: listError } = await admin.storage
+    .from(MEDIA_LIBRARY_BUCKET)
+    .list(folder, { search: leaf, limit: 10 });
+  if (listError) {
+    throw new MediaLibraryError(listError.message, 500);
+  }
+  if (!listed?.some((item) => item.name === leaf)) {
+    throw new MediaLibraryError("Файл не найден в хранилище. Повторите загрузку.", 404);
+  }
+
+  const { data: publicData } = admin.storage.from(MEDIA_LIBRARY_BUCKET).getPublicUrl(cleanPath);
+  const publicUrl = publicData.publicUrl;
+  const fileName = (input.originalName || leaf).slice(0, 180);
+  const safeMediaType: MediaType = input.mediaType === "video" ? "video" : "image";
+
+  const recorded = await recordUserMediaAsset({
+    userId: input.userId,
+    source: "upload",
+    mediaType: safeMediaType,
+    storagePath: cleanPath,
+    publicUrl,
+    originalName: fileName,
+    mimeType: input.mimeType,
+    sizeBytes: input.sizeBytes,
+    funnelId: input.funnelId,
+  });
+
+  return {
+    asset: recorded.asset,
+    url: publicUrl,
+    mediaType: safeMediaType,
+    mimeType: input.mimeType,
     fileName,
     migrationPending: recorded.migrationPending,
   };
