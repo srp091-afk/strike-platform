@@ -4,14 +4,19 @@ import { CheckCircle2, FileSpreadsheet, Loader2, Upload, X } from "lucide-react"
 import { useEffect, useState } from "react";
 
 import { crmFetch } from "@/components/crm/crm-api";
-import { mapCsvRowsToImportPayload, parseCsvText, suggestCsvMapping } from "@/lib/crm/csv";
+import {
+  mapCsvRowsToImportPayload,
+  parseCsvText,
+  parseImportedDealDate,
+  suggestCsvMapping,
+} from "@/lib/crm/csv";
 import {
   CRM_CURRENCIES,
   type CrmImportColumnField,
   type CrmImportResult,
   type CrmPipeline,
 } from "@/lib/crm/types";
-import { localizeDefaultCrmLabel } from "@/lib/i18n";
+import { formatDealDate, localizeDefaultCrmLabel } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/locale-provider";
 
 type CsvImportModalProps = {
@@ -27,11 +32,16 @@ const FIELD_VALUES: CrmImportColumnField[] = [
   "phone",
   "email",
   "company",
+  "address",
   "title",
   "amount",
+  "deal_date",
   "source",
+  "details",
   "notes",
 ];
+
+const IMPORT_CHUNK_SIZE = 250;
 
 export function CsvImportModal({
   pipelines,
@@ -52,12 +62,18 @@ export function CsvImportModal({
         return t("crm.csvModal.colEmail");
       case "company":
         return t("crm.csvModal.colCompany");
+      case "address":
+        return t("crm.csvModal.colAddress");
       case "title":
         return t("crm.csvModal.colTitle");
       case "amount":
         return t("crm.csvModal.colAmount");
+      case "deal_date":
+        return t("crm.csvModal.colDealDate");
       case "source":
         return t("crm.csvModal.colSource");
+      case "details":
+        return t("crm.csvModal.colDetails");
       case "notes":
         return t("crm.csvModal.colNotes");
     }
@@ -77,6 +93,7 @@ export function CsvImportModal({
   const [currency, setCurrency] = useState("USD");
   const [draggingOver, setDraggingOver] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
   const [result, setResult] = useState<CrmImportResult | null>(null);
   const [error, setError] = useState("");
 
@@ -102,7 +119,13 @@ export function CsvImportModal({
         const sheet = workbook.Sheets[firstSheet]!;
         const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: "" });
         const cleanRows = matrix
-          .map((row) => (Array.isArray(row) ? row.map((cell) => String(cell ?? "").trim()) : []))
+          .map((row) =>
+            Array.isArray(row)
+              ? row.map((cell) =>
+                  cell instanceof Date ? cell.toISOString() : String(cell ?? "").trim(),
+                )
+              : [],
+          )
           .filter((row) => row.some((cell) => cell.length > 0));
         if (cleanRows.length < 2) {
           throw new Error(t("crm.csvModal.errMinRows"));
@@ -141,23 +164,47 @@ export function CsvImportModal({
     }
 
     setImporting(true);
+    setImportProgress({ done: 0, total: payloadRows.length });
     try {
-      const res = await crmFetch<CrmImportResult>("/api/crm/deals/import", {
-        method: "POST",
-        body: JSON.stringify({
-          pipelineId,
-          stageId,
-          currency,
-          rows: payloadRows,
-        }),
-      });
-      setResult(res);
+      const aggregated: CrmImportResult = {
+        created: 0,
+        contactsCreated: 0,
+        contactsLinked: 0,
+        skipped: 0,
+        errors: [],
+      };
+      for (let i = 0; i < payloadRows.length; i += IMPORT_CHUNK_SIZE) {
+        const chunk = payloadRows.slice(i, i + IMPORT_CHUNK_SIZE);
+        const res = await crmFetch<CrmImportResult>("/api/crm/deals/import", {
+          method: "POST",
+          body: JSON.stringify({
+            pipelineId,
+            stageId,
+            currency,
+            rows: chunk,
+          }),
+        });
+        aggregated.created += res.created;
+        aggregated.contactsCreated += res.contactsCreated;
+        aggregated.contactsLinked += res.contactsLinked;
+        aggregated.skipped += res.skipped;
+        if (Array.isArray(res.errors) && res.errors.length > 0) {
+          aggregated.errors.push(...res.errors);
+        }
+        setImportProgress({
+          done: Math.min(i + chunk.length, payloadRows.length),
+          total: payloadRows.length,
+        });
+      }
+      aggregated.errors = aggregated.errors.slice(0, 20);
+      setResult(aggregated);
       setStep(3);
       onImported();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("crm.csvModal.errImport"));
     } finally {
       setImporting(false);
+      setImportProgress(null);
     }
   }
 
@@ -337,11 +384,18 @@ export function CsvImportModal({
                     <tbody>
                       {rows.slice(0, 5).map((row, rIdx) => (
                         <tr key={rIdx} className="border-t border-zinc-100">
-                          {headers.map((_, cIdx) => (
-                            <td key={cIdx} className="max-w-[180px] truncate px-2.5 py-2 text-zinc-700">
-                              {row[cIdx] ?? ""}
-                            </td>
-                          ))}
+                          {headers.map((_, cIdx) => {
+                            const rawCell = row[cIdx] ?? "";
+                            const displayCell =
+                              mapping[cIdx] === "deal_date" && rawCell
+                                ? formatDealDate(parseImportedDealDate(rawCell), locale) || rawCell
+                                : rawCell;
+                            return (
+                              <td key={cIdx} className="max-w-[180px] truncate px-2.5 py-2 text-zinc-700" title={displayCell}>
+                                {displayCell}
+                              </td>
+                            );
+                          })}
                         </tr>
                       ))}
                     </tbody>
@@ -403,7 +457,14 @@ export function CsvImportModal({
                 className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
               >
                 {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                <span>{t("crm.csvModal.importButton", { count: rows.length })}</span>
+                <span>
+                  {importing && importProgress
+                    ? t("crm.csvModal.importingProgress", {
+                        done: importProgress.done,
+                        total: importProgress.total,
+                      })
+                    : t("crm.csvModal.importButton", { count: rows.length })}
+                </span>
               </button>
             </>
           ) : (

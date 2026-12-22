@@ -95,6 +95,43 @@ export function formatRelativeDate(
   return `${day}, ${time}`;
 }
 
+export function formatDealDate(iso: string | null | undefined, locale: AppLocale = "ru"): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const intl = getIntlLocale(locale);
+  const isUtcMidnight =
+    date.getUTCHours() === 0 &&
+    date.getUTCMinutes() === 0 &&
+    date.getUTCSeconds() === 0 &&
+    date.getUTCMilliseconds() === 0;
+
+  if (isUtcMidnight) {
+    return new Intl.DateTimeFormat(intl, {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    })
+      .format(date)
+      .replace(/\sг\.$/, "");
+  }
+
+  const day = new Intl.DateTimeFormat(intl, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  })
+    .format(date)
+    .replace(/\sг\.$/, "");
+  const time = new Intl.DateTimeFormat(intl, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+  return `${day}, ${time}`;
+}
+
 export function formatChatTimestamp(iso: string | null, locale: AppLocale = "ru"): string {
   if (!iso) return "";
   const time = Date.parse(iso);

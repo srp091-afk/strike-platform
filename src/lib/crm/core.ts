@@ -19,6 +19,7 @@ import {
   normalizeStageType,
   normalizeTags,
 } from "@/lib/crm/normalize";
+import { parseImportedDealDate, parseImportedDealDetails } from "@/lib/crm/csv";
 import {
   assignNextRoundRobinOwnerCore,
   listFieldDefinitionsCore,
@@ -138,6 +139,11 @@ function mapPipelineRow(
   };
 }
 
+export function isMissingContactAddressColumnError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return /\baddress\b/i.test(message) && /(does not exist|schema cache|Could not find)/i.test(message);
+}
+
 export function mapContactRow(row: Record<string, unknown>): CrmContact {
   return {
     id: str(row.id),
@@ -148,6 +154,7 @@ export function mapContactRow(row: Record<string, unknown>): CrmContact {
     email: strOrNull(row.email),
     emailNormalized: strOrNull(row.email_normalized),
     company: strOrNull(row.company),
+    address: strOrNull(row.address),
     telegramHandle: strOrNull(row.telegram_handle),
     instagramHandle: strOrNull(row.instagram_handle),
     tags: normalizeTags(row.tags),
@@ -201,9 +208,14 @@ export function mapDealRow(row: Record<string, unknown>): CrmDeal {
 }
 
 const CONTACT_SELECT =
+  "id, user_id, name, phone, phone_normalized, email, email_normalized, company, address, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at";
+
+const CONTACT_SELECT_LEGACY =
   "id, user_id, name, phone, phone_normalized, email, email_normalized, company, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at";
 
 const DEAL_SELECT = `id, user_id, pipeline_id, stage_id, contact_id, legacy_lead_id, title, amount, currency, position, source, source_label, utm, answers, notes, tags, lost_reason, closed_at, next_task_at, conversation_id, owner_id, owner_name, custom_fields, created_at, updated_at, contact:crm_contacts(${CONTACT_SELECT})`;
+
+const DEAL_SELECT_LEGACY = `id, user_id, pipeline_id, stage_id, contact_id, legacy_lead_id, title, amount, currency, position, source, source_label, utm, answers, notes, tags, lost_reason, closed_at, next_task_at, conversation_id, owner_id, owner_name, custom_fields, created_at, updated_at, contact:crm_contacts(${CONTACT_SELECT_LEGACY})`;
 
 export function parseLimit(raw: string | number | null | undefined, def: number, max: number): number {
   const num = typeof raw === "number" ? raw : raw ? Number.parseInt(raw, 10) : Number.NaN;
@@ -342,6 +354,7 @@ export type ContactInput = {
   phone?: string | null;
   email?: string | null;
   company?: string | null;
+  address?: string | null;
   telegramHandle?: string | null;
   instagramHandle?: string | null;
   tags?: string[];
@@ -359,35 +372,66 @@ export async function findOrCreateContactCore(
   const cleanEmail = strOrNull(input.email)?.slice(0, 160) ?? null;
   const emailNormalized = normalizeEmail(cleanEmail);
   const cleanCompany = strOrNull(input.company)?.slice(0, 160) ?? null;
+  const cleanAddress = strOrNull(input.address)?.slice(0, 240) ?? null;
   const cleanTelegram = normalizeHandle(input.telegramHandle);
   const cleanInstagram = normalizeHandle(input.instagramHandle);
 
-  if (!cleanName && !cleanPhone && !cleanEmail && !cleanCompany && !cleanTelegram && !cleanInstagram) {
+  if (
+    !cleanName &&
+    !cleanPhone &&
+    !cleanEmail &&
+    !cleanCompany &&
+    !cleanAddress &&
+    !cleanTelegram &&
+    !cleanInstagram
+  ) {
     return { contact: null, created: false };
   }
 
+  type DbRowResult = { data: unknown; error: { message: string; code?: string } | null };
   let existing: CrmContact | null = null;
+  let hasAddressCol = true;
 
   if (phoneNormalized) {
-    const byPhone = await supabase
+    let byPhone: DbRowResult = await supabase
       .from("crm_contacts")
       .select(CONTACT_SELECT)
       .eq("user_id", userId)
       .eq("phone_normalized", phoneNormalized)
       .limit(1)
       .maybeSingle();
+    if (byPhone.error && isMissingContactAddressColumnError(byPhone.error.message)) {
+      hasAddressCol = false;
+      byPhone = await supabase
+        .from("crm_contacts")
+        .select(CONTACT_SELECT_LEGACY)
+        .eq("user_id", userId)
+        .eq("phone_normalized", phoneNormalized)
+        .limit(1)
+        .maybeSingle();
+    }
     if (byPhone.error) throwDbError(byPhone.error.message);
     if (byPhone.data) existing = mapContactRow(byPhone.data as Record<string, unknown>);
   }
 
   if (!existing && emailNormalized) {
-    const byEmail = await supabase
+    let byEmail: DbRowResult = await supabase
       .from("crm_contacts")
-      .select(CONTACT_SELECT)
+      .select(hasAddressCol ? CONTACT_SELECT : CONTACT_SELECT_LEGACY)
       .eq("user_id", userId)
       .eq("email_normalized", emailNormalized)
       .limit(1)
       .maybeSingle();
+    if (byEmail.error && hasAddressCol && isMissingContactAddressColumnError(byEmail.error.message)) {
+      hasAddressCol = false;
+      byEmail = await supabase
+        .from("crm_contacts")
+        .select(CONTACT_SELECT_LEGACY)
+        .eq("user_id", userId)
+        .eq("email_normalized", emailNormalized)
+        .limit(1)
+        .maybeSingle();
+    }
     if (byEmail.error) throwDbError(byEmail.error.message);
     if (byEmail.data) existing = mapContactRow(byEmail.data as Record<string, unknown>);
   }
@@ -404,18 +448,31 @@ export async function findOrCreateContactCore(
       if (emailNormalized) patch.email_normalized = emailNormalized;
     }
     if (!existing.company && cleanCompany) patch.company = cleanCompany;
+    if (hasAddressCol && !existing.address && cleanAddress) patch.address = cleanAddress;
     if (!existing.telegramHandle && cleanTelegram) patch.telegram_handle = cleanTelegram;
     if (!existing.instagramHandle && cleanInstagram) patch.instagram_handle = cleanInstagram;
 
     if (Object.keys(patch).length > 0) {
       patch.updated_at = new Date().toISOString();
-      const updated = await supabase
+      let updated: DbRowResult = await supabase
         .from("crm_contacts")
         .update(patch)
         .eq("id", existing.id)
         .eq("user_id", userId)
-        .select(CONTACT_SELECT)
+        .select(hasAddressCol ? CONTACT_SELECT : CONTACT_SELECT_LEGACY)
         .maybeSingle();
+      if (updated.error && hasAddressCol && isMissingContactAddressColumnError(updated.error.message)) {
+        delete patch.address;
+        if (Object.keys(patch).length > 1) {
+          updated = await supabase
+            .from("crm_contacts")
+            .update(patch)
+            .eq("id", existing.id)
+            .eq("user_id", userId)
+            .select(CONTACT_SELECT_LEGACY)
+            .maybeSingle();
+        }
+      }
       if (!updated.error && updated.data) {
         existing = mapContactRow(updated.data as Record<string, unknown>);
       }
@@ -424,25 +481,34 @@ export async function findOrCreateContactCore(
   }
 
   const nowIso = new Date().toISOString();
-  const inserted = await supabase
+  const baseInsert: Record<string, unknown> = {
+    user_id: userId,
+    name: cleanName || cleanPhone || cleanEmail || cleanCompany || "Без имени",
+    phone: cleanPhone,
+    phone_normalized: phoneNormalized,
+    email: cleanEmail,
+    email_normalized: emailNormalized,
+    company: cleanCompany,
+    telegram_handle: cleanTelegram,
+    instagram_handle: cleanInstagram,
+    tags: normalizeTags(input.tags),
+    custom_fields: {},
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+  let inserted: DbRowResult = await supabase
     .from("crm_contacts")
-    .insert({
-      user_id: userId,
-      name: cleanName || cleanPhone || cleanEmail || cleanCompany || "Без имени",
-      phone: cleanPhone,
-      phone_normalized: phoneNormalized,
-      email: cleanEmail,
-      email_normalized: emailNormalized,
-      company: cleanCompany,
-      telegram_handle: cleanTelegram,
-      instagram_handle: cleanInstagram,
-      tags: normalizeTags(input.tags),
-      custom_fields: {},
-      created_at: nowIso,
-      updated_at: nowIso,
-    })
-    .select(CONTACT_SELECT)
+    .insert(hasAddressCol ? { ...baseInsert, address: cleanAddress } : baseInsert)
+    .select(hasAddressCol ? CONTACT_SELECT : CONTACT_SELECT_LEGACY)
     .single();
+
+  if (inserted.error && hasAddressCol && isMissingContactAddressColumnError(inserted.error.message)) {
+    inserted = await supabase
+      .from("crm_contacts")
+      .insert(baseInsert)
+      .select(CONTACT_SELECT_LEGACY)
+      .single();
+  }
 
   if (inserted.error) throwDbError(inserted.error.message);
   return {
@@ -1226,14 +1292,24 @@ async function findMatchingContactIdsForDealsSearch(
   userId: string,
   query: string,
 ): Promise<string[]> {
-  const contactOr = buildContactsSearchOr(query);
+  const contactOr = buildContactsSearchOr(query, true);
   if (!contactOr) return [];
-  const res = await supabase
+  let res = await supabase
     .from("crm_contacts")
     .select("id")
     .eq("user_id", userId)
     .or(contactOr)
     .limit(200);
+  if (res.error && isMissingContactAddressColumnError(res.error.message)) {
+    const legacyOr = buildContactsSearchOr(query, false);
+    if (!legacyOr) return [];
+    res = await supabase
+      .from("crm_contacts")
+      .select("id")
+      .eq("user_id", userId)
+      .or(legacyOr)
+      .limit(200);
+  }
   if (res.error) throwDbError(res.error.message);
   return ((res.data ?? []) as Array<Record<string, unknown>>)
     .map((r) => str(r.id))
@@ -1379,41 +1455,50 @@ export async function listDealsCore(
     };
   }
 
-  let dealsQuery = supabase
-    .from("crm_deals")
-    .select(DEAL_SELECT)
-    .eq("user_id", userId)
-    .eq("pipeline_id", pipeline.id);
+  const runDealsListQuery = (selectExpr: string) => {
+    let qBuilder = supabase
+      .from("crm_deals")
+      .select(selectExpr)
+      .eq("user_id", userId)
+      .eq("pipeline_id", pipeline.id);
 
-  if (stageId) {
-    dealsQuery = dealsQuery.eq("stage_id", stageId);
-  } else if (targetStageIds) {
-    dealsQuery = dealsQuery.in("stage_id", targetStageIds);
-  }
+    if (stageId) {
+      qBuilder = qBuilder.eq("stage_id", stageId);
+    } else if (targetStageIds) {
+      qBuilder = qBuilder.in("stage_id", targetStageIds);
+    }
 
-  if (source) dealsQuery = dealsQuery.eq("source", source);
-  if (tag) dealsQuery = dealsQuery.contains("tags", [tag]);
-  dealsQuery = applyDealsOwnerAndScope(dealsQuery, ownerId, options?.scopeFilter);
-  if (effectiveStatus === "open" || effectiveStatus === "all") {
-    if (taskStatus === "overdue") dealsQuery = dealsQuery.lt("next_task_at", nowIso);
-    else if (taskStatus === "no_task") dealsQuery = dealsQuery.is("next_task_at", null);
-    else if (taskStatus === "scheduled") dealsQuery = dealsQuery.gte("next_task_at", nowIso);
-  }
-  if (dateFrom) dealsQuery = dealsQuery.gte("created_at", dateFrom);
-  if (dateTo) dealsQuery = dealsQuery.lte("created_at", dateTo);
-  if (searchOr) dealsQuery = dealsQuery.or(searchOr);
+    if (source) qBuilder = qBuilder.eq("source", source);
+    if (tag) qBuilder = qBuilder.contains("tags", [tag]);
+    qBuilder = applyDealsOwnerAndScope(qBuilder, ownerId, options?.scopeFilter);
+    if (effectiveStatus === "open" || effectiveStatus === "all") {
+      if (taskStatus === "overdue") qBuilder = qBuilder.lt("next_task_at", nowIso);
+      else if (taskStatus === "no_task") qBuilder = qBuilder.is("next_task_at", null);
+      else if (taskStatus === "scheduled") qBuilder = qBuilder.gte("next_task_at", nowIso);
+    }
+    if (dateFrom) qBuilder = qBuilder.gte("created_at", dateFrom);
+    if (dateTo) qBuilder = qBuilder.lte("created_at", dateTo);
+    if (searchOr) qBuilder = qBuilder.or(searchOr);
+    return qBuilder;
+  };
 
   if (view === "kanban" && effectiveStatus === "open") {
     const kanbanLimit = Math.min(200, Math.max(limit, 200));
-    const res = await dealsQuery
+    let res = await runDealsListQuery(DEAL_SELECT)
       .order("position", { ascending: true })
       .order("created_at", { ascending: false })
       .limit(kanbanLimit);
+    if (res.error && isMissingContactAddressColumnError(res.error.message)) {
+      res = await runDealsListQuery(DEAL_SELECT_LEGACY)
+        .order("position", { ascending: true })
+        .order("created_at", { ascending: false })
+        .limit(kanbanLimit);
+    }
     if (res.error) throwDbError(res.error.message);
 
     return {
       pipeline,
-      deals: ((res.data ?? []) as Array<Record<string, unknown>>).map(mapDealRow),
+      deals: ((res.data ?? []) as unknown as Array<Record<string, unknown>>).map(mapDealRow),
       stageStats,
       kpi,
       counts,
@@ -1422,17 +1507,22 @@ export async function listDealsCore(
     };
   }
 
-  const orderedQuery =
-    effectiveStatus === "won" || effectiveStatus === "lost"
-      ? dealsQuery
+  const orderListQuery = (selectExpr: string) => {
+    const qBuilder = runDealsListQuery(selectExpr);
+    return effectiveStatus === "won" || effectiveStatus === "lost"
+      ? qBuilder
           .order("closed_at", { ascending: false, nullsFirst: false })
           .order("updated_at", { ascending: false })
-      : dealsQuery.order("created_at", { ascending: false });
+      : qBuilder.order("created_at", { ascending: false });
+  };
 
-  const res = await orderedQuery.range(offset, offset + limit);
+  let res = await orderListQuery(DEAL_SELECT).range(offset, offset + limit);
+  if (res.error && isMissingContactAddressColumnError(res.error.message)) {
+    res = await orderListQuery(DEAL_SELECT_LEGACY).range(offset, offset + limit);
+  }
   if (res.error) throwDbError(res.error.message);
 
-  const rows = (res.data ?? []) as Array<Record<string, unknown>>;
+  const rows = (res.data ?? []) as unknown as Array<Record<string, unknown>>;
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
   const nextOffset = hasMore ? offset + limit : null;
@@ -1487,12 +1577,20 @@ export async function createDealCore(
   let contactForTitle: ContactInput | null = input.contact ?? null;
 
   if (input.contactId && isCrmUuid(input.contactId)) {
-    const existingContact = await supabase
+    let existingContact = await supabase
       .from("crm_contacts")
       .select(CONTACT_SELECT)
       .eq("id", input.contactId)
       .eq("user_id", userId)
       .maybeSingle();
+    if (existingContact.error && isMissingContactAddressColumnError(existingContact.error.message)) {
+      existingContact = await supabase
+        .from("crm_contacts")
+        .select(CONTACT_SELECT_LEGACY)
+        .eq("id", input.contactId)
+        .eq("user_id", userId)
+        .maybeSingle();
+    }
     if (existingContact.error) throwDbError(existingContact.error.message);
     if (!existingContact.data) {
       throw new CrmValidationError("Выбранный контакт не найден.", 404);
@@ -1528,31 +1626,40 @@ export async function createDealCore(
         )
       : {};
 
-  const inserted = await supabase
+  const insertDealPayload = {
+    user_id: userId,
+    pipeline_id: pipeline.id,
+    stage_id: stage.id,
+    contact_id: contactId,
+    title,
+    amount: normalizeAmount(input.amount),
+    currency: normalizeCurrency(input.currency, "USD"),
+    position: 0,
+    source: str(input.source) || "manual",
+    source_label: strOrNull(input.sourceLabel),
+    notes: strOrNull(input.notes),
+    tags: normalizeTags(input.tags),
+    owner_id: input.ownerId && isCrmUuid(input.ownerId) ? input.ownerId : null,
+    owner_name: strOrNull(input.ownerName)?.slice(0, 120) ?? null,
+    custom_fields: customFields,
+    closed_at: transition.closed_at,
+    lost_reason: transition.lost_reason,
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  let inserted = await supabase
     .from("crm_deals")
-    .insert({
-      user_id: userId,
-      pipeline_id: pipeline.id,
-      stage_id: stage.id,
-      contact_id: contactId,
-      title,
-      amount: normalizeAmount(input.amount),
-      currency: normalizeCurrency(input.currency, "USD"),
-      position: 0,
-      source: str(input.source) || "manual",
-      source_label: strOrNull(input.sourceLabel),
-      notes: strOrNull(input.notes),
-      tags: normalizeTags(input.tags),
-      owner_id: input.ownerId && isCrmUuid(input.ownerId) ? input.ownerId : null,
-      owner_name: strOrNull(input.ownerName)?.slice(0, 120) ?? null,
-      custom_fields: customFields,
-      closed_at: transition.closed_at,
-      lost_reason: transition.lost_reason,
-      created_at: nowIso,
-      updated_at: nowIso,
-    })
+    .insert(insertDealPayload)
     .select(DEAL_SELECT)
     .single();
+  if (inserted.error && isMissingContactAddressColumnError(inserted.error.message)) {
+    inserted = await supabase
+      .from("crm_deals")
+      .insert(insertDealPayload)
+      .select(DEAL_SELECT_LEGACY)
+      .single();
+  }
 
   if (inserted.error) throwDbError(inserted.error.message);
   const createdDeal = mapDealRow(inserted.data as Record<string, unknown>);
@@ -1579,12 +1686,20 @@ export async function getDealByIdCore(
   dealId: string,
 ): Promise<CrmDeal | null> {
   if (!isCrmUuid(dealId)) return null;
-  const res = await supabase
+  let res = await supabase
     .from("crm_deals")
     .select(DEAL_SELECT)
     .eq("id", dealId)
     .eq("user_id", userId)
     .maybeSingle();
+  if (res.error && isMissingContactAddressColumnError(res.error.message)) {
+    res = await supabase
+      .from("crm_deals")
+      .select(DEAL_SELECT_LEGACY)
+      .eq("id", dealId)
+      .eq("user_id", userId)
+      .maybeSingle();
+  }
   if (res.error) throwDbError(res.error.message);
   return res.data ? mapDealRow(res.data as Record<string, unknown>) : null;
 }
@@ -1720,13 +1835,22 @@ export async function updateDealCore(
     }
   }
 
-  const updatedRes = await supabase
+  let updatedRes = await supabase
     .from("crm_deals")
     .update(row)
     .eq("id", dealId)
     .eq("user_id", userId)
     .select(DEAL_SELECT)
     .maybeSingle();
+  if (updatedRes.error && isMissingContactAddressColumnError(updatedRes.error.message)) {
+    updatedRes = await supabase
+      .from("crm_deals")
+      .update(row)
+      .eq("id", dealId)
+      .eq("user_id", userId)
+      .select(DEAL_SELECT_LEGACY)
+      .maybeSingle();
+  }
 
   if (updatedRes.error) throwDbError(updatedRes.error.message);
   if (!updatedRes.data) return null;
@@ -1851,8 +1975,6 @@ export async function importDealsBatchCore(
   if (!stage) throw new CrmValidationError("В целевой воронке нет этапов.");
 
   const currency = normalizeCurrency(input.currency, "USD");
-  const transition = computeStageTransition(stage.stageType);
-
   const rawRows = input.rows.slice(0, 1000);
   const normalizedPhones = [
     ...new Set(rawRows.map((r) => normalizePhone(r.phone)).filter((v): v is string => Boolean(v))),
@@ -1863,29 +1985,49 @@ export async function importDealsBatchCore(
 
   const byPhone = new Map<string, CrmContact>();
   const byEmail = new Map<string, CrmContact>();
+  let hasAddressCol = true;
+  type DbBatchResult = { data: unknown; error: { message: string; code?: string } | null };
 
-  if (normalizedPhones.length > 0) {
-    const res = await supabase
+  for (let i = 0; i < normalizedPhones.length; i += 150) {
+    const chunk = normalizedPhones.slice(i, i + 150);
+    let res: DbBatchResult = await supabase
       .from("crm_contacts")
-      .select(CONTACT_SELECT)
+      .select(hasAddressCol ? CONTACT_SELECT : CONTACT_SELECT_LEGACY)
       .eq("user_id", userId)
-      .in("phone_normalized", normalizedPhones);
+      .in("phone_normalized", chunk);
+    if (res.error && hasAddressCol && isMissingContactAddressColumnError(res.error.message)) {
+      hasAddressCol = false;
+      res = await supabase
+        .from("crm_contacts")
+        .select(CONTACT_SELECT_LEGACY)
+        .eq("user_id", userId)
+        .in("phone_normalized", chunk);
+    }
     if (res.error) throwDbError(res.error.message);
-    for (const row of (res.data ?? []) as Array<Record<string, unknown>>) {
+    for (const row of (res.data ?? []) as unknown as Array<Record<string, unknown>>) {
       const contact = mapContactRow(row);
       if (contact.phoneNormalized) byPhone.set(contact.phoneNormalized, contact);
       if (contact.emailNormalized) byEmail.set(contact.emailNormalized, contact);
     }
   }
 
-  if (normalizedEmails.length > 0) {
-    const res = await supabase
+  for (let i = 0; i < normalizedEmails.length; i += 150) {
+    const chunk = normalizedEmails.slice(i, i + 150);
+    let res: DbBatchResult = await supabase
       .from("crm_contacts")
-      .select(CONTACT_SELECT)
+      .select(hasAddressCol ? CONTACT_SELECT : CONTACT_SELECT_LEGACY)
       .eq("user_id", userId)
-      .in("email_normalized", normalizedEmails);
+      .in("email_normalized", chunk);
+    if (res.error && hasAddressCol && isMissingContactAddressColumnError(res.error.message)) {
+      hasAddressCol = false;
+      res = await supabase
+        .from("crm_contacts")
+        .select(CONTACT_SELECT_LEGACY)
+        .eq("user_id", userId)
+        .in("email_normalized", chunk);
+    }
     if (res.error) throwDbError(res.error.message);
-    for (const row of (res.data ?? []) as Array<Record<string, unknown>>) {
+    for (const row of (res.data ?? []) as unknown as Array<Record<string, unknown>>) {
       const contact = mapContactRow(row);
       if (contact.phoneNormalized) byPhone.set(contact.phoneNormalized, contact);
       if (contact.emailNormalized) byEmail.set(contact.emailNormalized, contact);
@@ -1896,8 +2038,26 @@ export async function importDealsBatchCore(
   let contactsCreated = 0;
   let contactsLinked = 0;
   const errors: string[] = [];
-  const dealsToInsert: Array<Record<string, unknown>> = [];
   const nowIso = new Date().toISOString();
+
+  type PendingDealDraft = {
+    rowIndex: number;
+    contactId: string | null;
+    pendingContactIdx: number | null;
+    payload: Record<string, unknown>;
+  };
+  type PendingContactDraft = {
+    rowIndex: number;
+    phoneNorm: string | null;
+    emailNorm: string | null;
+    payload: Record<string, unknown>;
+  };
+
+  const pendingDeals: PendingDealDraft[] = [];
+  const pendingContacts: PendingContactDraft[] = [];
+  const pendingContactByPhone = new Map<string, number>();
+  const pendingContactByEmail = new Map<string, number>();
+  const existingBackfills = new Map<string, { company?: string; address?: string }>();
 
   for (let index = 0; index < rawRows.length; index += 1) {
     const item = rawRows[index]!;
@@ -1905,6 +2065,7 @@ export async function importDealsBatchCore(
     const phone = strOrNull(item.phone)?.slice(0, 40) ?? null;
     const email = strOrNull(item.email)?.slice(0, 160) ?? null;
     const company = strOrNull(item.company)?.slice(0, 160) ?? null;
+    const address = strOrNull(item.address)?.slice(0, 240) ?? null;
     const titleInput = str(item.title).slice(0, 180);
 
     if (!name && !phone && !email && !titleInput) {
@@ -1915,78 +2076,214 @@ export async function importDealsBatchCore(
     const phoneNorm = normalizePhone(phone);
     const emailNorm = normalizeEmail(email);
 
-    let contact: CrmContact | null =
+    const existingContact: CrmContact | null =
       (phoneNorm ? byPhone.get(phoneNorm) : undefined) ??
       (emailNorm ? byEmail.get(emailNorm) : undefined) ??
       null;
 
-    if (contact) {
+    let resolvedContactId: string | null = null;
+    let pendingContactIdx: number | null = null;
+
+    if (existingContact) {
+      resolvedContactId = existingContact.id;
       contactsLinked += 1;
-    } else if (name || phone || email || company) {
-      const insertedContact = await supabase
-        .from("crm_contacts")
-        .insert({
+      const bf = existingBackfills.get(existingContact.id) ?? {};
+      let dirty = false;
+      if (!existingContact.company && company && !bf.company) {
+        bf.company = company;
+        dirty = true;
+      }
+      if (hasAddressCol && !existingContact.address && address && !bf.address) {
+        bf.address = address;
+        dirty = true;
+      }
+      if (dirty) existingBackfills.set(existingContact.id, bf);
+    } else if (name || phone || email || company || address) {
+      const queuedIdx =
+        (phoneNorm ? pendingContactByPhone.get(phoneNorm) : undefined) ??
+        (emailNorm ? pendingContactByEmail.get(emailNorm) : undefined);
+
+      if (queuedIdx !== undefined) {
+        pendingContactIdx = queuedIdx;
+        contactsLinked += 1;
+        const queued = pendingContacts[queuedIdx]!;
+        if (!queued.payload.company && company) queued.payload.company = company;
+        if (hasAddressCol && !queued.payload.address && address) queued.payload.address = address;
+      } else {
+        const contactPayload: Record<string, unknown> = {
           user_id: userId,
-          name: name || phone || email || company || "Без имени",
+          name: name || phone || email || company || address || "Без имени",
           phone,
           phone_normalized: phoneNorm,
           email,
           email_normalized: emailNorm,
           company,
+          ...(hasAddressCol ? { address } : {}),
           tags: [],
           custom_fields: {},
           created_at: nowIso,
           updated_at: nowIso,
-        })
-        .select(CONTACT_SELECT)
-        .single();
-
-      if (insertedContact.error) {
-        errors.push(`Строка ${index + 1}: ${insertedContact.error.message}`);
-        skipped += 1;
-        continue;
+        };
+        pendingContactIdx = pendingContacts.length;
+        pendingContacts.push({
+          rowIndex: index,
+          phoneNorm,
+          emailNorm,
+          payload: contactPayload,
+        });
+        if (phoneNorm) pendingContactByPhone.set(phoneNorm, pendingContactIdx);
+        if (emailNorm) pendingContactByEmail.set(emailNorm, pendingContactIdx);
       }
-
-      contact = mapContactRow(insertedContact.data as Record<string, unknown>);
-      if (contact.phoneNormalized) byPhone.set(contact.phoneNormalized, contact);
-      if (contact.emailNormalized) byEmail.set(contact.emailNormalized, contact);
-      contactsCreated += 1;
     }
 
-    dealsToInsert.push({
-      user_id: userId,
-      pipeline_id: pipeline.id,
-      stage_id: stage.id,
-      contact_id: contact?.id ?? null,
-      title: buildDealTitle({
-        title: titleInput,
-        name,
-        phone,
-        email,
-        sourceLabel: item.source || "Импорт CSV",
-      }),
-      amount: normalizeAmount(item.amount),
-      currency,
-      position: index,
-      source: "import",
-      source_label: strOrNull(item.source)?.slice(0, 120) || "Импорт CSV",
-      notes: strOrNull(item.notes)?.slice(0, 4000) ?? null,
-      tags: [],
-      closed_at: transition.closed_at,
-      lost_reason: transition.lost_reason,
-      created_at: nowIso,
-      updated_at: nowIso,
+    const parsedDate = parseImportedDealDate(item.dealDate);
+    const dealCreatedAt = parsedDate ?? nowIso;
+    const transition = computeStageTransition(stage.stageType, { nowIso: dealCreatedAt });
+    const detailItems = parseImportedDealDetails(item.details);
+
+    pendingDeals.push({
+      rowIndex: index,
+      contactId: resolvedContactId,
+      pendingContactIdx,
+      payload: {
+        user_id: userId,
+        pipeline_id: pipeline.id,
+        stage_id: stage.id,
+        contact_id: resolvedContactId,
+        title: buildDealTitle({
+          title: titleInput,
+          name,
+          phone,
+          email,
+          sourceLabel: item.source || "Импорт CSV",
+        }),
+        amount: normalizeAmount(item.amount),
+        currency,
+        position: index,
+        source: "import",
+        source_label: strOrNull(item.source)?.slice(0, 120) || "Импорт CSV",
+        answers: detailItems.length > 0 ? { items: detailItems } : {},
+        notes: strOrNull(item.notes)?.slice(0, 4000) ?? null,
+        tags: [],
+        closed_at: transition.closed_at,
+        lost_reason: transition.lost_reason,
+        created_at: dealCreatedAt,
+        updated_at: dealCreatedAt,
+      },
     });
   }
 
+  // Batch-insert new contacts in chunks of 50
+  const insertedContactIds = new Map<number, string>();
+  for (let i = 0; i < pendingContacts.length; i += 50) {
+    const chunk = pendingContacts.slice(i, i + 50);
+    const payloads = chunk.map((c) => {
+      if (hasAddressCol) return c.payload;
+      const copy = { ...c.payload };
+      delete copy.address;
+      return copy;
+    });
+    let res = await supabase
+      .from("crm_contacts")
+      .insert(payloads)
+      .select("id");
+    if (res.error && hasAddressCol && isMissingContactAddressColumnError(res.error.message)) {
+      hasAddressCol = false;
+      const stripped = chunk.map((c) => {
+        const copy = { ...c.payload };
+        delete copy.address;
+        return copy;
+      });
+      res = await supabase.from("crm_contacts").insert(stripped).select("id");
+    }
+    if (res.error) {
+      errors.push(`Пакет контактов ${Math.floor(i / 50) + 1}: ${res.error.message}`);
+      continue;
+    }
+    const insertedRows = (res.data ?? []) as Array<Record<string, unknown>>;
+    for (let j = 0; j < insertedRows.length && j < chunk.length; j += 1) {
+      const id = str(insertedRows[j]!.id);
+      if (id) {
+        insertedContactIds.set(i + j, id);
+        contactsCreated += 1;
+      }
+    }
+  }
+
+  // Best-effort backfill of missing company/address on existing linked contacts
+  if (existingBackfills.size > 0) {
+    const backfillEntries = [...existingBackfills.entries()];
+    for (let i = 0; i < backfillEntries.length; i += 10) {
+      const chunk = backfillEntries.slice(i, i + 10);
+      await Promise.all(
+        chunk.map(async ([contactId, bf]) => {
+          const patch: Record<string, unknown> = { updated_at: nowIso };
+          if (bf.company) patch.company = bf.company;
+          if (hasAddressCol && bf.address) patch.address = bf.address;
+          if (Object.keys(patch).length <= 1) return;
+          const upd = await supabase
+            .from("crm_contacts")
+            .update(patch)
+            .eq("id", contactId)
+            .eq("user_id", userId);
+          if (upd.error && hasAddressCol && isMissingContactAddressColumnError(upd.error.message)) {
+            hasAddressCol = false;
+            delete patch.address;
+            if (Object.keys(patch).length > 1) {
+              await supabase.from("crm_contacts").update(patch).eq("id", contactId).eq("user_id", userId);
+            }
+          }
+        }),
+      );
+    }
+  }
+
+  const dealsToInsert: Array<Record<string, unknown>> = pendingDeals.map((draft) => {
+    const contactId =
+      draft.contactId ??
+      (draft.pendingContactIdx !== null ? (insertedContactIds.get(draft.pendingContactIdx) ?? null) : null);
+    return { ...draft.payload, contact_id: contactId };
+  });
+
   let created = 0;
+  let activitiesTableAvailable = true;
   for (let i = 0; i < dealsToInsert.length; i += 50) {
     const chunk = dealsToInsert.slice(i, i + 50);
-    const res = await supabase.from("crm_deals").insert(chunk);
+    const res = await supabase
+      .from("crm_deals")
+      .insert(chunk)
+      .select("id, contact_id, source, source_label, amount, currency, created_at");
     if (res.error) {
       errors.push(`Пакет ${Math.floor(i / 50) + 1}: ${res.error.message}`);
-    } else {
-      created += chunk.length;
+      continue;
+    }
+    const insertedDeals = (res.data ?? []) as Array<Record<string, unknown>>;
+    created += insertedDeals.length || chunk.length;
+
+    if (activitiesTableAvailable && insertedDeals.length > 0) {
+      const activityRows = insertedDeals
+        .filter((d) => str(d.id))
+        .map((d) => ({
+          user_id: userId,
+          deal_id: str(d.id),
+          contact_id: strOrNull(d.contact_id),
+          type: "deal_created",
+          body: "Сделка создана",
+          metadata: {
+            source: str(d.source) || "import",
+            sourceLabel: strOrNull(d.source_label),
+            stageName: stage.name,
+            amount: normalizeAmount(d.amount),
+            currency: normalizeCurrency(d.currency, currency),
+          },
+          created_at: str(d.created_at) || nowIso,
+        }));
+      if (activityRows.length > 0) {
+        const actRes = await supabase.from("crm_activities").insert(activityRows);
+        if (actRes.error && /crm_activities|schema cache/i.test(actRes.error.message)) {
+          activitiesTableAvailable = false;
+        }
+      }
     }
   }
 
@@ -2010,24 +2307,26 @@ export async function listContactsCore(
 ): Promise<CrmContactsPageResult> {
   const limit = parseLimit(options?.limit, DEFAULT_CONTACTS_LIMIT, MAX_CONTACTS_LIMIT);
   const offset = parseOffset(options?.offset);
-  const searchOr = buildContactsSearchOr(options?.q);
+  const searchOr = buildContactsSearchOr(options?.q, true);
+  const runListContacts = (selectExpr: string, orExpr: string) => {
+    let query = supabase
+      .from("crm_contacts")
+      .select(selectExpr)
+      .eq("user_id", userId);
+    if (orExpr) {
+      query = query.or(orExpr);
+    }
+    return query.order("created_at", { ascending: false }).range(offset, offset + limit);
+  };
 
-  let query = supabase
-    .from("crm_contacts")
-    .select(CONTACT_SELECT)
-    .eq("user_id", userId);
-
-  if (searchOr) {
-    query = query.or(searchOr);
+  let res = await runListContacts(CONTACT_SELECT, searchOr);
+  if (res.error && isMissingContactAddressColumnError(res.error.message)) {
+    res = await runListContacts(CONTACT_SELECT_LEGACY, buildContactsSearchOr(options?.q, false));
   }
-
-  const res = await query
-    .order("created_at", { ascending: false })
-    .range(offset, offset + limit);
 
   if (res.error) throwDbError(res.error.message);
 
-  const rawRows = (res.data ?? []) as Array<Record<string, unknown>>;
+  const rawRows = (res.data ?? []) as unknown as Array<Record<string, unknown>>;
   const hasMore = rawRows.length > limit;
   const pageRows = hasMore ? rawRows.slice(0, limit) : rawRows;
   const nextOffset = hasMore ? offset + limit : null;
@@ -2082,7 +2381,8 @@ export async function getContactByIdCore(
   contactId: string,
 ): Promise<CrmContactDetailResult | null> {
   if (!isCrmUuid(contactId)) return null;
-  const [contactRes, dealsRes, stagesRes, tasksPage] = await Promise.all([
+  type DbDetailResult = { data: unknown; error: { message: string; code?: string } | null };
+  let [contactRes, dealsRes]: [DbDetailResult, DbDetailResult] = await Promise.all([
     supabase
       .from("crm_contacts")
       .select(CONTACT_SELECT)
@@ -2096,6 +2396,8 @@ export async function getContactByIdCore(
       .eq("contact_id", contactId)
       .order("created_at", { ascending: false })
       .limit(50),
+  ]);
+  const [stagesRes, tasksPage] = await Promise.all([
     supabase
       .from("crm_stages")
       .select("id, name, color, stage_type")
@@ -2104,6 +2406,24 @@ export async function getContactByIdCore(
       tasks: [] as CrmTask[],
     })),
   ]);
+
+  if (contactRes.error && isMissingContactAddressColumnError(contactRes.error.message)) {
+    contactRes = await supabase
+      .from("crm_contacts")
+      .select(CONTACT_SELECT_LEGACY)
+      .eq("id", contactId)
+      .eq("user_id", userId)
+      .maybeSingle();
+  }
+  if (dealsRes.error && isMissingContactAddressColumnError(dealsRes.error.message)) {
+    dealsRes = await supabase
+      .from("crm_deals")
+      .select(DEAL_SELECT_LEGACY)
+      .eq("user_id", userId)
+      .eq("contact_id", contactId)
+      .order("created_at", { ascending: false })
+      .limit(50);
+  }
 
   if (contactRes.error) throwDbError(contactRes.error.message);
   if (dealsRes.error) throwDbError(dealsRes.error.message);
@@ -2154,6 +2474,7 @@ export async function createContactCore(
   const phone = strOrNull(input.phone)?.slice(0, 40) ?? null;
   const email = strOrNull(input.email)?.slice(0, 160) ?? null;
   const company = strOrNull(input.company)?.slice(0, 160) ?? null;
+  const address = strOrNull(input.address)?.slice(0, 240) ?? null;
 
   if (!name && !phone && !email && !company) {
     throw new CrmValidationError("Укажите имя, телефон, email или компанию контакта.");
@@ -2168,25 +2489,33 @@ export async function createContactCore(
       : {};
 
   const nowIso = new Date().toISOString();
-  const res = await supabase
+  const baseInsert: Record<string, unknown> = {
+    user_id: userId,
+    name: name || phone || email || company || "Без имени",
+    phone,
+    phone_normalized: normalizePhone(phone),
+    email,
+    email_normalized: normalizeEmail(email),
+    company,
+    telegram_handle: normalizeHandle(input.telegramHandle),
+    instagram_handle: normalizeHandle(input.instagramHandle),
+    tags: normalizeTags(input.tags),
+    custom_fields: customFields,
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+  let res = await supabase
     .from("crm_contacts")
-    .insert({
-      user_id: userId,
-      name: name || phone || email || company || "Без имени",
-      phone,
-      phone_normalized: normalizePhone(phone),
-      email,
-      email_normalized: normalizeEmail(email),
-      company,
-      telegram_handle: normalizeHandle(input.telegramHandle),
-      instagram_handle: normalizeHandle(input.instagramHandle),
-      tags: normalizeTags(input.tags),
-      custom_fields: customFields,
-      created_at: nowIso,
-      updated_at: nowIso,
-    })
+    .insert({ ...baseInsert, address })
     .select(CONTACT_SELECT)
     .single();
+  if (res.error && isMissingContactAddressColumnError(res.error.message)) {
+    res = await supabase
+      .from("crm_contacts")
+      .insert(baseInsert)
+      .select(CONTACT_SELECT_LEGACY)
+      .single();
+  }
 
   if (res.error) throwDbError(res.error.message);
   return mapContactRow(res.data as Record<string, unknown>);
@@ -2213,6 +2542,7 @@ export async function updateContactCore(
     row.email_normalized = normalizeEmail(email);
   }
   if (patch.company !== undefined) row.company = strOrNull(patch.company)?.slice(0, 160) ?? null;
+  if (patch.address !== undefined) row.address = strOrNull(patch.address)?.slice(0, 240) ?? null;
   if (patch.telegramHandle !== undefined) {
     row.telegram_handle = normalizeHandle(patch.telegramHandle);
   }
@@ -2235,13 +2565,23 @@ export async function updateContactCore(
     );
   }
 
-  const res = await supabase
+  let res = await supabase
     .from("crm_contacts")
     .update(row)
     .eq("id", contactId)
     .eq("user_id", userId)
     .select(CONTACT_SELECT)
     .maybeSingle();
+  if (res.error && isMissingContactAddressColumnError(res.error.message)) {
+    delete row.address;
+    res = await supabase
+      .from("crm_contacts")
+      .update(row)
+      .eq("id", contactId)
+      .eq("user_id", userId)
+      .select(CONTACT_SELECT_LEGACY)
+      .maybeSingle();
+  }
 
   if (res.error) throwDbError(res.error.message);
   return res.data ? mapContactRow(res.data as Record<string, unknown>) : null;

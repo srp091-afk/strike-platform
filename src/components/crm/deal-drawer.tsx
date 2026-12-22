@@ -2,6 +2,7 @@
 
 import {
   Building2,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -9,6 +10,7 @@ import {
   FileText,
   Lock,
   Mail,
+  MapPin,
   MessageCircle,
   MoreHorizontal,
   Phone,
@@ -57,8 +59,9 @@ import type {
   CrmTimelineResponse,
   CrmTimelineTab,
 } from "@/lib/crm/timeline-types";
+import { humanizeDetailKey } from "@/lib/crm/csv";
 import { CRM_CURRENCIES, type CrmContact, type CrmDeal, type CrmPipeline, type CrmStage } from "@/lib/crm/types";
-import { localizeDefaultCrmLabel } from "@/lib/i18n";
+import { formatDealDate, localizeDefaultCrmLabel } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import { canClaimUnassignedDeal, type CrmScope } from "@/lib/team-permissions";
 
@@ -176,7 +179,11 @@ export function DealDrawer({
   const [tagDraft, setTagDraft] = useState("");
   const [tagInputOpen, setTagInputOpen] = useState(false);
   const [attributionOpen, setAttributionOpen] = useState(false);
-  const [answersOpen, setAnswersOpen] = useState(false);
+  const [answersOpen, setAnswersOpen] = useState(() => {
+    const itemsLen = deal.answers.items?.length ?? 0;
+    const extractedLen = Object.keys(deal.answers.extractedData ?? {}).length;
+    return itemsLen > 0 || extractedLen > 0 || Boolean(deal.answers.resultText) || Boolean(deal.answers.eventReason);
+  });
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -193,6 +200,7 @@ export function DealDrawer({
   const [contactPhone, setContactPhone] = useState(deal.contact?.phone ?? "");
   const [contactEmail, setContactEmail] = useState(deal.contact?.email ?? "");
   const [contactCompany, setContactCompany] = useState(deal.contact?.company ?? "");
+  const [contactAddress, setContactAddress] = useState(deal.contact?.address ?? "");
   const [contactSaving, setContactSaving] = useState(false);
 
   // Timeline state (Карточка 2.0)
@@ -398,6 +406,7 @@ export function DealDrawer({
       : "";
 
   const src = sourceAppearance(deal.source, locale);
+  const formattedDealDate = formatDealDate(deal.createdAt, locale);
   const utmEntries = Object.entries(deal.utm).filter(([, value]) => Boolean(value));
   const answerItems = deal.answers.items ?? [];
   const extractedEntries = Object.entries(deal.answers.extractedData ?? {});
@@ -414,6 +423,7 @@ export function DealDrawer({
     phone?: string | null;
     email?: string | null;
     company?: string | null;
+    address?: string | null;
   }) {
     if (contactSaving) return;
     setContactSaving(true);
@@ -430,8 +440,9 @@ export function DealDrawer({
           phone: contactPhone.trim() || null,
           email: contactEmail.trim() || null,
           company: contactCompany.trim() || null,
+          address: contactAddress.trim() || null,
         };
-        if (!payload.phone && !payload.email && !contactName.trim() && !payload.company) return;
+        if (!payload.phone && !payload.email && !contactName.trim() && !payload.company && !payload.address) return;
         const created = await crmFetch<{ contact: CrmContact }>("/api/crm/contacts", {
           method: "POST",
           body: JSON.stringify(payload),
@@ -934,6 +945,15 @@ export function DealDrawer({
               {deal.sourceLabel ? (
                 <span className="text-[12px] text-zinc-500">{deal.sourceLabel}</span>
               ) : null}
+              {formattedDealDate ? (
+                <span
+                  title={t("crm.drawer.dealDateLabel")}
+                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200/80 bg-zinc-50 px-2 py-0.5 text-[11px] font-medium tabular-nums text-zinc-600"
+                >
+                  <Calendar className="h-3 w-3 shrink-0 text-zinc-400" aria-hidden="true" />
+                  <span>{formattedDealDate}</span>
+                </span>
+              ) : null}
               {currentStage?.stageType === "won" ? (
                 <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
                   <span>{t("crm.filters.statusWon")}</span>
@@ -1229,6 +1249,18 @@ export function DealDrawer({
                   </select>
                 </div>
               </div>
+
+              {formattedDealDate ? (
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
+                    <span>{t("crm.drawer.dealDateLabel")}</span>
+                  </p>
+                  <div className="mt-1 flex items-center gap-2 py-0.5 text-[13.5px] font-medium tabular-nums text-zinc-800">
+                    <Calendar className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
+                    <span>{formattedDealDate}</span>
+                  </div>
+                </div>
+              ) : null}
             </section>
 
             {dealFieldDefinitions.length > 0 ? (
@@ -1383,6 +1415,25 @@ export function DealDrawer({
                         onBlur={() => {
                           if (contactCompany.trim() !== (deal.contact?.company ?? "")) {
                             void commitContactField({ company: contactCompany.trim() || null });
+                          }
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") (event.target as HTMLInputElement).blur();
+                        }}
+                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] text-zinc-900 outline-none placeholder:text-zinc-400"
+                      />
+                    </label>
+
+                    <label className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
+                      <MapPin className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
+                      <input
+                        value={contactAddress}
+                        placeholder={t("crm.drawer.fieldAddress")}
+                        aria-label={t("crm.drawer.fieldAddress")}
+                        onChange={(event) => setContactAddress(event.target.value)}
+                        onBlur={() => {
+                          if (contactAddress.trim() !== (deal.contact?.address ?? "")) {
+                            void commitContactField({ address: contactAddress.trim() || null });
                           }
                         }}
                         onKeyDown={(event) => {
@@ -1596,30 +1647,41 @@ export function DealDrawer({
                         </p>
                       </div>
                     ) : null}
-                    {answerItems.map((item, idx) => (
-                      <div key={`${item.questionId}-${idx}`}>
-                        <p className="text-xs text-zinc-500">{item.questionTitle || t("crm.drawer.questionFallback")}</p>
-                        <p className="mt-0.5 break-words text-[13px] font-medium text-zinc-900">
-                          {item.answerText || "—"}
-                        </p>
-                        {item.fileUrl ? (
-                          <a
-                            href={item.fileUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-[#cf0234] hover:underline"
-                          >
-                            <FileText className="h-3.5 w-3.5 shrink-0" />
-                            <span className="truncate">{item.fileName || t("crm.drawer.fileFallback")}</span>
-                          </a>
-                        ) : null}
-                      </div>
-                    ))}
+                    {answerItems.map((item, idx) => {
+                      const label = item.questionTitle ? humanizeDetailKey(item.questionTitle) : "";
+                      return (
+                        <div key={`${item.questionId}-${idx}`}>
+                          {label ? (
+                            <>
+                              <p className="text-xs text-zinc-500">{label}</p>
+                              <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] font-medium text-zinc-900">
+                                {item.answerText || "—"}
+                              </p>
+                            </>
+                          ) : (
+                            <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-zinc-800">
+                              {item.answerText || "—"}
+                            </p>
+                          )}
+                          {item.fileUrl ? (
+                            <a
+                              href={item.fileUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-[#cf0234] hover:underline"
+                            >
+                              <FileText className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{item.fileName || t("crm.drawer.fileFallback")}</span>
+                            </a>
+                          ) : null}
+                        </div>
+                      );
+                    })}
                     {answerItems.length === 0 &&
                       extractedEntries.map(([key, value]) => (
                         <div key={key}>
-                          <p className="text-xs text-zinc-500">{key}</p>
-                          <p className="mt-0.5 break-words text-[13px] font-medium text-zinc-900">
+                          <p className="text-xs text-zinc-500">{humanizeDetailKey(key)}</p>
+                          <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] font-medium text-zinc-900">
                             {value}
                           </p>
                         </div>

@@ -66,6 +66,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
           : typeof body?.company === "string"
             ? body.company
             : undefined,
+      address:
+        body?.address === null
+          ? null
+          : typeof body?.address === "string"
+            ? body.address
+            : undefined,
       telegramHandle:
         body?.telegramHandle === null
           ? null

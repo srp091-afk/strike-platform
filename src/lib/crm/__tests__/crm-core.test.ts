@@ -5,6 +5,7 @@ import {
   createDealCore,
   ensureDefaultPipelineCore,
   findOrCreateContactCore,
+  importDealsBatchCore,
   ingestLeadToCrmCore,
   listDealsCore,
   syncLegacyLeadsToDealsCore,
@@ -12,11 +13,15 @@ import {
 } from "@/lib/crm/core";
 import {
   detectCsvDelimiter,
+  humanizeDetailKey,
   mapCsvRowsToImportPayload,
   parseCsvText,
+  parseImportedDealDate,
+  parseImportedDealDetails,
   serializeDealsToCsv,
   suggestCsvMapping,
 } from "@/lib/crm/csv";
+import { formatDealDate } from "@/lib/i18n";
 import {
   buildContactsSearchOr,
   buildDealsSearchOr,
@@ -487,6 +492,7 @@ async function runTests() {
             email: "a@b.c",
             emailNormalized: "a@b.c",
             company: "Acme",
+            address: "Bratislava, Hlavná 1",
             telegramHandle: null,
             instagramHandle: null,
             tags: [],
@@ -500,7 +506,143 @@ async function runTests() {
     );
     assert.ok(csvOut.startsWith("\uFEFF"));
     assert.ok(csvOut.includes('"Сделка ""VIP"""'));
+    assert.ok(csvOut.includes('"Адрес"'));
+    assert.ok(csvOut.includes('"Детали заявки"'));
+    assert.ok(csvOut.includes('"Bratislava, Hlavná 1"'));
     pass("parses , and ; CSV files with quotes, skips blank rows, maps fields, and exports BOM CSV");
+  }
+
+  // 4b. Import date/details parsers, bilingual auto-mapping, formatDealDate & batch import
+  {
+    // parseImportedDealDate
+    assert.equal(parseImportedDealDate(45952), "2025-10-22T00:00:00.000Z");
+    assert.equal(parseImportedDealDate("45952"), "2025-10-22T00:00:00.000Z");
+    const withTime = parseImportedDealDate(45952.475);
+    assert.ok(withTime && withTime.startsWith("2025-10-22T11:24:"));
+    assert.equal(parseImportedDealDate(new Date("2025-12-22T11:25:00.000Z")), "2025-12-22T11:25:00.000Z");
+    assert.equal(parseImportedDealDate("15.10.2025"), "2025-10-15T00:00:00.000Z");
+    assert.equal(parseImportedDealDate("15.10.2025 14:35"), "2025-10-15T14:35:00.000Z");
+    assert.equal(parseImportedDealDate("15/10/2025"), "2025-10-15T00:00:00.000Z");
+    assert.equal(parseImportedDealDate("2025-12-22"), "2025-12-22T00:00:00.000Z");
+    assert.equal(parseImportedDealDate("2025-12-22T11:25:00Z"), "2025-12-22T11:25:00.000Z");
+    assert.equal(parseImportedDealDate("31.02.2025"), null);
+    assert.equal(parseImportedDealDate("not-a-date"), null);
+    assert.equal(parseImportedDealDate(""), null);
+    assert.equal(parseImportedDealDate(null), null);
+
+    // formatDealDate omits 00:00 for UTC midnight and shows time when present
+    const dateOnlyRu = formatDealDate("2025-10-15T00:00:00.000Z", "ru");
+    assert.ok(!dateOnlyRu.includes("00:00"), `Expected no 00:00 in "${dateOnlyRu}"`);
+    assert.ok(dateOnlyRu.includes("2025"));
+    const dateOnlyEn = formatDealDate("2025-10-15T00:00:00.000Z", "en");
+    assert.ok(dateOnlyEn.includes("Oct") && dateOnlyEn.includes("15") && !dateOnlyEn.includes("00:00"));
+    const dateTimeSk = formatDealDate("2025-12-22T11:25:00.000Z", "sk");
+    assert.ok(dateTimeSk.includes("2025") && dateTimeSk.includes(":"));
+
+    // humanizeDetailKey & parseImportedDealDetails
+    assert.equal(humanizeDetailKey("aký_rozsah_prác_potrebujete"), "Aký rozsah prác potrebujete");
+    const qaItems = parseImportedDealDetails(
+      "aký_rozsah_prác_potrebujete: Rekonštrukcia kúpeľne\nplocha_m2: 65 m²\nPoznámka: https://example.com/plan",
+    );
+    assert.equal(qaItems.length, 3);
+    assert.equal(qaItems[0]!.questionTitle, "Aký rozsah prác potrebujete");
+    assert.equal(qaItems[0]!.answerText, "Rekonštrukcia kúpeľne");
+    assert.equal(qaItems[1]!.questionTitle, "Plocha m2");
+    assert.equal(qaItems[1]!.answerText, "65 m²");
+    assert.equal(qaItems[2]!.answerText, "https://example.com/plan");
+
+    const pipeItems = parseImportedDealDetails("Rozpočet: 10000€ | Termín: Jeseň 2026");
+    assert.equal(pipeItems.length, 2);
+    assert.equal(pipeItems[0]!.questionTitle, "Rozpočet");
+    assert.equal(pipeItems[1]!.answerText, "Jeseň 2026");
+
+    const semiItems = parseImportedDealDetails("Город: Братислава; Площадь: 80 м2");
+    assert.equal(semiItems.length, 2);
+    assert.equal(semiItems[0]!.questionTitle, "Город");
+
+    const plainItems = parseImportedDealDetails("Клиент просит перезвонить после 18:00");
+    assert.equal(plainItems.length, 1);
+    assert.equal(plainItems[0]!.questionTitle, "");
+    assert.equal(plainItems[0]!.answerText, "Клиент просит перезвонить после 18:00");
+
+    assert.deepEqual(parseImportedDealDetails("   "), []);
+
+    // Auto-mapping for ru / en / sk / bilingual headers
+    const mappedRuEn = suggestCsvMapping([
+      "Дата (Date)",
+      "Имя (Name)",
+      "Телефон",
+      "Адрес (Address)",
+      "Детали заявки (Q&A)",
+    ]);
+    assert.equal(mappedRuEn[0], "deal_date");
+    assert.equal(mappedRuEn[1], "name");
+    assert.equal(mappedRuEn[2], "phone");
+    assert.equal(mappedRuEn[3], "address");
+    assert.equal(mappedRuEn[4], "details");
+
+    const mappedSk = suggestCsvMapping(["Dátum", "Kraj", "Detaily", "E-mail"]);
+    assert.equal(mappedSk[0], "deal_date");
+    assert.equal(mappedSk[1], "address");
+    assert.equal(mappedSk[2], "details");
+    assert.equal(mappedSk[3], "email");
+
+    // Batch import persists created_at, address (including backfill), answers.items, and deal_created activity
+    const { supabase, db } = createStatefulMockSupabase();
+    const { defaultPipeline } = await ensureDefaultPipelineCore(supabase, USER_ID, {
+      skipLegacySync: true,
+    });
+    const firstStage = defaultPipeline.stages.find((s) => s.stageType === "active")!;
+    const existing = await findOrCreateContactCore(supabase, USER_ID, {
+      name: "Ján Novák",
+      phone: "+421900111222",
+    });
+    assert.equal(existing.created, true);
+
+    const importRes = await importDealsBatchCore(supabase, USER_ID, {
+      pipelineId: defaultPipeline.id,
+      stageId: firstStage.id,
+      currency: "EUR",
+      rows: [
+        {
+          name: "Ján Novák",
+          phone: "+421 900 111 222",
+          address: "Bratislava, Staré Mesto",
+          dealDate: "15.10.2025",
+          details: "aký_rozsah_prác_potrebujete: Kúpeľňa na kľúč\ntermín: O mesiac",
+        },
+        {
+          name: "Mária Kováčová",
+          phone: "+421900333444",
+          address: "Košice",
+          dealDate: "45952",
+          details: "Потребуется замер в субботу",
+        },
+      ],
+    });
+    assert.equal(importRes.created, 2);
+    assert.equal(importRes.contactsLinked, 1);
+    assert.equal(importRes.contactsCreated, 1);
+
+    const dealsRows = db.crm_deals ?? [];
+    assert.equal(dealsRows.length, 2);
+    const janDeal = dealsRows.find((d) => String(d.title).includes("Ján"))!;
+    const mariaDeal = dealsRows.find((d) => String(d.title).includes("Mária"))!;
+    assert.equal(janDeal.created_at, "2025-10-15T00:00:00.000Z");
+    assert.equal(mariaDeal.created_at, "2025-10-22T00:00:00.000Z");
+    const janAnswers = janDeal.answers as { items: Array<{ questionTitle: string; answerText: string }> };
+    assert.equal(janAnswers.items.length, 2);
+    assert.equal(janAnswers.items[0]!.questionTitle, "Aký rozsah prác potrebujete");
+
+    // Existing contact backfilled with address
+    const janContact = (db.crm_contacts ?? []).find((c) => c.id === existing.contact!.id)!;
+    assert.equal(janContact.address, "Bratislava, Staré Mesto");
+
+    // deal_created activities synced to imported deal dates
+    const activities = db.crm_activities ?? [];
+    const janAct = activities.find((a) => a.deal_id === janDeal.id && a.type === "deal_created")!;
+    assert.equal(janAct.created_at, "2025-10-15T00:00:00.000Z");
+    pass("parses deal dates, Q&A details, auto-maps bilingual/Slovak headers, and batch-imports with timeline sync");
   }
 
   // 5. Server search escaping & stageStats / KPI calculation

@@ -91,6 +91,7 @@ export type CrmContact = {
   email: string | null;
   emailNormalized: string | null;
   company: string | null;
+  address: string | null;
   telegramHandle: string | null;
   instagramHandle: string | null;
   tags: string[];
@@ -193,9 +194,12 @@ export type CrmImportColumnField =
   | "phone"
   | "email"
   | "company"
+  | "address"
   | "title"
   | "amount"
+  | "deal_date"
   | "source"
+  | "details"
   | "notes";
 
 export type CrmImportRow = {
@@ -203,9 +207,12 @@ export type CrmImportRow = {
   phone?: string;
   email?: string;
   company?: string;
+  address?: string;
   title?: string;
   amount?: number;
+  dealDate?: string;
   source?: string;
+  details?: string;
   notes?: string;
 };
 

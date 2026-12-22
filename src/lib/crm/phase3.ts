@@ -924,14 +924,27 @@ export async function findContactDuplicatesCore(
   supabase: SupabaseClient,
   userId: string,
 ): Promise<CrmDuplicateGroup[]> {
-  const res = await supabase
+  const hasAddressSelect =
+    "id, user_id, name, phone, phone_normalized, email, email_normalized, company, address, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at";
+  const legacySelect =
+    "id, user_id, name, phone, phone_normalized, email, email_normalized, company, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at";
+
+  type DbResult = { data: unknown; error: { message: string } | null };
+  let res: DbResult = await supabase
     .from("crm_contacts")
-    .select(
-      "id, user_id, name, phone, phone_normalized, email, email_normalized, company, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at",
-    )
+    .select(hasAddressSelect)
     .eq("user_id", userId)
     .order("created_at", { ascending: true })
     .limit(1500);
+
+  if (res.error && /\baddress\b/i.test(res.error.message)) {
+    res = await supabase
+      .from("crm_contacts")
+      .select(legacySelect)
+      .eq("user_id", userId)
+      .order("created_at", { ascending: true })
+      .limit(1500);
+  }
 
   if (res.error) throw new Error(res.error.message);
 
@@ -967,6 +980,7 @@ export async function findContactDuplicatesCore(
       email: strOrNull(row.email),
       emailNormalized: strOrNull(row.email_normalized),
       company: strOrNull(row.company),
+      address: strOrNull(row.address),
       telegramHandle: strOrNull(row.telegram_handle),
       instagramHandle: strOrNull(row.instagram_handle),
       tags: normalizeTags(row.tags),
@@ -1004,13 +1018,27 @@ export async function mergeContactsCore(
   }
 
   const allIds = [input.primaryContactId, ...uniqueDuplicates];
-  const res = await supabase
+  const selectWithAddress =
+    "id, user_id, name, phone, phone_normalized, email, email_normalized, company, address, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at";
+  const selectLegacy =
+    "id, user_id, name, phone, phone_normalized, email, email_normalized, company, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at";
+
+  type DbResult = { data: unknown; error: { message: string } | null };
+  let hasAddressCol = true;
+  let res: DbResult = await supabase
     .from("crm_contacts")
-    .select(
-      "id, user_id, name, phone, phone_normalized, email, email_normalized, company, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at",
-    )
+    .select(selectWithAddress)
     .eq("user_id", userId)
     .in("id", allIds);
+
+  if (res.error && /\baddress\b/i.test(res.error.message)) {
+    hasAddressCol = false;
+    res = await supabase
+      .from("crm_contacts")
+      .select(selectLegacy)
+      .eq("user_id", userId)
+      .in("id", allIds);
+  }
 
   if (res.error) throw new Error(res.error.message);
   const rows = (res.data ?? []) as Array<Record<string, unknown>>;
@@ -1025,6 +1053,7 @@ export async function mergeContactsCore(
   let phone = strOrNull(primary.phone);
   let email = strOrNull(primary.email);
   let company = strOrNull(primary.company);
+  let address = strOrNull(primary.address);
   let telegramHandle = strOrNull(primary.telegram_handle);
   let instagramHandle = strOrNull(primary.instagram_handle);
   const mergedTags = new Set<string>(normalizeTags(primary.tags));
@@ -1036,6 +1065,7 @@ export async function mergeContactsCore(
     if (!phone && strOrNull(dup.phone)) phone = strOrNull(dup.phone);
     if (!email && strOrNull(dup.email)) email = strOrNull(dup.email);
     if (!company && strOrNull(dup.company)) company = strOrNull(dup.company);
+    if (!address && strOrNull(dup.address)) address = strOrNull(dup.address);
     if (!telegramHandle && strOrNull(dup.telegram_handle)) {
       telegramHandle = strOrNull(dup.telegram_handle);
     }
@@ -1052,27 +1082,37 @@ export async function mergeContactsCore(
   }
 
   const nowIso = new Date().toISOString();
-  const updatePrimary = await supabase
+  const basePatch: Record<string, unknown> = {
+    name: name || phone || email || company || "Без имени",
+    phone,
+    phone_normalized: normalizePhone(phone),
+    email,
+    email_normalized: normalizeEmail(email),
+    company,
+    telegram_handle: normalizeHandle(telegramHandle),
+    instagram_handle: normalizeHandle(instagramHandle),
+    tags: [...mergedTags].slice(0, 20),
+    custom_fields: mergedCustomFields,
+    updated_at: nowIso,
+  };
+
+  let updatePrimary: DbResult = await supabase
     .from("crm_contacts")
-    .update({
-      name: name || phone || email || company || "Без имени",
-      phone,
-      phone_normalized: normalizePhone(phone),
-      email,
-      email_normalized: normalizeEmail(email),
-      company,
-      telegram_handle: normalizeHandle(telegramHandle),
-      instagram_handle: normalizeHandle(instagramHandle),
-      tags: [...mergedTags].slice(0, 20),
-      custom_fields: mergedCustomFields,
-      updated_at: nowIso,
-    })
+    .update(hasAddressCol ? { ...basePatch, address } : basePatch)
     .eq("id", input.primaryContactId)
     .eq("user_id", userId)
-    .select(
-      "id, user_id, name, phone, phone_normalized, email, email_normalized, company, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at",
-    )
+    .select(hasAddressCol ? selectWithAddress : selectLegacy)
     .single();
+
+  if (updatePrimary.error && hasAddressCol && /\baddress\b/i.test(updatePrimary.error.message)) {
+    updatePrimary = await supabase
+      .from("crm_contacts")
+      .update(basePatch)
+      .eq("id", input.primaryContactId)
+      .eq("user_id", userId)
+      .select(selectLegacy)
+      .single();
+  }
 
   if (updatePrimary.error) throw new Error(updatePrimary.error.message);
 
@@ -1129,6 +1169,7 @@ export async function mergeContactsCore(
     email: strOrNull(pRow.email),
     emailNormalized: strOrNull(pRow.email_normalized),
     company: strOrNull(pRow.company),
+    address: strOrNull(pRow.address),
     telegramHandle: strOrNull(pRow.telegram_handle),
     instagramHandle: strOrNull(pRow.instagram_handle),
     tags: normalizeTags(pRow.tags),

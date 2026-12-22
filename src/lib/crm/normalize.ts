@@ -134,7 +134,10 @@ export function escapeCrmIlikeTerm(value: string): string {
   return cleaned.replace(/[\\%_*]/g, (char) => `\\${char}`);
 }
 
-export function buildContactsSearchOr(rawQuery: string | null | undefined): string {
+export function buildContactsSearchOr(
+  rawQuery: string | null | undefined,
+  includeAddress = true,
+): string {
   const trimmed = typeof rawQuery === "string" ? rawQuery.trim().slice(0, 120) : "";
   if (!trimmed) return "";
 
@@ -157,6 +160,9 @@ export function buildContactsSearchOr(rawQuery: string | null | undefined): stri
       `email.ilike.%${term}%`,
       `company.ilike.%${term}%`,
     );
+    if (includeAddress) {
+      clauses.push(`address.ilike.%${term}%`);
+    }
   }
   if (digits.length >= 3) {
     clauses.push(`phone_normalized.ilike.%${digits}%`);

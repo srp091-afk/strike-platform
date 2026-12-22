@@ -274,6 +274,7 @@ async function runTests() {
       email: null,
       emailNormalized: null,
       company: null,
+      address: null,
       telegramHandle: null,
       instagramHandle: null,
       tags: [],

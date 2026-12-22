@@ -58,6 +58,7 @@ export async function POST(request: Request) {
       phone: typeof body?.phone === "string" ? body.phone : undefined,
       email: typeof body?.email === "string" ? body.email : undefined,
       company: typeof body?.company === "string" ? body.company : undefined,
+      address: typeof body?.address === "string" ? body.address : undefined,
       telegramHandle: typeof body?.telegramHandle === "string" ? body.telegramHandle : undefined,
       instagramHandle: typeof body?.instagramHandle === "string" ? body.instagramHandle : undefined,
       tags: Array.isArray(body?.tags)

@@ -24,6 +24,7 @@ export async function POST(request: Request) {
         phone: typeof item.phone === "string" ? item.phone : undefined,
         email: typeof item.email === "string" ? item.email : undefined,
         company: typeof item.company === "string" ? item.company : undefined,
+        address: typeof item.address === "string" ? item.address : undefined,
         title: typeof item.title === "string" ? item.title : undefined,
         amount:
           typeof item.amount === "number"
@@ -31,7 +32,14 @@ export async function POST(request: Request) {
             : typeof item.amount === "string"
               ? Number(item.amount) || 0
               : undefined,
+        dealDate:
+          typeof item.dealDate === "string"
+            ? item.dealDate
+            : typeof item.dealDate === "number"
+              ? String(item.dealDate)
+              : undefined,
         source: typeof item.source === "string" ? item.source : undefined,
+        details: typeof item.details === "string" ? item.details : undefined,
         notes: typeof item.notes === "string" ? item.notes : undefined,
       }));
 

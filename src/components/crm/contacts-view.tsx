@@ -7,6 +7,7 @@ import {
   Loader2,
   Lock,
   Mail,
+  MapPin,
   Phone,
   Plus,
   Search,
@@ -195,6 +196,9 @@ export function ContactsView({
                   <span>{t("crm.contacts.colCompany")}</span>
                 </th>
                 <th className="px-4 py-3 font-medium">
+                  <span>{t("crm.contacts.colAddress")}</span>
+                </th>
+                <th className="px-4 py-3 font-medium">
                   <span>{t("crm.contacts.colDeals")}</span>
                 </th>
                 <th className="px-4 py-3 font-medium">
@@ -245,6 +249,9 @@ export function ContactsView({
                   </td>
                   <td className="px-4 py-3 text-[13px] text-zinc-600">
                     <span>{contact.company || "—"}</span>
+                  </td>
+                  <td className="max-w-[220px] truncate px-4 py-3 text-[13px] text-zinc-600">
+                    <span>{contact.isLockedByPlan ? "—" : contact.address || "—"}</span>
                   </td>
                   <td className="px-4 py-3 text-[13px] text-zinc-700">
                     <span>{contact.dealsCount}</span>
@@ -352,6 +359,7 @@ function ContactDrawer({
   const [phone, setPhone] = useState(contact?.phone ?? "");
   const [email, setEmail] = useState(contact?.email ?? "");
   const [company, setCompany] = useState(contact?.company ?? "");
+  const [address, setAddress] = useState(contact?.address ?? "");
   const [telegramHandle, setTelegramHandle] = useState(contact?.telegramHandle ?? "");
   const [tagsRaw, setTagsRaw] = useState((contact?.tags ?? []).join(", "));
   const [customFields, setCustomFields] = useState<Record<string, unknown>>(
@@ -382,6 +390,7 @@ function ContactDrawer({
         setTasks(res.tasks ?? []);
         setLtvWon(res.ltvWon ?? 0);
         setLtvTotal(res.ltvTotal ?? 0);
+        setAddress(res.contact.address ?? "");
         setCustomFields(res.contact.customFields ?? {});
       })
       .catch(() => {});
@@ -407,6 +416,7 @@ function ContactDrawer({
         phone: phone.trim() || null,
         email: email.trim() || null,
         company: company.trim() || null,
+        address: address.trim() || null,
         telegramHandle: telegramHandle.trim() || null,
         tags: tagsRaw
           .split(",")
@@ -590,6 +600,18 @@ function ContactDrawer({
                 value={company}
                 onChange={(e) => setCompany(e.target.value)}
                 placeholder={t("crm.contacts.colCompany")}
+                className="h-9 w-full border-0 bg-transparent text-[13.5px] outline-none"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-[12px] font-medium text-zinc-600">{t("crm.contacts.colAddress")}</label>
+            <div className="mt-1 flex items-center gap-2 rounded-xl border border-zinc-200 px-3">
+              <MapPin className="h-3.5 w-3.5 text-zinc-400" />
+              <input
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder={t("crm.contacts.colAddress")}
                 className="h-9 w-full border-0 bg-transparent text-[13.5px] outline-none"
               />
             </div>
