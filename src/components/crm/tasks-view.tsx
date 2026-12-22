@@ -1014,8 +1014,7 @@ function DealCombobox({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [options, setOptions] = useState<CrmDealPickerItem[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [fetchedOnce, setFetchedOnce] = useState(false);
+  const [loading, setLoading] = useState(true);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -1030,31 +1029,30 @@ function DealCombobox({
   }, [open]);
 
   useEffect(() => {
-    if (!open && fetchedOnce) return;
     const controller = new AbortController();
+    const trimmed = query.trim();
     const timer = window.setTimeout(() => {
       setLoading(true);
       const params = new URLSearchParams({ picker: "1", limit: "20" });
-      if (query.trim()) params.set("q", query.trim());
+      if (trimmed) params.set("q", trimmed);
       void crmFetch<{ deals: CrmDealPickerItem[] }>(`/api/crm/deals?${params.toString()}`, {
         signal: controller.signal,
       })
         .then((res) => {
           setOptions(Array.isArray(res.deals) ? res.deals : []);
-          setFetchedOnce(true);
           setLoading(false);
         })
         .catch((err) => {
           if ((err as { name?: string }).name === "AbortError") return;
           setLoading(false);
         });
-    }, query.trim() ? 180 : 0);
+    }, trimmed ? 180 : 0);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [open, query, fetchedOnce]);
+  }, [query]);
 
   const filteredOptions = useMemo(
     () => filterDealsForTaskPicker(options, query, 20),
@@ -1142,26 +1140,12 @@ function DealCombobox({
 
       {open ? (
         <div className="absolute inset-x-0 z-40 mt-1.5 max-h-[260px] overflow-y-auto rounded-xl border border-zinc-200 bg-white p-1.5 shadow-2xl">
-          <button
-            type="button"
-            onClick={() => {
-              onSelect(null);
-              setQuery("");
-              setOpen(false);
-            }}
-            className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors ${
-              !selectedDeal
-                ? "bg-zinc-100 font-medium text-zinc-950"
-                : "text-zinc-600 hover:bg-zinc-50 hover:text-zinc-950"
-            }`}
-          >
-            <Briefcase className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-            <span>{t("crm.tasks.noDealOption")}</span>
-          </button>
-
-          <div className="my-1 border-t border-zinc-100" />
-
-          {filteredOptions.length === 0 && !loading ? (
+          {loading && filteredOptions.length === 0 ? (
+            <div className="flex items-center justify-center gap-2 px-2.5 py-4 text-[12.5px] text-zinc-500">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />
+              <span>{t("common.loading")}</span>
+            </div>
+          ) : filteredOptions.length === 0 ? (
             <p className="px-2.5 py-3 text-center text-[12.5px] text-zinc-400">
               {t("crm.tasks.noDealsFound")}
             </p>
@@ -1193,7 +1177,7 @@ function DealCombobox({
                         {deal.title}
                       </p>
                       <p className="truncate text-[11.5px] text-zinc-500">
-                        {[deal.contactName, deal.contactPhone, deal.contactEmail]
+                        {[deal.contactName, deal.contactPhone, deal.contactEmail, deal.contactAddress]
                           .filter(Boolean)
                           .join(" · ") || localizeDefaultCrmLabel(deal.stageName, locale)}
                       </p>
@@ -1208,6 +1192,25 @@ function DealCombobox({
               );
             })
           )}
+
+          <div className="my-1 border-t border-zinc-100" />
+
+          <button
+            type="button"
+            onClick={() => {
+              onSelect(null);
+              setQuery("");
+              setOpen(false);
+            }}
+            className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors ${
+              !selectedDeal
+                ? "bg-zinc-100 font-medium text-zinc-950"
+                : "text-zinc-600 hover:bg-zinc-50 hover:text-zinc-950"
+            }`}
+          >
+            <Briefcase className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            <span>{t("crm.tasks.noDealOption")}</span>
+          </button>
         </div>
       ) : null}
     </div>
@@ -1244,6 +1247,7 @@ function TaskEditorModal({
       contactName: task.contactName,
       contactPhone: task.contactPhone,
       contactEmail: null,
+      contactAddress: null,
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
     };

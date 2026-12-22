@@ -39,9 +39,15 @@ export async function GET(request: Request) {
         }),
         getLockedSiteSubmissionIds(admin, ctx.userId),
       ]);
-      const sanitized = pickerDeals.map(({ siteSubmissionId, ...rest }) => {
-        if (siteSubmissionId && lockedIds.has(siteSubmissionId)) {
-          return { ...rest, contactPhone: null, contactEmail: null };
+      const sanitized = pickerDeals.map(({ legacyLeadId, ...rest }) => {
+        if (legacyLeadId && lockedIds.has(legacyLeadId)) {
+          return {
+            ...rest,
+            contactName: null,
+            contactPhone: null,
+            contactEmail: null,
+            contactAddress: null,
+          };
         }
         return rest;
       });

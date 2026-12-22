@@ -12,6 +12,7 @@ export type CrmDealPickerItem = {
   contactName: string | null;
   contactPhone: string | null;
   contactEmail: string | null;
+  contactAddress?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -29,6 +30,15 @@ function toDigits(value: string): string {
   return value.replace(/\D+/g, "");
 }
 
+export function normalizeSearchText(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function toLocalDayIso(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -43,39 +53,52 @@ function localDayBounds(base: Date, offsetDays = 0): { startMs: number; endMs: n
   return { startMs: start.getTime(), endMs: end.getTime() };
 }
 
-export function filterDealsForTaskPicker(
-  deals: readonly CrmDealPickerItem[],
+export function filterDealsForTaskPicker<T extends CrmDealPickerItem>(
+  deals: readonly T[],
   query: string,
   limit = 20,
-): CrmDealPickerItem[] {
+): T[] {
   const safeLimit = Math.max(1, Math.floor(limit));
-  const needle = query.trim().toLowerCase();
+  const needle = normalizeSearchText(query);
   if (!needle) {
     return [...deals]
       .sort((a, b) => Date.parse(b.updatedAt || b.createdAt) - Date.parse(a.updatedAt || a.createdAt))
       .slice(0, safeLimit);
   }
 
+  const tokens = needle.split(" ").filter(Boolean);
   const needleDigits = toDigits(needle);
   const checkDigits = needleDigits.length >= 3;
 
-  const scored: Array<{ deal: CrmDealPickerItem; rank: number; ts: number }> = [];
+  const scored: Array<{ deal: T; rank: number; ts: number }> = [];
 
   for (const deal of deals) {
-    const title = deal.title.toLowerCase();
-    const contactName = (deal.contactName ?? "").toLowerCase();
-    const contactEmail = (deal.contactEmail ?? "").toLowerCase();
-    const contactPhone = (deal.contactPhone ?? "").toLowerCase();
-    const phoneDigits = checkDigits ? toDigits(contactPhone) : "";
-    const stageName = deal.stageName.toLowerCase();
+    const title = normalizeSearchText(deal.title);
+    const contactName = normalizeSearchText(deal.contactName ?? "");
+    const contactEmail = normalizeSearchText(deal.contactEmail ?? "");
+    const contactPhone = normalizeSearchText(deal.contactPhone ?? "");
+    const contactAddress = normalizeSearchText(deal.contactAddress ?? "");
+    const phoneDigits = toDigits(deal.contactPhone ?? "");
+    const stageName = normalizeSearchText(deal.stageName);
 
-    const matched =
+    const directMatch =
       title.includes(needle) ||
       contactName.includes(needle) ||
       contactEmail.includes(needle) ||
       contactPhone.includes(needle) ||
+      contactAddress.includes(needle) ||
       stageName.includes(needle) ||
       (checkDigits && phoneDigits.includes(needleDigits));
+
+    let matched = directMatch;
+    if (!matched && tokens.length > 1) {
+      const combined = `${title} ${contactName} ${contactEmail} ${contactPhone} ${phoneDigits} ${contactAddress} ${stageName}`;
+      matched = tokens.every((tok) => {
+        if (combined.includes(tok)) return true;
+        const tokDigits = toDigits(tok);
+        return tokDigits.length >= 3 && phoneDigits.includes(tokDigits);
+      });
+    }
 
     if (!matched) continue;
 
@@ -103,20 +126,20 @@ export function matchesTaskSearch(
   >,
   query: string,
 ): boolean {
-  const needle = query.trim().toLowerCase();
+  const needle = normalizeSearchText(query);
   if (!needle) return true;
 
-  const haystack = [
-    task.title,
-    task.description ?? "",
-    task.resultNote ?? "",
-    task.dealTitle ?? "",
-    task.contactName ?? "",
-    task.contactPhone ?? "",
-    task.assigneeName ?? "",
-  ]
-    .join(" ")
-    .toLowerCase();
+  const haystack = normalizeSearchText(
+    [
+      task.title,
+      task.description ?? "",
+      task.resultNote ?? "",
+      task.dealTitle ?? "",
+      task.contactName ?? "",
+      task.contactPhone ?? "",
+      task.assigneeName ?? "",
+    ].join(" "),
+  );
 
   if (haystack.includes(needle)) return true;
 

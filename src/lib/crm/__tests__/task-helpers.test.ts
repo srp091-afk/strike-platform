@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { searchDealsForPickerCore } from "@/lib/crm/core";
 import type { CrmTask, CrmTeamMember } from "@/lib/crm/phase3-types";
 import {
   computeTaskBucketCounts,
@@ -117,7 +119,46 @@ function runTests() {
       ["exact"],
     );
 
-    pass("filterDealsForTaskPicker searches title/contact/phone digits/email, ranks exact matches first, and caps limit");
+    const extendedDeals: CrmDealPickerItem[] = [
+      makeDeal({
+        id: "ronald",
+        title: "Ronald Truong — Renovácia kúpeľní",
+        contactName: "Ronald Truong",
+        contactPhone: "+421 907 555 888",
+        contactEmail: "ronald@ba.sk",
+        contactAddress: "Bratislava, NR kraj",
+      }),
+      makeDeal({
+        id: "kovac",
+        title: "Rekonštrukcia bytu",
+        contactName: "Ján Kováč",
+        contactPhone: "+421 910 222 444",
+        contactAddress: "Košice",
+      }),
+    ];
+
+    assert.deepEqual(
+      filterDealsForTaskPicker(extendedDeals, "rona", 20).map((d) => d.id),
+      ["ronald"],
+    );
+    assert.deepEqual(
+      filterDealsForTaskPicker(extendedDeals, "renovacia kupelni", 20).map((d) => d.id),
+      ["ronald"],
+    );
+    assert.deepEqual(
+      filterDealsForTaskPicker(extendedDeals, "kovac", 20).map((d) => d.id),
+      ["kovac"],
+    );
+    assert.deepEqual(
+      filterDealsForTaskPicker(extendedDeals, "bratislava", 20).map((d) => d.id),
+      ["ronald"],
+    );
+    assert.deepEqual(
+      filterDealsForTaskPicker(extendedDeals, "  ronald   nr kraj  ", 20).map((d) => d.id),
+      ["ronald"],
+    );
+
+    pass("filterDealsForTaskPicker searches title/contact/phone digits/email/address, handles diacritics & cross-field tokens, ranks exact matches first, and caps limit");
   }
 
   // 2. matchesTaskSearch
@@ -279,4 +320,167 @@ function runTests() {
   console.log(`\nALL ${passed} TASK HELPER TESTS PASSED`);
 }
 
+async function runAsyncPickerTests() {
+  const USER_ID = "11111111-1111-4111-8111-111111111111";
+  const STAGE_ID = "22222222-2222-4222-8222-222222222222";
+  const CONTACT_1 = "33333333-3333-4333-8333-333333333333";
+  const CONTACT_2 = "44444444-4444-4444-8444-444444444444";
+  const DEAL_1 = "55555555-5555-4555-8555-555555555555";
+  const DEAL_2 = "66666666-6666-4666-8666-666666666666";
+
+  const db: Record<string, Array<Record<string, unknown>>> = {
+    crm_stages: [{ id: STAGE_ID, user_id: USER_ID, name: "Nový", color: "#10b981" }],
+    crm_contacts: [
+      {
+        id: CONTACT_1,
+        user_id: USER_ID,
+        name: "Ronald Truong",
+        phone: "+421 907 111 222",
+        email: "ronald@example.sk",
+        address: "Bratislava",
+      },
+      {
+        id: CONTACT_2,
+        user_id: USER_ID,
+        name: "Ján Kováč",
+        phone: "+421 911 333 444",
+        email: "jan@example.sk",
+        address: "Košice",
+      },
+    ],
+    crm_deals: [
+      {
+        id: DEAL_1,
+        user_id: USER_ID,
+        stage_id: STAGE_ID,
+        contact_id: CONTACT_1,
+        legacy_lead_id: "lead-1",
+        title: "Ronald Truong — Renovácia kúpeľní",
+        amount: 5000,
+        currency: "EUR",
+        created_at: "2026-12-20T10:00:00.000Z",
+        updated_at: "2026-12-22T10:00:00.000Z",
+      },
+      {
+        id: DEAL_2,
+        user_id: USER_ID,
+        stage_id: STAGE_ID,
+        contact_id: CONTACT_2,
+        legacy_lead_id: null,
+        title: "Rekonštrukcia bytu",
+        amount: 8000,
+        currency: "EUR",
+        created_at: "2026-12-19T10:00:00.000Z",
+        updated_at: "2026-12-21T10:00:00.000Z",
+      },
+    ],
+  };
+
+  const mockSupabase = {
+    from(table: string) {
+      let selectedCols = "";
+      const filters: Array<(row: Record<string, unknown>) => boolean> = [];
+      let orderCol: string | null = null;
+      let orderAsc = true;
+      let limitVal: number | null = null;
+
+      const exec = async () => {
+        if (table === "crm_deals" && selectedCols.includes("site_submission_id")) {
+          return { data: null, error: { message: "column crm_deals.site_submission_id does not exist" } };
+        }
+        let rows = (db[table] ?? []).filter((r) => filters.every((f) => f(r)));
+        if (orderCol) {
+          const col = orderCol;
+          rows = [...rows].sort((a, b) => {
+            const cmp = String(a[col] ?? "").localeCompare(String(b[col] ?? ""));
+            return orderAsc ? cmp : -cmp;
+          });
+        }
+        if (limitVal !== null) rows = rows.slice(0, limitVal);
+        return { data: rows, error: null };
+      };
+
+      const builder: Record<string, unknown> = {
+        select(cols: string) {
+          selectedCols = cols;
+          return builder;
+        },
+        eq(col: string, val: unknown) {
+          filters.push((r) => r[col] === val);
+          return builder;
+        },
+        in(col: string, vals: unknown[]) {
+          filters.push((r) => vals.includes(r[col]));
+          return builder;
+        },
+        is(col: string, val: unknown) {
+          filters.push((r) => (val === null ? r[col] == null : r[col] === val));
+          return builder;
+        },
+        or(expr: string) {
+          const parts = expr.split(",");
+          filters.push((r) =>
+            parts.some((part) => {
+              const ilikeMatch = part.match(/^([a-z_]+)\.ilike\.%(.*)%$/i);
+              if (ilikeMatch) {
+                const [, col, needle] = ilikeMatch;
+                return String(r[col!] ?? "").toLowerCase().includes(needle!.toLowerCase());
+              }
+              const inMatch = part.match(/^([a-z_]+)\.in\.\((.*)\)$/i);
+              if (inMatch) {
+                const [, col, list] = inMatch;
+                const ids = list!.split(",").filter(Boolean);
+                return ids.includes(String(r[col!] ?? ""));
+              }
+              return false;
+            }),
+          );
+          return builder;
+        },
+        order(col: string, opts?: { ascending?: boolean }) {
+          orderCol = col;
+          orderAsc = opts?.ascending !== false;
+          return builder;
+        },
+        limit(n: number) {
+          limitVal = n;
+          return builder;
+        },
+        then(resolve: (val: unknown) => unknown, reject?: (err: unknown) => unknown) {
+          return exec().then(resolve, reject);
+        },
+      };
+
+      return builder;
+    },
+  } as unknown as SupabaseClient;
+
+  // Empty query returns latest deals using legacy_lead_id (not site_submission_id)
+  const initial = await searchDealsForPickerCore(mockSupabase, USER_ID, { limit: 20 });
+  assert.equal(initial.length, 2);
+  assert.equal(initial[0]!.id, DEAL_1);
+  assert.equal(initial[0]!.legacyLeadId, "lead-1");
+  assert.equal(initial[0]!.contactAddress, "Bratislava");
+
+  // Search "rona" finds Ronald Truong — Renovácia kúpeľní
+  const rona = await searchDealsForPickerCore(mockSupabase, USER_ID, { q: "rona", limit: 20 });
+  assert.deepEqual(
+    rona.map((d) => d.id),
+    [DEAL_1],
+  );
+
+  // Diacritic-free fallback search "kovac" finds Ján Kováč
+  const kovac = await searchDealsForPickerCore(mockSupabase, USER_ID, { q: "kovac", limit: 20 });
+  assert.deepEqual(
+    kovac.map((d) => d.id),
+    [DEAL_2],
+  );
+
+  console.log("PASS: searchDealsForPickerCore uses legacy_lead_id, includes address, matches 'rona', and falls back for diacritics");
+}
+
 runTests();
+void runAsyncPickerTests().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
