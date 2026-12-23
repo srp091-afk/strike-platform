@@ -51,7 +51,8 @@ export async function generateOutreachMessage(input: GenerateInput): Promise<Gen
   const social = input.mapping.social ? (input.contact[input.mapping.social] ?? "").trim() : "";
   const model = normalizeAgentModel(input.model);
 
-  let siteBlock = "Сайт у контакта не указан: опирайся только на данные строки.";
+  let siteBlock =
+    "Сайт у контакта не указан: опирайся только на данные строки (имя, источник, контекст переписки/сделки, адрес) и не упоминай отсутствие сайта.";
   if (site.trim()) {
     const parsed = await fetchSiteMarkdown(site);
     if (!parsed.ok) {

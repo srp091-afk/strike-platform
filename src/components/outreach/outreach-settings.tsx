@@ -1,10 +1,12 @@
 "use client";
 
-import { AlertTriangle, FileSpreadsheet, Info, Loader2, Sparkles, UploadCloud } from "lucide-react";
+import { AlertTriangle, Briefcase, FileSpreadsheet, Info, Loader2, MessageSquare, Sparkles, UploadCloud } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
 
 import { generateOutreachInstruction, importContacts, saveCampaignSettings } from "@/app/leads/actions";
+import { OutreachChatsPicker } from "@/components/outreach/outreach-chats-picker";
+import { OutreachCrmPicker } from "@/components/outreach/outreach-crm-picker";
 import { OutreachSheetsSection } from "@/components/outreach/outreach-sheets-section";
 import { cardClass, fieldClass } from "@/components/outreach/outreach-ui";
 import { TimeZoneField, useAdoptDefaultTimeZone, useEffectiveTimeZone } from "@/components/outreach/timezone-field";
@@ -12,6 +14,8 @@ import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select-field";
 import { toast } from "@/components/ui/toaster";
 import { Textarea } from "@/components/ui/textarea";
+import { useI18n } from "@/lib/i18n/locale-provider";
+import type { AudienceSourceTab } from "@/lib/outreach-audience-core";
 import {
   DEFAULT_GOOGLE_SHEETS_CONFIG,
   OUTREACH_CHANNELS,
@@ -128,6 +132,9 @@ export function OutreachSettings({
   agents: OutreachAgentOption[];
   onChanged: () => void;
 }) {
+  const { dict } = useI18n();
+  const audience = dict.leadsAudience;
+  const [sourceTab, setSourceTab] = useState<AudienceSourceTab>("file");
   const [name, setName] = useState(campaign.name);
   const [agentId, setAgentId] = useState(campaign.agent_id ?? "");
   const [channel, setChannel] = useState<OutreachChannel | null>(campaign.channel_type);
@@ -254,8 +261,55 @@ export function OutreachSettings({
       </section>
 
       <section className={cardClass}>
-        <SectionTitle index={1} title="База контактов" hint="Загрузите CSV или XLSX и сопоставьте колонки: номер/email, сайт, имя и соцсети." />
+        <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <h2 className="font-sans text-[16px] font-semibold tracking-[-0.01em] leading-snug text-neutral-900">
+              <span className="mr-2 tabular-nums text-strike">1.</span>
+              {audience.sectionTitle}
+            </h2>
+            <p className="mt-1 text-sm leading-6 text-neutral-500">
+              {sourceTab === "chats"
+                ? audience.sectionHintChats
+                : sourceTab === "crm"
+                  ? audience.sectionHintCrm
+                  : audience.sectionHintFile}
+            </p>
+          </div>
+          <div
+            role="tablist"
+            aria-label={audience.sectionTitle}
+            className="inline-flex w-fit shrink-0 flex-wrap gap-1 rounded-xl border border-neutral-200/80 bg-neutral-100/80 p-1"
+          >
+            {(
+              [
+                ["file", audience.tabs.file, FileSpreadsheet],
+                ["chats", audience.tabs.chats, MessageSquare],
+                ["crm", audience.tabs.crm, Briefcase],
+              ] as const
+            ).map(([value, label, Icon]) => {
+              const active = sourceTab === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setSourceTab(value)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium transition-all duration-150 ${
+                    active
+                      ? "bg-[#ffffff] text-strike shadow-xs ring-1 ring-neutral-200/80"
+                      : "text-neutral-500 hover:text-neutral-900"
+                  }`}
+                >
+                  <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <DataSource
+          sourceTab={sourceTab}
           campaignId={campaign.id}
           locked={locked}
           total={total}
@@ -567,6 +621,7 @@ export function OutreachSettings({
 }
 
 function DataSource({
+  sourceTab,
   campaignId,
   locked,
   total,
@@ -583,6 +638,7 @@ function DataSource({
   onSocialColumn,
   onImported,
 }: {
+  sourceTab: AudienceSourceTab;
   campaignId: string;
   locked: boolean;
   total: number;
@@ -662,106 +718,124 @@ function DataSource({
 
   return (
     <div className="grid gap-4">
-      {!locked ? (
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => inputRef.current?.click()}
-          onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && inputRef.current?.click()}
-          onDragOver={(event) => {
-            event.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(event) => {
-            event.preventDefault();
-            setDragging(false);
-            void handleFile(event.dataTransfer.files[0]);
-          }}
-          className={`flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-colors ${
-            dragging
-              ? "border-strike bg-rose-50/60"
-              : "border-neutral-200 bg-neutral-50/50 hover:border-neutral-300 hover:bg-neutral-50"
-          }`}
-        >
-          <UploadCloud className="size-8 text-neutral-400" strokeWidth={1.5} />
-          <p className="text-sm font-medium text-neutral-900">Перетащите файл сюда или нажмите, чтобы выбрать</p>
-          <p className="text-xs text-neutral-500">CSV, XLSX · до {OUTREACH_MAX_ROWS} строк · первая строка — заголовки</p>
-          <input ref={inputRef} type="file" accept=".csv,.xlsx,.xls" className="hidden" onChange={(event) => {
-            void handleFile(event.target.files?.[0]);
-            event.target.value = "";
-          }} />
-        </div>
-      ) : null}
-      {fileError ? <p className="text-sm text-rose-700">{fileError}</p> : null}
+      {sourceTab === "chats" ? (
+        <OutreachChatsPicker
+          campaignId={campaignId}
+          locked={locked}
+          currentTotal={total}
+          onImported={onImported}
+        />
+      ) : sourceTab === "crm" ? (
+        <OutreachCrmPicker
+          campaignId={campaignId}
+          locked={locked}
+          currentTotal={total}
+          onImported={onImported}
+        />
+      ) : (
+        <>
+          {!locked ? (
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => inputRef.current?.click()}
+              onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && inputRef.current?.click()}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragging(false);
+                void handleFile(event.dataTransfer.files[0]);
+              }}
+              className={`flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-colors ${
+                dragging
+                  ? "border-strike bg-rose-50/60"
+                  : "border-neutral-200 bg-neutral-50/50 hover:border-neutral-300 hover:bg-neutral-50"
+              }`}
+            >
+              <UploadCloud className="size-8 text-neutral-400" strokeWidth={1.5} />
+              <p className="text-sm font-medium text-neutral-900">Перетащите файл сюда или нажмите, чтобы выбрать</p>
+              <p className="text-xs text-neutral-500">CSV, XLSX · до {OUTREACH_MAX_ROWS} строк · первая строка — заголовки</p>
+              <input ref={inputRef} type="file" accept=".csv,.xlsx,.xls" className="hidden" onChange={(event) => {
+                void handleFile(event.target.files?.[0]);
+                event.target.value = "";
+              }} />
+            </div>
+          ) : null}
+          {fileError ? <p className="text-sm text-rose-700">{fileError}</p> : null}
 
-      {parsed ? (
-        <div className="grid gap-4 rounded-xl border border-neutral-200/80 bg-neutral-50/70 p-4">
-          <p className="flex items-center gap-2 text-sm font-medium tabular-nums text-neutral-900">
-            <FileSpreadsheet className="size-4 text-strike" /> {parsed.fileName} · {parsed.rows.length} строк · {parsed.columns.length} колонок
-          </p>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <FieldLabel>Колонка с номером / email *</FieldLabel>
-              <SelectField value={newContact} options={uploadOptions} onChange={setNewContact} />
-            </div>
-            <div>
-              <FieldLabel>Колонка с сайтом</FieldLabel>
-              <SelectField value={newWebsite} options={uploadOptions} onChange={setNewWebsite} />
-            </div>
-            <div>
-              <FieldLabel>Колонка с именем</FieldLabel>
-              <SelectField value={newName} options={uploadOptions} onChange={setNewName} />
-            </div>
-            <div>
-              <FieldLabel>Колонка с соцсетями</FieldLabel>
-              <SelectField value={newSocial} options={uploadOptions} onChange={setNewSocial} />
-            </div>
-          </div>
-          <div className="overflow-x-auto rounded-lg border border-neutral-200/80 bg-[#ffffff]">
-            <table className="w-full min-w-max text-left text-xs">
-              <thead className="border-b border-neutral-200/80 bg-neutral-50 text-[11px] font-semibold uppercase tracking-[0.05em] text-neutral-500">
-                <tr>
-                  {parsed.columns.map((column) => (
-                    <th key={column} className="px-3 py-2 font-semibold">{column}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-100">
-                {parsed.rows.slice(0, 3).map((row, index) => (
-                  <tr key={index}>
-                    {parsed.columns.map((column) => (
-                      <td key={column} className="max-w-[200px] truncate px-3 py-2 tabular-nums text-neutral-700">{row[column]}</td>
+          {parsed ? (
+            <div className="grid gap-4 rounded-xl border border-neutral-200/80 bg-neutral-50/70 p-4">
+              <p className="flex items-center gap-2 text-sm font-medium tabular-nums text-neutral-900">
+                <FileSpreadsheet className="size-4 text-strike" /> {parsed.fileName} · {parsed.rows.length} строк · {parsed.columns.length} колонок
+              </p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <FieldLabel>Колонка с номером / email *</FieldLabel>
+                  <SelectField value={newContact} options={uploadOptions} onChange={setNewContact} />
+                </div>
+                <div>
+                  <FieldLabel>Колонка с сайтом</FieldLabel>
+                  <SelectField value={newWebsite} options={uploadOptions} onChange={setNewWebsite} />
+                </div>
+                <div>
+                  <FieldLabel>Колонка с именем</FieldLabel>
+                  <SelectField value={newName} options={uploadOptions} onChange={setNewName} />
+                </div>
+                <div>
+                  <FieldLabel>Колонка с соцсетями</FieldLabel>
+                  <SelectField value={newSocial} options={uploadOptions} onChange={setNewSocial} />
+                </div>
+              </div>
+              <div className="overflow-x-auto rounded-lg border border-neutral-200/80 bg-[#ffffff]">
+                <table className="w-full min-w-max text-left text-xs">
+                  <thead className="border-b border-neutral-200/80 bg-neutral-50 text-[11px] font-semibold uppercase tracking-[0.05em] text-neutral-500">
+                    <tr>
+                      {parsed.columns.map((column) => (
+                        <th key={column} className="px-3 py-2 font-semibold">{column}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-100">
+                    {parsed.rows.slice(0, 3).map((row, index) => (
+                      <tr key={index}>
+                        {parsed.columns.map((column) => (
+                          <td key={column} className="max-w-[200px] truncate px-3 py-2 tabular-nums text-neutral-700">{row[column]}</td>
+                        ))}
+                      </tr>
                     ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="button"
-              disabled={!newContact || progress !== null}
-              className="h-9 rounded-xl border border-strike bg-strike px-4 font-sans text-[13px] font-medium tracking-normal text-[#ffffff] shadow-[0_1px_2px_rgba(207,2,52,0.22)] transition-all duration-150 hover:border-[#b5022d] hover:bg-[#b5022d] hover:shadow-[0_2px_6px_rgba(207,2,52,0.26)] active:scale-[0.98]"
-              onClick={() => void upload()}
-            >
-              {progress !== null ? `Загружаем ${progress}%` : `Загрузить ${parsed.rows.length} контактов`}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={progress !== null}
-              className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-4 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
-              onClick={() => setParsed(null)}
-            >
-              Отмена
-            </Button>
-            {!newContact ? <span className="text-xs text-rose-700">Укажите колонку с номером или email</span> : null}
-          </div>
-        </div>
-      ) : null}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  type="button"
+                  disabled={!newContact || progress !== null}
+                  className="h-9 rounded-xl border border-strike bg-strike px-4 font-sans text-[13px] font-medium tracking-normal text-[#ffffff] shadow-[0_1px_2px_rgba(207,2,52,0.22)] transition-all duration-150 hover:border-[#b5022d] hover:bg-[#b5022d] hover:shadow-[0_2px_6px_rgba(207,2,52,0.26)] active:scale-[0.98]"
+                  onClick={() => void upload()}
+                >
+                  {progress !== null ? `Загружаем ${progress}%` : `Загрузить ${parsed.rows.length} контактов`}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={progress !== null}
+                  className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-4 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+                  onClick={() => setParsed(null)}
+                >
+                  Отмена
+                </Button>
+                {!newContact ? <span className="text-xs text-rose-700">Укажите колонку с номером или email</span> : null}
+              </div>
+            </div>
+          ) : null}
+        </>
+      )}
 
-      {!parsed && total > 0 ? (
+      {(sourceTab !== "file" || !parsed) && total > 0 ? (
         <div className="grid gap-4 rounded-xl border border-neutral-200/80 bg-neutral-50/70 p-4">
           <p className="text-sm font-medium tabular-nums text-neutral-900">
             Загружено контактов: {total} · колонок: {columns.length}
