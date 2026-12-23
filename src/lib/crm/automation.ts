@@ -14,14 +14,17 @@ import {
 import {
   CRM_TRIGGER_ACTIONS,
   CRM_WEBHOOK_EVENTS,
+  MAX_DEAL_CREATED_TRIGGERS,
   MAX_STAGE_TRIGGERS_PER_STAGE,
   type CrmOutgoingWebhook,
   type CrmStageTrigger,
   type CrmStageTriggerConfig,
   type CrmTriggerActionType,
+  type CrmTriggerEventType,
   type CrmWebhookDelivery,
   type CrmWebhookEventType,
 } from "@/lib/crm/phase4-types";
+import { normalizeWhatsAppGreetingConfig } from "@/lib/crm/whatsapp-lead-automation";
 import { isCrmUuid } from "@/lib/crm/normalize";
 import { recordDealActivityCore } from "@/lib/crm/timeline";
 
@@ -590,19 +593,36 @@ function normalizeTriggerConfig(
     };
   }
 
+  if (actionType === "send_whatsapp_greeting") {
+    return normalizeWhatsAppGreetingConfig(obj);
+  }
+
   return {
     webhookId: str(obj.webhookId),
   };
 }
 
+function isMissingTriggerEventColumnError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return (
+    /\btrigger_event\b/i.test(message) &&
+    /(does not exist|schema cache|Could not find)/i.test(message)
+  );
+}
+
 function mapStageTriggerRow(row: Record<string, unknown>): CrmStageTrigger {
   const rawAction = str(row.action_type) as CrmTriggerActionType;
   const actionType = CRM_TRIGGER_ACTIONS.includes(rawAction) ? rawAction : "create_task";
+  const triggerEvent: CrmTriggerEventType =
+    row.trigger_event === "deal_created" || actionType === "send_whatsapp_greeting"
+      ? "deal_created"
+      : "stage_entered";
   return {
     id: str(row.id),
     userId: str(row.user_id),
-    pipelineId: str(row.pipeline_id),
-    stageId: str(row.stage_id),
+    pipelineId: strOrNull(row.pipeline_id),
+    stageId: strOrNull(row.stage_id),
+    triggerEvent,
     actionType,
     config: normalizeTriggerConfig(actionType, row.config),
     isActive: row.is_active !== false,
@@ -614,26 +634,37 @@ export async function listStageTriggersCore(
   supabase: SupabaseClient,
   userId: string,
   pipelineId?: string | null,
+  options?: { includeDealCreated?: boolean },
 ): Promise<CrmStageTrigger[]> {
   let query = supabase
     .from("crm_stage_triggers")
     .select("*")
     .eq("user_id", userId)
     .order("created_at", { ascending: true });
-  if (pipelineId && isCrmUuid(pipelineId)) {
+  if (pipelineId && isCrmUuid(pipelineId) && !options?.includeDealCreated) {
     query = query.eq("pipeline_id", pipelineId);
   }
   const res = await query;
   if (res.error) throwAutomationDbError(res.error.message);
-  return ((res.data ?? []) as Array<Record<string, unknown>>).map(mapStageTriggerRow);
+  const mapped = ((res.data ?? []) as Array<Record<string, unknown>>).map(mapStageTriggerRow);
+  if (pipelineId && isCrmUuid(pipelineId) && options?.includeDealCreated) {
+    return mapped.filter(
+      (t) =>
+        t.pipelineId === pipelineId ||
+        t.triggerEvent === "deal_created" ||
+        t.actionType === "send_whatsapp_greeting",
+    );
+  }
+  return mapped;
 }
 
 export async function createStageTriggerCore(
   supabase: SupabaseClient,
   userId: string,
   input: {
-    pipelineId: string;
-    stageId: string;
+    pipelineId?: string | null;
+    stageId?: string | null;
+    triggerEvent?: CrmTriggerEventType;
     actionType: CrmTriggerActionType;
     config: CrmStageTriggerConfig;
     isActive?: boolean;
@@ -642,13 +673,107 @@ export async function createStageTriggerCore(
   if (!CRM_TRIGGER_ACTIONS.includes(input.actionType)) {
     throw new CrmAutomationError("Некорректный тип триггера.", 400);
   }
-  await assertStageInPipeline(supabase, userId, input.pipelineId, input.stageId);
+
+  const isWaGreeting = input.actionType === "send_whatsapp_greeting";
+  const triggerEvent: CrmTriggerEventType = isWaGreeting
+    ? "deal_created"
+    : input.triggerEvent === "deal_created"
+      ? "deal_created"
+      : "stage_entered";
+
+  const pipelineId = strOrNull(input.pipelineId);
+  const stageId = strOrNull(input.stageId);
+
+  if (isWaGreeting) {
+    if (stageId) {
+      if (!pipelineId) {
+        throw new CrmAutomationError("Выберите воронку для выбранного этапа.", 400);
+      }
+      await assertStageInPipeline(supabase, userId, pipelineId, stageId);
+    } else if (pipelineId) {
+      if (!isCrmUuid(pipelineId)) {
+        throw new CrmAutomationError("Некорректный ID воронки.", 400);
+      }
+      const pipeRes = await supabase
+        .from("crm_pipelines")
+        .select("id")
+        .eq("id", pipelineId)
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (pipeRes.error) throwAutomationDbError(pipeRes.error.message);
+      if (!pipeRes.data) throw new CrmAutomationError("Выбранная воронка не найдена.", 404);
+    }
+
+    const existingAll = await supabase
+      .from("crm_stage_triggers")
+      .select("id, action_type")
+      .eq("user_id", userId);
+    if (existingAll.error) throwAutomationDbError(existingAll.error.message);
+    const waCount = ((existingAll.data ?? []) as Array<Record<string, unknown>>).filter(
+      (r) => str(r.action_type) === "send_whatsapp_greeting",
+    ).length;
+    if (waCount >= MAX_DEAL_CREATED_TRIGGERS) {
+      throw new CrmAutomationError(
+        `Можно создать не более ${MAX_DEAL_CREATED_TRIGGERS} правил авто-приветствия WhatsApp.`,
+        400,
+      );
+    }
+
+    const config = normalizeTriggerConfig(input.actionType, input.config);
+    if (!config.agentId || !isCrmUuid(config.agentId)) {
+      throw new CrmAutomationError("Выберите WhatsApp-агента для авто-приветствия.", 400);
+    }
+    const agentRes = await supabase
+      .from("agents")
+      .select("id")
+      .eq("id", config.agentId)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (agentRes.error) throw new Error(agentRes.error.message);
+    if (!agentRes.data) throw new CrmAutomationError("Выбранный агент не найден.", 404);
+
+    const res = await supabase
+      .from("crm_stage_triggers")
+      .insert({
+        user_id: userId,
+        pipeline_id: pipelineId,
+        stage_id: stageId,
+        trigger_event: triggerEvent,
+        action_type: input.actionType,
+        config,
+        is_active: input.isActive ?? true,
+      })
+      .select("*")
+      .single();
+
+    if (res.error) {
+      if (
+        isMissingTriggerEventColumnError(res.error.message) ||
+        /crm_stage_triggers_action_check|not-null constraint|violates check constraint/i.test(
+          res.error.message,
+        )
+      ) {
+        throw new CrmAutomationError(
+          "Для правил WhatsApp-приветствия примените SQL-миграцию 20261232_crm_make_wa_automation.sql в Supabase.",
+          503,
+          "MIGRATION_REQUIRED",
+        );
+      }
+      throwAutomationDbError(res.error.message);
+    }
+    return mapStageTriggerRow(res.data as Record<string, unknown>);
+  }
+
+  if (!pipelineId || !stageId) {
+    throw new CrmAutomationError("Укажите корректные воронку и этап.", 400);
+  }
+  await assertStageInPipeline(supabase, userId, pipelineId, stageId);
 
   const existing = await supabase
     .from("crm_stage_triggers")
     .select("id")
     .eq("user_id", userId)
-    .eq("stage_id", input.stageId);
+    .eq("stage_id", stageId);
   if (existing.error) throwAutomationDbError(existing.error.message);
   if ((existing.data ?? []).length >= MAX_STAGE_TRIGGERS_PER_STAGE) {
     throw new CrmAutomationError(
@@ -672,18 +797,33 @@ export async function createStageTriggerCore(
     if (!hookRes.data) throw new CrmAutomationError("Выбранный вебхук не найден.", 404);
   }
 
-  const res = await supabase
+  let res = await supabase
     .from("crm_stage_triggers")
     .insert({
       user_id: userId,
-      pipeline_id: input.pipelineId,
-      stage_id: input.stageId,
+      pipeline_id: pipelineId,
+      stage_id: stageId,
+      trigger_event: triggerEvent,
       action_type: input.actionType,
       config,
       is_active: input.isActive ?? true,
     })
     .select("*")
     .single();
+  if (res.error && isMissingTriggerEventColumnError(res.error.message)) {
+    res = await supabase
+      .from("crm_stage_triggers")
+      .insert({
+        user_id: userId,
+        pipeline_id: pipelineId,
+        stage_id: stageId,
+        action_type: input.actionType,
+        config,
+        is_active: input.isActive ?? true,
+      })
+      .select("*")
+      .single();
+  }
   if (res.error) throwAutomationDbError(res.error.message);
   return mapStageTriggerRow(res.data as Record<string, unknown>);
 }
@@ -693,6 +833,8 @@ export async function updateStageTriggerCore(
   userId: string,
   triggerId: string,
   patch: {
+    pipelineId?: string | null;
+    stageId?: string | null;
     config?: CrmStageTriggerConfig;
     isActive?: boolean;
   },
@@ -709,8 +851,52 @@ export async function updateStageTriggerCore(
 
   const current = mapStageTriggerRow(currentRes.data as Record<string, unknown>);
   const row: Record<string, unknown> = {};
+
+  if (current.actionType === "send_whatsapp_greeting") {
+    const nextPipelineId =
+      patch.pipelineId !== undefined ? strOrNull(patch.pipelineId) : current.pipelineId;
+    const nextStageId =
+      patch.stageId !== undefined ? strOrNull(patch.stageId) : current.stageId;
+    if (patch.pipelineId !== undefined || patch.stageId !== undefined) {
+      if (nextStageId) {
+        if (!nextPipelineId) {
+          throw new CrmAutomationError("Выберите воронку для выбранного этапа.", 400);
+        }
+        await assertStageInPipeline(supabase, userId, nextPipelineId, nextStageId);
+      } else if (nextPipelineId) {
+        if (!isCrmUuid(nextPipelineId)) {
+          throw new CrmAutomationError("Некорректный ID воронки.", 400);
+        }
+        const pipeRes = await supabase
+          .from("crm_pipelines")
+          .select("id")
+          .eq("id", nextPipelineId)
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (pipeRes.error) throwAutomationDbError(pipeRes.error.message);
+        if (!pipeRes.data) throw new CrmAutomationError("Выбранная воронка не найдена.", 404);
+      }
+      row.pipeline_id = nextPipelineId;
+      row.stage_id = nextStageId;
+    }
+  }
+
   if (patch.config !== undefined) {
-    row.config = normalizeTriggerConfig(current.actionType, patch.config);
+    const nextConfig = normalizeTriggerConfig(current.actionType, patch.config);
+    if (current.actionType === "send_whatsapp_greeting") {
+      if (!nextConfig.agentId || !isCrmUuid(nextConfig.agentId)) {
+        throw new CrmAutomationError("Выберите WhatsApp-агента для авто-приветствия.", 400);
+      }
+      const agentRes = await supabase
+        .from("agents")
+        .select("id")
+        .eq("id", nextConfig.agentId)
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (agentRes.error) throw new Error(agentRes.error.message);
+      if (!agentRes.data) throw new CrmAutomationError("Выбранный агент не найден.", 404);
+    }
+    row.config = nextConfig;
   }
   if (patch.isActive !== undefined) {
     row.is_active = Boolean(patch.isActive);
@@ -814,9 +1000,12 @@ export async function runStageTriggersCore(
     throw new Error(triggersRes.error.message);
   }
 
-  const triggers = ((triggersRes.data ?? []) as Array<Record<string, unknown>>).map(
-    mapStageTriggerRow,
-  );
+  const triggers = ((triggersRes.data ?? []) as Array<Record<string, unknown>>)
+    .map(mapStageTriggerRow)
+    .filter(
+      (t) =>
+        t.actionType !== "send_whatsapp_greeting" && t.triggerEvent !== "deal_created",
+    );
   if (triggers.length === 0) return { executed: 0 };
 
   let stageName = str(input.stageName);

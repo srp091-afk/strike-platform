@@ -39,11 +39,33 @@ export const CRM_TRIGGER_ACTIONS = [
   "create_task",
   "notify",
   "webhook",
+  "send_whatsapp_greeting",
 ] as const;
 
 export type CrmTriggerActionType = (typeof CRM_TRIGGER_ACTIONS)[number];
 
+export const CRM_TRIGGER_EVENTS = [
+  "stage_entered",
+  "deal_created",
+] as const;
+
+export type CrmTriggerEventType = (typeof CRM_TRIGGER_EVENTS)[number];
+
+export type WhatsAppGreetingMode = "ai" | "template";
+
+export type CrmWhatsAppAgentOption = {
+  id: string;
+  name: string;
+  waPhoneNumber: string | null;
+  waInstanceId: string | null;
+  isQr: boolean;
+  connected: boolean;
+  status: "connected" | "offline";
+  isActive: boolean;
+};
+
 export const MAX_STAGE_TRIGGERS_PER_STAGE = 3;
+export const MAX_DEAL_CREATED_TRIGGERS = 10;
 
 export type CrmFieldMapping = {
   name?: string | null;
@@ -138,13 +160,25 @@ export type CrmStageTriggerConfig = {
   dueOffsetHours?: number;
   webhookId?: string;
   telegramChatId?: string | null;
+  // WhatsApp QR auto-greeting config (deal_created)
+  agentId?: string;
+  greetingMode?: WhatsAppGreetingMode;
+  aiStylePrompt?: string;
+  templateVariants?: string[];
+  delayMinSec?: number;
+  delayMaxSec?: number;
+  skipIfExistingChat?: boolean;
+  createFallbackTask?: boolean;
+  sourceFilter?: string | null;
+  addressKeywords?: string[];
 };
 
 export type CrmStageTrigger = {
   id: string;
   userId: string;
-  pipelineId: string;
-  stageId: string;
+  pipelineId: string | null;
+  stageId: string | null;
+  triggerEvent?: CrmTriggerEventType;
   actionType: CrmTriggerActionType;
   config: CrmStageTriggerConfig;
   isActive: boolean;

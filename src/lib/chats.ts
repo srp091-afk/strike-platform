@@ -105,6 +105,7 @@ export async function deleteConversation(conversationId: string) {
     .update({
       ...baseReset,
       link_context: null,
+      lead_context: null,
       bot_paused_reason: null,
       bot_resumed_at: null,
     })
@@ -117,6 +118,7 @@ export async function deleteConversation(conversationId: string) {
 
   const missingOptionalCols =
     isMissingOptionalColumn(fullClear.error.message, "link_context") ||
+    isMissingOptionalColumn(fullClear.error.message, "lead_context") ||
     isMissingOptionalColumn(fullClear.error.message, "bot_paused_reason") ||
     isMissingOptionalColumn(fullClear.error.message, "bot_resumed_at");
 

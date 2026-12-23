@@ -27,6 +27,18 @@ export async function PATCH(
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const admin = createSupabaseAdminClient();
     const trigger = await updateStageTriggerCore(admin, ctx.userId, id, {
+      pipelineId:
+        body?.pipelineId === null
+          ? null
+          : typeof body?.pipelineId === "string"
+            ? body.pipelineId.trim() || null
+            : undefined,
+      stageId:
+        body?.stageId === null
+          ? null
+          : typeof body?.stageId === "string"
+            ? body.stageId.trim() || null
+            : undefined,
       config:
         body?.config && typeof body.config === "object"
           ? (body.config as CrmStageTriggerConfig)

@@ -34,6 +34,7 @@ import {
   type CrmWebhookEventType,
 } from "@/lib/crm/phase4-types";
 import type { CrmPipeline } from "@/lib/crm/types";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 type SubSection = "sites" | "channels" | "api" | "webhooks" | "telephony";
 
@@ -104,6 +105,7 @@ export function IntegrationsTab({
   canManageSettings,
   onTelephonyChanged,
 }: Props) {
+  const { t } = useI18n();
   const [section, setSection] = useState<SubSection>("sites");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -135,6 +137,14 @@ export function IntegrationsTab({
   const [creatingKey, setCreatingKey] = useState(false);
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [showCurl, setShowCurl] = useState(false);
+  const [showMakeGuide, setShowMakeGuide] = useState(true);
+  const [makePipelineId, setMakePipelineId] = useState(
+    pipelines.find((p) => p.isDefault)?.id ?? pipelines[0]?.id ?? "",
+  );
+  const [makeStageId, setMakeStageId] = useState(() => {
+    const def = pipelines.find((p) => p.isDefault) ?? pipelines[0];
+    return def?.stages.find((s) => s.stageType === "active")?.id ?? def?.stages[0]?.id ?? "";
+  });
 
   // Outgoing webhooks
   const [webhooks, setWebhooks] = useState<CrmOutgoingWebhook[]>([]);
@@ -882,6 +892,21 @@ export function IntegrationsTab({
               </div>
             ) : null}
           </div>
+
+          <MakeLeadAdsGuide
+            origin={origin}
+            apiKey={revealedKey}
+            pipelines={pipelines}
+            selectedPipelineId={makePipelineId}
+            selectedStageId={makeStageId}
+            onSelectStage={(pid, sid) => {
+              setMakePipelineId(pid);
+              setMakeStageId(sid);
+            }}
+            open={showMakeGuide}
+            onToggle={() => setShowMakeGuide((v) => !v)}
+            t={t}
+          />
         </div>
       ) : null}
 
@@ -1375,6 +1400,217 @@ function SourceDetailsPanel({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function MakeLeadAdsGuide({
+  origin,
+  apiKey,
+  pipelines,
+  selectedPipelineId,
+  selectedStageId,
+  onSelectStage,
+  open,
+  onToggle,
+  t,
+}: {
+  origin: string;
+  apiKey: string | null;
+  pipelines: CrmPipeline[];
+  selectedPipelineId: string;
+  selectedStageId: string;
+  onSelectStage: (pipelineId: string, stageId: string) => void;
+  open: boolean;
+  onToggle: () => void;
+  t: ReturnType<typeof useI18n>["t"];
+}) {
+  const endpointUrl = `${origin || "https://www.strikeplatform.io"}/api/v1/crm/leads`;
+  const displayKey = apiKey || "stk_live_YOUR_API_KEY";
+  const authHeader = `Authorization: Bearer ${displayKey}`;
+
+  const sampleJson = useMemo(() => {
+    const payload: Record<string, unknown> = {
+      external_id: "{{leadgen_id}}",
+      name: "{{full_name}}",
+      phone: "{{phone_number}}",
+      email: "{{email}}",
+      address: "{{city}}, {{region}}",
+      source: "facebook_lead_ads",
+      form_name: "Lead Form SK",
+      campaign_name: "{{campaign_name}}",
+      ad_name: "{{ad_name}}",
+      utm_source: "facebook",
+      utm_medium: "paid_social",
+      utm_campaign: "{{campaign_name}}",
+      ...(selectedPipelineId ? { pipeline_id: selectedPipelineId } : {}),
+      ...(selectedStageId ? { stage_id: selectedStageId } : {}),
+      details: {
+        typ_prac: "{{typ_prac}}",
+        plocha_m2: "{{plocha_m2}}",
+        termin_realizacie: "{{termin}}",
+      },
+    };
+    return JSON.stringify(payload, null, 2);
+  }, [selectedPipelineId, selectedStageId]);
+
+  return (
+    <div className="rounded-xl border border-blue-200/80 bg-white">
+      <button
+        type="button"
+        onClick={onToggle}
+        className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-[12.5px] font-semibold text-zinc-900"
+      >
+        <span className="inline-flex items-center gap-2">
+          <span className="rounded-md bg-blue-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-blue-700">
+            Make.com
+          </span>
+          <span>{t("crm.makeGuide.title")}</span>
+        </span>
+        <span className="text-[11.5px] font-medium text-zinc-500">
+          {open ? t("crm.makeGuide.hide") : t("crm.makeGuide.show")}
+        </span>
+      </button>
+
+      {open ? (
+        <div className="space-y-4 border-t border-blue-100 bg-blue-50/20 p-4 text-[12.5px]">
+          <p className="text-zinc-600">{t("crm.makeGuide.subtitle")}</p>
+
+          {/* Endpoint + Method */}
+          <div className="space-y-1.5">
+            <p className="text-[11.5px] font-semibold uppercase tracking-wide text-zinc-500">
+              {t("crm.makeGuide.endpointLabel")}
+            </p>
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5">
+              <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-700">
+                POST
+              </span>
+              <code className="min-w-0 flex-1 break-all text-[12px] text-zinc-900">
+                {endpointUrl}
+              </code>
+              <CopyButton value={endpointUrl} label={t("crm.makeGuide.copyUrl")} />
+            </div>
+          </div>
+
+          {/* Headers */}
+          <div className="space-y-1.5">
+            <p className="text-[11.5px] font-semibold uppercase tracking-wide text-zinc-500">
+              {t("crm.makeGuide.headersLabel")}
+            </p>
+            <div className="space-y-1.5 rounded-lg border border-zinc-200 bg-white p-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <code className="break-all text-[11.5px] text-zinc-900">
+                  {authHeader}
+                </code>
+                <CopyButton value={authHeader} label={t("crm.makeGuide.copyHeader")} />
+              </div>
+              <div className="flex items-center justify-between gap-2 border-t border-zinc-100 pt-1.5">
+                <code className="text-[11.5px] text-zinc-700">
+                  Content-Type: application/json
+                </code>
+              </div>
+            </div>
+            {!apiKey ? (
+              <p className="text-[11.5px] text-zinc-500">
+                {t("crm.makeGuide.authHeaderNote")}
+              </p>
+            ) : null}
+          </div>
+
+          {/* Pipelines & Stages ID reference */}
+          {pipelines.length > 0 ? (
+            <div className="space-y-2">
+              <p className="text-[11.5px] font-semibold uppercase tracking-wide text-zinc-500">
+                {t("crm.makeGuide.pipelinesLabel")}
+              </p>
+              <div className="space-y-2">
+                {pipelines.map((p) => (
+                  <div
+                    key={p.id}
+                    className="rounded-lg border border-zinc-200 bg-white p-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="truncate font-semibold text-zinc-900">
+                          {p.name}
+                        </span>
+                        {p.isDefault ? (
+                          <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600">
+                            {t("crm.makeGuide.defaultBadge")}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <code className="hidden text-[11px] text-zinc-500 sm:inline">
+                          {p.id}
+                        </code>
+                        <CopyButton value={p.id} label={t("crm.makeGuide.copyId")} />
+                      </div>
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {p.stages.map((s) => {
+                        const isSelected =
+                          selectedPipelineId === p.id && selectedStageId === s.id;
+                        return (
+                          <div
+                            key={s.id}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11.5px] transition-colors ${
+                              isSelected
+                                ? "border-blue-500 bg-blue-50 text-blue-900"
+                                : "border-zinc-200 bg-zinc-50/70 text-zinc-700"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onSelectStage(p.id, s.id)}
+                              className="inline-flex items-center gap-1.5 font-medium"
+                            >
+                              <span
+                                className="h-2 w-2 rounded-full"
+                                style={{ backgroundColor: s.color }}
+                              />
+                              <span>{s.name}</span>
+                            </button>
+                            <button
+                              type="button"
+                              title={t("crm.makeGuide.copyId")}
+                              onClick={() => void navigator.clipboard.writeText(s.id)}
+                              className="text-zinc-400 hover:text-zinc-900"
+                            >
+                              <Copy className="h-3 w-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[11.5px] text-zinc-500">
+                {t("crm.makeGuide.pipelineHint")}
+              </p>
+            </div>
+          ) : null}
+
+          {/* Ready JSON body */}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11.5px] font-semibold uppercase tracking-wide text-zinc-500">
+                {t("crm.makeGuide.jsonLabel")}
+              </p>
+              <CopyButton value={sampleJson} label={t("crm.makeGuide.copyJson")} />
+            </div>
+            <pre className="overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-950 p-3 text-[11.5px] leading-relaxed text-zinc-100">
+              {sampleJson}
+            </pre>
+            <div className="space-y-1 text-[11.5px] text-zinc-500">
+              <p>{t("crm.makeGuide.dedupHint")}</p>
+              <p>{t("crm.makeGuide.detailsHint")}</p>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

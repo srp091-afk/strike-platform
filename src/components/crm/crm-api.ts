@@ -95,6 +95,8 @@ export const SOURCE_META: Record<string, { label: string; tone: string }> = {
   import: { label: "Импорт", tone: "bg-amber-50 text-amber-800" },
   manual: { label: "Вручную", tone: "bg-zinc-100 text-zinc-600" },
   webhook: { label: "Вебхук", tone: "bg-emerald-50 text-emerald-700" },
+  facebook_lead_ads: { label: "Facebook Lead Ads", tone: "bg-blue-50 text-blue-700" },
+  meta_lead_ads: { label: "Meta Lead Ads", tone: "bg-blue-50 text-blue-700" },
 };
 
 export function sourceAppearance(source: string, locale: AppLocale = "ru") {
@@ -108,6 +110,8 @@ export function sourceAppearance(source: string, locale: AppLocale = "ru") {
     import: "bg-amber-50 text-amber-800",
     manual: "bg-zinc-100 text-zinc-600",
     webhook: "bg-emerald-50 text-emerald-700",
+    facebook_lead_ads: "bg-blue-50 text-blue-700",
+    meta_lead_ads: "bg-blue-50 text-blue-700",
   };
   const labelMap: Record<string, string> = {
     site: sources.site,
@@ -118,6 +122,8 @@ export function sourceAppearance(source: string, locale: AppLocale = "ru") {
     import: sources.import,
     manual: sources.manual,
     webhook: sources.webhook,
+    facebook_lead_ads: sources.facebook_lead_ads,
+    meta_lead_ads: sources.meta_lead_ads,
   };
   return {
     label: labelMap[source] ?? (source || sources.manual),

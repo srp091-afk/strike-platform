@@ -55,6 +55,8 @@ const SOURCE_IDS = [
   "import",
   "manual",
   "webhook",
+  "facebook_lead_ads",
+  "meta_lead_ads",
 ] as const;
 
 const STORAGE_VIEW_KEY = "strike_crm_view_mode";

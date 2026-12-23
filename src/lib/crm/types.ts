@@ -21,6 +21,8 @@ export const CRM_SOURCES = [
   "import",
   "manual",
   "webhook",
+  "facebook_lead_ads",
+  "meta_lead_ads",
 ] as const;
 export type CrmDealSource = (typeof CRM_SOURCES)[number] | (string & {});
 
@@ -134,6 +136,7 @@ export type CrmDeal = {
   stageId: string;
   contactId: string | null;
   legacyLeadId: string | null;
+  externalId?: string | null;
   title: string;
   amount: number;
   currency: string;

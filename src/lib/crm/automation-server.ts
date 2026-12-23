@@ -4,6 +4,7 @@ import {
   dispatchCrmEventCore,
   runStageTriggersCore,
 } from "@/lib/crm/automation";
+import { runDealCreatedAutomations } from "@/lib/crm/whatsapp-lead-automation-server";
 import {
   maybeCreateDealFromChannelMessageCore,
   type ChannelDealInput,
@@ -11,6 +12,8 @@ import {
 import type { CrmWebhookEventType } from "@/lib/crm/phase4-types";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { sendTelegramNotification } from "@/lib/telegram-notify";
+
+export { runDealCreatedAutomations };
 
 export async function dispatchCrmEvent(
   userId: string,

@@ -152,6 +152,11 @@ export function isMissingContactAddressColumnError(message: string | null | unde
   return /\baddress\b/i.test(message) && /(does not exist|schema cache|Could not find)/i.test(message);
 }
 
+export function isMissingExternalIdColumnError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return /\bexternal_id\b/i.test(message) && /(does not exist|schema cache|Could not find)/i.test(message);
+}
+
 export function mapContactRow(row: Record<string, unknown>): CrmContact {
   return {
     id: str(row.id),
@@ -192,6 +197,7 @@ export function mapDealRow(row: Record<string, unknown>): CrmDeal {
     stageId: str(row.stage_id),
     contactId: strOrNull(row.contact_id),
     legacyLeadId: strOrNull(row.legacy_lead_id),
+    ...(row.external_id !== undefined ? { externalId: strOrNull(row.external_id) } : {}),
     title: str(row.title) || "Сделка",
     amount: normalizeAmount(row.amount),
     currency: normalizeCurrency(row.currency),
@@ -687,6 +693,7 @@ export async function syncLegacyLeadsToDealsCore(
 export type IngestLeadInput = {
   userId: string;
   legacyLeadId?: string | null;
+  externalId?: string | null;
   title?: string | null;
   source: string;
   sourceLabel?: string | null;
@@ -694,6 +701,7 @@ export type IngestLeadInput = {
   phone?: string | null;
   email?: string | null;
   company?: string | null;
+  address?: string | null;
   messenger?: string | null;
   telegramHandle?: string | null;
   instagramHandle?: string | null;
@@ -721,9 +729,58 @@ export async function ingestLeadToCrmCore(
   pipelineId?: string | null;
   stageId?: string | null;
   updated: boolean;
+  deduplicated?: boolean;
 }> {
   if (!isCrmUuid(input.userId)) {
     return { dealId: null, contactId: null, pipelineId: null, stageId: null, updated: false };
+  }
+
+  const cleanExternalId = strOrNull(input.externalId)?.slice(0, 180) ?? null;
+  let hasExternalIdCol = true;
+
+  // Idempotency check BEFORE creating/updating contact or deal
+  if (cleanExternalId) {
+    const existingExt = await supabase
+      .from("crm_deals")
+      .select("id, contact_id, pipeline_id, stage_id")
+      .eq("user_id", input.userId)
+      .eq("external_id", cleanExternalId)
+      .limit(1)
+      .maybeSingle();
+
+    if (existingExt.error && isMissingExternalIdColumnError(existingExt.error.message)) {
+      hasExternalIdCol = false;
+      const fallbackExt = await supabase
+        .from("crm_deals")
+        .select("id, contact_id, pipeline_id, stage_id")
+        .eq("user_id", input.userId)
+        .contains("utm", { external_id: cleanExternalId })
+        .limit(1)
+        .maybeSingle();
+      if (!fallbackExt.error && fallbackExt.data) {
+        const row = fallbackExt.data as Record<string, unknown>;
+        return {
+          dealId: strOrNull(row.id),
+          contactId: strOrNull(row.contact_id),
+          pipelineId: strOrNull(row.pipeline_id),
+          stageId: strOrNull(row.stage_id),
+          updated: false,
+          deduplicated: true,
+        };
+      }
+    } else if (existingExt.error) {
+      throwDbError(existingExt.error.message);
+    } else if (existingExt.data) {
+      const row = existingExt.data as Record<string, unknown>;
+      return {
+        dealId: strOrNull(row.id),
+        contactId: strOrNull(row.contact_id),
+        pipelineId: strOrNull(row.pipeline_id),
+        stageId: strOrNull(row.stage_id),
+        updated: false,
+        deduplicated: true,
+      };
+    }
   }
 
   const { pipelines, defaultPipeline } = await ensureDefaultPipelineCore(supabase, input.userId, {
@@ -740,6 +797,7 @@ export async function ingestLeadToCrmCore(
     phone: input.phone,
     email: input.email,
     company: input.company,
+    address: input.address,
     telegramHandle: input.telegramHandle,
     instagramHandle: input.instagramHandle,
   });
@@ -822,41 +880,83 @@ export async function ingestLeadToCrmCore(
 
   const nowIso = new Date().toISOString();
   const rrOwner = await assignNextRoundRobinOwnerCore(supabase, input.userId);
-  const inserted = await supabase
+  const baseUtm = asRecord(input.utm);
+  const insertDealRow: Record<string, unknown> = {
+    user_id: input.userId,
+    pipeline_id: targetPipeline.id,
+    stage_id: targetStage.id,
+    contact_id: contact?.id ?? null,
+    legacy_lead_id: input.legacyLeadId && isCrmUuid(input.legacyLeadId) ? input.legacyLeadId : null,
+    title: buildDealTitle({
+      title: input.title,
+      name: input.name,
+      phone: input.phone,
+      email: input.email,
+      sourceLabel: input.sourceLabel,
+    }),
+    amount: normalizeAmount(input.amount),
+    currency: normalizeCurrency(input.currency, "USD"),
+    position: 0,
+    source: str(input.source) || "manual",
+    source_label: strOrNull(input.sourceLabel),
+    utm:
+      cleanExternalId && !hasExternalIdCol
+        ? { ...baseUtm, external_id: cleanExternalId }
+        : baseUtm,
+    answers: normalizedAnswers,
+    notes: strOrNull(input.notes),
+    tags: normalizeTags(input.tags),
+    conversation_id:
+      input.conversationId && isCrmUuid(input.conversationId) ? input.conversationId : null,
+    ...(cleanExternalId && hasExternalIdCol ? { external_id: cleanExternalId } : {}),
+    ...(Object.keys(customFields).length > 0 ? { custom_fields: customFields } : {}),
+    ...(rrOwner ? { owner_id: rrOwner.ownerId, owner_name: rrOwner.ownerName } : {}),
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  let inserted = await supabase
     .from("crm_deals")
-    .insert({
-      user_id: input.userId,
-      pipeline_id: targetPipeline.id,
-      stage_id: targetStage.id,
-      contact_id: contact?.id ?? null,
-      legacy_lead_id: input.legacyLeadId && isCrmUuid(input.legacyLeadId) ? input.legacyLeadId : null,
-      title: buildDealTitle({
-        title: input.title,
-        name: input.name,
-        phone: input.phone,
-        email: input.email,
-        sourceLabel: input.sourceLabel,
-      }),
-      amount: normalizeAmount(input.amount),
-      currency: normalizeCurrency(input.currency, "USD"),
-      position: 0,
-      source: str(input.source) || "manual",
-      source_label: strOrNull(input.sourceLabel),
-      utm: asRecord(input.utm),
-      answers: normalizedAnswers,
-      notes: strOrNull(input.notes),
-      tags: normalizeTags(input.tags),
-      conversation_id:
-        input.conversationId && isCrmUuid(input.conversationId) ? input.conversationId : null,
-      ...(Object.keys(customFields).length > 0 ? { custom_fields: customFields } : {}),
-      ...(rrOwner ? { owner_id: rrOwner.ownerId, owner_name: rrOwner.ownerName } : {}),
-      created_at: nowIso,
-      updated_at: nowIso,
-    })
+    .insert(insertDealRow)
     .select("id")
     .single();
 
+  if (
+    inserted.error &&
+    cleanExternalId &&
+    hasExternalIdCol &&
+    isMissingExternalIdColumnError(inserted.error.message)
+  ) {
+    delete insertDealRow.external_id;
+    insertDealRow.utm = { ...baseUtm, external_id: cleanExternalId };
+    inserted = await supabase
+      .from("crm_deals")
+      .insert(insertDealRow)
+      .select("id")
+      .single();
+  }
+
   if (inserted.error) {
+    if (inserted.error.code === "23505" && cleanExternalId) {
+      const raced = await supabase
+        .from("crm_deals")
+        .select("id, contact_id, pipeline_id, stage_id")
+        .eq("user_id", input.userId)
+        .eq("external_id", cleanExternalId)
+        .limit(1)
+        .maybeSingle();
+      if (!raced.error && raced.data) {
+        const row = raced.data as Record<string, unknown>;
+        return {
+          dealId: strOrNull(row.id),
+          contactId: strOrNull(row.contact_id),
+          pipelineId: strOrNull(row.pipeline_id) ?? targetPipeline.id,
+          stageId: strOrNull(row.stage_id) ?? targetStage.id,
+          updated: false,
+          deduplicated: true,
+        };
+      }
+    }
     if (inserted.error.code === "23505" && input.legacyLeadId) {
       return {
         dealId: null,

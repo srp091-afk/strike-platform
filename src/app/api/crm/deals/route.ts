@@ -1,7 +1,11 @@
 import { after, connection } from "next/server";
 
 import { getLockedSiteSubmissionIds, maskLockedCrmDeal } from "@/lib/billing/sites-entitlements";
-import { dispatchCrmEvent, runStageTriggers } from "@/lib/crm/automation-server";
+import {
+  dispatchCrmEvent,
+  runDealCreatedAutomations,
+  runStageTriggers,
+} from "@/lib/crm/automation-server";
 import {
   DEFAULT_DEALS_LIMIT,
   MAX_DEALS_LIMIT,
@@ -154,6 +158,7 @@ export async function POST(request: Request) {
             phone: typeof rawContact.phone === "string" ? rawContact.phone : undefined,
             email: typeof rawContact.email === "string" ? rawContact.email : undefined,
             company: typeof rawContact.company === "string" ? rawContact.company : undefined,
+            address: typeof rawContact.address === "string" ? rawContact.address : undefined,
           }
         : undefined,
       title: typeof body?.title === "string" ? body.title : undefined,
@@ -197,6 +202,10 @@ export async function POST(request: Request) {
           contactName: deal.contact?.name ?? null,
           ownerId: deal.ownerId,
           ownerName: deal.ownerName,
+        }),
+        runDealCreatedAutomations({
+          userId,
+          dealId: deal.id,
         }),
       ]);
     });

@@ -5,6 +5,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { normalizeAgentModel, readChannelDelays, readHandoffDuration, readMessageLimit } from "@/lib/agent-models";
 import { pauseBotForHandoff, pauseIfBotLoopDetected, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
 import { maybeCreateDealFromChannelMessage } from "@/lib/crm/automation-server";
+import { loadConversationLeadContext } from "@/lib/crm/whatsapp-lead-automation-server";
 import { isEvolutionInstance, sendTextMessage } from "@/lib/evolution-api";
 import { readEvolutionContent, type EvolutionInboundMedia } from "@/lib/evolution-inbound";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
@@ -316,13 +317,21 @@ async function processIncomingAi(job: IncomingJob) {
         latest.content,
       ),
     });
+    const leadContextBlock = await loadConversationLeadContext(
+      supabase,
+      job.conversationId,
+    ).catch(() => null);
+    const systemWithLeadContext = leadContextBlock
+      ? `${linked.system}\n\n${leadContextBlock}`
+      : linked.system;
+
     const completion = await completeWithNotifyManager({
       model,
       temperature: model.includes("gpt-6") ? 1 : clampTemperature(agent.temperature),
       messages: [
         {
           role: "system",
-          content: linked.system,
+          content: systemWithLeadContext,
         },
         ...completionMessages(dialogue, image),
       ],

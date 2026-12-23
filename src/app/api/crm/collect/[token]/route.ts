@@ -1,6 +1,10 @@
 import { after, connection, type NextRequest } from "next/server";
 
-import { dispatchCrmEvent, runStageTriggers } from "@/lib/crm/automation-server";
+import {
+  dispatchCrmEvent,
+  runDealCreatedAutomations,
+  runStageTriggers,
+} from "@/lib/crm/automation-server";
 import { crmErrorResponse } from "@/lib/crm/http";
 import {
   parseInboundRequestBody,
@@ -90,6 +94,10 @@ export async function POST(
             dealTitle: flatPayload.title || flatPayload.name || res.source.name,
             contactId: res.contactId,
             contactName: flatPayload.name || null,
+          }),
+          runDealCreatedAutomations({
+            userId: res.source.userId,
+            dealId: res.dealId!,
           }),
         ]);
       });

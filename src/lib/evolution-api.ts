@@ -274,6 +274,74 @@ export async function getInstancePhone(instanceName: string) {
   return "";
 }
 
+export async function checkWhatsAppNumber(
+  instanceName: string,
+  phone: string,
+): Promise<{ supported: boolean; exists: boolean; jid: string | null }> {
+  const digits = phone.replace(/@.*/, "").replace(/\D/g, "");
+  if (!digits) return { supported: true, exists: false, jid: null };
+  try {
+    const { response, payload } = await evolutionFetch(
+      `/chat/whatsappNumbers/${encodeURIComponent(instanceName)}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ numbers: [digits] }),
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (response.status === 404 || response.status === 405 || response.status === 501) {
+      return { supported: false, exists: true, jid: null };
+    }
+    if (!response.ok) {
+      return { supported: false, exists: true, jid: null };
+    }
+    const root = asRecord(payload);
+    const list = Array.isArray(payload)
+      ? payload
+      : Array.isArray(root.data)
+        ? (root.data as unknown[])
+        : Array.isArray(root.response)
+          ? (root.response as unknown[])
+          : [];
+    if (list.length === 0) {
+      return { supported: false, exists: true, jid: null };
+    }
+    const matched =
+      list.find((item) => {
+        const row = asRecord(item);
+        const num = stringValue(row.number).replace(/\D/g, "");
+        const jid = stringValue(row.jid).replace(/@.*/, "").replace(/\D/g, "");
+        return num === digits || jid === digits;
+      }) ?? list[0];
+    const row = asRecord(matched);
+    const exists = row.exists === true;
+    const rawJid = stringValue(row.jid);
+    const jid = rawJid && rawJid.includes("@s.whatsapp.net") ? rawJid : null;
+    return { supported: true, exists, jid };
+  } catch {
+    return { supported: false, exists: true, jid: null };
+  }
+}
+
+export async function sendTypingPresence(
+  instanceName: string,
+  phone: string,
+  durationMs: number,
+): Promise<void> {
+  const number = phone.replace(/@.*/, "").replace(/\D/g, "");
+  if (!number) return;
+  const delay = Math.max(1000, Math.min(10_000, Math.round(durationMs)));
+  try {
+    await evolutionFetch(`/chat/sendPresence/${encodeURIComponent(instanceName)}`, {
+      method: "POST",
+      body: JSON.stringify({ number, delay, presence: "composing" }),
+      signal: AbortSignal.timeout(8_000),
+    });
+  } catch {
+    // Best-effort typing indicator must never block outbound delivery
+  }
+}
+
 /** Исходящие WhatsApp: инстанс Evolution или прежние ключи Green API. Twilio сюда не входит. */
 export async function sendConnectedWhatsApp(instanceId: string, apiToken: string, chatId: string, text: string) {
   if (isEvolutionInstance(instanceId)) return sendTextMessage(instanceId, chatId, text);
