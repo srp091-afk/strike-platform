@@ -35,7 +35,7 @@ function safeIso(value: unknown): string | null {
 
 export async function POST(
   request: Request,
-  { params }: { params: Promise<{ slug: string }> },
+  { params }: { params: Promise<{ id: string }> },
 ) {
   await connection();
   const ipHash = hashBookingIp(request.headers.get("x-forwarded-for"));
@@ -43,12 +43,12 @@ export async function POST(
     return Response.json({ error: "Слишком много запросов. Попробуйте через минуту." }, { status: 429 });
   }
 
-  const { slug } = await params;
+  const { id: slugOrId } = await params;
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) return Response.json({ error: "Некорректный запрос." }, { status: 400 });
 
   const admin = createSupabaseAdminClient();
-  const site = await findPublishedFunnelBySlugOrId(admin, slug);
+  const site = await findPublishedFunnelBySlugOrId(admin, slugOrId);
   if (!site) {
     return Response.json({ error: "Воронка не найдена." }, { status: 404 });
   }
@@ -76,7 +76,6 @@ export async function POST(
   let messenger = text(body.messenger, 40) || null;
   let answers = normalizeAnswers(body.answers);
 
-  // When continuing from step 1, enrich contact details from saved submission if omitted
   if (verifiedToken?.submissionId) {
     const subRow = await admin
       .from("site_submissions")
@@ -142,7 +141,6 @@ export async function POST(
   let dealId: string | null = verifiedToken?.dealId ?? null;
   let contactId: string | null = verifiedToken?.contactId ?? null;
 
-  // calendar_only mode: create site_submissions row on booking event
   if (!submissionId) {
     const payload = {
       site_id: site.id,

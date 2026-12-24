@@ -11,7 +11,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function GET(
   request: Request,
-  { params }: { params: Promise<{ slug: string }> },
+  { params }: { params: Promise<{ id: string }> },
 ) {
   await connection();
   const ipHash = hashBookingIp(request.headers.get("x-forwarded-for"));
@@ -19,9 +19,9 @@ export async function GET(
     return Response.json({ error: "Too many requests", unavailable: true }, { status: 429 });
   }
 
-  const { slug } = await params;
+  const { id: slugOrId } = await params;
   const admin = createSupabaseAdminClient();
-  const site = await findPublishedFunnelBySlugOrId(admin, slug);
+  const site = await findPublishedFunnelBySlugOrId(admin, slugOrId);
   if (!site) {
     return Response.json({ error: "Funnel not found" }, { status: 404 });
   }
