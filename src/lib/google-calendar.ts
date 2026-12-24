@@ -306,13 +306,13 @@ async function loadCalendarAgent(agentId: string): Promise<CalendarAgent | null>
   return { refreshToken, calendarId, timezone };
 }
 
-function calendarApi(refreshToken: string) {
+export function calendarApi(refreshToken: string) {
   const auth = oauthClient();
   auth.setCredentials({ refresh_token: refreshToken });
   return google.calendar({ version: "v3", auth });
 }
 
-function oauthClient(redirectUri?: string) {
+export function oauthClient(redirectUri?: string) {
   const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
   if (!clientId || !clientSecret) {

@@ -23,6 +23,7 @@ import {
 import { normalizeFocalPoint, type FocalPoint } from "@/lib/media/media-library";
 import { formatQuizMicroText, getSiteDictionary, getSiteLanguageConfig, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { normalizePhoneCountryIso } from "@/lib/sites/phone-mask";
+import { normalizeCalendarBookingConfig, type FunnelCalendarBookingConfig } from "@/lib/funnels/calendar-booking";
 import type { GoogleSheetsMode } from "@/lib/sites/sheets-apps-script";
 
 export { MAX_CUSTOM_CODE_LENGTH };
@@ -301,6 +302,7 @@ export type QuizSchema = {
     benefitsStyle?: ContactBenefitsStyle;
     benefitsTitle?: string;
     benefits?: string[];
+    calendarBooking?: FunnelCalendarBookingConfig;
   };
   thankYouScreen: {
     headline: string;
@@ -924,6 +926,7 @@ function readLead(value: unknown, fallback: QuizSchema["leadScreen"]): QuizSchem
     record.benefitsStyle === "list" || record.benefitsStyle === "card"
       ? record.benefitsStyle
       : undefined;
+  const calendarBooking = normalizeCalendarBookingConfig(record.calendarBooking);
   return {
     headline: text(record.headline, fallback.headline).slice(0, 140),
     subheadline: copyOrDefault(record.subheadline !== undefined ? record.subheadline : record.subtitle, fallback.subheadline, 1000),
@@ -946,6 +949,7 @@ function readLead(value: unknown, fallback: QuizSchema["leadScreen"]): QuizSchem
     ...(benefitsStyle ? { benefitsStyle } : {}),
     ...(benefitsTitle ? { benefitsTitle } : {}),
     ...(benefits.length > 0 ? { benefits } : {}),
+    ...(calendarBooking ? { calendarBooking } : {}),
   };
 }
 

@@ -20,7 +20,18 @@ import { MAX_OPTION_DESCRIPTION_LENGTH, resolveCalculating, stepAllowsMultiple, 
 import { ANALYTICS_MAX_COMPLETION_MS, shouldTrackQuizEvent } from "@/lib/sites/quiz-analytics";
 import { computeQuizResult } from "@/lib/sites/quiz-calculator";
 import { CalculationLoader, ResultPreviewCard } from "@/components/sites/result-preview";
+import {
+  BookingConfirmationCard,
+  ExternalBookingEmbed,
+  NativeSlotPicker,
+} from "@/components/sites/quiz-calendar-booking";
 import { ConsultantHost, ExpertSign, noteTone, resolveConsultant } from "@/components/sites/step-consultant";
+import type {
+  AvailableBookingSlot,
+  BookingConfirmationData,
+  ExternalBookingEventData,
+} from "@/lib/funnels/calendar-booking";
+import { getBookingRunnerCopy } from "@/lib/funnels/calendar-booking-copy";
 import { answerAcceptAttribute, answerFileSpec, answerFormatLine, ANSWER_FILE_LIMIT } from "@/lib/sites/answer-files";
 import { AlertCircle, ArrowLeft, Calendar, Check, FileText, Gift, Loader2, Lock, UploadCloud, X } from "lucide-react";
 
@@ -63,6 +74,7 @@ export function QuizRunner({
   hideBadge = false,
   live = false,
   screen,
+  leadPreviewStep,
   compact = false,
   embedded = false,
   calcPreview = 0,
@@ -76,6 +88,7 @@ export function QuizRunner({
   hideBadge?: boolean;
   live?: boolean;
   screen?: string;
+  leadPreviewStep?: "contact" | "calendar";
   compact?: boolean;
   embedded?: boolean;
   calcPreview?: number;
@@ -129,6 +142,19 @@ export function QuizRunner({
   const sentEventsRef = useRef<Set<string>>(new Set());
   const calcTimerRef = useRef<number | null>(null);
   const [calculating, setCalculating] = useState(false);
+  const [leadSubStep, setLeadSubStep] = useState<"contact" | "calendar">("contact");
+  const [selectedSlot, setSelectedSlot] = useState<AvailableBookingSlot | null>(null);
+  const [slotRefreshNonce, setSlotRefreshNonce] = useState(0);
+  const [bookingToken, setBookingToken] = useState<string | null>(null);
+  const [bookedMeeting, setBookedMeeting] = useState<BookingConfirmationData | null>(null);
+  const [bookingSubmitting, setBookingSubmitting] = useState(false);
+  const [bookingError, setBookingError] = useState("");
+  const [nativeAvailability, setNativeAvailability] = useState({ unavailable: false, hasSlots: true, loading: false });
+  const bookingCopy = getBookingRunnerCopy(language);
+  const bookingCfg = schema.leadScreen.calendarBooking;
+  const bookingSlugOrId = siteSlug || siteId || "";
+  const effectiveLeadSubStep: "contact" | "calendar" =
+    leadPreviewStep && !live ? leadPreviewStep : leadSubStep;
   const forced = screen === "start" || screen === "lead" || screen === "thanks" ? screen : screen ? "step" : null;
   const shownPhase = forced ?? phase;
   const step = forced && forced === "step" ? schema.steps.find((item) => item.id === screen) ?? schema.steps[index] : schema.steps[index];
@@ -390,8 +416,41 @@ export function QuizRunner({
       focusInvalidField(firstInvalid);
       return;
     }
+
+    const isInlineNative = Boolean(
+      bookingCfg?.enabled &&
+      bookingCfg.provider === "google_native" &&
+      bookingCfg.displayMode === "inline",
+    );
+    if (
+      isInlineNative &&
+      live &&
+      bookingCfg?.optionalSlot === false &&
+      !selectedSlot &&
+      !nativeAvailability.unavailable &&
+      nativeAvailability.hasSlots
+    ) {
+      setBookingError(bookingCopy.slotRequiredError);
+      return;
+    }
+
     setFieldErrors({});
+    setBookingError("");
     if (!live || !siteId) {
+      if (bookingCfg?.enabled && bookingCfg.displayMode === "after_contact") {
+        setLeadSubStep("calendar");
+        return;
+      }
+      if (isInlineNative && bookingCfg && selectedSlot) {
+        setBookedMeeting({
+          provider: "google_native",
+          startAt: selectedSlot.startIso,
+          endAt: selectedSlot.endIso,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+          title: bookingCfg.eventTitleTemplate || siteTitle,
+          durationMinutes: bookingCfg.durationMinutes ?? 30,
+        });
+      }
       setPhase("thanks");
       return;
     }
@@ -402,6 +461,13 @@ export function QuizRunner({
     const submittedPhone = lead.askPhone && lead.phoneMaskEnabled
       ? normalizePhoneForSubmit(phone, phoneCountry)
       : phone;
+    const visitorTz = (() => {
+      try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+      } catch {
+        return "UTC";
+      }
+    })();
     const payload = {
       siteId,
       name,
@@ -427,6 +493,9 @@ export function QuizRunner({
       device: detectDeviceType(),
       sessionId: getQuizSessionId(siteId),
       elapsedMs: Math.max(0, Date.now() - getQuizSessionStartedAt(siteId)),
+      ...(isInlineNative && selectedSlot
+        ? { bookingSlot: { startIso: selectedSlot.startIso, timezone: visitorTz } }
+        : {}),
     };
     let response: Response;
     try {
@@ -437,9 +506,22 @@ export function QuizRunner({
       setSubmitError(dict.submitError);
       return;
     }
+    const respData = (await response.json().catch(() => null)) as {
+      ok?: boolean;
+      code?: string;
+      error?: string;
+      bookingToken?: string;
+      booking?: BookingConfirmationData;
+    } | null;
     setSending(false);
     if (!response.ok) {
       submittingRef.current = false;
+      if (response.status === 409 && respData?.code === "SLOT_TAKEN") {
+        setSelectedSlot(null);
+        setSlotRefreshNonce((n) => n + 1);
+        setBookingError(bookingCopy.slotTakenError);
+        return;
+      }
       setSubmitError(dict.submitError);
       return;
     }
@@ -452,7 +534,125 @@ export function QuizRunner({
       resetQuizSession(siteId);
       sentEventsRef.current.clear();
     }
+    if (respData?.booking) {
+      setBookedMeeting(respData.booking);
+    }
+    if (bookingCfg?.enabled && bookingCfg.displayMode === "after_contact") {
+      setBookingToken(respData?.bookingToken ?? null);
+      setLeadSubStep("calendar");
+      submittingRef.current = false;
+      return;
+    }
     setPhase("thanks");
+  }
+
+  async function submitBookingStep(externalEvent?: ExternalBookingEventData) {
+    if (!bookingCfg?.enabled) {
+      setPhase("thanks");
+      return;
+    }
+    const visitorTz = (() => {
+      try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+      } catch {
+        return "UTC";
+      }
+    })();
+
+    if (!live || !bookingSlugOrId) {
+      setBookedMeeting({
+        provider: bookingCfg.provider,
+        startAt: selectedSlot?.startIso || externalEvent?.startAt || "",
+        endAt: selectedSlot?.endIso || externalEvent?.endAt || null,
+        timezone: visitorTz,
+        meetUrl: externalEvent?.meetUrl ?? null,
+        eventUrl: externalEvent?.eventUrl ?? null,
+        title: bookingCfg.eventTitleTemplate || siteTitle,
+        durationMinutes: bookingCfg.durationMinutes ?? 30,
+      });
+      setPhase("thanks");
+      return;
+    }
+
+    if (bookingCfg.provider === "google_native" && !selectedSlot) {
+      setBookingError(bookingCopy.slotRequiredError);
+      return;
+    }
+
+    setBookingSubmitting(true);
+    setBookingError("");
+
+    const submittedPhone = schema.leadScreen.askPhone && schema.leadScreen.phoneMaskEnabled
+      ? normalizePhoneForSubmit(phone, phoneCountry)
+      : phone;
+
+    const payload = {
+      ...(bookingToken ? { bookingToken } : {}),
+      timezone: visitorTz,
+      name: externalEvent?.inviteeName || name,
+      email: externalEvent?.inviteeEmail || email,
+      phone: submittedPhone,
+      messenger: schema.leadScreen.askMessenger ? (channels.find((item) => item.id === messenger)?.label ?? "") : "",
+      ...(bookingCfg.provider === "google_native"
+        ? { slotStartIso: selectedSlot?.startIso }
+        : {
+            startAt: externalEvent?.startAt,
+            endAt: externalEvent?.endAt,
+            meetUrl: externalEvent?.meetUrl,
+            eventUrl: externalEvent?.eventUrl,
+          }),
+      answers: schema.steps.map((item) => {
+        const answer = answers[item.id];
+        return {
+          stepId: item.id,
+          question: item.title,
+          answer: answerLabel(item, answer, language),
+          value: answer?.value ?? null,
+          optionIds: answer?.optionIds ?? [],
+        };
+      }),
+      pageUrl: typeof window !== "undefined" ? window.location.href : "",
+      utm: siteId ? getQuizSessionUtm(siteId) : {},
+      device: detectDeviceType(),
+    };
+
+    try {
+      const response = await fetch(`/api/funnels/${encodeURIComponent(bookingSlugOrId)}/booking`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        code?: string;
+        error?: string;
+        booking?: BookingConfirmationData;
+      } | null;
+
+      if (!response.ok) {
+        if (response.status === 409 && data?.code === "SLOT_TAKEN") {
+          setSelectedSlot(null);
+          setSlotRefreshNonce((n) => n + 1);
+          setBookingError(bookingCopy.slotTakenError);
+          setBookingSubmitting(false);
+          return;
+        }
+        setBookingError(data?.error || dict.submitError);
+        setBookingSubmitting(false);
+        return;
+      }
+
+      if (data?.booking) setBookedMeeting(data.booking);
+      if (live && !editable && !leadTrackedRef.current) {
+        leadTrackedRef.current = true;
+        trackLeadConversion({ siteTitle });
+      }
+      setPhase("thanks");
+    } catch {
+      setBookingError(dict.submitError);
+    } finally {
+      setBookingSubmitting(false);
+    }
   }
 
   function patchStep(stepId: string, updater: (currentStep: QuizStep) => QuizStep) {
@@ -616,6 +816,18 @@ export function QuizRunner({
             shakeField={shakeField}
             focusRequest={focusRequest}
             sending={sending}
+            live={live}
+            siteSlugOrId={bookingSlugOrId}
+            leadSubStep={effectiveLeadSubStep}
+            selectedSlot={selectedSlot}
+            slotRefreshNonce={slotRefreshNonce}
+            bookingSubmitting={bookingSubmitting}
+            bookingError={bookingError}
+            onSelectSlot={(slot) => { setSelectedSlot(slot); setBookingError(""); }}
+            onNativeAvailabilityChange={setNativeAvailability}
+            onSubmitBooking={(evt) => void submitBookingStep(evt)}
+            onSkipBooking={() => setPhase("thanks")}
+            onBackFromCalendar={() => setLeadSubStep("contact")}
             onName={(value) => { setName(value); clearFieldError("name"); }}
             onPhone={(value) => { setPhone(value); clearFieldError("phone"); }}
             onPhoneCountryChange={(nextCountry) => { handlePhoneCountryChange(nextCountry); clearFieldError("phone"); }}
@@ -654,6 +866,8 @@ export function QuizRunner({
             compact={compact}
             editable={editable}
             live={live}
+            siteTitle={siteTitle}
+            booking={bookedMeeting}
             hintChannel={live ? (schema.leadScreen.askMessenger ? channels.find((item) => item.id === messenger) ?? null : null) : (schema.leadScreen.askMessenger ? channels.find((item) => item.id === messenger) ?? channels[0] ?? null : null)}
             onThanksChange={patchThanks}
             onSchemaChange={onSchemaChange}
@@ -1466,6 +1680,18 @@ function Lead(props: {
   shakeField: ContactFieldKey | null;
   focusRequest: { field: ContactFieldKey; nonce: number } | null;
   sending: boolean;
+  live?: boolean;
+  siteSlugOrId?: string;
+  leadSubStep?: "contact" | "calendar";
+  selectedSlot?: AvailableBookingSlot | null;
+  slotRefreshNonce?: number;
+  bookingSubmitting?: boolean;
+  bookingError?: string;
+  onSelectSlot?: (slot: AvailableBookingSlot | null) => void;
+  onNativeAvailabilityChange?: (state: { unavailable: boolean; hasSlots: boolean; loading: boolean }) => void;
+  onSubmitBooking?: (externalEvent?: ExternalBookingEventData) => void;
+  onSkipBooking?: () => void;
+  onBackFromCalendar?: () => void;
   compact?: boolean;
   editable?: boolean;
   onName: (value: string) => void;
@@ -1485,6 +1711,13 @@ function Lead(props: {
   const dict = getSiteDictionary(props.language);
   const formCopy = getContactFormCopy(props.language);
   const lead = props.schema.leadScreen;
+  const bookingCfg = lead.calendarBooking?.enabled ? lead.calendarBooking : null;
+  const bookingCopy = getBookingRunnerCopy(props.language);
+  const showCalendarOnly = Boolean(bookingCfg && bookingCfg.displayMode === "calendar_only");
+  const showAfterContactStep2 = Boolean(
+    bookingCfg && bookingCfg.displayMode === "after_contact" && props.leadSubStep === "calendar",
+  );
+  const showInlineCalendar = Boolean(bookingCfg && bookingCfg.displayMode === "inline");
   const channels = resolveMessengerOptions(lead, props.language);
   const selected = channels.find((item) => item.id === props.messenger) ?? channels[0];
   const contactFields = resolveContactFieldRequirements(lead, lead.askMessenger ? selected ?? null : null);
@@ -1615,6 +1848,90 @@ function Lead(props: {
       {renderFieldError(`${emailId}-error`, props.fieldErrors.email)}
     </div>
   );
+  if (bookingCfg && (showCalendarOnly || showAfterContactStep2)) {
+    const isNative = bookingCfg.provider === "google_native";
+    const skipText = bookingCfg.skipLabel?.trim() || bookingCopy.skipDefault;
+    return (
+      <div className="flex flex-1 flex-col">
+        {preview && showCalendarOnly ? (
+          <ResultPreviewCard
+            result={props.result}
+            theme={props.theme}
+            palette={props.palette}
+            language={props.language}
+            compact={props.compact}
+            onBack={props.onBack}
+            editable={editable}
+            rawPreview={props.schema.resultPreview}
+            onPreviewTextChange={props.onPreviewTextChange}
+          />
+        ) : null}
+        <div className={preview && showCalendarOnly ? `mt-6 border-t pt-6 ${dark ? "border-white/10" : "border-black/[0.08]"}` : ""}>
+          {isNative ? (
+            <NativeSlotPicker
+              config={bookingCfg}
+              theme={props.theme}
+              palette={props.palette}
+              language={props.language}
+              siteSlugOrId={props.siteSlugOrId}
+              live={Boolean(props.live)}
+              selectedSlot={props.selectedSlot ?? null}
+              onSelect={(slot) => props.onSelectSlot?.(slot)}
+              refreshNonce={props.slotRefreshNonce}
+              errorMessage={props.bookingError}
+              onAvailabilityChange={props.onNativeAvailabilityChange}
+            />
+          ) : (
+            <ExternalBookingEmbed
+              config={bookingCfg}
+              theme={props.theme}
+              palette={props.palette}
+              language={props.language}
+              live={Boolean(props.live)}
+              name={props.name}
+              email={contactFields.showEmail ? props.email : ""}
+              phone={props.phone}
+              onBooked={(event) => props.onSubmitBooking?.(event)}
+            />
+          )}
+          <div className="mt-6 flex flex-wrap items-center gap-4">
+            <QuietBack
+              color={props.palette.fg}
+              label={showAfterContactStep2 ? bookingCopy.step2Back : dict.back}
+              onClick={showAfterContactStep2 && props.onBackFromCalendar ? props.onBackFromCalendar : props.onBack}
+            />
+            {isNative ? (
+              <QuizCtaButton
+                type="button"
+                fluid
+                loading={Boolean(props.bookingSubmitting)}
+                disabled={Boolean(props.bookingSubmitting)}
+                label={props.bookingSubmitting ? bookingCopy.confirming : bookingCopy.confirmButton}
+                accent={props.palette.accent}
+                radius={props.palette.radius}
+                animation={props.schema.startScreen.ctaAnimation}
+                onClick={() => props.onSubmitBooking?.()}
+                className="min-w-0 flex-1"
+              />
+            ) : null}
+          </div>
+          {showAfterContactStep2 && bookingCfg.allowSkip !== false ? (
+            <div className="mt-4 text-center">
+              <button
+                type="button"
+                onClick={() => props.onSkipBooking?.()}
+                className="cursor-pointer text-[13px] font-medium underline underline-offset-4 transition hover:opacity-80"
+                style={{ color: props.palette.muted }}
+              >
+                <span>{skipText}</span>
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <form noValidate className="flex flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); if (!editable) props.onSubmit(); }}>
       {preview ? (
@@ -1841,6 +2158,37 @@ function Lead(props: {
         ) : null}
         {!lead.askEmail && contactFields.showEmail ? renderEmailField() : null}
       </div>
+      {showInlineCalendar && bookingCfg ? (
+        <div className="mt-5">
+          {bookingCfg.provider === "google_native" ? (
+            <NativeSlotPicker
+              config={bookingCfg}
+              theme={props.theme}
+              palette={props.palette}
+              language={props.language}
+              siteSlugOrId={props.siteSlugOrId}
+              live={Boolean(props.live)}
+              selectedSlot={props.selectedSlot ?? null}
+              onSelect={(slot) => props.onSelectSlot?.(slot)}
+              refreshNonce={props.slotRefreshNonce}
+              errorMessage={props.bookingError}
+              onAvailabilityChange={props.onNativeAvailabilityChange}
+            />
+          ) : (
+            <ExternalBookingEmbed
+              config={bookingCfg}
+              theme={props.theme}
+              palette={props.palette}
+              language={props.language}
+              live={Boolean(props.live)}
+              name={props.name}
+              email={contactFields.showEmail ? props.email : ""}
+              phone={props.phone}
+              onBooked={(event) => props.onSubmitBooking?.(event)}
+            />
+          )}
+        </div>
+      ) : null}
       {props.submitError ? (
         <div
           role="alert"
@@ -1898,6 +2246,8 @@ function Thanks({
   compact = false,
   editable = false,
   live = false,
+  siteTitle = "",
+  booking = null,
   hintChannel = null,
   onThanksChange,
   onSchemaChange,
@@ -1910,6 +2260,8 @@ function Thanks({
   compact?: boolean;
   editable?: boolean;
   live?: boolean;
+  siteTitle?: string;
+  booking?: BookingConfirmationData | null;
   hintChannel?: { id: string; label: string; icon?: ContactChannelIconKey } | null;
   onThanksChange?: (patch: Partial<QuizSchema["thankYouScreen"]>) => void;
   onSchemaChange?: (updater: QuizSchema | ((current: QuizSchema) => QuizSchema)) => void;
@@ -1948,6 +2300,15 @@ function Thanks({
   const card = { background: palette.card, border: `1px solid ${palette.line}`, borderRadius: Math.min(palette.radius, 20) } as const;
   return (
     <div className={`mx-auto flex w-full max-w-2xl flex-1 flex-col ${align}`}>
+      {booking ? (
+        <BookingConfirmationCard
+          booking={booking}
+          theme={theme}
+          palette={palette}
+          language={language}
+          siteTitle={siteTitle}
+        />
+      ) : null}
       {reveal ? <ResultPreviewCard result={result} theme={theme} palette={palette} language={language} compact={compact} unlocked /> : null}
       {held ? <p className="text-sm font-medium" style={{ color: palette.fg }}><span>{held}</span></p> : null}
       {thanks.showSuccessBadge === true ? (

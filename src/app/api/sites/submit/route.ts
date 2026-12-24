@@ -4,8 +4,15 @@ import { after, connection } from "next/server";
 
 import { readOwnerSitesQuota } from "@/lib/billing/sites-entitlements";
 import { isSiteLeadUnlocked } from "@/lib/billing/sites-plans";
+import { ingestLeadToCrmCore } from "@/lib/crm/core";
 import { ingestLeadToCrm } from "@/lib/crm/ingest";
 import { normalizeAnswers } from "@/lib/crm/leads";
+import type { BookingConfirmationData } from "@/lib/funnels/calendar-booking";
+import {
+  createNativeCalendarBooking,
+  signBookingToken,
+  syncBookingToCrm,
+} from "@/lib/funnels/calendar-booking-server";
 import { deliverLockedSiteLeadTeaser, deliverSiteLead } from "@/lib/sites/lead-delivery";
 import { computeQuizResult, type QuizAnswerInput } from "@/lib/sites/quiz-calculator";
 import { parseQuizSchema } from "@/lib/sites/quiz-schema";
@@ -30,7 +37,43 @@ export async function POST(request: Request) {
     return Response.json({ error: "Сайт не принимает заявки." }, { status: 404 });
   }
   const ownerId = String(site.data.user_id ?? "");
+  const siteTitle = String(site.data.title ?? "Сайт").slice(0, 160);
   const schema = parseQuizSchema(site.data.published_schema);
+  const bookingCfg = schema.leadScreen.calendarBooking;
+  const bookingSlotObj = object(body?.bookingSlot);
+  const bookingSlotStartIso = text(bookingSlotObj.startIso).slice(0, 64);
+  const bookingVisitorTz = text(bookingSlotObj.timezone).slice(0, 80) || bookingCfg?.workingHours?.timezone || "UTC";
+
+  let bookedMeeting: BookingConfirmationData | null = null;
+  if (bookingCfg?.enabled && bookingCfg.provider === "google_native" && bookingSlotStartIso) {
+    const bookRes = await createNativeCalendarBooking({
+      ownerId,
+      siteId,
+      siteTitle,
+      siteAgentId: typeof site.data.agent_id === "string" ? site.data.agent_id : null,
+      booking: bookingCfg,
+      slotStartIso: bookingSlotStartIso,
+      visitorTimezone: bookingVisitorTz,
+      name,
+      email,
+      phone,
+      messenger,
+      answers,
+    });
+    if (!bookRes.ok) {
+      if (bookRes.conflict) {
+        return Response.json(
+          { error: bookRes.error, code: bookRes.code },
+          { status: 409 },
+        );
+      }
+      // If calendar is temporarily unavailable, keep lead capture working gracefully
+      console.error("[site-submit-booking]", bookRes.error);
+    } else {
+      bookedMeeting = bookRes.booking;
+    }
+  }
+
   const resolvedBonus = resolveSubmittedBonus(schema, text(body?.bonusTitle));
   const calculated = schema.resultPreview.enabled ? computeQuizResult(schema, answerMap(schema, answers)) : null;
   const payload = {
@@ -38,7 +81,7 @@ export async function POST(request: Request) {
     user_id: ownerId,
     site_type: String(site.data.site_type ?? "quiz"),
     source_type: "site",
-    source_title: String(site.data.title ?? "Сайт").slice(0, 160),
+    source_title: siteTitle,
     status: "new",
     contact_name: name || null,
     contact_phone: phone || null,
@@ -58,10 +101,10 @@ export async function POST(request: Request) {
   };
   let inserted = await admin
     .from("site_submissions")
-    .insert({ ...payload, calculated_result: calculated })
+    .insert({ ...payload, calculated_result: calculated, ...(bookedMeeting ? { booking_data: bookedMeeting } : {}) })
     .select("id")
     .maybeSingle();
-  if (inserted.error && /calculated_result|source_type|source_title|bonus_title|page_url|updated_at|status/i.test(inserted.error.message)) {
+  if (inserted.error && /booking_data|calculated_result|source_type|source_title|bonus_title|page_url|updated_at|status/i.test(inserted.error.message)) {
     const { source_type: _source, source_title: _title, status: _status, bonus_title: _bonus, page_url: _page, updated_at: _updated, ...legacy } = payload;
     inserted = await admin.from("site_submissions").insert(legacy).select("id").maybeSingle();
   }
@@ -142,8 +185,95 @@ export async function POST(request: Request) {
     calculated && typeof calculated === "object"
       ? String((calculated as Record<string, unknown>).plainTextSummary || (calculated as Record<string, unknown>).headline || "").slice(0, 1200)
       : "";
-  const siteTitle = String(site.data.title ?? "Сайт").slice(0, 160);
   const crmSource = String(site.data.site_type ?? "quiz") === "quiz" ? "quiz" : "site";
+  const crmAnswersPayload = {
+    items: answers,
+    ...(notice.bonus ? { bonusTitle: notice.bonus } : {}),
+    ...(resultSummary ? { resultText: resultSummary } : {}),
+    ...(payload.page_url ? { pageUrl: payload.page_url } : {}),
+    ...(messenger ? { messenger } : {}),
+    ...(bookedMeeting
+      ? {
+          booking: {
+            provider: bookedMeeting.provider,
+            startAt: bookedMeeting.startAt,
+            endAt: bookedMeeting.endAt ?? null,
+            timezone: bookedMeeting.timezone ?? null,
+            meetUrl: bookedMeeting.meetUrl ?? null,
+            eventUrl: bookedMeeting.eventUrl ?? null,
+            title: bookedMeeting.title ?? null,
+          },
+        }
+      : {}),
+    siteId,
+  };
+
+  const needsImmediateDeal = Boolean(
+    bookingCfg?.enabled && (bookingCfg.displayMode === "after_contact" || bookedMeeting),
+  );
+
+  if (needsImmediateDeal) {
+    let dealId: string | null = null;
+    let contactId: string | null = null;
+    try {
+      const ingested = await ingestLeadToCrmCore(admin, {
+        userId: ownerId,
+        legacyLeadId: submissionId,
+        source: crmSource,
+        sourceLabel: siteTitle,
+        name,
+        phone,
+        email,
+        messenger,
+        utm: notice.utm,
+        answers: crmAnswersPayload,
+      });
+      dealId = ingested.dealId;
+      contactId = ingested.contactId;
+    } catch (error) {
+      console.error("[site-submit-crm]", error instanceof Error ? error.message : error);
+    }
+
+    after(async () => {
+      await Promise.allSettled([
+        (leadUnlocked
+          ? deliverSiteLead(integrations, notice)
+          : deliverLockedSiteLeadTeaser(integrations, { siteId, siteTitle, freeLeadLimit: quota.freeLeadLimit })
+        ).catch((error) => console.error("[site-lead]", error instanceof Error ? error.message : error)),
+        ...(bookedMeeting
+          ? [
+              syncBookingToCrm({
+                admin,
+                ownerId,
+                siteId,
+                siteTitle,
+                submissionId,
+                dealId,
+                contactId,
+                booking: bookedMeeting,
+                name,
+                phone,
+                email,
+                messenger,
+                answers,
+              }),
+            ]
+          : []),
+      ]);
+    });
+
+    const bookingToken =
+      bookingCfg?.displayMode === "after_contact" && submissionId
+        ? signBookingToken({ submissionId, siteId, dealId, contactId })
+        : undefined;
+
+    return Response.json({
+      ok: true,
+      submissionId,
+      ...(bookingToken ? { bookingToken } : {}),
+      ...(bookedMeeting ? { booking: bookedMeeting } : {}),
+    });
+  }
 
   after(async () => {
     await Promise.allSettled([
@@ -161,14 +291,7 @@ export async function POST(request: Request) {
         email,
         messenger,
         utm: notice.utm,
-        answers: {
-          items: answers,
-          ...(notice.bonus ? { bonusTitle: notice.bonus } : {}),
-          ...(resultSummary ? { resultText: resultSummary } : {}),
-          ...(payload.page_url ? { pageUrl: payload.page_url } : {}),
-          ...(messenger ? { messenger } : {}),
-          siteId,
-        },
+        answers: crmAnswersPayload,
       }),
     ]);
   });

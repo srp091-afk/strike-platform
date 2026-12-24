@@ -20,6 +20,7 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from "@dnd-kit/utilities";
 
 import { AccentField, LogoField } from "@/components/sites/design-fields";
+import { CalendarBookingInspector } from "@/components/sites/calendar-booking-inspector";
 import { LeadIntegrations } from "@/components/sites/lead-integrations";
 import { FooterSettings } from "@/components/sites/quiz-footer";
 import {
@@ -111,6 +112,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
   const [domainNote, setDomainNote] = useState("");
   const [panel, setPanel] = useState<Panel>(initialPanel);
   const [screen, setScreen] = useState<Screen>("start");
+  const [leadPreviewStep, setLeadPreviewStep] = useState<"contact" | "calendar">("contact");
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -132,6 +134,28 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
   );
   const currentLanguage = normalizeSiteLanguage(draft.language);
   const currentLangConfig = getSiteLanguageConfig(currentLanguage);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const calStatus = params.get("calendar");
+    if (!calStatus) return;
+    const message = params.get("message");
+    params.delete("calendar");
+    params.delete("message");
+    const nextSearch = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`);
+    const timer = window.setTimeout(() => {
+      if (calStatus === "connected") {
+        appToast.success("Google Calendar подключён.");
+      } else if (calStatus === "error") {
+        appToast.error(message || "Не удалось подключить Google Calendar.");
+      }
+      setPanel("flow");
+      setScreen("lead");
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   const snapshot = useMemo(() => JSON.stringify({ title, draft, theme, analytics, seo, agentId, subdomain, customDomain }), [title, draft, theme, analytics, seo, agentId, subdomain, customDomain]);
   const [savedSnapshot, setSavedSnapshot] = useState(snapshot);
   const saved = savedSnapshot === snapshot;
@@ -726,6 +750,37 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
             </main>
           ) : (
             <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4">
+              {!walk &&
+              screen === "lead" &&
+              draft.leadScreen.calendarBooking?.enabled &&
+              draft.leadScreen.calendarBooking.displayMode === "after_contact" ? (
+                <div className="mb-3 flex shrink-0 justify-center">
+                  <div className="inline-flex items-center gap-1 rounded-full border border-[#e4e4e7] bg-[#fff] p-1 shadow-xs">
+                    <button
+                      type="button"
+                      onClick={() => setLeadPreviewStep("contact")}
+                      className={`cursor-pointer rounded-full px-3.5 py-1.5 text-[12px] font-medium transition ${
+                        leadPreviewStep === "contact"
+                          ? "bg-[#09090b] text-[#fff]"
+                          : "text-[#52525b] hover:text-[#09090b]"
+                      }`}
+                    >
+                      <span>Шаг 1: Контакт</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLeadPreviewStep("calendar")}
+                      className={`cursor-pointer rounded-full px-3.5 py-1.5 text-[12px] font-medium transition ${
+                        leadPreviewStep === "calendar"
+                          ? "bg-[#09090b] text-[#fff]"
+                          : "text-[#52525b] hover:text-[#09090b]"
+                      }`}
+                    >
+                      <span>Шаг 2: Календарь</span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               <div className={`mx-auto flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl border border-[#e4e4e7]/80 bg-[#fff] shadow-sm ${device === "mobile" ? "max-w-[390px]" : ""}`}>
                 <div className="min-h-0 flex-1">
                   <QuizRunner
@@ -737,6 +792,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
                     hideBadge={canHideStrikeBadge(sitesPlan) && Boolean(draft.hideBranding || draft.hideStrikeBadge)}
                     live={false}
                     screen={walk ? undefined : screen}
+                    leadPreviewStep={screen === "lead" && !walk ? leadPreviewStep : undefined}
                     compact={device === "mobile"}
                     embedded
                     calcPreview={screen === "lead" && !walk ? calcPreview : 0}
@@ -750,7 +806,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
             <aside className="studio-ink scrollbar-studio w-[320px] shrink-0 overflow-x-hidden overflow-y-auto border-l border-[#e4e4e7] bg-[#fff] px-4 pt-4 pb-20">
               {screen === "start" ? <StartInspector siteId={site.id} title={title} preset={theme.preset} draft={draft} onChange={setDraft} /> : null}
               {step ? <StepInspector siteId={site.id} title={title} language={currentLanguage} preset={theme.preset} nicheHint={stripMarkers(draft.startScreen.headline)} accentColor={theme.accentColor} step={step} steps={draft.steps} consultant={draft.consultant} calculatorOpen={draft.resultPreview.enabled} onChange={updateStep} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} onDuplicate={() => handleDuplicateStep(step.id)} onDelete={() => handleDeleteStep(step.id)} /> : null}
-              {screen === "lead" ? <LeadInspector siteId={site.id} title={title} draft={draft} onChange={setDraft} onPreview={() => setCalcPreview((value) => value + 1)} /> : null}
+              {screen === "lead" ? <LeadInspector siteId={site.id} title={title} draft={draft} leadPreviewStep={leadPreviewStep} onLeadPreviewStepChange={setLeadPreviewStep} onChange={setDraft} onPreview={() => setCalcPreview((value) => value + 1)} /> : null}
               {screen === "thanks" ? <ThanksInspector draft={draft} onChange={setDraft} onOpenDesign={() => setPanel("design")} /> : null}
             </aside>
           ) : null}
@@ -2007,7 +2063,7 @@ function messengerPatch(lead: QuizSchema["leadScreen"], next: MessengerOption[],
   return { messengerOptions: next, messengers: next.map((item) => item.id) };
 }
 
-function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: string; title: string; draft: QuizSchema; onChange: (draft: QuizSchema) => void; onPreview: () => void }) {
+function LeadInspector({ siteId, title, draft, leadPreviewStep, onLeadPreviewStepChange, onChange, onPreview }: { siteId: string; title: string; draft: QuizSchema; leadPreviewStep: "contact" | "calendar"; onLeadPreviewStepChange: (step: "contact" | "calendar") => void; onChange: (draft: QuizSchema) => void; onPreview: () => void }) {
   const [channelFocus, setChannelFocus] = useState("");
   const lead = draft.leadScreen;
   const language = normalizeSiteLanguage(draft.language);
@@ -2245,6 +2301,13 @@ function LeadInspector({ siteId, title, draft, onChange, onPreview }: { siteId: 
           </>
         ) : null}
       </div>
+      <CalendarBookingInspector
+        siteId={siteId}
+        config={lead.calendarBooking}
+        leadPreviewStep={leadPreviewStep}
+        onLeadPreviewStepChange={onLeadPreviewStepChange}
+        onChange={(calendarBooking) => patch({ calendarBooking })}
+      />
       <ResultInspector siteId={siteId} title={title} draft={draft} onChange={onChange} />
     </div>
   );

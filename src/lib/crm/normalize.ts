@@ -356,6 +356,21 @@ export function normalizeDealAnswersPayload(value: unknown): CrmDealAnswersPaylo
   if (typeof row.messenger === "string" && row.messenger) payload.messenger = row.messenger;
   if (typeof row.siteId === "string" && row.siteId) payload.siteId = row.siteId;
   if (typeof row.eventReason === "string" && row.eventReason) payload.eventReason = row.eventReason;
+  if (row.booking && typeof row.booking === "object" && !Array.isArray(row.booking)) {
+    const b = row.booking as Record<string, unknown>;
+    const provider = typeof b.provider === "string" ? b.provider.trim().slice(0, 40) : "";
+    if (provider) {
+      payload.booking = {
+        provider,
+        ...(typeof b.startAt === "string" && b.startAt.trim() ? { startAt: b.startAt.trim().slice(0, 64) } : {}),
+        ...(typeof b.endAt === "string" && b.endAt.trim() ? { endAt: b.endAt.trim().slice(0, 64) } : {}),
+        ...(typeof b.timezone === "string" && b.timezone.trim() ? { timezone: b.timezone.trim().slice(0, 80) } : {}),
+        ...(typeof b.meetUrl === "string" && b.meetUrl.trim() ? { meetUrl: b.meetUrl.trim().slice(0, 500) } : {}),
+        ...(typeof b.eventUrl === "string" && b.eventUrl.trim() ? { eventUrl: b.eventUrl.trim().slice(0, 500) } : {}),
+        ...(typeof b.title === "string" && b.title.trim() ? { title: b.title.trim().slice(0, 160) } : {}),
+      };
+    }
+  }
   if (row.extractedData && typeof row.extractedData === "object" && !Array.isArray(row.extractedData)) {
     const clean: Record<string, string> = {};
     for (const [k, v] of Object.entries(row.extractedData as Record<string, unknown>)) {

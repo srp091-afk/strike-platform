@@ -64,6 +64,7 @@ import type {
 import { humanizeDetailKey } from "@/lib/crm/csv";
 import { CRM_CURRENCIES, type CrmContact, type CrmDeal, type CrmPipeline, type CrmStage } from "@/lib/crm/types";
 import { formatDealDate, localizeDefaultCrmLabel } from "@/lib/i18n";
+import { formatBookingDateTime } from "@/lib/funnels/calendar-booking";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import { canClaimUnassignedDeal, type CrmScope } from "@/lib/team-permissions";
 
@@ -185,7 +186,13 @@ export function DealDrawer({
   const [answersOpen, setAnswersOpen] = useState(() => {
     const itemsLen = deal.answers.items?.length ?? 0;
     const extractedLen = Object.keys(deal.answers.extractedData ?? {}).length;
-    return itemsLen > 0 || extractedLen > 0 || Boolean(deal.answers.resultText) || Boolean(deal.answers.eventReason);
+    return (
+      itemsLen > 0 ||
+      extractedLen > 0 ||
+      Boolean(deal.answers.resultText) ||
+      Boolean(deal.answers.eventReason) ||
+      Boolean(deal.answers.booking)
+    );
   });
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
@@ -420,9 +427,10 @@ export function DealDrawer({
   const answerItems = deal.answers.items ?? [];
   const extractedEntries = Object.entries(deal.answers.extractedData ?? {});
   const answersCount =
-    answerItems.length > 0
-      ? answerItems.length + (deal.answers.resultText ? 1 : 0) + (deal.answers.eventReason ? 1 : 0)
-      : extractedEntries.length + (deal.answers.resultText ? 1 : 0) + (deal.answers.eventReason ? 1 : 0);
+    (answerItems.length > 0 ? answerItems.length : extractedEntries.length) +
+    (deal.answers.resultText ? 1 : 0) +
+    (deal.answers.eventReason ? 1 : 0) +
+    (deal.answers.booking ? 1 : 0);
   const hasFormAnswers = answersCount > 0;
   const attributionCount =
     utmEntries.length + (deal.answers.pageUrl ? 1 : 0) + (deal.answers.bonusTitle ? 1 : 0);
@@ -1686,6 +1694,47 @@ export function DealDrawer({
                 </button>
                 {answersOpen ? (
                   <div className="space-y-3 px-6 pb-5 pt-1">
+                    {deal.answers.booking ? (
+                      <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/70 p-3">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+                          <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{t("funnelBooking.runner.crmBookingLabel")}</span>
+                        </div>
+                        <p className="mt-1 text-[13px] font-medium text-zinc-900">
+                          {deal.answers.booking.startAt
+                            ? formatBookingDateTime(
+                                deal.answers.booking.startAt,
+                                deal.answers.booking.timezone || "UTC",
+                                locale,
+                              )
+                            : deal.answers.booking.title || deal.answers.booking.provider}
+                          {deal.answers.booking.timezone ? (
+                            <span className="ml-1.5 text-xs font-normal text-zinc-500">
+                              {deal.answers.booking.timezone}
+                            </span>
+                          ) : null}
+                        </p>
+                        {deal.answers.booking.meetUrl ? (
+                          <a
+                            href={deal.answers.booking.meetUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-emerald-700 underline underline-offset-2 hover:text-emerald-900"
+                          >
+                            <span>{t("funnelBooking.runner.openMeetButton")}</span>
+                          </a>
+                        ) : deal.answers.booking.eventUrl ? (
+                          <a
+                            href={deal.answers.booking.eventUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-emerald-700 underline underline-offset-2 hover:text-emerald-900"
+                          >
+                            <span>{t("funnelBooking.runner.openEventButton")}</span>
+                          </a>
+                        ) : null}
+                      </div>
+                    ) : null}
                     {deal.answers.eventReason ? (
                       <div>
                         <p className="text-xs text-zinc-500"><span>{t("crm.drawer.eventReasonLabel")}</span></p>

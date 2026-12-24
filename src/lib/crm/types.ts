@@ -118,6 +118,16 @@ export type CrmDealAnswerItem = {
   fileSize?: number;
 };
 
+export type CrmDealBookingMetadata = {
+  provider: string;
+  startAt?: string;
+  endAt?: string | null;
+  timezone?: string | null;
+  meetUrl?: string | null;
+  eventUrl?: string | null;
+  title?: string | null;
+};
+
 export type CrmDealAnswersPayload = {
   items?: CrmDealAnswerItem[];
   bonusTitle?: string;
@@ -127,6 +137,7 @@ export type CrmDealAnswersPayload = {
   siteId?: string;
   extractedData?: Record<string, string>;
   eventReason?: string;
+  booking?: CrmDealBookingMetadata;
 };
 
 export type CrmDeal = {
