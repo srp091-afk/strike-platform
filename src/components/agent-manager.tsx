@@ -25,6 +25,7 @@ import Link from "next/link";
 import { mutate as swrMutate } from "swr";
 import { AgentTemplatesDialog } from "@/components/agent-templates-dialog";
 import { CreateAgentTypeDialog } from "@/components/voice/create-agent-type-dialog";
+import { useHideSupportWidget } from "@/components/support/use-hide-support-widget";
 import { VoiceAgentDialog } from "@/components/voice/voice-agent-dialog";
 import { VoiceTestDialog } from "@/components/voice/voice-test-dialog";
 import { PlaygroundChat } from "@/components/playground-chat";
@@ -821,6 +822,7 @@ function SimulatorDialog({
   agents: AgentRecord[];
   onClose: () => void;
 }) {
+  useHideSupportWidget(true);
   useEffect(() => lockBodyScroll(), []);
 
   useEffect(() => {
@@ -2546,6 +2548,7 @@ function AgentDialog({
   allowWhiteLabel?: boolean;
   onClose: () => void;
 }) {
+  useHideSupportWidget(true);
   const router = useRouter();
   const [openChannelsTab] = useState(messengerReturnPending);
   const [initialDraft] = useState(() => draftFromAgent(editing));

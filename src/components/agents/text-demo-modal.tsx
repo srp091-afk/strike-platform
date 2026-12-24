@@ -21,6 +21,7 @@ import { mutate as swrMutate } from "swr";
 
 import { DemoPoweredBadge } from "@/components/demo/demo-powered-badge";
 import { TextDemoSphere, type TextDemoSphereState } from "@/components/demo/text-demo-sphere";
+import { useHideSupportWidget } from "@/components/support/use-hide-support-widget";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toaster";
@@ -64,6 +65,7 @@ export function TextDemoConfigModal({
   onClose: () => void;
   onSaved?: (summary: TextDemoSummary) => void;
 }) {
+  useHideSupportWidget(true);
   const { t } = useI18n();
   const baseWidget = useMemo(
     () => initialWidgetSettings ?? readWidgetSettings(agent ? { ...agent } : undefined),

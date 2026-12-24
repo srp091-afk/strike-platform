@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { SupportAiTab } from "@/components/support/support-ai-tab";
 import { SupportHumanTab } from "@/components/support/support-human-tab";
+import { useIsSupportWidgetHidden } from "@/components/support/use-hide-support-widget";
 import {
   DEFAULT_RESPONSE_TIME_HINT,
   DEFAULT_TELEGRAM_BOT_USERNAME,
@@ -14,6 +15,7 @@ import {
   type SupportMessageRecord,
   type SupportTicketSummary,
 } from "@/lib/support/pure";
+import { shouldShowSupportWidgetOnRoute } from "@/lib/ui/support-widget-visibility";
 import { cn } from "@/lib/utils";
 
 type SupportConfigPayload = {
@@ -45,7 +47,17 @@ export function SupportWidget({
   widgetEnabled: boolean;
 }) {
   const pathname = usePathname() || "/";
+  const routeAllowed = shouldShowSupportWidgetOnRoute(pathname);
+  const hiddenByOverlay = useIsSupportWidgetHidden();
+  const visible = routeAllowed && !hiddenByOverlay;
   const [open, setOpen] = useState(false);
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (prevVisible !== visible) {
+    setPrevVisible(visible);
+    if (!visible && open) {
+      setOpen(false);
+    }
+  }
   const [tab, setTab] = useState<TabKey>("ai");
   const [loadingConfig, setLoadingConfig] = useState(false);
   const [configError, setConfigError] = useState<string | null>(null);
@@ -85,7 +97,7 @@ export function SupportWidget({
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!visible || !open) return;
     let active = true;
     void (async () => {
       if (active) await fetchConfig(pathname);
@@ -93,16 +105,22 @@ export function SupportWidget({
     return () => {
       active = false;
     };
-  }, [open, pathname, fetchConfig]);
+  }, [visible, open, pathname, fetchConfig]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!visible || !open) return;
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") setOpen(false);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open]);
+  }, [visible, open]);
+
+  useEffect(() => {
+    if (!visible) {
+      abortRef.current?.abort();
+    }
+  }, [visible]);
 
   useEffect(() => {
     return () => {
@@ -244,6 +262,8 @@ export function SupportWidget({
   const telegramBotUsername = config?.telegramBotUsername ?? DEFAULT_TELEGRAM_BOT_USERNAME;
   const telegramDeepLink = config?.telegramDeepLink ?? `https://t.me/${telegramBotUsername}`;
   const responseTimeHint = config?.responseTimeHint ?? DEFAULT_RESPONSE_TIME_HINT;
+
+  if (!visible) return null;
 
   return (
     <>

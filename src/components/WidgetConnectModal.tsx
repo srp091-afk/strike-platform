@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { mutate as swrMutate } from "swr";
 
 import { saveWidgetSettings, uploadWidgetAvatar, type WidgetAvatarRole } from "@/app/agents/widget-actions";
+import { useHideSupportWidget } from "@/components/support/use-hide-support-widget";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DEFAULT_WIDGET_SETTINGS, type WidgetPosition, type WidgetSettings } from "@/lib/agent-models";
@@ -42,6 +43,7 @@ export type WidgetConnectModalProps = {
  * Строго тёмный стиль STRIKE: карточки #171717, белые акцентные кнопки.
  */
 export function WidgetConnectModal({ agentId, initialSettings, allowWhiteLabel = false, onClose, onSaved }: WidgetConnectModalProps) {
+  useHideSupportWidget(true);
   const router = useRouter();
   const [settings, setSettings] = useState<WidgetSettings>(initialSettings);
   const [error, setError] = useState<string | null>(null);

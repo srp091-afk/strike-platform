@@ -747,7 +747,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
             </main>
           )}
           {showRight ? (
-            <aside className="studio-ink scrollbar-studio w-[320px] shrink-0 overflow-x-hidden overflow-y-auto border-l border-[#e4e4e7] bg-[#fff] p-4">
+            <aside className="studio-ink scrollbar-studio w-[320px] shrink-0 overflow-x-hidden overflow-y-auto border-l border-[#e4e4e7] bg-[#fff] px-4 pt-4 pb-20">
               {screen === "start" ? <StartInspector siteId={site.id} title={title} preset={theme.preset} draft={draft} onChange={setDraft} /> : null}
               {step ? <StepInspector siteId={site.id} title={title} language={currentLanguage} preset={theme.preset} nicheHint={stripMarkers(draft.startScreen.headline)} accentColor={theme.accentColor} step={step} steps={draft.steps} consultant={draft.consultant} calculatorOpen={draft.resultPreview.enabled} onChange={updateStep} onConsultant={(consultant) => setDraft((current) => ({ ...current, consultant }))} onDuplicate={() => handleDuplicateStep(step.id)} onDelete={() => handleDeleteStep(step.id)} /> : null}
               {screen === "lead" ? <LeadInspector siteId={site.id} title={title} draft={draft} onChange={setDraft} onPreview={() => setCalcPreview((value) => value + 1)} /> : null}

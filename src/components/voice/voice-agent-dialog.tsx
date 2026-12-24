@@ -27,6 +27,7 @@ import { createPortal } from "react-dom";
 import { mutate as swrMutate } from "swr";
 
 import { AgentKnowledge } from "@/components/agent-knowledge";
+import { useHideSupportWidget } from "@/components/support/use-hide-support-widget";
 import {
   VoiceIntegrationsTab,
   type VoiceCrmConnectionState,
@@ -282,6 +283,7 @@ export function VoiceAgentDialog({
   onSaved: () => void;
   onClose: () => void;
 }) {
+  useHideSupportWidget(true);
   const [persistedId, setPersistedId] = useState<string | null>(agentId);
   const [loading, setLoading] = useState(Boolean(agentId));
   const [saving, setSaving] = useState(false);

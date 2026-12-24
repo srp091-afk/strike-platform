@@ -29,7 +29,6 @@ export function AppShell({
   const content = isQuizStudioPath(pathname) ? (
     <div className="portal h-dvh w-full overflow-hidden bg-[#fafafa] text-[#52525b]">
       <main className="h-full w-full overflow-hidden">{children}</main>
-      {supportWidget}
     </div>
   ) : !isPortalPath(pathname) ? (
     <>

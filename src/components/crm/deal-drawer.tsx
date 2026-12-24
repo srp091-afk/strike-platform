@@ -30,6 +30,7 @@ import { CrmApiError, crmFetch, formatTaskDueShort, formatWhen, sourceAppearance
 import { CustomFieldsEditor } from "@/components/crm/custom-fields-editor";
 import { DeleteDealModal } from "@/components/crm/delete-deal-modal";
 import { TaskCompleteModal } from "@/components/crm/task-complete-modal";
+import { useHideSupportWidget } from "@/components/support/use-hide-support-widget";
 import { toast } from "@/components/ui/toaster";
 import { DealComposer, type DealComposerHandle } from "@/components/crm/timeline/deal-composer";
 import { DealTaskStickyBar } from "@/components/crm/timeline/deal-task-sticky-bar";
@@ -171,6 +172,7 @@ export function DealDrawer({
   onTasksChanged,
   telephonyEnabled = false,
 }: DealDrawerProps) {
+  useHideSupportWidget(true);
   const { locale, t } = useI18n();
   const cached = timelineCache.get(deal.id);
   const cachedTasks = dealTasksCache.get(deal.id);

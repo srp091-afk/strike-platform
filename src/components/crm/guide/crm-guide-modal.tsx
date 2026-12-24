@@ -18,6 +18,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import { CrmGuideIllustration } from "@/components/crm/guide/crm-guide-illustrations";
+import { useHideSupportWidget } from "@/components/support/use-hide-support-widget";
 import {
   CRM_GUIDE_STEPS,
   type CrmGuideStepId,
@@ -53,6 +54,7 @@ export function CrmGuideModal({
   onClose: () => void;
   onNavigateTab?: (tab: "deals" | "tasks") => void;
 }) {
+  useHideSupportWidget(true);
   const { t } = useI18n();
   const [activeIndex, setActiveIndex] = useState(0);
   const [visited, setVisited] = useState<Set<number>>(() => new Set([0]));

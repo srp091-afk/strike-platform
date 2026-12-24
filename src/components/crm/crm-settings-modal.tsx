@@ -7,6 +7,7 @@ import { CrmApiError, crmFetch } from "@/components/crm/crm-api";
 import { IntegrationsTab } from "@/components/crm/settings/integrations-tab";
 import { TeamTab } from "@/components/crm/settings/team-tab";
 import { TriggersTab } from "@/components/crm/settings/triggers-tab";
+import { useHideSupportWidget } from "@/components/support/use-hide-support-widget";
 import type {
   CrmFieldDefinition,
   CrmFieldEntityType,
@@ -84,6 +85,7 @@ export function CrmSettingsModal({
   onMembersChanged,
   onTelephonyChanged,
 }: CrmSettingsModalProps) {
+  useHideSupportWidget(true);
   const { locale, t } = useI18n();
   const fieldTypeLabel = (type: CrmFieldType): string => {
     switch (type) {

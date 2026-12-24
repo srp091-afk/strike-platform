@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { VoiceSpherePlayer } from "@/components/voice/voice-sphere-player";
+import { useHideSupportWidget } from "@/components/support/use-hide-support-widget";
 import { activeAccountHeader } from "@/lib/active-account";
 import { lockBodyScroll } from "@/lib/scroll-lock";
 import { matchVoiceSpeechPreset, type VoiceAgentRecord } from "@/lib/voice/types";
@@ -25,6 +26,7 @@ export function VoiceTestDialog({
   agentName: string;
   onClose: () => void;
 }) {
+  useHideSupportWidget(true);
   const [agent, setAgent] = useState<VoiceAgentRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
