@@ -168,7 +168,7 @@ export const ChatReplyComposer = memo(function ChatReplyComposer({
   return (
     <form
       onSubmit={(event) => void handleSubmit(event)}
-      className="flex items-center gap-2 border-t border-zinc-800 px-5 py-3"
+      className="flex shrink-0 items-center gap-2 border-t border-zinc-800 px-5 py-3"
     >
       <Input
         value={reply}

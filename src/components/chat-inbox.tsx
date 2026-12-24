@@ -5,6 +5,7 @@ import { ChevronDown, Download, MessagesSquare, Trash } from "lucide-react";
 
 import { deleteChat, replyToChat, setChatBotActive } from "@/app/chats/actions";
 import { ChannelIcon } from "@/components/channel-icons";
+import { useHideSupportWidget } from "@/components/support/use-hide-support-widget";
 import {
   ChatMessageList,
   ChatReplyComposer,
@@ -110,6 +111,7 @@ export function ChatInbox({
     if (!selectedId) return null;
     return threads.find((thread) => thread.id === selectedId) ?? (pinnedSelected?.id === selectedId ? pinnedSelected : null);
   }, [threads, selectedId, pinnedSelected]);
+  useHideSupportWidget(Boolean(selected));
 
   const botStatus = useMemo(
     () => (selected ? describeChatBotStatus(selected.botActive, selected.pausedReason, locale) : null),
@@ -697,15 +699,15 @@ export function ChatInbox({
   }
 
   return (
-    <div className="pb-16 lg:pb-0">
+    <div>
       {error ? (
         <p className="mb-4 rounded-xl border border-red-900/60 bg-red-950/50 px-4 py-3 text-sm text-red-200">{error}</p>
       ) : null}
 
-      <div className="grid overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-sm lg:h-[min(42rem,calc(100dvh-19rem))] lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
-        <aside className="flex min-h-80 min-w-0 flex-col border-b border-zinc-800 lg:border-r lg:border-b-0">
+      <div className="grid overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-sm lg:h-[min(42rem,calc(100dvh-16rem))] lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
+        <aside className="flex min-h-80 min-w-0 flex-col overflow-hidden border-b border-zinc-800 lg:h-full lg:min-h-0 lg:border-r lg:border-b-0">
           <AgentFilter agents={agents} value={agentId} onChange={(next) => void selectAgent(next)} />
-          <div className="px-4 pt-3">
+          <div className="shrink-0 px-4 pt-3">
             <Input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -713,7 +715,7 @@ export function ChatInbox({
               aria-label={t("chats.searchAria")}
             />
           </div>
-          <p className="px-5 py-3 text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
+          <p className="shrink-0 px-5 py-3 text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
             {searching ? t("chats.searching") : t("chats.inbox")}
           </p>
           {threads.length === 0 ? (
@@ -748,10 +750,10 @@ export function ChatInbox({
           )}
         </aside>
 
-        <section className="flex min-h-[28rem] min-w-0 flex-col">
+        <section className="flex min-h-[28rem] min-w-0 flex-col overflow-hidden lg:h-full lg:min-h-0">
           {selected && botStatus ? (
             <>
-              <header className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-5 py-4">
+              <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-5 py-4">
                 <div className="flex min-w-0 items-center gap-3">
                   <ProviderMark provider={selected.provider} />
                   <div className="min-w-0">
@@ -816,11 +818,11 @@ export function ChatInbox({
               </header>
               {!selected.botActive ? (
                 selected.pausedReason === "bot_detected" ? (
-                  <p className="border-b border-amber-500/30 bg-amber-950/35 px-5 py-2 text-xs text-amber-200">
+                  <p className="shrink-0 border-b border-amber-500/30 bg-amber-950/35 px-5 py-2 text-xs text-amber-200">
                     {t("chats.pausedBotDetectedBanner")}
                   </p>
                 ) : (
-                  <p className="border-b border-zinc-800 bg-zinc-900 px-5 py-2 text-xs text-zinc-300">
+                  <p className="shrink-0 border-b border-zinc-800 bg-zinc-900 px-5 py-2 text-xs text-zinc-300">
                     {t("chats.pausedManualBanner")}
                   </p>
                 )
@@ -893,7 +895,7 @@ function AgentFilter({
   }
 
   return (
-    <div className="border-b border-zinc-800 px-4 py-3">
+    <div className="shrink-0 border-b border-zinc-800 px-4 py-3">
       <span id="chat-agent-filter-label" className="mb-2 block text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
         {t("chats.agentFilter")}
       </span>
