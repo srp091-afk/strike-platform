@@ -96,7 +96,7 @@ async function main() {
     `cd ${VPS_DIR}`,
     "git pull",
     "npm install",
-    'NODE_OPTIONS="--max-old-space-size=3072" npm run build',
+    'NODE_OPTIONS="--max-old-space-size=4096" npm run build',
     "pm2 restart strike-web --update-env",
     "pm2 save",
     "pm2 status",
