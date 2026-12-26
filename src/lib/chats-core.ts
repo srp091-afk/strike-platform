@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { isBotPauseActive } from "@/lib/agent-models";
 import { readBotPauseReason, type BotPauseReason } from "@/lib/agents/anti-bot";
+import { parseStoredAttachments } from "@/lib/chat-media";
 import type { ChatMessage, ChatProvider, ChatThread } from "@/lib/chat-types";
 import { getDictionary, type AppLocale } from "@/lib/i18n";
 import { integrationProviders } from "@/lib/integration-catalog";
@@ -254,17 +255,21 @@ export async function listMessagesCore(
   if (!isChatUuid(conversationId) || !userId) return [];
   const after = options?.after?.trim() || null;
 
-  let query = supabase
-    .from("messages")
-    .select("id, role, content, created_at")
-    .eq("conversation_id", conversationId)
-    .eq("user_id", userId);
+  const runSelect = (cols: string, scopeByUserId: boolean) => {
+    let query = supabase.from("messages").select(cols).eq("conversation_id", conversationId);
+    if (scopeByUserId) query = query.eq("user_id", userId);
+    return after
+      ? query.gt("created_at", after).order("created_at", { ascending: true }).limit(200)
+      : query.order("created_at", { ascending: false }).limit(200);
+  };
 
-  query = after
-    ? query.gt("created_at", after).order("created_at", { ascending: true }).limit(200)
-    : query.order("created_at", { ascending: false }).limit(200);
+  let withAttachments = true;
+  let primary = await runSelect("id, role, content, attachments, created_at", true);
 
-  const primary = await query;
+  if (primary.error && isMissingColumn(primary.error.message, "attachments")) {
+    withAttachments = false;
+    primary = await runSelect("id, role, content, created_at", true);
+  }
 
   let data = primary.data;
   if (primary.error) {
@@ -282,30 +287,39 @@ export async function listMessagesCore(
     if (conversationError) throw new Error(conversationError.message);
     if (!conversation) return [];
 
-    let fallbackQuery = supabase
-      .from("messages")
-      .select("id, role, content, created_at")
-      .eq("conversation_id", conversationId);
-
-    fallbackQuery = after
-      ? fallbackQuery.gt("created_at", after).order("created_at", { ascending: true }).limit(200)
-      : fallbackQuery.order("created_at", { ascending: false }).limit(200);
-
-    const fallback = await fallbackQuery;
+    let fallback = await runSelect(
+      withAttachments ? "id, role, content, attachments, created_at" : "id, role, content, created_at",
+      false,
+    );
+    if (fallback.error && withAttachments && isMissingColumn(fallback.error.message, "attachments")) {
+      withAttachments = false;
+      fallback = await runSelect("id, role, content, created_at", false);
+    }
     if (fallback.error) throw new Error(fallback.error.message);
     data = fallback.data;
   }
 
-  const ordered = after ? (data ?? []) : [...(data ?? [])].reverse();
+  const rows = (data ?? []) as unknown as Array<Record<string, unknown>>;
+  const ordered = after ? rows : [...rows].reverse();
 
   return ordered
-    .map((row) => ({
-      id: row.id as string,
-      role: (row.role === "assistant" || row.role === "system" ? row.role : "user") as ChatMessage["role"],
-      content: stringValue(row.content),
-      createdAt: typeof row.created_at === "string" ? row.created_at : "",
-    }))
-    .filter((message) => message.content && !isBotControlMarker(message.content));
+    .map((row) => {
+      const id = row.id as string;
+      const attachments = withAttachments ? parseStoredAttachments(row.attachments, id) : [];
+      const message: ChatMessage = {
+        id,
+        role: (row.role === "assistant" || row.role === "system" ? row.role : "user") as ChatMessage["role"],
+        content: stringValue(row.content),
+        createdAt: typeof row.created_at === "string" ? row.created_at : "",
+      };
+      if (attachments.length > 0) message.attachments = attachments;
+      return message;
+    })
+    .filter(
+      (message) =>
+        (message.content || (message.attachments && message.attachments.length > 0)) &&
+        !isBotControlMarker(message.content),
+    );
 }
 
 export async function handleChatsGet(

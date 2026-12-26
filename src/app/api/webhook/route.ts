@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 
 import { normalizeAgentModel } from "@/lib/agent-models";
 import { readBotFlags } from "@/lib/bot-state";
+import { normalizeDialogueForLlm } from "@/lib/chat-media";
 import { deliverChunk } from "@/lib/deliver";
 import { withKnowledge } from "@/lib/knowledge";
 import { interpolatePrompt, phoneFromHandle } from "@/lib/utils/prompt-parser";
@@ -127,13 +128,15 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: historyError.message }, { status: 500 });
   }
 
-  const dialogue = (history ?? [])
-    .reverse()
-    .filter((message) => message.role === "user" || message.role === "assistant")
-    .map((message) => ({
-      role: message.role as "user" | "assistant",
-      content: message.content as string,
-    }));
+  const dialogue = normalizeDialogueForLlm(
+    (history ?? [])
+      .reverse()
+      .filter((message) => message.role === "user" || message.role === "assistant")
+      .map((message) => ({
+        role: message.role as "user" | "assistant",
+        content: message.content as string,
+      })),
+  );
 
   let reply = "";
   const humanize = await loadAgentHumanize(supabase, String(agent.id));

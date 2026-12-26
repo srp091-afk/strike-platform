@@ -3,6 +3,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { normalizeAgentModel } from "@/lib/agent-models";
+import { normalizeDialogueForLlm } from "@/lib/chat-media";
 import { withKnowledge } from "@/lib/knowledge";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
 import { loadAgentHumanize } from "@/lib/agents/humanize";
@@ -29,10 +30,12 @@ export async function completeChannelReply(input: {
     .limit(40);
   if (error) throw new Error(error.message);
 
-  const dialogue = (history ?? [])
-    .reverse()
-    .filter((item) => item.role === "user" || item.role === "assistant")
-    .map((item) => ({ role: item.role as "user" | "assistant", content: String(item.content ?? "") }));
+  const dialogue = normalizeDialogueForLlm(
+    (history ?? [])
+      .reverse()
+      .filter((item) => item.role === "user" || item.role === "assistant")
+      .map((item) => ({ role: item.role as "user" | "assistant", content: String(item.content ?? "") })),
+  );
 
   const model = normalizeAgentModel(input.agent.model);
   const clientName = input.clientName?.trim() || input.chatId;

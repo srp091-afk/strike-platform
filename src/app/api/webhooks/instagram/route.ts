@@ -2,6 +2,18 @@ import { after, type NextRequest } from "next/server";
 
 import { normalizeAgentModel, readActiveChannels, readChannelDelays, readMessageLimit } from "@/lib/agent-models";
 import { pauseIfBotLoopDetected, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
+import {
+  formatMediaMessageContent,
+  normalizeDialogueForLlm,
+  type ChatAttachmentKind,
+  type ChatMessageAttachment,
+} from "@/lib/chat-media";
+import {
+  downloadRemoteMediaWithLimit,
+  isMissingAttachmentsColumn,
+  makeTooLargeAttachment,
+  uploadChatMedia,
+} from "@/lib/chat-media-server";
 import { maybeCreateDealFromChannelMessage } from "@/lib/crm/automation-server";
 import { deliverChunk } from "@/lib/deliver";
 import { GRAPH, graphJson, verifySignature } from "@/lib/instagram";
@@ -76,7 +88,19 @@ export async function POST(request: NextRequest) {
   return Response.json({ ok: true });
 }
 
-type IncomingEvent = { accountId: string; senderId: string; messageId: string; text: string };
+type IncomingMediaHint = {
+  kind: Extract<ChatAttachmentKind, "video" | "image" | "audio" | "document">;
+  url: string;
+};
+
+type IncomingEvent = {
+  accountId: string;
+  senderId: string;
+  messageId: string;
+  text: string;
+  rawText: string;
+  media: IncomingMediaHint | null;
+};
 
 function readEvents(body: unknown): IncomingEvent[] {
   const root = asRecord(body);
@@ -88,18 +112,37 @@ function readEvents(body: unknown): IncomingEvent[] {
     for (const itemValue of Array.isArray(entry.messaging) ? entry.messaging : []) {
       const item = asRecord(itemValue);
       const message = asRecord(item.message);
-      const text = stringValue(message.text).slice(0, 8000);
+      const rawText = stringValue(message.text).slice(0, 8000);
       const senderId = stringValue(asRecord(item.sender).id);
       const recipientId = stringValue(asRecord(item.recipient).id);
       const messageId = stringValue(message.mid);
-      // Эхо собственных сообщений и вложения без текста пропускаем.
-      if (message.is_echo === true || !text || !senderId || !messageId) continue;
+      if (message.is_echo === true || !senderId || !messageId) continue;
+
+      const media = readMetaAttachment(message.attachments);
+      if (!rawText && !media) continue;
       const accountId = recipientId || entryId;
       if (!accountId || senderId === accountId) continue;
-      events.push({ accountId, senderId, messageId, text });
+
+      const text = media ? formatMediaMessageContent(media.kind, rawText).slice(0, 8000) : rawText;
+      events.push({ accountId, senderId, messageId, text, rawText, media });
     }
   }
   return events;
+}
+
+function readMetaAttachment(raw: unknown): IncomingMediaHint | null {
+  if (!Array.isArray(raw)) return null;
+  for (const entry of raw) {
+    const att = asRecord(entry);
+    const type = stringValue(att.type).toLowerCase();
+    const url = stringValue(asRecord(att.payload).url);
+    if (!url || !/^https?:\/\//i.test(url)) continue;
+    if (type === "video") return { kind: "video", url };
+    if (type === "image") return { kind: "image", url };
+    if (type === "audio") return { kind: "audio", url };
+    if (type === "file") return { kind: "document", url };
+  }
+  return null;
 }
 
 async function handleMessage(message: IncomingEvent) {
@@ -141,13 +184,59 @@ async function handleMessage(message: IncomingEvent) {
     lookupName: () => lookupContact(message.senderId, accessToken),
   });
 
-  const { error: inboundError } = await supabase.from("messages").insert({
+  let storedAttachments: ChatMessageAttachment[] = [];
+  let messageText = message.text;
+  if (message.media) {
+    const download = await downloadRemoteMediaWithLimit(message.media.url);
+    if (download.ok) {
+      const uploaded = await uploadChatMedia(supabase, {
+        userId: String(agent.user_id),
+        conversationId: conversation.id,
+        kind: message.media.kind,
+        bytes: download.bytes,
+        mimeType: download.mimeType,
+      });
+      storedAttachments = [uploaded];
+      messageText = formatMediaMessageContent(message.media.kind, message.rawText, {
+        status: uploaded.status,
+      }).slice(0, 8000);
+    } else {
+      const failed =
+        download.reason === "too_large"
+          ? makeTooLargeAttachment({ kind: message.media.kind, sizeBytes: download.sizeBytes })
+          : { id: crypto.randomUUID(), kind: message.media.kind, status: "failed" as const };
+      storedAttachments = [failed];
+      messageText = formatMediaMessageContent(message.media.kind, message.rawText, {
+        status: failed.status,
+      }).slice(0, 8000);
+    }
+    await supabase
+      .from("conversations")
+      .update({ last_message_preview: messageText.slice(0, 140) })
+      .eq("id", conversation.id);
+  }
+
+  const inboundPayload: {
+    conversation_id: string;
+    role: "user";
+    content: string;
+    status: "sent";
+    external_message_id: string;
+    attachments?: ChatMessageAttachment[];
+  } = {
     conversation_id: conversation.id,
     role: "user",
-    content: message.text,
+    content: messageText,
     status: "sent",
     external_message_id: externalId,
-  });
+  };
+  if (storedAttachments.length > 0) inboundPayload.attachments = storedAttachments;
+
+  let { error: inboundError } = await supabase.from("messages").insert(inboundPayload);
+  if (inboundError && inboundPayload.attachments && isMissingAttachmentsColumn(inboundError.message)) {
+    delete inboundPayload.attachments;
+    ({ error: inboundError } = await supabase.from("messages").insert(inboundPayload));
+  }
   if (inboundError) throw new Error(inboundError.message);
   const { retireTasksForConversation } = await import("@/lib/proactive/stale");
   await retireTasksForConversation(supabase, {
@@ -164,7 +253,7 @@ async function handleMessage(message: IncomingEvent) {
     contactHandle: conversation.contactName?.startsWith("@")
       ? conversation.contactName
       : message.senderId,
-    messagePreview: message.text,
+    messagePreview: messageText,
   });
 
   if (agent.is_active !== true || !readActiveChannels(agent.active_channels).instagram) return;
@@ -190,12 +279,14 @@ async function handleMessage(message: IncomingEvent) {
     .limit(40);
   if (historyError) throw new Error(historyError.message);
 
-  const dialogue = (history ?? [])
-    .reverse()
-    .filter((item) => item.role === "user" || item.role === "assistant")
-    .map((item) => ({ role: item.role as "user" | "assistant", content: item.content as string }));
+  const dialogue = normalizeDialogueForLlm(
+    (history ?? [])
+      .reverse()
+      .filter((item) => item.role === "user" || item.role === "assistant")
+      .map((item) => ({ role: item.role as "user" | "assistant", content: item.content as string })),
+  );
 
-  const question = [...dialogue].reverse().find((item) => item.role === "user")?.content ?? message.text;
+  const question = [...dialogue].reverse().find((item) => item.role === "user")?.content ?? messageText;
   const model = normalizeAgentModel(agent.model);
   const humanize = await loadAgentHumanize(supabase, String(agent.id));
   const linked = await attachSiteContext(supabase, {

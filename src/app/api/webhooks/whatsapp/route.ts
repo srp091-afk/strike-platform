@@ -6,6 +6,13 @@ import { normalizeAgentModel, readChannelDelays, readHandoffDuration, readMessag
 import { pauseBotForHandoff, pauseIfBotLoopDetected, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
 import { maybeCreateDealFromChannelMessage } from "@/lib/crm/automation-server";
 import { loadConversationLeadContext } from "@/lib/crm/whatsapp-lead-automation-server";
+import {
+  buildMediaSystemMarker,
+  normalizeDialogueForLlm,
+  parseStoredAttachments,
+  type ChatMessageAttachment,
+} from "@/lib/chat-media";
+import { isMissingAttachmentsColumn } from "@/lib/chat-media-server";
 import { isEvolutionInstance, sendTextMessage } from "@/lib/evolution-api";
 import { readEvolutionContent, type EvolutionInboundMedia } from "@/lib/evolution-inbound";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
@@ -36,6 +43,9 @@ type IncomingJob = {
   text: string;
   media: WhatsAppMedia | null;
   evolutionMedia: EvolutionInboundMedia | null;
+  passiveAttachment: ChatMessageAttachment | null;
+  dbMessageId: string | null;
+  shouldReply: boolean;
   transport: "green" | "evolution";
 };
 
@@ -139,7 +149,13 @@ async function enqueueIncoming(request: NextRequest, body: unknown): Promise<Inc
     return null;
   }
 
-  const previewSeed = parsed.text.trim() || (parsed.media ? "Медиасообщение" : "");
+  const previewSeed =
+    parsed.text.trim() ||
+    (parsed.media
+      ? buildMediaSystemMarker(parsed.media.kind, {
+          fileName: parsed.media.kind === "document" ? parsed.media.fileName : null,
+        })
+      : "");
   if (!previewSeed && !parsed.media) return null;
 
   const priorId = await findConversationId(supabase, channel.integrationId, parsed.from);
@@ -153,14 +169,14 @@ async function enqueueIncoming(request: NextRequest, body: unknown): Promise<Inc
   });
   const conversationId = conversation.id;
 
-  const claimed = await claimUserMessage(supabase, {
+  const dbMessageId = await claimUserMessage(supabase, {
     userId: channel.userId,
     conversationId,
     content: previewSeed || "Сообщение",
     externalMessageId: parsed.messageId,
     createdAt: parsed.sentAt,
   });
-  if (!claimed) {
+  if (!dbMessageId) {
     console.log("[whatsapp webhook] skip duplicate claim", parsed.messageId);
     return null;
   }
@@ -176,29 +192,28 @@ async function enqueueIncoming(request: NextRequest, body: unknown): Promise<Inc
     messagePreview: previewSeed || "Сообщение",
   });
 
+  let shouldReply = true;
   if (!channel.canReply) {
     console.log("Остановка: ответы WhatsApp выключены");
-    return null;
-  }
-
-  if (await processingLockIsFresh(supabase, conversationId)) {
+    shouldReply = false;
+  } else if (await processingLockIsFresh(supabase, conversationId)) {
     console.log("Остановка: is_processing = true (enqueue)");
     await bindConversationAgent(supabase, conversationId, channel.agentId);
-    return null;
-  }
-
-  if (priorId) {
+    shouldReply = false;
+  } else if (priorId) {
     const assistantAt = await latestAssistantAt(supabase, priorId);
     if (isLateClientMessage(parsed.sentAt, assistantAt)) {
       console.log("Остановка: позднее сообщение клиента (enqueue)");
-      return null;
+      shouldReply = false;
     }
   }
-
-  if (!conversation.botActive) {
+  if (shouldReply && !conversation.botActive) {
     await logChatPause(supabase, conversationId);
-    return null;
+    shouldReply = false;
   }
+
+  // Always run after() when media is present so files are stored even if the bot is paused.
+  if (!shouldReply && !parsed.media) return null;
 
   return {
     userId: channel.userId,
@@ -213,6 +228,9 @@ async function enqueueIncoming(request: NextRequest, body: unknown): Promise<Inc
     text: parsed.text,
     media: parsed.media,
     evolutionMedia: null,
+    passiveAttachment: null,
+    dbMessageId,
+    shouldReply,
     transport: "green",
   };
 }
@@ -237,16 +255,41 @@ async function processIncomingAi(job: IncomingJob) {
   let text = job.text;
   let image: VisionImage | null = null;
   if (job.media || job.evolutionMedia) {
+    const storage = {
+      supabase,
+      userId: job.userId,
+      conversationId: job.conversationId,
+    };
     const resolved = job.evolutionMedia
-      ? await resolveEvolutionMedia(job.credentials.idInstance, job.evolutionMedia).catch((error) => {
+      ? await resolveEvolutionMedia(job.credentials.idInstance, job.evolutionMedia, storage).catch((error) => {
           console.error("[evolution webhook] media", error instanceof Error ? error.message : error);
-          return { text: job.text, image: null as VisionImage | null };
+          const fallbackAttachment: ChatMessageAttachment = {
+            id: crypto.randomUUID(),
+            kind: job.evolutionMedia!.kind,
+            status: "failed",
+            mimeType: job.evolutionMedia!.mimeType,
+            fileName: job.evolutionMedia!.fileName,
+          };
+          return { text: job.text, image: null as VisionImage | null, attachment: fallbackAttachment };
         })
-      : await resolveWhatsAppMedia(job.media!, job.credentials);
+      : await resolveWhatsAppMedia(job.media!, job.credentials, storage).catch((error) => {
+          console.error("[whatsapp webhook] media", error instanceof Error ? error.message : error);
+          const fallbackAttachment: ChatMessageAttachment = {
+            id: crypto.randomUUID(),
+            kind: job.media!.kind,
+            status: "failed",
+            mimeType: job.media!.mimeType,
+            fileName: job.media!.fileName,
+          };
+          return { text: job.text, image: null as VisionImage | null, attachment: fallbackAttachment };
+        });
     text = resolved.text;
     image = resolved.image;
-    if (text.trim()) await storeResolvedInbound(supabase, job, text);
+    if (text.trim() || resolved.attachment) {
+      await storeResolvedInbound(supabase, job, text, resolved.attachment);
+    }
   }
+  if (!job.shouldReply) return;
   if (!text.trim()) return;
 
   const assistantAt = await latestAssistantAt(supabase, job.conversationId);
@@ -283,16 +326,30 @@ async function processIncomingAi(job: IncomingJob) {
       return;
     }
 
-    const { data: history, error: historyError } = await supabase
+    const historyWithAttachments = await supabase
       .from("messages")
-      .select("role, content, created_at")
+      .select("role, content, attachments, created_at")
       .eq("conversation_id", job.conversationId)
       .order("created_at", { ascending: false })
       .limit(40);
 
-    if (historyError) throw new Error(historyError.message);
+    const historyRes =
+      historyWithAttachments.error && isMissingAttachmentsColumn(historyWithAttachments.error.message)
+        ? await supabase
+            .from("messages")
+            .select("role, content, created_at")
+            .eq("conversation_id", job.conversationId)
+            .order("created_at", { ascending: false })
+            .limit(40)
+        : historyWithAttachments;
 
-    const dialogue = collapseTrailingUserMessages(history ?? []);
+    if (historyRes.error) throw new Error(historyRes.error.message);
+
+    const dialogue = normalizeDialogueForLlm(
+      collapseTrailingUserMessages(
+        (historyRes.data ?? []) as Array<{ role?: string; content?: string; attachments?: unknown }>,
+      ),
+    );
     const latest = dialogue[dialogue.length - 1];
     if (!latest || latest.role !== "user" || !latest.content.trim()) return;
 
@@ -464,27 +521,58 @@ type ChatText = {
   media: WhatsAppMedia | null;
 };
 
-async function storeResolvedInbound(supabase: AdminClient, job: IncomingJob, text: string) {
+async function storeResolvedInbound(
+  supabase: AdminClient,
+  job: IncomingJob,
+  text: string,
+  attachment: ChatMessageAttachment | null,
+) {
   const content = text.slice(0, 8000);
-  if (job.messageId) {
-    const updated = await supabase
+  const fullPatch: Record<string, unknown> = { content };
+  if (attachment) fullPatch.attachments = [attachment];
+
+  const applyUpdate = async (patch: Record<string, unknown>) => {
+    if (job.dbMessageId) {
+      return supabase
+        .from("messages")
+        .update(patch)
+        .eq("id", job.dbMessageId)
+        .eq("conversation_id", job.conversationId)
+        .select("id");
+    }
+    if (job.messageId) {
+      const byExt = await supabase
+        .from("messages")
+        .update(patch)
+        .eq("external_message_id", job.messageId)
+        .eq("conversation_id", job.conversationId)
+        .select("id");
+      if (!byExt.error && byExt.data && byExt.data.length > 0) return byExt;
+    }
+    const latest = await supabase
       .from("messages")
-      .update({ content })
-      .eq("external_message_id", job.messageId)
+      .select("id")
       .eq("conversation_id", job.conversationId)
-      .select("id");
-    if (!updated.error && updated.data && updated.data.length > 0) return;
+      .eq("role", "user")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (!latest.data?.id) return { data: [], error: null };
+    return supabase.from("messages").update(patch).eq("id", latest.data.id).select("id");
+  };
+
+  let res = await applyUpdate(fullPatch);
+  if (res.error && attachment && isMissingAttachmentsColumn(res.error.message)) {
+    res = await applyUpdate({ content });
   }
-  const latest = await supabase
-    .from("messages")
-    .select("id")
-    .eq("conversation_id", job.conversationId)
-    .eq("role", "user")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (latest.data?.id) {
-    await supabase.from("messages").update({ content }).eq("id", latest.data.id);
+  if (res.error) {
+    console.error("[whatsapp webhook] storeResolvedInbound", res.error.message);
+  }
+  if (content) {
+    await supabase
+      .from("conversations")
+      .update({ last_message_preview: content.slice(0, 140) })
+      .eq("id", job.conversationId);
   }
 }
 
@@ -498,7 +586,7 @@ function completionMessages(
     return {
       role: "user" as const,
       content: [
-        { type: "text" as const, text: message.content.trim() || "Клиент прислал изображение." },
+        { type: "text" as const, text: message.content.trim() || buildMediaSystemMarker("image") },
         {
           type: "image_url" as const,
           image_url: { url: `data:${image.mimeType};base64,${image.base64}` },
@@ -624,8 +712,8 @@ async function messageExists(
 }
 
 /**
- * Atomically claim an incoming GREEN-API message id.
- * Returns false when this idMessage was already stored (retry / race).
+ * Atomically claim an incoming WhatsApp message id.
+ * Returns the inserted message UUID, or null when this messageId was already stored (retry / race).
  */
 async function claimUserMessage(
   supabase: AdminClient,
@@ -635,14 +723,15 @@ async function claimUserMessage(
     content: string;
     externalMessageId: string | null;
     createdAt: string | null;
+    attachments?: ChatMessageAttachment[] | null;
   },
-): Promise<boolean> {
+): Promise<string | null> {
   if (!row.userId) throw new Error("У сообщения нет user_id владельца.");
   if (row.externalMessageId && (await messageExists(supabase, row.externalMessageId))) {
-    return false;
+    return null;
   }
 
-  const payload: {
+  const basePayload: {
     user_id: string;
     conversation_id: string;
     role: "user";
@@ -650,6 +739,7 @@ async function claimUserMessage(
     status: "sent";
     external_message_id: string | null;
     created_at?: string;
+    attachments?: ChatMessageAttachment[];
   } = {
     user_id: row.userId,
     conversation_id: row.conversationId,
@@ -658,13 +748,19 @@ async function claimUserMessage(
     status: "sent",
     external_message_id: row.externalMessageId,
   };
-  if (row.createdAt) payload.created_at = row.createdAt;
+  if (row.createdAt) basePayload.created_at = row.createdAt;
+  if (row.attachments && row.attachments.length > 0) basePayload.attachments = row.attachments;
 
-  const { error } = await supabase.from("messages").insert(payload);
-  if (!error) return true;
-  if (error.code === "23505") return false;
-  console.error("[whatsapp webhook] claim insert", error);
-  throw new Error(error.message);
+  let res = await supabase.from("messages").insert(basePayload).select("id").maybeSingle();
+  if (res.error && basePayload.attachments && isMissingAttachmentsColumn(res.error.message)) {
+    const legacy = { ...basePayload };
+    delete legacy.attachments;
+    res = await supabase.from("messages").insert(legacy).select("id").maybeSingle();
+  }
+  if (!res.error) return res.data?.id ? String(res.data.id) : row.conversationId;
+  if (res.error.code === "23505") return null;
+  console.error("[whatsapp webhook] claim insert", res.error);
+  throw new Error(res.error.message);
 }
 
 async function insertMessage(
@@ -1007,25 +1103,32 @@ async function releaseProcessingLock(
 /** Окно тишины: ждём, пока клиент допишет подряд идущие сообщения. Не зависит от задержки ответа. */
 const INBOUND_WINDOW_MS = 8000;
 
-function collapseTrailingUserMessages(history: { role?: string; content?: string }[]) {
+function collapseTrailingUserMessages(
+  history: { role?: string; content?: string; attachments?: unknown }[],
+) {
   const dialogue = [...history]
     .reverse()
     .filter((message) => message.role === "user" || message.role === "assistant")
     .map((message) => ({
       role: message.role as "user" | "assistant",
       content: String(message.content ?? ""),
+      attachments: parseStoredAttachments(message.attachments),
     }));
 
   let splitAt = dialogue.length;
   while (splitAt > 0 && dialogue[splitAt - 1]?.role === "user") splitAt -= 1;
 
-  const burst = dialogue
-    .slice(splitAt)
+  const burstItems = dialogue.slice(splitAt);
+  const burstTexts = burstItems
     .map((message) => message.content.trim())
     .filter((content) => content !== "");
-  if (burst.length === 0) return dialogue;
+  const burstAttachments = burstItems.flatMap((message) => message.attachments);
+  if (burstTexts.length === 0 && burstAttachments.length === 0) return dialogue;
 
-  return [...dialogue.slice(0, splitAt), { role: "user" as const, content: burst.join("\n") }];
+  return [
+    ...dialogue.slice(0, splitAt),
+    { role: "user" as const, content: burstTexts.join("\n"), attachments: burstAttachments },
+  ];
 }
 
 function whatsappChannelEnabled(value: unknown) {
@@ -1421,7 +1524,7 @@ export async function handleEvolutionWebhook(body: unknown) {
 
     const contactName = stringValue(asRecord(message).pushName) || null;
 
-    if (!text && !content.media) continue;
+    if (!text && !content.media && !content.passiveAttachment) continue;
     const job = await enqueueEvolutionIncoming(supabase, instanceName, {
       from: remoteJid,
       text: text || "Сообщение",
@@ -1429,6 +1532,7 @@ export async function handleEvolutionWebhook(body: unknown) {
       contactName,
       sentAt,
       evolutionMedia: content.media,
+      passiveAttachment: content.passiveAttachment,
     });
     if (!job) continue;
     after(() =>
@@ -1596,6 +1700,7 @@ async function enqueueEvolutionIncoming(
     contactName: string | null;
     sentAt: string | null;
     evolutionMedia: EvolutionInboundMedia | null;
+    passiveAttachment: ChatMessageAttachment | null;
   },
 ): Promise<IncomingJob | null> {
   const channel = await resolveEvolutionAccount(supabase, instanceName);
@@ -1611,14 +1716,15 @@ async function enqueueEvolutionIncoming(
     contactName: parsed.contactName,
     preview: parsed.text,
   });
-  const claimed = await claimUserMessage(supabase, {
+  const dbMessageId = await claimUserMessage(supabase, {
     userId: channel.userId,
     conversationId: conversation.id,
     content: parsed.text,
     externalMessageId: parsed.messageId,
     createdAt: parsed.sentAt,
+    attachments: parsed.passiveAttachment ? [parsed.passiveAttachment] : null,
   });
-  if (!claimed) return null;
+  if (!dbMessageId) return null;
   await markClientReplied(supabase, conversation.id);
   await maybeCreateDealFromChannelMessage({
     userId: channel.userId,
@@ -1631,19 +1737,23 @@ async function enqueueEvolutionIncoming(
     messagePreview: parsed.text,
   });
 
-  if (!channel.canReply) return null;
-  if (await processingLockIsFresh(supabase, conversation.id)) {
+  let shouldReply = true;
+  if (!channel.canReply) {
+    shouldReply = false;
+  } else if (await processingLockIsFresh(supabase, conversation.id)) {
     await bindConversationAgent(supabase, conversation.id, channel.agentId);
-    return null;
-  }
-  if (priorId) {
+    shouldReply = false;
+  } else if (priorId) {
     const assistantAt = await latestAssistantAt(supabase, priorId);
-    if (isLateClientMessage(parsed.sentAt, assistantAt)) return null;
+    if (isLateClientMessage(parsed.sentAt, assistantAt)) shouldReply = false;
   }
-  if (!conversation.botActive) {
+  if (shouldReply && !conversation.botActive) {
     await logChatPause(supabase, conversation.id);
-    return null;
+    shouldReply = false;
   }
+
+  // Always run after() when media is present so videos/photos/audio/docs are stored even when paused.
+  if (!shouldReply && !parsed.evolutionMedia) return null;
 
   return {
     userId: channel.userId,
@@ -1658,6 +1768,9 @@ async function enqueueEvolutionIncoming(
     text: parsed.text,
     media: null,
     evolutionMedia: parsed.evolutionMedia,
+    passiveAttachment: parsed.passiveAttachment,
+    dbMessageId,
+    shouldReply,
     transport: "evolution",
   };
 }

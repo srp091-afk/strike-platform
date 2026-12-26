@@ -1,4 +1,5 @@
 import type { BotPauseReason } from "@/lib/agents/anti-bot";
+import type { ChatMessageAttachment } from "@/lib/chat-media";
 import type { IntegrationProvider } from "@/lib/integration-catalog";
 
 export type ChatProvider = IntegrationProvider | "unknown";
@@ -33,4 +34,5 @@ export type ChatMessage = {
   role: "user" | "assistant" | "system";
   content: string;
   createdAt: string;
+  attachments?: ChatMessageAttachment[];
 };

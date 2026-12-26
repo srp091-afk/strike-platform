@@ -34,6 +34,7 @@ import type {
   CrmTimelineTab,
 } from "@/lib/crm/timeline-types";
 import { getIntlLocale, type AppLocale } from "@/lib/i18n";
+import { parseDisplayMessage } from "@/lib/chat-media";
 import { useI18n } from "@/lib/i18n/locale-provider";
 
 const FILTER_TAB_IDS: CrmTimelineTab[] = ["feed", "chats", "calls", "notes", "files", "events"];
@@ -562,6 +563,26 @@ function ChatMessageRow({
   const isClient = item.role === "user";
   const channelLabel =
     item.provider === "widget" ? t("crm.drawer.providerWidget") : PROVIDER_LABELS[item.provider] ?? item.provider;
+  const parsed = parseDisplayMessage({ content: item.body });
+
+  const mediaBadgeLabel = (kind: string) => {
+    switch (kind) {
+      case "video":
+        return t("chats.mediaVideo");
+      case "image":
+        return t("chats.mediaImage");
+      case "audio":
+        return t("chats.mediaAudio");
+      case "sticker":
+        return t("chats.mediaSticker");
+      case "contact":
+        return t("chats.mediaContact");
+      case "location":
+        return t("chats.mediaLocation");
+      default:
+        return t("chats.mediaDocument");
+    }
+  };
 
   return (
     <div className={`flex flex-col ${isClient ? "items-start" : "items-end"}`}>
@@ -572,9 +593,26 @@ function ChatMessageRow({
             : "border-zinc-900 bg-zinc-900 text-white"
         }`}
       >
-        <p className="whitespace-pre-wrap">
-          <span>{item.body}</span>
-        </p>
+        {parsed.attachments.length > 0 ? (
+          <div className="mb-1 flex flex-wrap gap-1.5">
+            {parsed.attachments.map((att) => (
+              <span
+                key={att.id}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                  isClient ? "bg-zinc-200/80 text-zinc-700" : "bg-white/15 text-zinc-100"
+                }`}
+              >
+                {mediaBadgeLabel(att.kind)}
+                {att.fileName ? ` · ${att.fileName}` : att.label ? ` · ${att.label}` : ""}
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {parsed.text ? (
+          <p dir="auto" className="whitespace-pre-wrap">
+            <span>{parsed.text}</span>
+          </p>
+        ) : null}
       </div>
       <div className="mt-1 flex items-center gap-2 text-[11px] text-zinc-400">
         <span>

@@ -10,8 +10,11 @@ const SPLIT_RULE =
 const PLAIN_TEXT_RULE =
   "Никогда не используй markdown-форматирование (звездочки * или ** для жирного шрифта, решетки). Пиши только простым текстом, как обычный человек в мессенджере.";
 
+export const MEDIA_EVENT_LANGUAGE_RULE =
+  "Technical markers in square brackets like [SYSTEM_EVENT: user sent a video attachment] are system metadata, NOT user speech. Never detect or switch the conversation language based on them — always keep replying in the language the customer actually used in their previous messages (or the agent's default language).";
+
 export function systemPromptWithSplit(prompt: string, splitMessages: unknown, humanize?: unknown) {
-  const base = `${prompt.trim()}\n\n${PLAIN_TEXT_RULE}`;
+  const base = `${prompt.trim()}\n\n${PLAIN_TEXT_RULE}\n\n${MEDIA_EVENT_LANGUAGE_RULE}`;
   const withSplit = readSplitMessages(splitMessages) ? `${base}\n\n${SPLIT_RULE}` : base;
   const voice = humanizePrompt(readHumanize(humanize));
   return voice ? `${withSplit}\n\n${voice}` : withSplit;

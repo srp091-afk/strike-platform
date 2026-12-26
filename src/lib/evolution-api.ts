@@ -186,7 +186,7 @@ export async function downloadEvolutionMedia(
       {
         method: "POST",
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(60_000),
+        signal: AbortSignal.timeout(90_000),
       },
     );
     if (!response.ok) {

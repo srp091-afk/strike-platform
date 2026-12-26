@@ -24,7 +24,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 
 function InboxSkeleton() {
   return (
-    <div className="grid h-[42rem] gap-4 overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-sm lg:grid-cols-[20rem_minmax(0,1fr)]">
+    <div className="grid h-[36rem] gap-4 overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-sm lg:h-[calc(100dvh-11.25rem)] lg:min-h-[32rem] lg:grid-cols-[20rem_minmax(0,1fr)]">
       <div className="grid gap-2 border-r border-zinc-800 p-3">
         <div className="h-10 animate-pulse rounded-xl bg-gray-100" />
         {Array.from({ length: 6 }, (_, index) => (
@@ -97,6 +97,7 @@ export function ChatsPageClient({
       eyebrow={t("chats.eyebrow")}
       title={t("chats.title")}
       description={t("chats.description")}
+      compact
     >
       {creditsBanner ?? <CreditsBanner show={creditsExhausted} />}
       {booting ? (

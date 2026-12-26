@@ -84,18 +84,25 @@ export async function ensureGreenIncomingWebhook(credentials: GreenCredentials) 
   }
 }
 
-const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 28 * 1024 * 1024;
 
 export async function downloadGreenFile(
   input: { chatId: string; messageId: string; downloadUrl?: string },
   credentials: GreenCredentials,
 ) {
   const url = await resolveGreenDownloadUrl(input, credentials);
-  const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
+  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
   if (!response.ok) throw new Error(`Green API file ${response.status}`);
+  const contentLengthHeader = response.headers.get("content-length");
+  if (contentLengthHeader) {
+    const contentLength = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(contentLength) && contentLength > MAX_MEDIA_BYTES) {
+      throw new Error("FILE_TOO_LARGE");
+    }
+  }
   const bytes = Buffer.from(await response.arrayBuffer());
   if (bytes.length === 0) throw new Error("Green API вернул пустой файл.");
-  if (bytes.length > MAX_MEDIA_BYTES) throw new Error("Файл слишком большой.");
+  if (bytes.length > MAX_MEDIA_BYTES) throw new Error("FILE_TOO_LARGE");
   const mimeType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
   return { bytes, mimeType };
 }

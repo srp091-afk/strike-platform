@@ -6,6 +6,17 @@ import { readHandoffDuration, readMessageLimit, isBotPauseActive } from "@/lib/a
 import { pauseBotForHandoff, pauseIfBotLoopDetected, pauseIfDialogueOverLimit } from "@/lib/bot-state";
 import { openChannelConversation } from "@/lib/channel-inbox";
 import { completeChannelReply } from "@/lib/channel-turn";
+import {
+  formatMediaMessageContent,
+  type ChatAttachmentKind,
+  type ChatMessageAttachment,
+} from "@/lib/chat-media";
+import {
+  downloadRemoteMediaWithLimit,
+  isMissingAttachmentsColumn,
+  makeTooLargeAttachment,
+  uploadChatMedia,
+} from "@/lib/chat-media-server";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
 import { getMessengerSenderName, messengerAppId, sendMessengerMessage } from "@/lib/messenger";
 import { replyChunks, sleep, splitPauseMs, stripMarkdown } from "@/lib/reply";
@@ -32,11 +43,18 @@ type MessengerAgent = {
   fb_page_access_token: string | null;
 };
 
+type MediaHint = {
+  kind: Extract<ChatAttachmentKind, "video" | "image" | "audio" | "document">;
+  url: string;
+};
+
 type Incoming = {
   pageId: string;
   senderId: string;
   recipientId: string;
   text: string;
+  rawText: string;
+  media: MediaHint | null;
   messageId: string;
   echo: boolean;
   appId: string;
@@ -73,7 +91,7 @@ async function handleEvent(event: Incoming) {
     return;
   }
 
-  if (agent.fb_messenger_enabled !== true || !event.text || !event.senderId) return;
+  if (agent.fb_messenger_enabled !== true || (!event.text && !event.media) || !event.senderId) return;
   const senderName = await getMessengerSenderName(event.senderId, token);
   const conversation = await openChannelConversation(supabase, {
     userId: agent.user_id,
@@ -85,13 +103,59 @@ async function handleEvent(event: Incoming) {
   });
   if (event.messageId && (await alreadyStored(supabase, conversation.id, event.messageId))) return;
 
-  const { error: inboundError } = await supabase.from("messages").insert({
+  let storedAttachments: ChatMessageAttachment[] = [];
+  let messageText = event.text;
+  if (event.media) {
+    const download = await downloadRemoteMediaWithLimit(event.media.url);
+    if (download.ok) {
+      const uploaded = await uploadChatMedia(supabase, {
+        userId: agent.user_id,
+        conversationId: conversation.id,
+        kind: event.media.kind,
+        bytes: download.bytes,
+        mimeType: download.mimeType,
+      });
+      storedAttachments = [uploaded];
+      messageText = formatMediaMessageContent(event.media.kind, event.rawText, {
+        status: uploaded.status,
+      }).slice(0, 8000);
+    } else {
+      const failed =
+        download.reason === "too_large"
+          ? makeTooLargeAttachment({ kind: event.media.kind, sizeBytes: download.sizeBytes })
+          : { id: crypto.randomUUID(), kind: event.media.kind, status: "failed" as const };
+      storedAttachments = [failed];
+      messageText = formatMediaMessageContent(event.media.kind, event.rawText, {
+        status: failed.status,
+      }).slice(0, 8000);
+    }
+    await supabase
+      .from("conversations")
+      .update({ last_message_preview: messageText.slice(0, 140) })
+      .eq("id", conversation.id);
+  }
+
+  const inboundPayload: {
+    conversation_id: string;
+    role: "user";
+    content: string;
+    status: "sent";
+    external_message_id?: string;
+    attachments?: ChatMessageAttachment[];
+  } = {
     conversation_id: conversation.id,
     role: "user",
-    content: event.text,
+    content: messageText,
     status: "sent",
     ...(event.messageId ? { external_message_id: externalId(event.messageId) } : {}),
-  });
+  };
+  if (storedAttachments.length > 0) inboundPayload.attachments = storedAttachments;
+
+  let { error: inboundError } = await supabase.from("messages").insert(inboundPayload);
+  if (inboundError && inboundPayload.attachments && isMissingAttachmentsColumn(inboundError.message)) {
+    delete inboundPayload.attachments;
+    ({ error: inboundError } = await supabase.from("messages").insert(inboundPayload));
+  }
   if (inboundError) throw new Error(inboundError.message);
   await markClientReplied(supabase, conversation.id);
 
@@ -118,7 +182,7 @@ async function handleEvent(event: Incoming) {
     channel: "messenger",
     chatId: event.senderId,
     clientName: senderName,
-    question: event.text,
+    question: messageText,
   });
   if (!completion.text || completion.paused) return;
 
@@ -214,14 +278,31 @@ function readMessaging(body: unknown): Incoming[] {
       const appId = message.app_id == null ? "" : String(message.app_id);
       if (echo) {
         if (!recipientId) continue;
-        events.push({ pageId, senderId, recipientId, text: rawText.slice(0, 8000), messageId, echo: true, appId });
+        events.push({ pageId, senderId, recipientId, text: rawText.slice(0, 8000), rawText: rawText.slice(0, 8000), media: null, messageId, echo: true, appId });
         continue;
       }
-      if (!rawText || !senderId) continue;
-      events.push({ pageId, senderId, recipientId, text: rawText.slice(0, 8000), messageId, echo: false, appId });
+      const media = readMetaAttachment(message.attachments);
+      if ((!rawText && !media) || !senderId) continue;
+      const formatted = media ? formatMediaMessageContent(media.kind, rawText).slice(0, 8000) : rawText.slice(0, 8000);
+      events.push({ pageId, senderId, recipientId, text: formatted, rawText: rawText.slice(0, 8000), media, messageId, echo: false, appId });
     }
   }
   return events;
+}
+
+function readMetaAttachment(raw: unknown): MediaHint | null {
+  if (!Array.isArray(raw)) return null;
+  for (const entry of raw) {
+    const att = asRecord(entry);
+    const type = text(att.type).toLowerCase();
+    const url = text(asRecord(att.payload).url);
+    if (!url || !/^https?:\/\//i.test(url)) continue;
+    if (type === "video") return { kind: "video", url };
+    if (type === "image") return { kind: "image", url };
+    if (type === "audio") return { kind: "audio", url };
+    if (type === "file") return { kind: "document", url };
+  }
+  return null;
 }
 
 function asRecord(value: unknown) {

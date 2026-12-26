@@ -2,6 +2,18 @@ import type { NextRequest } from "next/server";
 
 import { normalizeAgentModel, readChannelDelays, readMessageLimit } from "@/lib/agent-models";
 import { pauseIfBotLoopDetected, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
+import {
+  formatMediaMessageContent,
+  normalizeDialogueForLlm,
+  type ChatAttachmentKind,
+  type ChatMessageAttachment,
+} from "@/lib/chat-media";
+import {
+  downloadRemoteMediaWithLimit,
+  isMissingAttachmentsColumn,
+  makeTooLargeAttachment,
+  uploadChatMedia,
+} from "@/lib/chat-media-server";
 import { maybeCreateDealFromChannelMessage } from "@/lib/crm/automation-server";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
 import { withKnowledge } from "@/lib/knowledge";
@@ -72,13 +84,44 @@ async function handleUpdate(token: string, body: unknown) {
     preview: message.text,
   });
 
-  const { error: inboundError } = await supabase.from("messages").insert({
+  let storedAttachments: ChatMessageAttachment[] = [];
+  let messageText = message.text;
+  if (message.media) {
+    const resolved = await resolveTelegramMedia(supabase, token, {
+      userId: String(agent.user_id),
+      conversationId: conversation.id,
+      media: message.media,
+      caption: message.caption,
+    });
+    if (resolved.attachment) storedAttachments = [resolved.attachment];
+    messageText = resolved.text;
+    await supabase
+      .from("conversations")
+      .update({ last_message_preview: messageText.slice(0, 140) })
+      .eq("id", conversation.id);
+  }
+
+  const inboundPayload: {
+    conversation_id: string;
+    role: "user";
+    content: string;
+    status: "sent";
+    external_message_id: string;
+    attachments?: ChatMessageAttachment[];
+  } = {
     conversation_id: conversation.id,
     role: "user",
-    content: message.text,
+    content: messageText,
     status: "sent",
     external_message_id: externalId,
-  });
+  };
+  if (storedAttachments.length > 0) inboundPayload.attachments = storedAttachments;
+
+  let { error: inboundError } = await supabase.from("messages").insert(inboundPayload);
+  if (inboundError && inboundPayload.attachments && isMissingAttachmentsColumn(inboundError.message)) {
+    delete inboundPayload.attachments;
+    ({ error: inboundError } = await supabase.from("messages").insert(inboundPayload));
+  }
   if (inboundError) throw new Error(inboundError.message);
   const { retireTasksForConversation } = await import("@/lib/proactive/stale");
   await retireTasksForConversation(supabase, {
@@ -94,7 +137,7 @@ async function handleUpdate(token: string, body: unknown) {
     conversationId: conversation.id,
     contactName: message.contactName,
     contactHandle: message.username || message.chatId,
-    messagePreview: message.text,
+    messagePreview: messageText,
   });
 
   const channelOn =
@@ -136,24 +179,25 @@ async function handleUpdate(token: string, body: unknown) {
     .limit(40);
   if (historyError) throw new Error(historyError.message);
 
-  const dialogue = (history ?? [])
-    .reverse()
-    .filter((item) => item.role === "user" || item.role === "assistant")
-    .map((item) => ({
-      role: item.role as "user" | "assistant",
-      content: item.content as string,
-    }));
+  const dialogue = normalizeDialogueForLlm(
+    (history ?? [])
+      .reverse()
+      .filter((item) => item.role === "user" || item.role === "assistant")
+      .map((item) => ({
+        role: item.role as "user" | "assistant",
+        content: item.content as string,
+      })),
+  );
 
   // Имя клиента для ИИ: в БД хранится чистый текст, а в контекст модели последнее
-  // сообщение клиента уходит с системной заметкой — так агент знает имя и в
-  // следующих ходах (каждый новый запрос аннотирует своё последнее сообщение).
+  // сообщение клиента уходит с языко-нейтральной системной заметкой.
   const lastUserIndex = dialogue.map((item) => item.role).lastIndexOf("user");
-  const question = lastUserIndex >= 0 ? dialogue[lastUserIndex].content : message.text;
+  const question = lastUserIndex >= 0 ? dialogue[lastUserIndex].content : messageText;
   if (lastUserIndex >= 0) {
     const original = dialogue[lastUserIndex];
     dialogue[lastUserIndex] = {
       ...original,
-      content: `[Системная информация: Имя клиента - ${message.firstName}]\nСообщение клиента: ${original.content}`,
+      content: `[SYSTEM_EVENT: customer_name=${message.firstName}]\n${original.content}`,
     };
   }
 
@@ -257,20 +301,195 @@ async function handleUpdate(token: string, body: unknown) {
   if (repliedOk) await markAgentReplied(supabase, conversation.id);
 }
 
+type TelegramMediaHint = {
+  kind: Extract<ChatAttachmentKind, "video" | "image" | "audio" | "document">;
+  fileId: string;
+  mimeType: string;
+  fileName: string;
+};
+
+async function resolveTelegramMedia(
+  supabase: ReturnType<typeof createSupabaseAdminClient>,
+  botToken: string,
+  input: {
+    userId: string;
+    conversationId: string;
+    media: TelegramMediaHint;
+    caption: string;
+  },
+): Promise<{ text: string; attachment: ChatMessageAttachment | null }> {
+  const fallbackText = (status?: ChatMessageAttachment["status"]) =>
+    formatMediaMessageContent(input.media.kind, input.caption, {
+      fileName: input.media.kind === "document" ? input.media.fileName : null,
+      status,
+    }).slice(0, 8000);
+
+  try {
+    const metaRes = await fetch(
+      `https://api.telegram.org/bot${botToken}/getFile?file_id=${encodeURIComponent(input.media.fileId)}`,
+      { cache: "no-store", signal: AbortSignal.timeout(15_000) },
+    );
+    const metaJson = (await metaRes.json().catch(() => null)) as {
+      ok?: boolean;
+      result?: { file_path?: string; file_size?: number };
+    } | null;
+    const filePath = metaJson?.result?.file_path?.trim();
+    if (!metaRes.ok || !metaJson?.ok || !filePath) {
+      return {
+        text: fallbackText("failed"),
+        attachment: {
+          id: crypto.randomUUID(),
+          kind: input.media.kind,
+          status: "failed",
+          mimeType: input.media.mimeType,
+          fileName: input.media.fileName,
+        },
+      };
+    }
+
+    const download = await downloadRemoteMediaWithLimit(
+      `https://api.telegram.org/file/bot${botToken}/${filePath}`,
+    );
+    if (!download.ok) {
+      const attachment =
+        download.reason === "too_large"
+          ? makeTooLargeAttachment({
+              kind: input.media.kind,
+              mimeType: input.media.mimeType,
+              fileName: input.media.fileName,
+              sizeBytes: download.sizeBytes ?? metaJson.result?.file_size ?? null,
+            })
+          : {
+              id: crypto.randomUUID(),
+              kind: input.media.kind,
+              status: "failed" as const,
+              mimeType: input.media.mimeType,
+              fileName: input.media.fileName,
+            };
+      return { text: fallbackText(attachment.status), attachment };
+    }
+
+    const mimeType =
+      download.mimeType && download.mimeType !== "application/octet-stream"
+        ? download.mimeType
+        : input.media.mimeType;
+    const attachment = await uploadChatMedia(supabase, {
+      userId: input.userId,
+      conversationId: input.conversationId,
+      kind: input.media.kind,
+      bytes: download.bytes,
+      mimeType,
+      fileName: input.media.fileName,
+    });
+    return { text: fallbackText(attachment.status), attachment };
+  } catch (error) {
+    console.error("[telegram media]", error instanceof Error ? error.message : error);
+    return {
+      text: fallbackText("failed"),
+      attachment: {
+        id: crypto.randomUUID(),
+        kind: input.media.kind,
+        status: "failed",
+        mimeType: input.media.mimeType,
+        fileName: input.media.fileName,
+      },
+    };
+  }
+}
+
 function readMessage(body: unknown) {
   const record = asRecord(body);
   const message = asRecord(record.message);
   const chat = asRecord(message.chat);
   const from = asRecord(message.from);
-  const text = stringValue(message.text).slice(0, 8000);
   const chatId = stringValue(chat.id);
   const messageId = stringValue(message.message_id);
-  if (!text || !chatId || !messageId) return null;
+  if (!chatId || !messageId) return null;
+
+  const caption = stringValue(message.caption).slice(0, 8000);
+  const plainText = stringValue(message.text).slice(0, 8000);
+  const media = readTelegramMedia(message);
+  if (!plainText && !media) return null;
+
+  const text = media
+    ? formatMediaMessageContent(media.kind, caption, {
+        fileName: media.kind === "document" ? media.fileName : null,
+      }).slice(0, 8000)
+    : plainText;
+
   const name = [stringValue(from.first_name), stringValue(from.last_name)].filter(Boolean).join(" ");
   const username = stringValue(from.username).replace(/^@/, "");
-  // Имя для контекста ИИ: только first_name, без переносов и обрезанное.
-  const firstName = stringValue(from.first_name).replace(/\s+/g, " ").slice(0, 80) || "Клиент";
-  return { chatId, messageId, text, contactName: name || null, username: username || null, firstName };
+  const firstName = stringValue(from.first_name).replace(/\s+/g, " ").slice(0, 80) || "Customer";
+  return { chatId, messageId, text, caption, media, contactName: name || null, username: username || null, firstName };
+}
+
+function readTelegramMedia(message: Record<string, unknown>): TelegramMediaHint | null {
+  const video = asRecord(message.video);
+  if (stringValue(video.file_id)) {
+    return {
+      kind: "video",
+      fileId: stringValue(video.file_id),
+      mimeType: stringValue(video.mime_type) || "video/mp4",
+      fileName: stringValue(video.file_name) || "video.mp4",
+    };
+  }
+  const videoNote = asRecord(message.video_note);
+  if (stringValue(videoNote.file_id)) {
+    return {
+      kind: "video",
+      fileId: stringValue(videoNote.file_id),
+      mimeType: "video/mp4",
+      fileName: "video_note.mp4",
+    };
+  }
+  const photos = Array.isArray(message.photo) ? message.photo : [];
+  if (photos.length > 0) {
+    const largest = asRecord(photos[photos.length - 1]);
+    if (stringValue(largest.file_id)) {
+      return {
+        kind: "image",
+        fileId: stringValue(largest.file_id),
+        mimeType: "image/jpeg",
+        fileName: "photo.jpg",
+      };
+    }
+  }
+  const voice = asRecord(message.voice);
+  if (stringValue(voice.file_id)) {
+    return {
+      kind: "audio",
+      fileId: stringValue(voice.file_id),
+      mimeType: stringValue(voice.mime_type) || "audio/ogg",
+      fileName: "voice.ogg",
+    };
+  }
+  const audio = asRecord(message.audio);
+  if (stringValue(audio.file_id)) {
+    return {
+      kind: "audio",
+      fileId: stringValue(audio.file_id),
+      mimeType: stringValue(audio.mime_type) || "audio/mpeg",
+      fileName: stringValue(audio.file_name) || "audio.mp3",
+    };
+  }
+  const doc = asRecord(message.document);
+  if (stringValue(doc.file_id)) {
+    const mimeType = stringValue(doc.mime_type) || "application/octet-stream";
+    const kind: TelegramMediaHint["kind"] = mimeType.startsWith("video/")
+      ? "video"
+      : mimeType.startsWith("image/")
+        ? "image"
+        : mimeType.startsWith("audio/")
+          ? "audio"
+          : "document";
+    return {
+      kind,
+      fileId: stringValue(doc.file_id),
+      mimeType,
+      fileName: stringValue(doc.file_name) || "file",
+    };
+  }
+  return null;
 }
 
 async function ensureTelegramIntegration(

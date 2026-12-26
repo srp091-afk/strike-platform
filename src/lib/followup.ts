@@ -7,6 +7,7 @@ import { builtinFollowupBlocked } from "@/lib/proactive/followup-guard";
 import { readFollowupInterval, readFollowupMaxCount } from "@/lib/agent-models";
 import { sendEmailReply, type EmailConfig } from "@/lib/email-channel";
 import { isEvolutionInstance, sendConnectedWhatsApp } from "@/lib/evolution-api";
+import { normalizeDialogueForLlm } from "@/lib/chat-media";
 import { loadAgentHumanize } from "@/lib/agents/humanize";
 import { humanizePrompt, humanizeText } from "@/lib/agents/humanize-text";
 import { getOpenAI } from "@/lib/openai";
@@ -349,9 +350,11 @@ async function loadHistory(supabase: AdminClient, conversationId: string): Promi
     .order("created_at", { ascending: false })
     .limit(HISTORY_LIMIT);
   if (error) throw new Error(error.message);
-  return (data ?? [])
-    .reverse()
-    .map((row) => ({ role: row.role as "user" | "assistant", content: String(row.content ?? "") }));
+  return normalizeDialogueForLlm(
+    (data ?? [])
+      .reverse()
+      .map((row) => ({ role: row.role as "user" | "assistant", content: String(row.content ?? "") })),
+  );
 }
 
 type Decision = { action: "push" | "stop"; message: string | null; tokens: number };

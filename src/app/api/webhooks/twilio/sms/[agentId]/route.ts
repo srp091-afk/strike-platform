@@ -4,6 +4,7 @@ import { after, connection, type NextRequest } from "next/server";
 
 import { isBotPauseActive, normalizeAgentModel, readMessageLimit } from "@/lib/agent-models";
 import { pauseIfBotLoopDetected, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
+import { normalizeDialogueForLlm } from "@/lib/chat-media";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
 import { withKnowledge } from "@/lib/knowledge";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
@@ -159,10 +160,12 @@ async function replyBySms(input: {
     .limit(40);
   if (historyError) throw new Error(historyError.message);
 
-  const dialogue = (history ?? [])
-    .reverse()
-    .filter((item) => item.role === "user" || item.role === "assistant")
-    .map((item) => ({ role: item.role as "user" | "assistant", content: String(item.content ?? "") }));
+  const dialogue = normalizeDialogueForLlm(
+    (history ?? [])
+      .reverse()
+      .filter((item) => item.role === "user" || item.role === "assistant")
+      .map((item) => ({ role: item.role as "user" | "assistant", content: String(item.content ?? "") })),
+  );
 
   const model = normalizeAgentModel(agent.model);
   const humanize = await loadAgentHumanize(supabase, String(agent.id));
