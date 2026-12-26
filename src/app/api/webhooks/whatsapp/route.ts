@@ -1764,7 +1764,7 @@ async function handleEvolutionFromMe(
 }
 
 async function isOwnApiEcho(supabase: AdminClient, conversationId: string, text: string) {
-  const trimmed = text.trim();
+  const trimmed = text.replace(/\r\n/g, "\n").trim();
   if (!trimmed) return false;
   const { data, error } = await supabase
     .from("messages")
@@ -1772,12 +1772,15 @@ async function isOwnApiEcho(supabase: AdminClient, conversationId: string, text:
     .eq("conversation_id", conversationId)
     .eq("role", "assistant")
     .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (error || !data) return false;
-  if (String(data.content ?? "").trim() !== trimmed) return false;
-  const age = Date.now() - Date.parse(String(data.created_at ?? ""));
-  return Number.isFinite(age) && age >= 0 && age < 120_000;
+    .limit(5);
+  if (error || !data?.length) return false;
+  const now = Date.now();
+  return data.some((row) => {
+    const content = String(row.content ?? "").replace(/\r\n/g, "\n").trim();
+    if (content !== trimmed) return false;
+    const age = now - Date.parse(String(row.created_at ?? ""));
+    return Number.isFinite(age) && age >= -30_000 && age < 120_000;
+  });
 }
 
 async function enqueueEvolutionIncoming(

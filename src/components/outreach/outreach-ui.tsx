@@ -1,10 +1,11 @@
 ﻿"use client";
 
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, RotateCw } from "lucide-react";
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
 
 import { useEffectiveTimeZone } from "@/components/outreach/timezone-field";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import { campaignHold, type CampaignHold } from "@/lib/outreach-schedule";
 import type { OutreachLogStatus, OutreachStatus } from "@/lib/outreach-types";
 import { OUTREACH_STATUS_LABEL } from "@/lib/outreach-types";
@@ -130,6 +131,22 @@ const LOG_TONE: Record<OutreachLogStatus, { label: string; tone: string; dot: st
   success: { label: "Отправлено", tone: "border-emerald-200/80 bg-emerald-50/90 text-emerald-700", dot: "bg-emerald-500" },
   error: { label: "Ошибка", tone: "border-rose-200/90 bg-rose-50/90 text-rose-700", dot: "bg-rose-500" },
 };
+
+export function ForceActivateBadge({ className }: { className?: string }) {
+  const { dict } = useI18n();
+  return (
+    <span
+      title={dict.leadsOutreach.forceActivateBadgeTooltip}
+      className={cn(
+        "inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-rose-200/80 bg-rose-50/70 px-2.5 text-[11px] font-medium leading-none text-[#a30128]",
+        className,
+      )}
+    >
+      <RotateCw className="size-3 shrink-0" aria-hidden="true" />
+      <span>{dict.leadsOutreach.forceActivateBadge}</span>
+    </span>
+  );
+}
 
 export function LogStatusBadge({ status, title }: { status: OutreachLogStatus; title?: string }) {
   const { label, tone, dot } = LOG_TONE[status];

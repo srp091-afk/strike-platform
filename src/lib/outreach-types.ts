@@ -188,6 +188,7 @@ export type OutreachCampaign = {
   queue_generation: number;
   order_index: number;
   google_sheets_config: GoogleSheetsSyncConfig | null;
+  force_activate_agent: boolean;
   created_at: string;
 };
 

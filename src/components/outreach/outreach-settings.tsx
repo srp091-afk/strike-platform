@@ -134,10 +134,13 @@ export function OutreachSettings({
 }) {
   const { dict } = useI18n();
   const audience = dict.leadsAudience;
+  const outreachDict = dict.leadsOutreach;
   const [sourceTab, setSourceTab] = useState<AudienceSourceTab>("file");
   const [name, setName] = useState(campaign.name);
   const [agentId, setAgentId] = useState(campaign.agent_id ?? "");
   const [channel, setChannel] = useState<OutreachChannel | null>(campaign.channel_type);
+  const [forceActivateAgent, setForceActivateAgent] = useState(campaign.force_activate_agent === true);
+  const [savingForceActivate, setSavingForceActivate] = useState(false);
   const [prompt, setPrompt] = useState(campaign.outreach_prompt);
   const [minDelay, setMinDelay] = useState(String(campaign.min_delay_minutes));
   const [maxDelay, setMaxDelay] = useState(String(campaign.max_delay_minutes));
@@ -194,6 +197,41 @@ export function OutreachSettings({
     setChannel((current) => (next && current && next.channels.includes(current) ? current : (next?.channels[0] ?? null)));
   }
 
+  async function toggleForceActivate() {
+    if (savingForceActivate) return;
+    const previous = forceActivateAgent;
+    const next = !previous;
+    setForceActivateAgent(next);
+    setSavingForceActivate(true);
+    try {
+      const response = await fetch(`/api/leads/${campaign.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ force_activate_agent: next }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        force_activate_agent?: boolean;
+        error?: string;
+      };
+      if (!response.ok || !payload.ok) {
+        setForceActivateAgent(previous);
+        toast.error(payload.error ?? outreachDict.forceActivateSaveError);
+        return;
+      }
+      setForceActivateAgent(payload.force_activate_agent === true);
+      toast.success(
+        payload.force_activate_agent ? outreachDict.forceActivateSavedOn : outreachDict.forceActivateSavedOff,
+      );
+      onChanged();
+    } catch {
+      setForceActivateAgent(previous);
+      toast.error(outreachDict.forceActivateSaveError);
+    } finally {
+      setSavingForceActivate(false);
+    }
+  }
+
   function save() {
     startSaving(async () => {
       const result = await saveCampaignSettings(campaign.id, {
@@ -219,6 +257,7 @@ export function OutreachSettings({
         work_time_end: workEnd,
         timezone,
         google_sheets_config: sheetsConfig,
+        force_activate_agent: forceActivateAgent,
       });
       if (result.ok) toast.success("Настройки кампании сохранены");
       else toast.error(result.error);
@@ -408,6 +447,39 @@ export function OutreachSettings({
                 )}
               </div>
             )}
+
+            <div className="flex items-start justify-between gap-4 rounded-xl border border-neutral-200/80 bg-neutral-50/60 p-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium leading-snug text-neutral-900">{outreachDict.forceActivateTitle}</p>
+                <p className="mt-1 text-xs leading-5 text-neutral-500">{outreachDict.forceActivateDescription}</p>
+                {savingForceActivate ? (
+                  <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-neutral-600">
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                    <span>{outreachDict.forceActivateSaving}</span>
+                  </p>
+                ) : locked ? (
+                  <p className="mt-2 text-xs text-neutral-500">{outreachDict.forceActivateActiveHint}</p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={forceActivateAgent}
+                aria-label={outreachDict.forceActivateTitle}
+                disabled={savingForceActivate}
+                onClick={() => void toggleForceActivate()}
+                className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-strike/40 focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60 ${
+                  forceActivateAgent ? "bg-strike" : "bg-neutral-300"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`inline-block size-4 rounded-full bg-[#ffffff] shadow-xs transition-transform ${
+                    forceActivateAgent ? "translate-x-[18px]" : "translate-x-0.5"
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         )}
       </section>

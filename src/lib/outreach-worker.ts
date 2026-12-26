@@ -1,9 +1,16 @@
 import "server-only";
 
+import { readBotFlags, writeBotFlag } from "@/lib/bot-state";
 import { isEvolutionInstance, sendConnectedWhatsApp } from "@/lib/evolution-api";
 import { generateOutreachMessage } from "@/lib/outreach-generate";
 import { scheduleOpenBatch } from "@/lib/outreach";
 import { enqueueAt } from "@/lib/outreach-queue";
+import {
+  buildOutreachContactCandidates,
+  matchesOutreachContact,
+  reactivateConversationsForOutreach,
+  type ConversationPauseSnapshot,
+} from "@/lib/outreach-reactivation";
 import { isWithinWorkWindow, normalizeSchedule, planSendDelays, zonedDayStart, type WorkSchedule } from "@/lib/outreach-schedule";
 import { syncSingleOutreachContactToSheets } from "@/lib/outreach-sheets-sync";
 import { OUTREACH_CHANNELS, readGoogleSheetsConfig } from "@/lib/outreach-types";
@@ -127,8 +134,12 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
     return { status: "skipped", detail: `кампания не активна (${campaign?.status ?? "не найдена"})` };
   }
 
-  const sheetsRow = await supabase.from("outreach_campaigns").select("google_sheets_config").eq("id", log.campaign_id).maybeSingle();
+  const [sheetsRow, forceActivateRow] = await Promise.all([
+    supabase.from("outreach_campaigns").select("google_sheets_config").eq("id", log.campaign_id).maybeSingle(),
+    supabase.from("outreach_campaigns").select("force_activate_agent").eq("id", log.campaign_id).maybeSingle(),
+  ]);
   const sheetsConfig = sheetsRow.error ? null : readGoogleSheetsConfig(sheetsRow.data?.google_sheets_config);
+  const forceActivateAgent = !forceActivateRow.error && forceActivateRow.data?.force_activate_agent === true;
 
   const schedule = normalizeSchedule({
     workTimeStart: campaign.work_time_start,
@@ -216,24 +227,39 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
     return fail("Сессия WhatsApp не подключена. Подключите номер в каналах агента.");
   }
 
+  const instanceId = String(agent.wa_instance_id);
+  const prepared = await prepareOutreachConversationAndPlaceholder(supabase, {
+    userId: String(campaign.user_id),
+    agentId: String(agent.id),
+    instanceId,
+    rawContact: target,
+    text: generated.message,
+  });
+
   let hookMessageId: string | null = null;
   try {
     hookMessageId = await sendConnectedWhatsApp(
-      String(agent.wa_instance_id),
+      instanceId,
       String(agent.wa_api_token),
       `${digits}@c.us`,
       generated.message,
     );
   } catch (error) {
+    if (prepared.placeholderMessageId) {
+      await supabase.from("messages").delete().eq("id", prepared.placeholderMessageId);
+    }
     return fail(`Ошибка отправки: ${error instanceof Error ? error.message : "неизвестная"}`);
   }
-  await recordHookInHistory(supabase, {
+  await finalizeOutreachConversation(supabase, {
+    campaignId: String(campaign.id),
     userId: String(campaign.user_id),
     agentId: String(agent.id),
-    instanceId: String(agent.wa_instance_id),
-    digits,
+    instanceId,
+    rawContact: target,
     text: generated.message,
     messageId: hookMessageId,
+    forceActivateAgent,
+    prepared,
   });
 
   const sentAt = new Date().toISOString();
@@ -351,18 +377,45 @@ async function notifyWebhook(url: unknown, payload: Record<string, unknown>) {
   }
 }
 
+type PreparedOutreachSend = {
+  integrationId: string | null;
+  conversationId: string | null;
+  canonicalChatId: string | null;
+  candidates: string[];
+  placeholderMessageId: string | null;
+  nowIso: string;
+};
+
 /**
- * Крючок уходит через API и сам в messages не попадает. Пишем его сразу с id сообщения, чтобы ответ клиента
- * получил его в истории для модели, а эхо fromMe (Evolution) нашло дубль по id и не поставило бота на паузу как «оператора».
- * Ошибка записи рассылку не ломает: останется запасной путь через эхо вебхука / syncOpeningHistory.
+ * Фаза 1 (до отправки): находим интеграцию и существующий диалог по всем форматам JID/номера.
+ * Для Evolution API заранее создаём строку сообщения-заглушку (external_message_id = null),
+ * чтобы вебхук эха fromMe распознал исходящее сообщение рассылки через isOwnApiEcho
+ * и не поставил ИИ-агента на паузу как «ответ оператора».
  */
-async function recordHookInHistory(
+async function prepareOutreachConversationAndPlaceholder(
   supabase: ReturnType<typeof createSupabaseAdminClient>,
-  input: { userId: string; agentId: string; instanceId: string; digits: string; text: string; messageId: string | null },
-) {
+  input: { userId: string; agentId: string; instanceId: string; rawContact: string; text: string },
+): Promise<PreparedOutreachSend> {
+  const nowIso = new Date().toISOString();
+  const trimmed = input.instanceId.trim();
+  const isEvolution = isEvolutionInstance(trimmed);
+  const { canonicalChatId, candidates } = buildOutreachContactCandidates({
+    channel: "whatsapp",
+    rawContact: input.rawContact,
+    isEvolution,
+  });
+  const empty: PreparedOutreachSend = {
+    integrationId: null,
+    conversationId: null,
+    canonicalChatId,
+    candidates,
+    placeholderMessageId: null,
+    nowIso,
+  };
+  if (!canonicalChatId || candidates.length === 0) return empty;
+
   try {
-    const trimmed = input.instanceId.trim();
-    const externalId = isEvolutionInstance(trimmed) ? trimmed.toLowerCase() : trimmed.replace(/\D/g, "");
+    const externalId = isEvolution ? trimmed.toLowerCase() : trimmed.replace(/\D/g, "");
     const { data: integration } = await supabase
       .from("integrations")
       .select("id")
@@ -370,52 +423,249 @@ async function recordHookInHistory(
       .eq("external_id", externalId)
       .limit(1)
       .maybeSingle();
-    if (!integration?.id) return;
+    if (!integration?.id) return empty;
 
-    // Как у входящих: Evolution присылает @s.whatsapp.net, Green API — @c.us.
-    const chatId = `${input.digits}@${isEvolutionInstance(trimmed) ? "s.whatsapp.net" : "c.us"}`;
-    const preview = input.text.slice(0, 140);
-    const now = new Date().toISOString();
-    const { data: existing } = await supabase
+    const integrationId = String(integration.id);
+    const { data: existingRows } = await supabase
       .from("conversations")
-      .select("id")
-      .eq("integration_id", integration.id)
-      .eq("external_chat_id", chatId)
-      .maybeSingle();
-    let conversationId = existing?.id ? String(existing.id) : null;
-    if (conversationId) {
-      await supabase
-        .from("conversations")
-        .update({ agent_id: input.agentId, last_message_preview: preview, last_message_at: now })
-        .eq("id", conversationId);
-    } else {
+      .select("id, external_chat_id")
+      .eq("integration_id", integrationId)
+      .in("external_chat_id", candidates);
+    const matched =
+      (existingRows ?? []).find((row) => String(row.external_chat_id) === canonicalChatId) ??
+      existingRows?.[0] ??
+      null;
+    let conversationId = matched?.id ? String(matched.id) : null;
+
+    if (!conversationId && isEvolution) {
       const created = await supabase
         .from("conversations")
         .insert({
           user_id: input.userId,
           agent_id: input.agentId,
-          integration_id: integration.id,
-          external_chat_id: chatId,
-          last_message_preview: preview,
-          last_message_at: now,
+          integration_id: integrationId,
+          external_chat_id: canonicalChatId,
+          last_message_preview: input.text.slice(0, 140),
+          last_message_at: nowIso,
         })
         .select("id")
         .single();
-      if (created.error || !created.data) throw new Error(created.error?.message ?? "conversation insert");
-      conversationId = String(created.data.id);
+      if (created.error || !created.data) {
+        const retry = await supabase
+          .from("conversations")
+          .select("id")
+          .eq("integration_id", integrationId)
+          .eq("external_chat_id", canonicalChatId)
+          .maybeSingle();
+        conversationId = retry.data?.id ? String(retry.data.id) : null;
+      } else {
+        conversationId = String(created.data.id);
+      }
     }
 
-    const inserted = await supabase.from("messages").insert({
-      user_id: input.userId,
-      conversation_id: conversationId,
-      role: "assistant",
-      content: input.text,
-      status: "sent",
-      external_message_id: input.messageId,
-      created_at: now,
+    let placeholderMessageId: string | null = null;
+    if (isEvolution && conversationId) {
+      const placeholder = await supabase
+        .from("messages")
+        .insert({
+          user_id: input.userId,
+          conversation_id: conversationId,
+          role: "assistant",
+          content: input.text,
+          status: "sent",
+          external_message_id: null,
+          created_at: nowIso,
+        })
+        .select("id")
+        .maybeSingle();
+      if (!placeholder.error && placeholder.data?.id) {
+        placeholderMessageId = String(placeholder.data.id);
+      }
+    }
+
+    return {
+      integrationId,
+      conversationId,
+      canonicalChatId,
+      candidates,
+      placeholderMessageId,
+      nowIso,
+    };
+  } catch (error) {
+    console.error("[outreach] prepare hook history", error instanceof Error ? error.message : error);
+    return empty;
+  }
+}
+
+/**
+ * Фаза 2 (после успешной отправки): обновляем превью/историю и, если включён force_activate_agent,
+ * принудительно снимаем паузу у всех найденных диалогов этого контакта с выбранным агентом в WhatsApp.
+ * Ошибка записи рассылку не ломает.
+ */
+async function finalizeOutreachConversation(
+  supabase: ReturnType<typeof createSupabaseAdminClient>,
+  input: {
+    campaignId: string;
+    userId: string;
+    agentId: string;
+    instanceId: string;
+    rawContact: string;
+    text: string;
+    messageId: string | null;
+    forceActivateAgent: boolean;
+    prepared: PreparedOutreachSend;
+  },
+) {
+  try {
+    const { integrationId, canonicalChatId, placeholderMessageId, nowIso } = input.prepared;
+    let conversationId = input.prepared.conversationId;
+    const preview = input.text.slice(0, 140);
+
+    if (integrationId && canonicalChatId) {
+      if (!conversationId) {
+        const { data: existingRows } = await supabase
+          .from("conversations")
+          .select("id, external_chat_id")
+          .eq("integration_id", integrationId)
+          .in("external_chat_id", input.prepared.candidates);
+        const matched =
+          (existingRows ?? []).find((row) => String(row.external_chat_id) === canonicalChatId) ??
+          existingRows?.[0] ??
+          null;
+        conversationId = matched?.id ? String(matched.id) : null;
+      }
+
+      if (conversationId) {
+        await supabase
+          .from("conversations")
+          .update({ agent_id: input.agentId, last_message_preview: preview, last_message_at: nowIso })
+          .eq("id", conversationId);
+      } else {
+        const created = await supabase
+          .from("conversations")
+          .insert({
+            user_id: input.userId,
+            agent_id: input.agentId,
+            integration_id: integrationId,
+            external_chat_id: canonicalChatId,
+            last_message_preview: preview,
+            last_message_at: nowIso,
+          })
+          .select("id")
+          .single();
+        if (created.error || !created.data) throw new Error(created.error?.message ?? "conversation insert");
+        conversationId = String(created.data.id);
+      }
+
+      if (placeholderMessageId) {
+        if (input.messageId) {
+          const updated = await supabase
+            .from("messages")
+            .update({ external_message_id: input.messageId })
+            .eq("id", placeholderMessageId);
+          if (updated.error && updated.error.code !== "23505") {
+            console.error("[outreach] update hook message id", updated.error.message);
+          }
+        }
+      } else {
+        const inserted = await supabase.from("messages").insert({
+          user_id: input.userId,
+          conversation_id: conversationId,
+          role: "assistant",
+          content: input.text,
+          status: "sent",
+          external_message_id: input.messageId,
+          created_at: nowIso,
+        });
+        if (inserted.error && inserted.error.code !== "23505") throw new Error(inserted.error.message);
+      }
+    }
+
+    if (!input.forceActivateAgent) return;
+
+    const targetIds = new Set<string>();
+    if (conversationId) targetIds.add(conversationId);
+
+    const { data: waIntegrations } = await supabase
+      .from("integrations")
+      .select("id")
+      .eq("user_id", input.userId)
+      .eq("provider", "whatsapp");
+    const waIntegrationIds = (waIntegrations ?? []).map((row) => String(row.id));
+
+    if (waIntegrationIds.length > 0) {
+      const { data: agentConvs } = await supabase
+        .from("conversations")
+        .select("id, external_chat_id, contact_handle")
+        .eq("user_id", input.userId)
+        .eq("agent_id", input.agentId)
+        .in("integration_id", waIntegrationIds);
+
+      for (const row of agentConvs ?? []) {
+        if (
+          matchesOutreachContact(
+            {
+              external_chat_id: typeof row.external_chat_id === "string" ? row.external_chat_id : null,
+              contact_handle: typeof row.contact_handle === "string" ? row.contact_handle : null,
+            },
+            { channel: "whatsapp", rawContact: input.rawContact },
+          )
+        ) {
+          targetIds.add(String(row.id));
+        }
+      }
+    }
+
+    if (targetIds.size === 0) return;
+    const ids = [...targetIds];
+    const snapshots = await loadConversationPauseSnapshots(supabase, ids);
+
+    const result = await reactivateConversationsForOutreach({
+      forceActivateAgent: true,
+      conversations: snapshots,
+      activateConversation: async (convId) => writeBotFlag(supabase, convId, input.userId, true),
     });
-    if (inserted.error && inserted.error.code !== "23505") throw new Error(inserted.error.message);
+
+    if (result.reactivatedIds.length > 0) {
+      console.log(
+        `[outreach] reactivated paused agent ${input.agentId} in conversation(s) ${result.reactivatedIds.join(", ")} (campaign ${input.campaignId})`,
+      );
+    }
+    if (result.errors.length > 0) {
+      console.error(
+        `[outreach] failed to reactivate conversation(s) for campaign ${input.campaignId}:`,
+        result.errors.map((item) => `${item.id}: ${item.error}`).join("; "),
+      );
+    }
   } catch (error) {
     console.error("[outreach] hook history", error instanceof Error ? error.message : error);
   }
+}
+
+async function loadConversationPauseSnapshots(
+  supabase: ReturnType<typeof createSupabaseAdminClient>,
+  conversationIds: string[],
+): Promise<Array<{ id: string } & ConversationPauseSnapshot>> {
+  const full = await supabase
+    .from("conversations")
+    .select("id, is_bot_active, bot_paused_until, bot_paused_reason, bot_resumed_at")
+    .in("id", conversationIds);
+  if (!full.error) {
+    return (full.data ?? []).map((row) => ({
+      id: String(row.id),
+      is_bot_active: typeof row.is_bot_active === "boolean" ? row.is_bot_active : null,
+      bot_paused_until: typeof row.bot_paused_until === "string" ? row.bot_paused_until : null,
+      bot_paused_reason: typeof row.bot_paused_reason === "string" ? row.bot_paused_reason : null,
+      bot_resumed_at: typeof row.bot_resumed_at === "string" ? row.bot_resumed_at : null,
+    }));
+  }
+
+  const flags = await readBotFlags(supabase, conversationIds);
+  return conversationIds.map((id) => ({
+    id,
+    is_bot_active: flags.get(id) ?? true,
+    bot_paused_until: null,
+    bot_paused_reason: null,
+    bot_resumed_at: null,
+  }));
 }

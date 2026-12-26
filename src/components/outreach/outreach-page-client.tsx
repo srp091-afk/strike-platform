@@ -22,7 +22,7 @@ import { useMemo, useState, useTransition } from "react";
 import useSWR from "swr";
 
 import { controlCampaign, createCampaignDraft, deleteCampaign, reorderCampaigns } from "@/app/leads/actions";
-import { CampaignStatusBadge, ProgressBar } from "@/components/outreach/outreach-ui";
+import { CampaignStatusBadge, ForceActivateBadge, ProgressBar } from "@/components/outreach/outreach-ui";
 import { useAdoptDefaultTimeZone } from "@/components/outreach/timezone-field";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
@@ -482,6 +482,7 @@ function SortableCampaignCard({
                 timezone={campaign.timezone}
                 timezoneIsDefault={campaign.timezone_is_default}
               />
+              {campaign.force_activate_agent ? <ForceActivateBadge /> : null}
               <span className="inline-flex min-w-0 max-w-full items-center gap-1 text-neutral-500">
                 <span>Агент:</span>
                 <span

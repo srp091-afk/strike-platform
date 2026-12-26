@@ -5,7 +5,13 @@ import { revalidatePath } from "next/cache";
 
 import { requireModuleAccess } from "@/lib/access";
 import { extractSpreadsheetId } from "@/lib/google-sheets";
-import { cancelOutreachCampaignPlan, getCampaign, listAgentOptions, replanCampaignQueue } from "@/lib/outreach";
+import {
+  cancelOutreachCampaignPlan,
+  getCampaign,
+  listAgentOptions,
+  replanCampaignQueue,
+  updateCampaignForceActivateAgent,
+} from "@/lib/outreach";
 import { cancelCampaignQueue, outreachQueueConfigured } from "@/lib/outreach-queue";
 import { isAutomaticTimeZone, readTimeZone, readWorkTime } from "@/lib/outreach-schedule";
 import { getOpenAI } from "@/lib/openai";
@@ -54,25 +60,29 @@ async function nextDraftName(userId: string) {
 }
 
 /** «+ Новая кампания»: создаёт черновик в БД и переводит на рабочую область кампании. */
-export async function createCampaignDraft(timezoneInput?: string) {
+export async function createCampaignDraft(timezoneInput?: string, options?: { forceActivateAgent?: boolean }) {
   const { userId } = await requireModuleAccess("leads");
   const supabase = createSupabaseAdminClient();
   const name = await nextDraftName(userId);
   const provided = typeof timezoneInput === "string" && timezoneInput.trim() && readTimeZone(timezoneInput) === timezoneInput.trim();
   const timezone = provided ? timezoneInput.trim() : "UTC";
-  let result = await supabase
-    .from("outreach_campaigns")
-    .insert({
-      user_id: userId,
-      name,
-      status: "draft",
-      work_time_start: "09:00",
-      work_time_end: "18:00",
-      timezone,
-      timezone_is_default: !provided,
-    })
-    .select("id")
-    .single();
+  const wantForceActivate = options?.forceActivateAgent === true;
+  const baseInsert: Record<string, unknown> = {
+    user_id: userId,
+    name,
+    status: "draft",
+    work_time_start: "09:00",
+    work_time_end: "18:00",
+    timezone,
+    timezone_is_default: !provided,
+    ...(wantForceActivate ? { force_activate_agent: true } : {}),
+  };
+  let result = await supabase.from("outreach_campaigns").insert(baseInsert).select("id").single();
+  if (result.error && /force_activate_agent/.test(result.error.message)) {
+    const rest = { ...baseInsert };
+    delete rest.force_activate_agent;
+    result = await supabase.from("outreach_campaigns").insert(rest).select("id").single();
+  }
   if (result.error && /timezone_is_default/.test(result.error.message)) {
     result = await supabase
       .from("outreach_campaigns")
@@ -158,6 +168,7 @@ export type CampaignSettingsInput = {
   work_time_end: string;
   timezone: string;
   google_sheets_config?: GoogleSheetsSyncConfig | null;
+  force_activate_agent?: boolean;
 };
 
 function validateGoogleSheetsConfig(
@@ -260,6 +271,7 @@ export async function saveCampaignSettings(id: string, input: CampaignSettingsIn
     work_time_end: workEnd,
     timezone,
     ...(nextSheetsConfig !== undefined ? { google_sheets_config: nextSheetsConfig } : {}),
+    ...(input.force_activate_agent !== undefined ? { force_activate_agent: input.force_activate_agent === true } : {}),
     updated_at: new Date().toISOString(),
   };
   const supabase = createSupabaseAdminClient();
@@ -269,6 +281,16 @@ export async function saveCampaignSettings(id: string, input: CampaignSettingsIn
     .update({ ...effectivePayload, timezone_is_default: false })
     .eq("id", id)
     .eq("user_id", userId);
+  if (error && /force_activate_agent/.test(error.message)) {
+    const withoutForce = { ...effectivePayload };
+    delete withoutForce.force_activate_agent;
+    effectivePayload = withoutForce;
+    ({ error } = await supabase
+      .from("outreach_campaigns")
+      .update({ ...effectivePayload, timezone_is_default: false })
+      .eq("id", id)
+      .eq("user_id", userId));
+  }
   if (error && /google_sheets_config/.test(error.message)) {
     if (nextSheetsConfig?.enabled) {
       return fail("Примените миграцию 20261203_outreach_google_sheets.sql, чтобы сохранять настройки Google Таблицы.");
@@ -329,6 +351,17 @@ export async function saveCampaignGoogleSheets(
   revalidatePath("/leads");
   revalidatePath(`/leads/${id}`);
   return { ok: true, message: "Настройки Google Таблицы сохранены" };
+}
+
+/** Переключает флаг force_activate_agent — работает в черновике, на паузе и во время активной рассылки. */
+export async function saveCampaignForceActivateAgent(id: string, enabled: boolean): Promise<Result> {
+  const auth = await leadsUser();
+  if (!auth.ok) return auth;
+  const result = await updateCampaignForceActivateAgent(auth.userId, id, enabled === true);
+  if (!result.ok) return fail(result.error);
+  revalidatePath("/leads");
+  revalidatePath(`/leads/${id}`);
+  return { ok: true };
 }
 
 export type ImportChunk = {

@@ -3,7 +3,7 @@
 import { useState, useSyncExternalStore } from "react";
 import useSWR from "swr";
 
-import { BackToCampaignsLink, CampaignStatusBadge } from "@/components/outreach/outreach-ui";
+import { BackToCampaignsLink, CampaignStatusBadge, ForceActivateBadge } from "@/components/outreach/outreach-ui";
 import { OutreachMonitor } from "@/components/outreach/outreach-monitor";
 import { OutreachSettings } from "@/components/outreach/outreach-settings";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -67,6 +67,7 @@ export function OutreachWorkspace({ initial, agents }: { initial: CampaignState;
             timezone={state.campaign.timezone}
             timezoneIsDefault={state.campaign.timezone_is_default}
           />
+          {state.campaign.force_activate_agent ? <ForceActivateBadge /> : null}
         </div>
       </header>
 

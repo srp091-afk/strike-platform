@@ -1421,6 +1421,19 @@ export const sk = {
       },
     },
   },
+  leadsOutreach: {
+    forceActivateTitle: "Vynútené zapnutie AI agenta v pozastavených konverzáciách",
+    forceActivateDescription:
+      "Ak už s kontaktom prebiehala konverzácia a agent bol zastavený (napríklad po odovzdaní manažérovi), pri odoslaní správy z tejto kampane sa bot znova aktivuje a prevezme odpoveď klienta. Následne sa agent môže opäť štandardne zastaviť podľa svojich inštrukcií.",
+    forceActivateSaving: "Ukladáme…",
+    forceActivateSavedOn: "Vynútené zapnutie AI agenta je aktívne",
+    forceActivateSavedOff: "Vynútené zapnutie AI agenta je vypnuté",
+    forceActivateSaveError: "Nastavenie sa nepodarilo uložiť.",
+    forceActivateBadge: "Auto-zapnutie AI",
+    forceActivateBadgeTooltip:
+      "Pri odoslaní správy z tejto kampane sa zastavený AI agent v danom chate znova aktivuje.",
+    forceActivateActiveHint: "Možno prepínať aj počas aktívnej kampane — ukladá sa okamžite.",
+  },
   funnelBooking: {
     sectionTitle: "Rezervácia v kalendári",
     providerLabel: "Poskytovateľ",

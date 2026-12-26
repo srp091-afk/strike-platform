@@ -1421,6 +1421,19 @@ export const en = {
       },
     },
   },
+  leadsOutreach: {
+    forceActivateTitle: "Force-enable AI agent in paused chats",
+    forceActivateDescription:
+      "If a contact already had a conversation and the agent was stopped (for example, after a handoff to a manager), sending a message from this campaign will re-enable the bot so it picks up the client's reply. Afterwards, the agent can still stop the conversation normally based on its instructions.",
+    forceActivateSaving: "Saving…",
+    forceActivateSavedOn: "Force-enable AI agent turned on",
+    forceActivateSavedOff: "Force-enable AI agent turned off",
+    forceActivateSaveError: "Could not save the setting.",
+    forceActivateBadge: "Auto-resume AI",
+    forceActivateBadgeTooltip:
+      "When sending a message from this campaign, a paused AI agent in that chat will be re-enabled.",
+    forceActivateActiveHint: "Can be toggled even while the campaign is active — saves immediately.",
+  },
   funnelBooking: {
     sectionTitle: "Calendar booking",
     providerLabel: "Provider",

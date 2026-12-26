@@ -6,6 +6,7 @@ import { effectiveActiveChannels, readActiveChannels, readTelegramType, telegram
 import { getEffectiveUserId } from "@/lib/account-context";
 import { isEvolutionInstance } from "@/lib/evolution-api";
 import { cancelCampaignQueue, enqueueAt } from "@/lib/outreach-queue";
+import { buildDuplicateCampaignPayload } from "@/lib/outreach-reactivation";
 import { nextWindowStart, normalizeSchedule, planSendDelays, queueNeedsReplan, zonedDayStart } from "@/lib/outreach-schedule";
 import {
   computeRemainingToday,
@@ -63,6 +64,7 @@ export function mapCampaign(row: Record<string, unknown>): OutreachCampaign {
     queue_generation: typeof row.queue_generation === "number" ? row.queue_generation : 0,
     order_index: typeof row.order_index === "number" ? row.order_index : 0,
     google_sheets_config: readGoogleSheetsConfig(row.google_sheets_config),
+    force_activate_agent: row.force_activate_agent === true,
     created_at: typeof row.created_at === "string" ? row.created_at : "",
   };
 }
@@ -265,7 +267,7 @@ export async function listCampaignCards(userId: string): Promise<OutreachCampaig
     supabase.from("outreach_campaigns").select(columns).eq("user_id", userId).order("created_at", { ascending: false }),
   );
   const campaigns = (Array.isArray(data) ? data : []).map((row) => mapCampaign(row as Record<string, unknown>));
-  const [counts, sentToday, nameRows, orderRows, sheetsRows] = await Promise.all([
+  const [counts, sentToday, nameRows, orderRows, sheetsRows, forceActivateRows] = await Promise.all([
     countLogs(campaigns.map((c) => c.id)),
     countSentToday(campaigns),
     supabase
@@ -278,9 +280,10 @@ export async function listCampaignCards(userId: string): Promise<OutreachCampaig
           ? supabase.from("agents").select("id, name").eq("user_id", userId)
           : res,
       ),
-    // Порядок карточек и конфиг Google Таблиц читаются отдельно: graceful fallback до прогона миграций.
+    // Порядок карточек, конфиг Google Таблиц и флаг реактивации читаются отдельно: graceful fallback до прогона миграций.
     supabase.from("outreach_campaigns").select("id, order_index").eq("user_id", userId),
     supabase.from("outreach_campaigns").select("id, google_sheets_config").eq("user_id", userId),
+    supabase.from("outreach_campaigns").select("id, force_activate_agent").eq("user_id", userId),
   ]);
   if (nameRows.error) throw new Error(nameRows.error.message);
   const names = new Map((nameRows.data ?? []).map((agent) => [String(agent.id), String(agent.name ?? "")]));
@@ -291,6 +294,11 @@ export async function listCampaignCards(userId: string): Promise<OutreachCampaig
     sheetsRows.error
       ? []
       : (sheetsRows.data ?? []).map((row) => [String(row.id), readGoogleSheetsConfig(row.google_sheets_config)] as const),
+  );
+  const forceActivateMap = new Map(
+    forceActivateRows.error
+      ? []
+      : (forceActivateRows.data ?? []).map((row) => [String(row.id), row.force_activate_agent === true] as const),
   );
   return campaigns
     .map((campaign) => {
@@ -309,6 +317,7 @@ export async function listCampaignCards(userId: string): Promise<OutreachCampaig
         ...base,
         order_index: orders.get(campaign.id) ?? 0,
         google_sheets_config: sheetsMap.get(campaign.id) ?? campaign.google_sheets_config,
+        force_activate_agent: forceActivateMap.get(campaign.id) ?? campaign.force_activate_agent,
         sent_today: sentTodayCount,
         daily_limit: campaign.daily_limit,
         remaining_today: remainingToday,
@@ -324,18 +333,59 @@ function oneRow(data: unknown) {
 
 export async function getCampaign(userId: string, id: string): Promise<OutreachCampaign | null> {
   const supabase = createSupabaseAdminClient();
-  const [data, sheetsRow] = await Promise.all([
+  const [data, sheetsRow, forceActivateRow] = await Promise.all([
     campaignRows((columns) =>
       supabase.from("outreach_campaigns").select(columns).eq("id", id).eq("user_id", userId).maybeSingle(),
     ),
     supabase.from("outreach_campaigns").select("google_sheets_config").eq("id", id).eq("user_id", userId).maybeSingle(),
+    supabase.from("outreach_campaigns").select("force_activate_agent").eq("id", id).eq("user_id", userId).maybeSingle(),
   ]);
   const campaign = oneRow(data);
   if (!campaign) return null;
   if (!sheetsRow.error && sheetsRow.data) {
     campaign.google_sheets_config = readGoogleSheetsConfig(sheetsRow.data.google_sheets_config);
   }
+  if (!forceActivateRow.error && forceActivateRow.data) {
+    campaign.force_activate_agent = forceActivateRow.data.force_activate_agent === true;
+  }
   return campaign;
+}
+
+/**
+ * Обновляет флаг force_activate_agent в любом статусе кампании (черновик, пауза, активна, завершена).
+ * Безопасно обрабатывает случай, когда миграция ещё не применена к БД.
+ */
+export async function updateCampaignForceActivateAgent(
+  userId: string,
+  id: string,
+  enabled: boolean,
+): Promise<{ ok: true; force_activate_agent: boolean } | { ok: false; error: string; status?: number }> {
+  const campaign = await getCampaign(userId, id);
+  if (!campaign) return { ok: false, error: "Кампания не найдена.", status: 404 };
+
+  const supabase = createSupabaseAdminClient();
+  const { error } = await supabase
+    .from("outreach_campaigns")
+    .update({
+      force_activate_agent: enabled,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", id)
+    .eq("user_id", userId);
+
+  if (error) {
+    if (/force_activate_agent/.test(error.message)) {
+      if (!enabled) return { ok: true, force_activate_agent: false };
+      return {
+        ok: false,
+        error: "Примените миграцию 20261236_outreach_force_activate_agent.sql, чтобы включить принудительную активацию агента.",
+        status: 400,
+      };
+    }
+    return { ok: false, error: error.message, status: 500 };
+  }
+
+  return { ok: true, force_activate_agent: enabled };
 }
 
 async function getCampaignById(id: string): Promise<OutreachCampaign | null> {
@@ -766,46 +816,16 @@ export async function duplicateCampaignRecord(userId: string, sourceId: string):
     (existingRows ?? []).map((row) => String(row.name ?? "")),
   );
 
-  const copiedSheetsConfig = source.google_sheets_config
-    ? {
-        ...source.google_sheets_config,
-        last_sync_at: null,
-        last_sync_error: null,
-      }
-    : null;
-
-  const fullPayload: Record<string, unknown> = {
-    user_id: userId,
-    name,
-    agent_id: source.agent_id,
-    channel_type: source.channel_type,
-    outreach_prompt: source.outreach_prompt,
-    message_type: source.message_type,
-    fixed_message: source.fixed_message,
-    fallback_message: source.fallback_message,
-    language: source.language,
-    delay_mode: source.delay_mode,
-    min_delay_minutes: source.min_delay_minutes,
-    max_delay_minutes: source.max_delay_minutes,
-    fixed_delay_minutes: source.fixed_delay_minutes,
-    daily_limit: source.daily_limit,
-    webhook_url: source.webhook_url,
-    work_time_start: source.work_time_start || "09:00",
-    work_time_end: source.work_time_end || "18:00",
-    timezone: source.timezone || "UTC",
-    timezone_is_default: source.timezone_is_default ?? false,
-    google_sheets_config: copiedSheetsConfig,
-    status: "draft",
-    source_columns: [],
-    contact_column: null,
-    website_column: null,
-    name_column: null,
-    social_column: null,
-    queue_generation: 0,
-  };
+  const fullPayload = buildDuplicateCampaignPayload({ userId, name, source });
 
   let payload = { ...fullPayload };
   let inserted = await supabase.from("outreach_campaigns").insert(payload).select("*").single();
+  if (inserted.error && /force_activate_agent/.test(inserted.error.message)) {
+    const rest = { ...payload };
+    delete rest.force_activate_agent;
+    payload = rest;
+    inserted = await supabase.from("outreach_campaigns").insert(payload).select("*").single();
+  }
   if (inserted.error && /google_sheets_config/.test(inserted.error.message)) {
     const rest = { ...payload };
     delete rest.google_sheets_config;
