@@ -468,6 +468,63 @@ export function formatFileSize(bytes?: number | null): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** Strips parameters like `; codecs=opus` or `; charset=utf-8` and lowercases MIME type. */
+export function cleanMediaMimeType(
+  value: string | null | undefined,
+  fallback = "application/octet-stream",
+): string {
+  if (!value) return fallback;
+  const cleaned = value.split(";")[0]?.trim().toLowerCase() ?? "";
+  return cleaned || fallback;
+}
+
+/**
+ * Parses Evolution API `getBase64FromMediaMessage` response payloads.
+ * Handles plain base64, `data:<mime>;base64,...` URIs, and nested `media.base64` / `data.base64`.
+ */
+export function parseEvolutionMediaResponse(payload: unknown): {
+  base64: string;
+  mimeType: string;
+  fileName: string;
+} | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const root = payload as Record<string, unknown>;
+  const nestedMedia =
+    root.media && typeof root.media === "object" && !Array.isArray(root.media)
+      ? (root.media as Record<string, unknown>)
+      : {};
+  const nestedData =
+    root.data && typeof root.data === "object" && !Array.isArray(root.data)
+      ? (root.data as Record<string, unknown>)
+      : {};
+
+  const pickString = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const raw = pickString(root.base64) || pickString(nestedMedia.base64) || pickString(nestedData.base64);
+  if (!raw) return null;
+
+  const dataUriMatch = raw.match(/^data:([^;]+)(?:;[^,]*)?;base64,([\s\S]+)$/i);
+  const embeddedMime = dataUriMatch?.[1]?.trim() ?? "";
+  const cleanedBase64 = (dataUriMatch ? dataUriMatch[2]! : raw).replace(/\s/g, "");
+  if (cleanedBase64.length < 32) return null;
+
+  const rawMime =
+    pickString(root.mimetype) ||
+    pickString(root.mimeType) ||
+    pickString(nestedMedia.mimetype) ||
+    pickString(nestedData.mimetype) ||
+    embeddedMime;
+  const fileName =
+    pickString(root.fileName) ||
+    pickString(nestedMedia.fileName) ||
+    pickString(nestedData.fileName);
+
+  return {
+    base64: cleanedBase64,
+    mimeType: cleanMediaMimeType(rawMime, ""),
+    fileName,
+  };
+}
+
 function stripDocumentTextDump(content: string): string {
   const idx = content.indexOf(DOCUMENT_TEXT_DELIMITER);
   if (idx === -1) return content;

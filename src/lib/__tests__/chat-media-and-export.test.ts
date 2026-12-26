@@ -3,10 +3,12 @@ import { test } from "node:test";
 
 import {
   buildMediaSystemMarker,
+  cleanMediaMimeType,
   DOCUMENT_TEXT_DELIMITER,
   normalizeDialogueForLlm,
   normalizeUserContentForLlm,
   parseDisplayMessage,
+  parseEvolutionMediaResponse,
   parsePreviewMedia,
   parseStoredAttachments,
 } from "@/lib/chat-media";
@@ -340,4 +342,60 @@ test("generateChatHtml renders Dark Premium theme, dir=auto, media blocks, print
   assert.equal(html.includes("javascript:alert(1)"), false);
   assert.ok(html.includes("&lt;script&gt;.pdf"));
   assert.ok(html.includes("+972501234567"));
+});
+
+test("parseEvolutionMediaResponse and cleanMediaMimeType handle data URIs and codec parameters", () => {
+  assert.equal(cleanMediaMimeType("video/mp4; codecs=avc1.42E01E"), "video/mp4");
+  assert.equal(cleanMediaMimeType("AUDIO/OGG; codecs=opus"), "audio/ogg");
+  assert.equal(cleanMediaMimeType("", "application/octet-stream"), "application/octet-stream");
+
+  const sampleB64 = "AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29tAAAAGGJl";
+  const plain = parseEvolutionMediaResponse({
+    mimetype: "video/mp4; codecs=avc1",
+    fileName: "clip.mp4",
+    base64: sampleB64,
+  });
+  assert.deepEqual(plain, {
+    base64: sampleB64,
+    mimeType: "video/mp4",
+    fileName: "clip.mp4",
+  });
+
+  const dataUri = parseEvolutionMediaResponse({
+    data: {
+      base64: `data:video/mp4; codecs=avc1;base64,${sampleB64.slice(0, 16)}\n${sampleB64.slice(16)}`,
+      fileName: "from-uri.mp4",
+    },
+  });
+  assert.deepEqual(dataUri, {
+    base64: sampleB64,
+    mimeType: "video/mp4",
+    fileName: "from-uri.mp4",
+  });
+
+  assert.equal(parseEvolutionMediaResponse({ base64: "short" }), null);
+  assert.equal(parseEvolutionMediaResponse(null), null);
+});
+
+test("readEvolutionContent populates unwrappedMessage for associatedChildMessage video", () => {
+  const parsed = readEvolutionContent({
+    key: { id: "CHILD1", remoteJid: "995591063532@s.whatsapp.net", fromMe: true },
+    messageType: "associatedChildMessage",
+    message: {
+      associatedChildMessage: {
+        message: {
+          videoMessage: {
+            mimetype: "video/mp4; codecs=avc1",
+            fileLength: "730000",
+          },
+        },
+      },
+    },
+  });
+  assert.equal(parsed.media?.kind, "video");
+  assert.equal(parsed.media?.mimeType, "video/mp4");
+  assert.ok(parsed.media?.unwrappedMessage);
+  const unwrappedInner = parsed.media?.unwrappedMessage?.message as Record<string, unknown>;
+  assert.ok(unwrappedInner && "videoMessage" in unwrappedInner);
+  assert.equal("associatedChildMessage" in unwrappedInner, false);
 });

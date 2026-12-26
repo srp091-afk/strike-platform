@@ -2,6 +2,7 @@
 
 import {
   buildMediaSystemMarker,
+  cleanMediaMimeType,
   formatMediaMessageContent,
   type ChatMessageAttachment,
 } from "@/lib/chat-media";
@@ -18,6 +19,8 @@ export type EvolutionInboundMedia = {
   lead: string;
   base64: string | null;
   key: Record<string, unknown>;
+  /** Распакованное сообщение без тяжёлых полей (для обёрток вроде associatedChildMessage). */
+  unwrappedMessage: { key: Record<string, unknown>; message: unknown } | null;
   /** Полное событие без base64 — для повторной загрузки, если в вебхуке файла нет. */
   message: unknown;
 };
@@ -44,6 +47,7 @@ export function readEvolutionContent(item: unknown): EvolutionInbound {
   const mediaNode = readMediaNode(inner);
   const lead = messageText(inner, 0).slice(0, 8000);
   const base64 = readInlineBase64(data, inner);
+  const key = asRecord(data.key);
   const media: EvolutionInboundMedia | null = mediaNode
     ? {
         kind: mediaNode.kind,
@@ -53,7 +57,8 @@ export function readEvolutionContent(item: unknown): EvolutionInbound {
         fileLength: mediaNode.fileLength,
         lead,
         base64,
-        key: asRecord(data.key),
+        key,
+        unwrappedMessage: base64 ? null : { key, message: stripHeavy(inner) },
         message: base64 ? null : stripHeavy(data),
       }
     : null;
@@ -280,8 +285,7 @@ function stripHeavy(value: unknown): unknown {
 }
 
 function cleanMime(value: string, fallback: string) {
-  const mime = value.split(";")[0]?.trim().toLowerCase() ?? "";
-  return mime || fallback;
+  return cleanMediaMimeType(value, fallback);
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

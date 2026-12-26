@@ -1,5 +1,6 @@
 import "server-only";
 
+import { parseEvolutionMediaResponse } from "@/lib/chat-media";
 import { sendGreenMessage } from "@/lib/green-api";
 
 /** Маркер в wa_api_token: ключ сервера Evolution в браузер и в БД не кладём. */
@@ -170,51 +171,67 @@ export async function getConnectionState(instanceName: string) {
   return readEvolutionState(payload) || "close";
 }
 
-/** Скачивает входящее медиа. Сначала по key, затем целиком событие — Baileys ищет url внутри message. */
+/** Скачивает входящее/исходящее медиа с convertToMp4: false. Пробует key, затем распакованное сообщение (для associatedChildMessage и т.п.), затем полное событие. */
 export async function downloadEvolutionMedia(
   instanceName: string,
   key: Record<string, unknown>,
   message?: unknown,
+  unwrappedMessage?: { key: Record<string, unknown>; message: unknown } | null,
 ) {
-  const attempts: unknown[] = [{ message: { key }, convertToMp4: false }];
-  if (message) attempts.push({ message, convertToMp4: false });
+  const attempts: Array<{ label: string; body: unknown }> = [
+    { label: "key", body: { message: { key }, convertToMp4: false } },
+  ];
+  if (unwrappedMessage?.message) {
+    attempts.push({ label: "unwrapped", body: { message: unwrappedMessage, convertToMp4: false } });
+  }
+  if (message) {
+    attempts.push({ label: "full", body: { message, convertToMp4: false } });
+  }
 
   let lastError = "Evolution API не отдал файл.";
-  for (const body of attempts) {
+  for (const attempt of attempts) {
     const { response, payload } = await evolutionFetch(
       `/chat/getBase64FromMediaMessage/${encodeURIComponent(instanceName)}`,
       {
         method: "POST",
-        body: JSON.stringify(body),
+        body: JSON.stringify(attempt.body),
         signal: AbortSignal.timeout(90_000),
       },
     );
     if (!response.ok) {
       lastError = errorText(payload) || `Evolution API media ${response.status}`;
+      console.error(
+        "[chat-media]",
+        JSON.stringify({
+          stage: "evolution_download",
+          instanceName,
+          messageId: stringValue(key.id),
+          attempt: attempt.label,
+          status: response.status,
+          error: lastError,
+        }),
+      );
       continue;
     }
-    const base64 = readMediaBase64(payload);
-    if (!base64) {
+    const parsed = parseEvolutionMediaResponse(payload);
+    if (!parsed) {
       lastError = "Evolution API вернул пустой файл.";
+      console.error(
+        "[chat-media]",
+        JSON.stringify({
+          stage: "evolution_download",
+          instanceName,
+          messageId: stringValue(key.id),
+          attempt: attempt.label,
+          status: response.status,
+          error: lastError,
+        }),
+      );
       continue;
     }
-    const root = asRecord(payload);
-    return {
-      base64,
-      mimeType: stringValue(root.mimetype) || stringValue(root.mimeType),
-      fileName: stringValue(root.fileName),
-    };
+    return parsed;
   }
   throw new Error(lastError);
-}
-
-function readMediaBase64(payload: unknown) {
-  const root = asRecord(payload);
-  const nested = asRecord(root.media);
-  const data = asRecord(root.data);
-  const raw = stringValue(root.base64) || stringValue(nested.base64) || stringValue(data.base64);
-  const cleaned = raw.replace(/^data:[^;]+;base64,/i, "").replace(/\s/g, "");
-  return cleaned.length >= 32 ? cleaned : "";
 }
 
 export async function sendTextMessage(instanceName: string, phone: string, text: string) {

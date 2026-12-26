@@ -3,6 +3,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import {
+  cleanMediaMimeType,
   MAX_CHAT_MEDIA_BYTES,
   type ChatAttachmentKind,
   type ChatMessageAttachment,
@@ -51,6 +52,18 @@ export async function uploadChatMedia(
   const sizeBytes = input.bytes.length;
 
   if (sizeBytes > MAX_CHAT_MEDIA_BYTES) {
+    console.error(
+      "[chat-media]",
+      JSON.stringify({
+        stage: "size_limit",
+        userId: input.userId,
+        conversationId: input.conversationId,
+        kind: input.kind,
+        mimeType,
+        sizeBytes,
+        limit: MAX_CHAT_MEDIA_BYTES,
+      }),
+    );
     return {
       id,
       kind: input.kind,
@@ -74,7 +87,19 @@ export async function uploadChatMedia(
       upsert: false,
     });
     if (error) {
-      console.error("[chat-media] upload failed", error.message);
+      console.error(
+        "[chat-media]",
+        JSON.stringify({
+          stage: "supabase_upload",
+          userId: input.userId,
+          conversationId: input.conversationId,
+          kind: input.kind,
+          mimeType,
+          sizeBytes,
+          storagePath,
+          error: error.message,
+        }),
+      );
       return {
         id,
         kind: input.kind,
@@ -98,7 +123,19 @@ export async function uploadChatMedia(
       ...(input.label ? { label: input.label } : {}),
     };
   } catch (error) {
-    console.error("[chat-media] upload error", error instanceof Error ? error.message : error);
+    console.error(
+      "[chat-media]",
+      JSON.stringify({
+        stage: "supabase_upload",
+        userId: input.userId,
+        conversationId: input.conversationId,
+        kind: input.kind,
+        mimeType,
+        sizeBytes,
+        storagePath,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
     return {
       id,
       kind: input.kind,
@@ -265,7 +302,5 @@ function sanitizeDisplayFileName(value: string | null | undefined): string {
 }
 
 function cleanMime(value: string | null | undefined, fallback: string): string {
-  if (!value) return fallback;
-  const mime = value.split(";")[0]?.trim().toLowerCase() ?? "";
-  return mime || fallback;
+  return cleanMediaMimeType(value, fallback);
 }

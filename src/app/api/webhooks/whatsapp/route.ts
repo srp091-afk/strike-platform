@@ -143,8 +143,9 @@ async function enqueueIncoming(request: NextRequest, body: unknown): Promise<Inc
   const channel = await resolveWhatsAppAccount(request, body, supabase);
   if (!channel) return null;
 
-  // Claim before any slow media/OpenAI work — retries must see this row immediately.
-  if (parsed.messageId && (await messageExists(supabase, parsed.messageId))) {
+  const priorId = await findConversationId(supabase, channel.integrationId, parsed.from);
+  // Scope dedup by conversation_id when conversation exists so two connected instances never collide.
+  if (parsed.messageId && priorId && (await messageExists(supabase, parsed.messageId, priorId))) {
     console.log("[whatsapp webhook] skip duplicate idMessage", parsed.messageId);
     return null;
   }
@@ -158,7 +159,6 @@ async function enqueueIncoming(request: NextRequest, body: unknown): Promise<Inc
       : "");
   if (!previewSeed && !parsed.media) return null;
 
-  const priorId = await findConversationId(supabase, channel.integrationId, parsed.from);
   const conversation = await upsertConversation(supabase, {
     userId: channel.userId,
     agentId: channel.agentId,
@@ -235,22 +235,15 @@ async function enqueueIncoming(request: NextRequest, body: unknown): Promise<Inc
   };
 }
 
-/** Slow path (after ack): media download, OpenAI, Green send. */
+/** Slow path (after ack): media download/upload (always runs even if bot is off), OpenAI, send. */
 async function processIncomingAi(job: IncomingJob) {
   const supabase = createWebhookAdmin();
 
   // Second line of defense if a retry slipped past enqueue.
-  if (job.messageId && !(await messageExists(supabase, job.messageId))) {
+  if (job.messageId && !(await messageExists(supabase, job.messageId, job.conversationId))) {
     console.log("[whatsapp webhook] message claim missing, abort", job.messageId);
     return;
   }
-
-  const { data: agent, error: agentError } = await loadWhatsAppAgent(supabase, job.agentId);
-  if (agentError) throw new Error(agentError.message);
-  if (!agent || !agent.is_active) {
-    throw new Error("Агент не найден или выключен.");
-  }
-  if (!whatsappChannelEnabled(agent.active_channels)) return;
 
   let text = job.text;
   let image: VisionImage | null = null;
@@ -262,7 +255,17 @@ async function processIncomingAi(job: IncomingJob) {
     };
     const resolved = job.evolutionMedia
       ? await resolveEvolutionMedia(job.credentials.idInstance, job.evolutionMedia, storage).catch((error) => {
-          console.error("[evolution webhook] media", error instanceof Error ? error.message : error);
+          console.error(
+            "[chat-media]",
+            JSON.stringify({
+              stage: "evolution_download",
+              conversationId: job.conversationId,
+              messageId: job.messageId,
+              instance: job.credentials.idInstance,
+              kind: job.evolutionMedia!.kind,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
           const fallbackAttachment: ChatMessageAttachment = {
             id: crypto.randomUUID(),
             kind: job.evolutionMedia!.kind,
@@ -273,7 +276,17 @@ async function processIncomingAi(job: IncomingJob) {
           return { text: job.text, image: null as VisionImage | null, attachment: fallbackAttachment };
         })
       : await resolveWhatsAppMedia(job.media!, job.credentials, storage).catch((error) => {
-          console.error("[whatsapp webhook] media", error instanceof Error ? error.message : error);
+          console.error(
+            "[chat-media]",
+            JSON.stringify({
+              stage: "whatsapp_media",
+              conversationId: job.conversationId,
+              messageId: job.messageId,
+              instance: job.credentials.idInstance,
+              kind: job.media!.kind,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
           const fallbackAttachment: ChatMessageAttachment = {
             id: crypto.randomUUID(),
             kind: job.media!.kind,
@@ -289,8 +302,16 @@ async function processIncomingAi(job: IncomingJob) {
       await storeResolvedInbound(supabase, job, text, resolved.attachment);
     }
   }
+
   if (!job.shouldReply) return;
   if (!text.trim()) return;
+
+  const { data: agent, error: agentError } = await loadWhatsAppAgent(supabase, job.agentId);
+  if (agentError) throw new Error(agentError.message);
+  if (!agent || !agent.is_active) {
+    throw new Error("Агент не найден или выключен.");
+  }
+  if (!whatsappChannelEnabled(agent.active_channels)) return;
 
   const assistantAt = await latestAssistantAt(supabase, job.conversationId);
   if (isLateClientMessage(job.sentAt, assistantAt)) {
@@ -696,13 +717,17 @@ function readHistoryOutgoing(value: unknown): HistoryOutgoing | null {
 async function messageExists(
   supabase: AdminClient,
   messageId: string | null,
+  conversationId?: string | null,
 ) {
   if (!messageId) return false;
-  const { data, error } = await supabase
+  let query = supabase
     .from("messages")
     .select("id")
-    .eq("external_message_id", messageId)
-    .limit(1);
+    .eq("external_message_id", messageId);
+  if (conversationId) {
+    query = query.eq("conversation_id", conversationId);
+  }
+  const { data, error } = await query.limit(1);
 
   if (error) {
     console.error("[whatsapp webhook] messages lookup", error);
@@ -727,7 +752,7 @@ async function claimUserMessage(
   },
 ): Promise<string | null> {
   if (!row.userId) throw new Error("У сообщения нет user_id владельца.");
-  if (row.externalMessageId && (await messageExists(supabase, row.externalMessageId))) {
+  if (row.externalMessageId && (await messageExists(supabase, row.externalMessageId, row.conversationId))) {
     return null;
   }
 
@@ -773,11 +798,12 @@ async function insertMessage(
     status: "sent" | "failed";
     externalMessageId: string | null;
     createdAt: string | null;
+    attachments?: ChatMessageAttachment[] | null;
   },
 ) {
   try {
     if (!row.userId) throw new Error("У сообщения нет user_id владельца.");
-    if (await messageExists(supabase, row.externalMessageId)) return;
+    if (await messageExists(supabase, row.externalMessageId, row.conversationId)) return;
 
     const payload: {
       user_id: string;
@@ -787,6 +813,7 @@ async function insertMessage(
       status: "sent" | "failed";
       external_message_id: string | null;
       created_at?: string;
+      attachments?: ChatMessageAttachment[];
     } = {
       user_id: row.userId,
       conversation_id: row.conversationId,
@@ -796,10 +823,16 @@ async function insertMessage(
       external_message_id: row.externalMessageId,
     };
     if (row.createdAt) payload.created_at = row.createdAt;
+    if (row.attachments && row.attachments.length > 0) payload.attachments = row.attachments;
 
-    const { error } = await supabase.from("messages").insert(payload);
-    if (error && error.code !== "23505") throw error;
-    if (!error) {
+    let res = await supabase.from("messages").insert(payload);
+    if (res.error && payload.attachments && isMissingAttachmentsColumn(res.error.message)) {
+      const legacy = { ...payload };
+      delete legacy.attachments;
+      res = await supabase.from("messages").insert(legacy);
+    }
+    if (res.error && res.error.code !== "23505") throw res.error;
+    if (!res.error) {
       const { retireTasksForConversation } = await import("@/lib/proactive/stale");
       await retireTasksForConversation(supabase, {
         userId: row.userId,
@@ -1507,14 +1540,16 @@ export async function handleEvolutionWebhook(body: unknown) {
     const sentAt = timestampToIso(asRecord(message).messageTimestamp);
 
     if (fromMe) {
-      // Эхо ответа бота: key.id уже лежит в messages.external_message_id.
-      if (messageId && (await messageExists(supabase, messageId))) continue;
+      // Deduplication happens inside handleEvolutionFromMe scoped by conversation_id
+      // so two STRIKE instances talking to each other don't drop each other's media/messages.
       after(() =>
         handleEvolutionFromMe(supabase, instanceName, {
           from: remoteJid,
           text,
           messageId,
           sentAt,
+          evolutionMedia: content.media,
+          passiveAttachment: content.passiveAttachment,
         }).catch((error) => {
           console.error("[evolution webhook] fromMe", error instanceof Error ? error.message : error);
         }),
@@ -1641,11 +1676,22 @@ async function resolveEvolutionAccount(supabase: AdminClient, instanceName: stri
 async function handleEvolutionFromMe(
   supabase: AdminClient,
   instanceName: string,
-  message: { from: string; text: string; messageId: string | null; sentAt: string | null },
+  message: {
+    from: string;
+    text: string;
+    messageId: string | null;
+    sentAt: string | null;
+    evolutionMedia: EvolutionInboundMedia | null;
+    passiveAttachment: ChatMessageAttachment | null;
+  },
 ) {
   const channel = await resolveEvolutionAccount(supabase, instanceName);
   if (!channel) return;
-  if (message.messageId && (await messageExists(supabase, message.messageId))) return;
+
+  const priorId = await findConversationId(supabase, channel.integrationId, message.from);
+  if (message.messageId && priorId && (await messageExists(supabase, message.messageId, priorId))) {
+    return;
+  }
 
   const conversation = await upsertConversation(supabase, {
     userId: channel.userId,
@@ -1657,18 +1703,62 @@ async function handleEvolutionFromMe(
     preview: message.text || "Сообщение оператора",
     touchPreview: Boolean(message.text),
   });
-  if (await isOwnApiEcho(supabase, conversation.id, message.text)) return;
+  if (message.messageId && (await messageExists(supabase, message.messageId, conversation.id))) return;
+  if (!message.evolutionMedia && (await isOwnApiEcho(supabase, conversation.id, message.text))) return;
 
-  if (message.text) {
+  let text = message.text;
+  let attachments: ChatMessageAttachment[] | null = message.passiveAttachment
+    ? [message.passiveAttachment]
+    : null;
+
+  if (message.evolutionMedia) {
+    const resolved = await resolveEvolutionMedia(instanceName, message.evolutionMedia, {
+      supabase,
+      userId: channel.userId,
+      conversationId: conversation.id,
+    }).catch((error) => {
+      console.error(
+        "[chat-media]",
+        JSON.stringify({
+          stage: "evolution_download",
+          direction: "fromMe",
+          conversationId: conversation.id,
+          messageId: message.messageId,
+          instance: instanceName,
+          kind: message.evolutionMedia!.kind,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+      const fallbackAttachment: ChatMessageAttachment = {
+        id: crypto.randomUUID(),
+        kind: message.evolutionMedia!.kind,
+        status: "failed",
+        mimeType: message.evolutionMedia!.mimeType,
+        fileName: message.evolutionMedia!.fileName,
+      };
+      return { text: message.text, image: null as VisionImage | null, attachment: fallbackAttachment };
+    });
+    text = resolved.text || message.text;
+    if (resolved.attachment) attachments = [resolved.attachment];
+  }
+
+  if (text || (attachments && attachments.length > 0)) {
     await insertMessage(supabase, {
       userId: channel.userId,
       conversationId: conversation.id,
       role: "assistant",
-      content: message.text,
+      content: text || buildMediaSystemMarker(attachments![0]!.kind),
       status: "sent",
       externalMessageId: message.messageId,
       createdAt: message.sentAt,
+      attachments,
     });
+    if (text) {
+      await supabase
+        .from("conversations")
+        .update({ last_message_preview: text.slice(0, 140) })
+        .eq("id", conversation.id);
+    }
   }
   await pauseBotForHandoff(supabase, conversation.id, await readAgentHandoffDuration(supabase, channel.agentId));
 }
@@ -1705,9 +1795,10 @@ async function enqueueEvolutionIncoming(
 ): Promise<IncomingJob | null> {
   const channel = await resolveEvolutionAccount(supabase, instanceName);
   if (!channel) return null;
-  if (parsed.messageId && (await messageExists(supabase, parsed.messageId))) return null;
 
   const priorId = await findConversationId(supabase, channel.integrationId, parsed.from);
+  if (parsed.messageId && priorId && (await messageExists(supabase, parsed.messageId, priorId))) return null;
+
   const conversation = await upsertConversation(supabase, {
     userId: channel.userId,
     agentId: channel.agentId,

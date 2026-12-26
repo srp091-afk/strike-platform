@@ -153,11 +153,11 @@ export const ChatThreadRow = memo(function ChatThreadRow({
 
 function AttachmentView({
   attachment,
-  outbound,
+  isOutgoing,
   onOpenImage,
 }: {
   attachment: ChatMessageAttachment;
-  outbound: boolean;
+  isOutgoing: boolean;
   onOpenImage: (url: string, alt: string) => void;
 }) {
   const { t } = useI18n();
@@ -167,13 +167,17 @@ function AttachmentView({
   const url = attachment.status === "ready" && attachment.url ? attachment.url : null;
   const downloadUrl = url ? `${url}${url.includes("?") ? "&" : "?"}download=1` : null;
 
-  const badgeTone = outbound
-    ? "border-white/15 bg-white/10 text-zinc-200"
-    : "border-zinc-700 bg-zinc-900 text-zinc-700";
+  // Use explicit hex #ffffff and slate-* classes so `.portal` CSS variable inversion
+  // never turns text dark inside the dark outgoing bubble.
+  const badgeTone = isOutgoing
+    ? "border-[#ffffff]/15 bg-[#ffffff]/10 text-[#ffffff]"
+    : "border-slate-200 bg-[#ffffff]/90 text-slate-900";
+  const badgeSecondary = isOutgoing ? "text-[#ffffff]/70" : "text-slate-500";
+  const badgeDetail = isOutgoing ? "text-[#ffffff]/80" : "text-slate-600";
 
   if (attachment.kind === "video" && url && downloadUrl) {
     return (
-      <div className="mb-2 overflow-hidden rounded-xl border border-zinc-700/60 bg-[#09090b]">
+      <div className="mb-2 overflow-hidden rounded-xl border border-[#ffffff]/10 bg-[#09090b]">
         <video
           controls
           playsInline
@@ -181,18 +185,18 @@ function AttachmentView({
           src={url}
           className="max-h-72 w-full max-w-sm rounded-t-xl bg-[#09090b] object-contain"
         />
-        <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-[#111114] px-3 py-2 text-[11px] text-zinc-300">
+        <div className="flex items-center justify-between gap-2 border-t border-[#ffffff]/10 bg-[#111114] px-3 py-2 text-[11px] text-slate-200">
           <span className="flex min-w-0 items-center gap-1.5 truncate">
             <Film className="size-3.5 shrink-0 text-[#D91E48]" strokeWidth={2} />
             <span className="truncate">{attachment.fileName || kindLabel}</span>
-            {sizeLabel ? <span className="shrink-0 tabular-nums text-zinc-500">{sizeLabel}</span> : null}
+            {sizeLabel ? <span className="shrink-0 tabular-nums text-slate-400">{sizeLabel}</span> : null}
           </span>
           <span className="flex shrink-0 items-center gap-2">
             <a
               href={url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-zinc-300 hover:text-white"
+              className="inline-flex items-center gap-1 text-slate-300 hover:text-[#ffffff]"
             >
               <ExternalLink className="size-3" strokeWidth={2} />
               <span>{t("chats.mediaOpen")}</span>
@@ -200,7 +204,7 @@ function AttachmentView({
             <a
               href={downloadUrl}
               download={attachment.fileName || undefined}
-              className="inline-flex items-center gap-1 font-medium text-white hover:text-[#ff5c80]"
+              className="inline-flex items-center gap-1 font-medium text-[#ffffff] hover:text-[#ff5c80]"
             >
               <Download className="size-3" strokeWidth={2} />
               <span>{t("chats.mediaDownload")}</span>
@@ -218,7 +222,7 @@ function AttachmentView({
         <button
           type="button"
           onClick={() => onOpenImage(url, alt)}
-          className="group block max-w-sm overflow-hidden rounded-xl border border-zinc-700/40 bg-[#09090b]"
+          className="group block max-w-sm overflow-hidden rounded-xl border border-[#ffffff]/10 bg-[#09090b]"
           aria-label={t("chats.mediaOpen")}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -235,18 +239,28 @@ function AttachmentView({
 
   if (attachment.kind === "audio" && url && downloadUrl) {
     return (
-      <div className="mb-2 flex flex-col gap-1.5 rounded-xl border border-zinc-700/50 bg-[#111114] px-3 py-2">
+      <div
+        className={cn(
+          "mb-2 flex flex-col gap-1.5 rounded-xl border px-3 py-2",
+          isOutgoing
+            ? "border-[#ffffff]/15 bg-[#ffffff]/10 text-[#ffffff]"
+            : "border-slate-200 bg-[#ffffff]/90 text-slate-700",
+        )}
+      >
         <audio controls preload="metadata" src={url} className="h-9 w-64 max-w-full" />
-        <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+        <div className={cn("flex items-center justify-between gap-2 text-[11px]", badgeSecondary)}>
           <span className="flex items-center gap-1.5">
             <Mic className="size-3 shrink-0" strokeWidth={2} />
             <span>{kindLabel}</span>
-            {sizeLabel ? <span className="tabular-nums text-zinc-500">· {sizeLabel}</span> : null}
+            {sizeLabel ? <span className="tabular-nums">· {sizeLabel}</span> : null}
           </span>
           <a
             href={downloadUrl}
             download={attachment.fileName || undefined}
-            className="inline-flex items-center gap-1 text-zinc-300 hover:text-white"
+            className={cn(
+              "inline-flex items-center gap-1 font-medium",
+              isOutgoing ? "text-[#ffffff] hover:text-[#ff5c80]" : "text-slate-700 hover:text-slate-950",
+            )}
           >
             <Download className="size-3" strokeWidth={2} />
             <span>{t("chats.mediaDownload")}</span>
@@ -263,9 +277,9 @@ function AttachmentView({
         download={attachment.fileName || undefined}
         className={cn(
           "mb-2 flex items-center gap-3 rounded-xl border px-3 py-2.5 transition-colors",
-          outbound
-            ? "border-white/15 bg-white/10 text-white hover:bg-white/15"
-            : "border-zinc-700/60 bg-zinc-900 text-zinc-800 hover:border-zinc-500",
+          isOutgoing
+            ? "border-[#ffffff]/15 bg-[#ffffff]/10 text-[#ffffff] hover:bg-[#ffffff]/15"
+            : "border-slate-200 bg-[#ffffff]/90 text-slate-900 hover:border-slate-300",
         )}
       >
         <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#D91E48]/15 text-[#D91E48]">
@@ -273,11 +287,14 @@ function AttachmentView({
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-xs font-medium">{attachment.fileName || kindLabel}</span>
-          <span className="mt-0.5 block text-[11px] opacity-70">
+          <span className={cn("mt-0.5 block text-[11px]", badgeSecondary)}>
             {sizeLabel ? `${kindLabel} · ${sizeLabel}` : kindLabel}
           </span>
         </span>
-        <Download className="size-4 shrink-0 opacity-75" strokeWidth={2} />
+        <Download
+          className={cn("size-4 shrink-0", isOutgoing ? "text-[#ffffff]/80" : "text-slate-600")}
+          strokeWidth={2}
+        />
       </a>
     );
   }
@@ -298,8 +315,8 @@ function AttachmentView({
       <MediaKindIcon kind={attachment.kind} className="size-4 shrink-0 text-[#D91E48]" />
       <span className="min-w-0">
         <span className="font-medium">{kindLabel}</span>
-        {detail ? <span className="ml-1.5 truncate opacity-80">· {detail}</span> : null}
-        {statusNote ? <span className="block text-[11px] opacity-70">{statusNote}</span> : null}
+        {detail ? <span className={cn("ml-1.5 truncate", badgeDetail)}>· {detail}</span> : null}
+        {statusNote ? <span className={cn("block text-[11px]", badgeSecondary)}>{statusNote}</span> : null}
       </span>
     </div>
   );
@@ -347,7 +364,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
         <AttachmentView
           key={attachment.id}
           attachment={attachment}
-          outbound={outbound}
+          isOutgoing={outbound}
           onOpenImage={onOpenImage}
         />
       ))}

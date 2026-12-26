@@ -5,6 +5,7 @@ import { toFile } from "openai";
 
 import {
   buildMediaSystemMarker,
+  cleanMediaMimeType,
   DOCUMENT_TEXT_DELIMITER,
   formatMediaMessageContent,
   MAX_CHAT_MEDIA_BYTES,
@@ -191,7 +192,7 @@ export async function resolveEvolutionMedia(
 
   const downloaded = media.base64
     ? { base64: media.base64, mimeType: media.mimeType, fileName: media.fileName }
-    : await downloadEvolutionMedia(instanceName, media.key, media.message);
+    : await downloadEvolutionMedia(instanceName, media.key, media.message, media.unwrappedMessage);
 
   const mimeType = cleanMime(downloaded.mimeType || media.mimeType, defaultMime(media.kind));
   const fileName = downloaded.fileName || media.fileName || defaultFileName(media.kind, mimeType);
@@ -379,8 +380,7 @@ function stripQuoteIfNeeded(lead: string): string {
 }
 
 function cleanMime(value: string, fallback: string) {
-  const mime = value.split(";")[0]?.trim().toLowerCase() ?? "";
-  return mime || fallback;
+  return cleanMediaMimeType(value, fallback);
 }
 
 function record(value: unknown) {
