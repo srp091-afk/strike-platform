@@ -12,6 +12,8 @@ import {
   resolveUserSitesPlan,
   SITES_PLANS,
 } from "@/lib/billing/sites-plans";
+import { tierLabel } from "@/lib/billing-catalog";
+import { normalizeAgentTier } from "@/lib/config/pricing";
 import { getSupabaseUrl } from "@/lib/supabase";
 import { PlatformAdminError, requirePlatformAdmin } from "@/lib/support/admin-auth";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -26,6 +28,8 @@ type ProfileRowLite = {
   id: string;
   full_name?: unknown;
   tier_sites?: unknown;
+  tier_agents?: unknown;
+  strike_credits?: unknown;
   sites_free_lead_limit?: unknown;
   subscription_status?: unknown;
   subscription_ends_at?: unknown;
@@ -171,7 +175,7 @@ async function readProfilesMap(
   const full = await admin
     .from("profiles")
     .select(
-      "id, full_name, tier_sites, sites_free_lead_limit, subscription_status, subscription_ends_at, paddle_subscription_id, is_bundle_active, is_admin, updated_at",
+      "id, full_name, tier_sites, tier_agents, strike_credits, sites_free_lead_limit, subscription_status, subscription_ends_at, paddle_subscription_id, is_bundle_active, is_admin, updated_at",
     )
     .in("id", userIds);
 
@@ -187,7 +191,7 @@ async function readProfilesMap(
   const fallback = await admin
     .from("profiles")
     .select(
-      "id, full_name, tier_sites, subscription_status, subscription_ends_at, paddle_subscription_id, is_bundle_active, is_admin",
+      "id, full_name, tier_sites, tier_agents, strike_credits, subscription_status, subscription_ends_at, paddle_subscription_id, is_bundle_active, is_admin",
     )
     .in("id", userIds);
 
@@ -262,6 +266,11 @@ async function hydrateUsers(
         admin.from("site_submissions").select("id", { count: "exact", head: true }).eq("user_id", authUser.id),
       ]);
 
+      const rawCredits = Number(profile?.strike_credits ?? 0);
+      const strikeCredits = Number.isFinite(rawCredits) ? Math.max(0, Math.round(rawCredits)) : 0;
+      const tierAgents = normalizeAgentTier(profile?.tier_agents);
+      const platformTierLabel = isBundleActive ? "STRIKE Business" : tierLabel(tierAgents);
+
       return {
         userId: authUser.id,
         email: authUser.email,
@@ -281,6 +290,9 @@ async function hydrateUsers(
         publishedSites: publishedSitesRes.error ? 0 : (publishedSitesRes.count ?? 0),
         maxSites: SITES_PLANS[effectivePlan].maxSites,
         totalLeads: totalLeadsRes.error ? 0 : (totalLeadsRes.count ?? 0),
+        strikeCredits,
+        tierAgents,
+        platformTierLabel,
         updatedAt,
       };
     }),

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
+import { UserCreditsSection } from "@/components/admin/user-credits-section";
 import { toast } from "@/components/ui/toaster";
 import {
   ADMIN_SITES_PLAN_OPTIONS,
@@ -31,6 +32,7 @@ import {
   generateReadablePassword,
   validateSinglePassword,
 } from "@/lib/auth/password-utils";
+import { formatSc } from "@/lib/billing-catalog";
 import { FREE_SITES_LEAD_LIMIT, SITES_PLANS, type SitesPlanId } from "@/lib/billing/sites-plans";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import { cn } from "@/lib/utils";
@@ -280,6 +282,14 @@ export function SitesQuotaPanel() {
     );
   }
 
+  const handleCreditsUpdated = useCallback((userId: string, nextBalance: number) => {
+    setUsers((prev) =>
+      prev.map((item) =>
+        item.userId === userId ? { ...item, strikeCredits: nextBalance } : item,
+      ),
+    );
+  }, []);
+
   function handleCopyUid(uid: string) {
     void navigator.clipboard?.writeText(uid).then(() => {
       setCopiedId(uid);
@@ -413,6 +423,10 @@ export function SitesQuotaPanel() {
                         <span>{`Заявки: ${leadLabel}`}</span>
                         <span className="text-[#d4d4d8]">·</span>
                         <span>{`Сайты: ${item.totalSites}/${item.maxSites}`}</span>
+                        <span className="text-[#d4d4d8]">·</span>
+                        <span className="font-medium text-[#111113]">
+                          {`${formatSc(item.strikeCredits)} SC`}
+                        </span>
                         {item.customFreeLeadLimit !== null ? (
                           <>
                             <span className="text-[#d4d4d8]">·</span>
@@ -523,7 +537,17 @@ export function SitesQuotaPanel() {
               ) : null}
 
               {/* Snapshot stats */}
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-4">
+                <div className="rounded-xl border border-[#f0f0f2] bg-[#fafafa] px-3.5 py-2.5">
+                  <p className="text-[11px] text-[#71717a]"><span>Баланс SC</span></p>
+                  <p className="mt-0.5 text-lg font-semibold tabular-nums text-[#111113]">
+                    {`${formatSc(selected.strikeCredits)} SC`}
+                  </p>
+                  <p className="text-[11px] text-[#a1a1aa]">
+                    <span>{selected.platformTierLabel}</span>
+                  </p>
+                </div>
+
                 <div className="rounded-xl border border-[#f0f0f2] bg-[#fafafa] px-3.5 py-2.5">
                   <p className="text-[11px] text-[#71717a]"><span>Заявки</span></p>
                   <p className="mt-0.5 text-lg font-semibold tabular-nums text-[#111113]">
@@ -562,6 +586,14 @@ export function SitesQuotaPanel() {
                   </p>
                 </div>
               </div>
+
+              {/* Block 0: STRIKE Credits (SC) */}
+              <UserCreditsSection
+                key={selected.userId}
+                userId={selected.userId}
+                currentBalance={selected.strikeCredits}
+                onBalanceUpdated={handleCreditsUpdated}
+              />
 
               {/* Block 1: Per-user Free Lead Limit */}
               <form onSubmit={handleSaveLimit} className="space-y-3 border-t border-[#f0f0f2] pt-4">

@@ -15,9 +15,9 @@ import {
   RefreshCw,
   Send,
   Settings2,
-  SlidersHorizontal,
   Sparkles,
   Trash2,
+  Users,
 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -41,7 +41,13 @@ import {
 } from "@/lib/support/pure";
 import { cn } from "@/lib/utils";
 
-type AdminTab = "agent" | "settings" | "tickets" | "sites";
+type AdminTab = "agent" | "settings" | "tickets" | "users";
+
+function resolveAdminTabParam(param: string | null): AdminTab | null {
+  if (param === "tickets" || param === "settings" || param === "agent") return param;
+  if (param === "users" || param === "sites") return "users";
+  return null;
+}
 
 type AdminAgentState = {
   id: string;
@@ -114,13 +120,7 @@ export function AdminSupportConsole() {
   const searchParams = useSearchParams();
   const initialTabParam = searchParams.get("tab");
   const initialTicketParam = searchParams.get("ticket");
-  const initialTab: AdminTab =
-    initialTabParam === "tickets" ||
-    initialTabParam === "settings" ||
-    initialTabParam === "agent" ||
-    initialTabParam === "sites"
-      ? initialTabParam
-      : "agent";
+  const initialTab: AdminTab = resolveAdminTabParam(initialTabParam) ?? "agent";
   const routeQueryKey = `${initialTabParam ?? ""}:${initialTicketParam ?? ""}`;
 
   const [syncedRouteKey, setSyncedRouteKey] = useState(routeQueryKey);
@@ -177,13 +177,9 @@ export function AdminSupportConsole() {
 
   if (routeQueryKey !== syncedRouteKey) {
     setSyncedRouteKey(routeQueryKey);
-    if (
-      initialTabParam === "tickets" ||
-      initialTabParam === "settings" ||
-      initialTabParam === "agent" ||
-      initialTabParam === "sites"
-    ) {
-      setTab(initialTabParam);
+    const resolvedTab = resolveAdminTabParam(initialTabParam);
+    if (resolvedTab) {
+      setTab(resolvedTab);
     }
     if (initialTicketParam) {
       setSelectedTicketId(initialTicketParam);
@@ -243,7 +239,7 @@ export function AdminSupportConsole() {
     } catch {
       // ignore transient poll error
     }
-  }, []);
+  }, [setLoadedThreadForId, setThreadMessages, setTickets, setTotalUnread]);
 
   useEffect(() => {
     let active = true;
@@ -751,7 +747,7 @@ export function AdminSupportConsole() {
           </h1>
           <p className="mt-1.5 text-sm text-[#71717a]">
             <span>
-              Управление закрытым системным ИИ-агентом поддержки, его базой знаний, настройками виджета и тикетами.
+              Управление системным ИИ-агентом поддержки, базой знаний, тикетами, пользователями, балансами SC и лимитами.
             </span>
           </p>
         </div>
@@ -838,21 +834,21 @@ export function AdminSupportConsole() {
 
         <button
           type="button"
-          onClick={() => setTab("sites")}
+          onClick={() => setTab("users")}
           className={cn(
             "inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-[13px] font-medium transition-colors",
-            tab === "sites"
+            tab === "users"
               ? "border-[#111113] bg-[#111113] text-[#ffffff]"
               : "border-[#e4e4e7] bg-[#ffffff] text-[#52525b] hover:border-[#d4d4d8] hover:text-[#111113]",
           )}
         >
-          <SlidersHorizontal className="size-4" strokeWidth={1.75} />
-          <span>Квоты сайтов</span>
+          <Users className="size-4" strokeWidth={1.75} />
+          <span>Пользователи</span>
         </button>
       </div>
 
-      {/* TAB 4: SITES QUOTAS & TEMP ACCESS */}
-      {tab === "sites" ? <SitesQuotaPanel /> : null}
+      {/* TAB 4: USERS, SC CREDITS & QUOTAS */}
+      {tab === "users" ? <SitesQuotaPanel /> : null}
 
       {/* TAB 1: AI AGENT & KNOWLEDGE BASE */}
       {tab === "agent" ? (

@@ -1,4 +1,5 @@
 import { FREE_SITES_LEAD_LIMIT, type SitesPlanId } from "@/lib/billing/sites-plans";
+import type { AgentTier } from "@/lib/config/pricing";
 
 export const MAX_ADMIN_FREE_LEAD_LIMIT = 1_000_000;
 export const ADMIN_SITES_PLAN_OPTIONS: readonly SitesPlanId[] = ["free", "starter", "pro", "agency"];
@@ -26,6 +27,9 @@ export type AdminSitesUserSummary = {
   publishedSites: number;
   maxSites: number;
   totalLeads: number;
+  strikeCredits: number;
+  tierAgents: AgentTier;
+  platformTierLabel: string;
   updatedAt: string | null;
 };
 
