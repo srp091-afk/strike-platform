@@ -1,12 +1,25 @@
 ﻿"use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { Loader2 } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import useSWR from "swr";
 
-import { BackToCampaignsLink, CampaignStatusBadge, ForceActivateBadge } from "@/components/outreach/outreach-ui";
+import { saveCampaignSettings } from "@/app/leads/actions";
 import { OutreachMonitor } from "@/components/outreach/outreach-monitor";
 import { OutreachSettings } from "@/components/outreach/outreach-settings";
+import { BackToCampaignsLink, CampaignStatusBadge, ForceActivateBadge } from "@/components/outreach/outreach-ui";
+import { useAdoptDefaultTimeZone, useEffectiveTimeZone } from "@/components/outreach/timezone-field";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toast } from "@/components/ui/toaster";
+import { useI18n } from "@/lib/i18n/locale-provider";
+import {
+  applySavedSnapshotToCampaign,
+  getOutreachSettingsSnapshot,
+  isOutreachSettingsDirty,
+  toCampaignSettingsPayload,
+  type OutreachSettingsSnapshot,
+} from "@/lib/outreach-settings-dirty";
 import type { OutreachAgentOption, OutreachCampaign, OutreachCounts, OutreachLog } from "@/lib/outreach-types";
 import { jsonFetcher } from "@/lib/swr";
 
@@ -32,6 +45,7 @@ function usePageVisible() {
 }
 
 export function OutreachWorkspace({ initial, agents }: { initial: CampaignState; agents: OutreachAgentOption[] }) {
+  const { dict } = useI18n();
   const id = initial.campaign.id;
   const [tab, setTab] = useState<WorkspaceTab>("settings");
   const pageVisible = usePageVisible();
@@ -49,64 +63,187 @@ export function OutreachWorkspace({ initial, agents }: { initial: CampaignState;
   const state = data ?? initial;
   const logsLoading = tab === "monitoring" && state.logsComplete === false && isValidating;
 
+  const effectiveTimeZone = useEffectiveTimeZone(state.campaign.timezone, state.campaign.timezone_is_default);
+  useAdoptDefaultTimeZone(
+    [{ id: state.campaign.id, timezone: state.campaign.timezone, timezone_is_default: state.campaign.timezone_is_default }],
+    () => void mutate(),
+  );
+
+  const savedSnapshot = getOutreachSettingsSnapshot(state.campaign, effectiveTimeZone);
+  const [draftOverride, setDraftOverride] = useState<OutreachSettingsSnapshot | null>(null);
+  const draft = draftOverride ?? savedSnapshot;
+  const isLocked = state.campaign.status === "active";
+  const isDirty = !isLocked && draftOverride !== null && isOutreachSettingsDirty(draftOverride, savedSnapshot);
+  const [isSaving, startSaving] = useTransition();
+
+  function updateDraft(updater: (current: OutreachSettingsSnapshot) => OutreachSettingsSnapshot) {
+    setDraftOverride((prev) => updater(prev ?? savedSnapshot));
+  }
+
+  function handleCancel() {
+    setDraftOverride(null);
+  }
+
+  function handleSave() {
+    if (isLocked || !isDirty || isSaving) return;
+    const snapshotToSave = draft;
+    startSaving(async () => {
+      const result = await saveCampaignSettings(state.campaign.id, toCampaignSettingsPayload(snapshotToSave));
+      if (result.ok) {
+        await mutate(
+          (prev) =>
+            prev
+              ? {
+                  ...prev,
+                  campaign: applySavedSnapshotToCampaign(prev.campaign, snapshotToSave),
+                }
+              : prev,
+          { revalidate: true },
+        );
+        setDraftOverride(null);
+        toast.success(dict.leadsOutreach.settingsSaved);
+      } else {
+        toast.error(result.error);
+      }
+    });
+  }
+
+  function handleContactsImported(mapping: { contact: string; website: string; name: string; social: string }) {
+    setDraftOverride((prev) =>
+      prev
+        ? {
+            ...prev,
+            contact_column: mapping.contact,
+            website_column: mapping.website,
+            name_column: mapping.name,
+            social_column: mapping.social,
+          }
+        : prev,
+    );
+    void mutate();
+  }
+
+  // Предупреждение при закрытии/перезагрузке вкладки с несохранёнными правками.
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isDirty]);
+
+  // Горячая клавиша Ctrl+S / Cmd+S для сохранения настроек.
+  const saveActionRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    saveActionRef.current = handleSave;
+  });
+
+  useEffect(() => {
+    if (tab !== "settings" || isLocked || !isDirty || isSaving) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        saveActionRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [tab, isLocked, isDirty, isSaving]);
+
   return (
-    <div className="mx-auto w-full max-w-7xl min-w-0 px-4 py-8 sm:px-6 sm:py-10">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
-        <BackToCampaignsLink />
-        <span className="hidden h-5 w-px shrink-0 bg-neutral-200/90 sm:inline-block" aria-hidden="true" />
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <h1 className="truncate font-sans text-[22px] font-semibold leading-snug tracking-[-0.015em] text-neutral-900 sm:text-[24px]">
-            {state.campaign.name}
-          </h1>
-          <CampaignStatusBadge
-            status={state.campaign.status}
-            sentToday={state.counts.sent_today}
-            dailyLimit={state.campaign.daily_limit}
-            workTimeStart={state.campaign.work_time_start}
-            workTimeEnd={state.campaign.work_time_end}
-            timezone={state.campaign.timezone}
-            timezoneIsDefault={state.campaign.timezone_is_default}
-          />
-          {state.campaign.force_activate_agent ? <ForceActivateBadge /> : null}
+    <div className="w-full min-w-0">
+      <header className="sticky top-12 z-30 border-b border-neutral-200/80 bg-[#f9fafb]/90 backdrop-blur-md lg:top-0">
+        <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+            <BackToCampaignsLink />
+            <span className="hidden h-5 w-px shrink-0 bg-neutral-200/90 sm:inline-block" aria-hidden="true" />
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              <h1 className="truncate font-sans text-[20px] font-semibold leading-snug tracking-[-0.015em] text-neutral-900 sm:text-[22px]">
+                {state.campaign.name}
+              </h1>
+              <CampaignStatusBadge
+                status={state.campaign.status}
+                sentToday={state.counts.sent_today}
+                dailyLimit={state.campaign.daily_limit}
+                workTimeStart={state.campaign.work_time_start}
+                workTimeEnd={state.campaign.work_time_end}
+                timezone={state.campaign.timezone}
+                timezoneIsDefault={state.campaign.timezone_is_default}
+              />
+              {state.campaign.force_activate_agent ? <ForceActivateBadge /> : null}
+            </div>
+          </div>
+
+          {tab === "settings" ? (
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!isDirty || isSaving || isLocked}
+                onClick={handleCancel}
+                className="disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {dict.common.cancel}
+              </Button>
+              <Button
+                type="button"
+                disabled={!isDirty || isSaving || isLocked}
+                title={isLocked ? dict.leadsOutreach.lockedSaveTooltip : undefined}
+                onClick={handleSave}
+                className="disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isSaving ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+                {isSaving ? dict.common.saving : dict.common.save}
+              </Button>
+            </div>
+          ) : null}
         </div>
       </header>
 
-      <Tabs value={tab} onValueChange={(next) => setTab(next === "monitoring" ? "monitoring" : "settings")} className="mt-7">
-        <TabsList className="inline-flex h-10 w-full max-w-xs rounded-xl border border-neutral-200/80 bg-[#ffffff] p-1 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-          <TabsTrigger
-            value="settings"
-            className="rounded-lg text-[13px] font-medium text-neutral-500 transition-all duration-150 hover:text-neutral-900 data-[state=active]:bg-strike data-[state=active]:text-[#ffffff] data-[state=active]:shadow-[0_1px_2px_rgba(207,2,52,0.2)]"
-          >
-            Настройки
-          </TabsTrigger>
-          <TabsTrigger
-            value="monitoring"
-            className="rounded-lg text-[13px] font-medium text-neutral-500 transition-all duration-150 hover:text-neutral-900 data-[state=active]:bg-strike data-[state=active]:text-[#ffffff] data-[state=active]:shadow-[0_1px_2px_rgba(207,2,52,0.2)]"
-          >
-            Мониторинг
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="settings">
-          <OutreachSettings
-            key={state.campaign.id}
-            campaign={state.campaign}
-            total={state.counts.total}
-            logs={state.logs}
-            agents={agents}
-            onChanged={() => void mutate()}
-          />
-        </TabsContent>
-        <TabsContent value="monitoring">
-          <OutreachMonitor
-            campaign={state.campaign}
-            logs={state.logs}
-            logsLoading={logsLoading}
-            counts={state.counts}
-            nextDispatchAt={state.nextDispatchAt}
-            onChanged={() => void mutate()}
-          />
-        </TabsContent>
-      </Tabs>
+      <div className="mx-auto w-full max-w-7xl min-w-0 px-4 pt-6 pb-8 sm:px-6 sm:pb-10">
+        <Tabs value={tab} onValueChange={(next) => setTab(next === "monitoring" ? "monitoring" : "settings")}>
+          <TabsList className="inline-flex h-10 w-full max-w-xs rounded-xl border border-neutral-200/80 bg-[#ffffff] p-1 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+            <TabsTrigger
+              value="settings"
+              className="rounded-lg text-[13px] font-medium text-neutral-500 transition-all duration-150 hover:text-neutral-900 data-[state=active]:bg-strike data-[state=active]:text-[#ffffff] data-[state=active]:shadow-[0_1px_2px_rgba(207,2,52,0.2)]"
+            >
+              Настройки
+            </TabsTrigger>
+            <TabsTrigger
+              value="monitoring"
+              className="rounded-lg text-[13px] font-medium text-neutral-500 transition-all duration-150 hover:text-neutral-900 data-[state=active]:bg-strike data-[state=active]:text-[#ffffff] data-[state=active]:shadow-[0_1px_2px_rgba(207,2,52,0.2)]"
+            >
+              Мониторинг
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="settings">
+            <OutreachSettings
+              key={state.campaign.id}
+              campaign={state.campaign}
+              draft={draft}
+              onChangeDraft={updateDraft}
+              locked={isLocked}
+              total={state.counts.total}
+              logs={state.logs}
+              agents={agents}
+              onImported={handleContactsImported}
+              onChanged={() => void mutate()}
+            />
+          </TabsContent>
+          <TabsContent value="monitoring">
+            <OutreachMonitor
+              campaign={state.campaign}
+              logs={state.logs}
+              logsLoading={logsLoading}
+              counts={state.counts}
+              nextDispatchAt={state.nextDispatchAt}
+              onChanged={() => void mutate()}
+            />
+          </TabsContent>
+        </Tabs>
+      </div>
     </div>
   );
 }

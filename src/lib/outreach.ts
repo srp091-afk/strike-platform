@@ -7,6 +7,7 @@ import { getEffectiveUserId } from "@/lib/account-context";
 import { isEvolutionInstance } from "@/lib/evolution-api";
 import { cancelCampaignQueue, enqueueAt } from "@/lib/outreach-queue";
 import { buildDuplicateCampaignPayload } from "@/lib/outreach-reactivation";
+import { validateForceActivateCampaignEdit } from "@/lib/outreach-settings-dirty";
 import { nextWindowStart, normalizeSchedule, planSendDelays, queueNeedsReplan, zonedDayStart } from "@/lib/outreach-schedule";
 import {
   computeRemainingToday,
@@ -352,7 +353,7 @@ export async function getCampaign(userId: string, id: string): Promise<OutreachC
 }
 
 /**
- * Обновляет флаг force_activate_agent в любом статусе кампании (черновик, пауза, активна, завершена).
+ * Обновляет флаг force_activate_agent (только для неактивных кампаний — при status === "active" возвращает 409).
  * Безопасно обрабатывает случай, когда миграция ещё не применена к БД.
  */
 export async function updateCampaignForceActivateAgent(
@@ -362,6 +363,8 @@ export async function updateCampaignForceActivateAgent(
 ): Promise<{ ok: true; force_activate_agent: boolean } | { ok: false; error: string; status?: number }> {
   const campaign = await getCampaign(userId, id);
   if (!campaign) return { ok: false, error: "Кампания не найдена.", status: 404 };
+  const allowed = validateForceActivateCampaignEdit(campaign.status);
+  if (!allowed.ok) return allowed;
 
   const supabase = createSupabaseAdminClient();
   const { error } = await supabase

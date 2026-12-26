@@ -4,18 +4,19 @@ import { AlertTriangle, Briefcase, FileSpreadsheet, Info, Loader2, MessageSquare
 import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
 
-import { generateOutreachInstruction, importContacts, saveCampaignSettings } from "@/app/leads/actions";
+import { generateOutreachInstruction, importContacts } from "@/app/leads/actions";
 import { OutreachChatsPicker } from "@/components/outreach/outreach-chats-picker";
 import { OutreachCrmPicker } from "@/components/outreach/outreach-crm-picker";
 import { OutreachSheetsSection } from "@/components/outreach/outreach-sheets-section";
 import { cardClass, fieldClass } from "@/components/outreach/outreach-ui";
-import { TimeZoneField, useAdoptDefaultTimeZone, useEffectiveTimeZone } from "@/components/outreach/timezone-field";
+import { TimeZoneField } from "@/components/outreach/timezone-field";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select-field";
 import { toast } from "@/components/ui/toaster";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import type { AudienceSourceTab } from "@/lib/outreach-audience-core";
+import type { OutreachSettingsSnapshot } from "@/lib/outreach-settings-dirty";
 import {
   DEFAULT_GOOGLE_SHEETS_CONFIG,
   OUTREACH_CHANNELS,
@@ -24,10 +25,7 @@ import {
   type GoogleSheetsSyncConfig,
   type OutreachAgentOption,
   type OutreachCampaign,
-  type OutreachChannel,
-  type OutreachDelayMode,
   type OutreachLog,
-  type OutreachMessageType,
 } from "@/lib/outreach-types";
 
 const CHUNK = 500;
@@ -121,58 +119,60 @@ function guessByContent(parsed: ParsedFile, test: (value: string) => boolean) {
 
 export function OutreachSettings({
   campaign,
+  draft,
+  onChangeDraft,
+  locked,
   total,
   logs,
   agents,
+  onImported,
   onChanged,
 }: {
   campaign: OutreachCampaign;
+  draft: OutreachSettingsSnapshot;
+  onChangeDraft: (updater: (current: OutreachSettingsSnapshot) => OutreachSettingsSnapshot) => void;
+  locked: boolean;
   total: number;
   logs: OutreachLog[];
   agents: OutreachAgentOption[];
+  onImported: (mapping: { contact: string; website: string; name: string; social: string }) => void;
   onChanged: () => void;
 }) {
   const { dict } = useI18n();
   const audience = dict.leadsAudience;
   const outreachDict = dict.leadsOutreach;
   const [sourceTab, setSourceTab] = useState<AudienceSourceTab>("file");
-  const [name, setName] = useState(campaign.name);
-  const [agentId, setAgentId] = useState(campaign.agent_id ?? "");
-  const [channel, setChannel] = useState<OutreachChannel | null>(campaign.channel_type);
-  const [forceActivateAgent, setForceActivateAgent] = useState(campaign.force_activate_agent === true);
-  const [savingForceActivate, setSavingForceActivate] = useState(false);
-  const [prompt, setPrompt] = useState(campaign.outreach_prompt);
-  const [minDelay, setMinDelay] = useState(String(campaign.min_delay_minutes));
-  const [maxDelay, setMaxDelay] = useState(String(campaign.max_delay_minutes));
-  const [dailyLimit, setDailyLimit] = useState(String(campaign.daily_limit));
-  const [webhook, setWebhook] = useState(campaign.webhook_url ?? "");
-  const [contactColumn, setContactColumn] = useState(campaign.contact_column ?? "");
-  const [websiteColumn, setWebsiteColumn] = useState(campaign.website_column ?? "");
-  const [nameColumn, setNameColumn] = useState(campaign.name_column ?? "");
-  const [socialColumn, setSocialColumn] = useState(campaign.social_column ?? "");
-  const [messageType, setMessageType] = useState<OutreachMessageType>(campaign.message_type);
-  const [fixedMessage, setFixedMessage] = useState(campaign.fixed_message);
-  const [fallbackMessage, setFallbackMessage] = useState(campaign.fallback_message);
-  const [language, setLanguage] = useState(campaign.language);
   const [generating, startGenerating] = useTransition();
-  const [delayMode, setDelayMode] = useState<OutreachDelayMode>(campaign.delay_mode);
-  const [fixedDelay, setFixedDelay] = useState(String(campaign.fixed_delay_minutes));
-  const [workStart, setWorkStart] = useState(campaign.work_time_start || "09:00");
-  const [workEnd, setWorkEnd] = useState(campaign.work_time_end || "18:00");
   const [sheetsConfig, setSheetsConfig] = useState<GoogleSheetsSyncConfig>(
     () => campaign.google_sheets_config ?? DEFAULT_GOOGLE_SHEETS_CONFIG,
   );
-  const effectiveTimeZone = useEffectiveTimeZone(campaign.timezone, campaign.timezone_is_default);
-  const [pickedTimeZone, setPickedTimeZone] = useState<string | null>(null);
-  const timezone = pickedTimeZone ?? effectiveTimeZone;
-  useAdoptDefaultTimeZone(
-    [{ id: campaign.id, timezone: campaign.timezone, timezone_is_default: campaign.timezone_is_default }],
-    onChanged,
-  );
   const fixedRef = useRef<HTMLTextAreaElement>(null);
-  const [saving, startSaving] = useTransition();
 
-  const locked = campaign.status === "active";
+  const {
+    name,
+    agent_id: agentId,
+    channel_type: channel,
+    force_activate_agent: forceActivateAgent,
+    outreach_prompt: prompt,
+    min_delay_minutes: minDelay,
+    max_delay_minutes: maxDelay,
+    daily_limit: dailyLimit,
+    webhook_url: webhook,
+    contact_column: contactColumn,
+    website_column: websiteColumn,
+    name_column: nameColumn,
+    social_column: socialColumn,
+    message_type: messageType,
+    fixed_message: fixedMessage,
+    fallback_message: fallbackMessage,
+    language,
+    delay_mode: delayMode,
+    fixed_delay_minutes: fixedDelay,
+    work_time_start: workStart,
+    work_time_end: workEnd,
+    timezone,
+  } = draft;
+
   const selectedAgent = agents.find((agent) => agent.id === agentId) ?? null;
   const activeChannelLabel = channel ? OUTREACH_CHANNELS.find((item) => item.value === channel)?.label : null;
   const activeAccount = channel && selectedAgent ? selectedAgent.accounts[channel] : null;
@@ -191,85 +191,23 @@ export function OutreachSettings({
   );
 
   function chooseAgent(id: string) {
-    setAgentId(id);
     const next = agents.find((agent) => agent.id === id);
     // Канал сбрасывается, если у нового агента он не активен: 1 кампания = строго 1 канал.
-    setChannel((current) => (next && current && next.channels.includes(current) ? current : (next?.channels[0] ?? null)));
-  }
-
-  async function toggleForceActivate() {
-    if (savingForceActivate) return;
-    const previous = forceActivateAgent;
-    const next = !previous;
-    setForceActivateAgent(next);
-    setSavingForceActivate(true);
-    try {
-      const response = await fetch(`/api/leads/${campaign.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ force_activate_agent: next }),
-      });
-      const payload = (await response.json().catch(() => ({}))) as {
-        ok?: boolean;
-        force_activate_agent?: boolean;
-        error?: string;
-      };
-      if (!response.ok || !payload.ok) {
-        setForceActivateAgent(previous);
-        toast.error(payload.error ?? outreachDict.forceActivateSaveError);
-        return;
-      }
-      setForceActivateAgent(payload.force_activate_agent === true);
-      toast.success(
-        payload.force_activate_agent ? outreachDict.forceActivateSavedOn : outreachDict.forceActivateSavedOff,
-      );
-      onChanged();
-    } catch {
-      setForceActivateAgent(previous);
-      toast.error(outreachDict.forceActivateSaveError);
-    } finally {
-      setSavingForceActivate(false);
-    }
-  }
-
-  function save() {
-    startSaving(async () => {
-      const result = await saveCampaignSettings(campaign.id, {
-        name,
-        agent_id: agentId || null,
-        channel_type: channel,
-        outreach_prompt: prompt,
-        min_delay_minutes: Number(minDelay),
-        max_delay_minutes: Number(maxDelay),
-        daily_limit: Number(dailyLimit),
-        contact_column: contactColumn || null,
-        website_column: websiteColumn || null,
-        name_column: nameColumn || null,
-        social_column: socialColumn || null,
-        message_type: messageType,
-        fixed_message: fixedMessage,
-        fallback_message: fallbackMessage,
-        language,
-        delay_mode: delayMode,
-        fixed_delay_minutes: Number(fixedDelay),
-        webhook_url: webhook || null,
-        work_time_start: workStart,
-        work_time_end: workEnd,
-        timezone,
-        google_sheets_config: sheetsConfig,
-        force_activate_agent: forceActivateAgent,
-      });
-      if (result.ok) toast.success("Настройки кампании сохранены");
-      else toast.error(result.error);
-      onChanged();
-    });
+    onChangeDraft((current) => ({
+      ...current,
+      agent_id: id,
+      channel_type:
+        next && current.channel_type && next.channels.includes(current.channel_type)
+          ? current.channel_type
+          : (next?.channels[0] ?? null),
+    }));
   }
 
   function generateInstruction() {
     startGenerating(async () => {
       const result = await generateOutreachInstruction(agentId);
       if (result.ok) {
-        setPrompt(result.instruction);
+        onChangeDraft((current) => ({ ...current, outreach_prompt: result.instruction }));
         toast.success("Инструкция сгенерирована");
       } else {
         toast.error(result.error);
@@ -280,10 +218,15 @@ export function OutreachSettings({
   function insertVariable(variable: string) {
     const area = fixedRef.current;
     const token = `{{${variable}}}`;
-    if (!area) return setFixedMessage((current) => current + token);
+    if (!area) {
+      return onChangeDraft((current) => ({ ...current, fixed_message: current.fixed_message + token }));
+    }
     const start = area.selectionStart ?? fixedMessage.length;
     const end = area.selectionEnd ?? fixedMessage.length;
-    setFixedMessage(fixedMessage.slice(0, start) + token + fixedMessage.slice(end));
+    onChangeDraft((current) => ({
+      ...current,
+      fixed_message: current.fixed_message.slice(0, start) + token + current.fixed_message.slice(end),
+    }));
     requestAnimationFrame(() => {
       area.focus();
       area.setSelectionRange(start + token.length, start + token.length);
@@ -296,7 +239,13 @@ export function OutreachSettings({
     <div className="grid gap-6">
       <section className={cardClass}>
         <FieldLabel>Название кампании</FieldLabel>
-        <input className={fieldClass} value={name} maxLength={120} disabled={locked} onChange={(event) => setName(event.target.value)} />
+        <input
+          className={fieldClass}
+          value={name}
+          maxLength={120}
+          disabled={locked}
+          onChange={(event) => onChangeDraft((current) => ({ ...current, name: event.target.value }))}
+        />
       </section>
 
       <section className={cardClass}>
@@ -359,17 +308,11 @@ export function OutreachSettings({
           nameColumn={nameColumn}
           socialColumn={socialColumn}
           columnOptions={columnOptions}
-          onContactColumn={setContactColumn}
-          onWebsiteColumn={setWebsiteColumn}
-          onNameColumn={setNameColumn}
-          onSocialColumn={setSocialColumn}
-          onImported={(mapping) => {
-            setContactColumn(mapping.contact);
-            setWebsiteColumn(mapping.website);
-            setNameColumn(mapping.name);
-            setSocialColumn(mapping.social);
-            onChanged();
-          }}
+          onContactColumn={(value) => onChangeDraft((current) => ({ ...current, contact_column: value }))}
+          onWebsiteColumn={(value) => onChangeDraft((current) => ({ ...current, website_column: value }))}
+          onNameColumn={(value) => onChangeDraft((current) => ({ ...current, name_column: value }))}
+          onSocialColumn={(value) => onChangeDraft((current) => ({ ...current, social_column: value }))}
+          onImported={onImported}
         />
       </section>
 
@@ -416,7 +359,7 @@ export function OutreachSettings({
                           role="radio"
                           aria-checked={selected}
                           disabled={locked}
-                          onClick={() => setChannel(item.value)}
+                          onClick={() => onChangeDraft((current) => ({ ...current, channel_type: item.value }))}
                           className={`rounded-xl border px-4 py-2.5 text-sm font-medium transition-all duration-150 disabled:opacity-50 ${
                             selected ? "border-strike/45 bg-rose-50/70 text-[#a30128]" : "border-neutral-200/80 bg-[#ffffff] text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
                           }`}
@@ -448,27 +391,28 @@ export function OutreachSettings({
               </div>
             )}
 
-            <div className="flex items-start justify-between gap-4 rounded-xl border border-neutral-200/80 bg-neutral-50/60 p-4">
+            <div
+              className={`flex items-start justify-between gap-4 rounded-xl border border-neutral-200/80 bg-neutral-50/60 p-4 transition-opacity ${
+                locked ? "opacity-65" : ""
+              }`}
+            >
               <div className="min-w-0">
                 <p className="text-sm font-medium leading-snug text-neutral-900">{outreachDict.forceActivateTitle}</p>
                 <p className="mt-1 text-xs leading-5 text-neutral-500">{outreachDict.forceActivateDescription}</p>
-                {savingForceActivate ? (
-                  <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-neutral-600">
-                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                    <span>{outreachDict.forceActivateSaving}</span>
-                  </p>
-                ) : locked ? (
-                  <p className="mt-2 text-xs text-neutral-500">{outreachDict.forceActivateActiveHint}</p>
-                ) : null}
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={forceActivateAgent}
                 aria-label={outreachDict.forceActivateTitle}
-                disabled={savingForceActivate}
-                onClick={() => void toggleForceActivate()}
-                className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-strike/40 focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60 ${
+                disabled={locked}
+                onClick={() =>
+                  onChangeDraft((current) => ({
+                    ...current,
+                    force_activate_agent: !current.force_activate_agent,
+                  }))
+                }
+                className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-strike/40 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 ${
                   forceActivateAgent ? "bg-strike" : "bg-neutral-300"
                 }`}
               >
@@ -501,7 +445,7 @@ export function OutreachSettings({
               role="radio"
               aria-checked={messageType === value}
               disabled={locked}
-              onClick={() => setMessageType(value)}
+              onClick={() => onChangeDraft((current) => ({ ...current, message_type: value }))}
               className={`rounded-lg px-4 py-1.5 text-[13px] font-medium transition-colors disabled:opacity-50 ${
                 messageType === value ? "bg-[#ffffff] text-strike shadow-xs ring-1 ring-neutral-200/80" : "text-neutral-500 hover:text-neutral-900"
               }`}
@@ -515,7 +459,13 @@ export function OutreachSettings({
             <p className="mb-3 text-sm leading-6 text-neutral-500">
               Логика только для стартового касания. Например: «Проанализируй сайт, найди главную услугу, составь короткий оффер на 1 абзац и спроси, берут ли они новые объекты». Текст пишет модель выбранного агента.
             </p>
-            <Textarea value={prompt} disabled={locked} maxLength={6000} onChange={(event) => setPrompt(event.target.value)} placeholder="Что должно быть в первом сообщении?" />
+            <Textarea
+              value={prompt}
+              disabled={locked}
+              maxLength={6000}
+              onChange={(event) => onChangeDraft((current) => ({ ...current, outreach_prompt: event.target.value }))}
+              placeholder="Что должно быть в первом сообщении?"
+            />
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -535,7 +485,7 @@ export function OutreachSettings({
                 value={fallbackMessage}
                 disabled={locked}
                 maxLength={4000}
-                onChange={(event) => setFallbackMessage(event.target.value)}
+                onChange={(event) => onChangeDraft((current) => ({ ...current, fallback_message: event.target.value }))}
                 placeholder="Здравствуйте, {{Имя}}! Подскажите, вы сейчас берёте новые проекты?"
               />
               <p className="mt-2 text-xs leading-5 text-neutral-500">
@@ -547,7 +497,7 @@ export function OutreachSettings({
               <SelectField
                 value={language}
                 disabled={locked}
-                onChange={setLanguage}
+                onChange={(value) => onChangeDraft((current) => ({ ...current, language: value }))}
                 options={(OUTREACH_LANGUAGES.includes(language as never) ? [...OUTREACH_LANGUAGES] : [language, ...OUTREACH_LANGUAGES]).map((item) => ({ value: item, label: item }))}
               />
             </div>
@@ -562,7 +512,7 @@ export function OutreachSettings({
               value={fixedMessage}
               disabled={locked}
               maxLength={4000}
-              onChange={(event) => setFixedMessage(event.target.value)}
+              onChange={(event) => onChangeDraft((current) => ({ ...current, fixed_message: event.target.value }))}
               placeholder="Здравствуйте, {{Имя}}! Увидел ваш сайт {{Сайт}} и хочу предложить…"
             />
             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -601,7 +551,7 @@ export function OutreachSettings({
                   role="radio"
                   aria-checked={delayMode === value}
                   disabled={locked}
-                  onClick={() => setDelayMode(value)}
+                  onClick={() => onChangeDraft((current) => ({ ...current, delay_mode: value }))}
                   className={`rounded-lg px-4 py-1.5 text-[13px] font-medium transition-colors disabled:opacity-50 ${
                     delayMode === value ? "bg-[#ffffff] text-strike shadow-xs ring-1 ring-neutral-200/80" : "text-neutral-500 hover:text-neutral-900"
                   }`}
@@ -616,28 +566,67 @@ export function OutreachSettings({
               <>
                 <label>
                   <FieldLabel>Пауза от (мин)</FieldLabel>
-                  <input className={`${fieldClass} tabular-nums`} type="number" min={0} max={1440} value={minDelay} disabled={locked} onChange={(event) => setMinDelay(event.target.value)} />
+                  <input
+                    className={`${fieldClass} tabular-nums`}
+                    type="number"
+                    min={0}
+                    max={1440}
+                    value={minDelay}
+                    disabled={locked}
+                    onChange={(event) => onChangeDraft((current) => ({ ...current, min_delay_minutes: event.target.value }))}
+                  />
                 </label>
                 <label>
                   <FieldLabel>Пауза до (мин)</FieldLabel>
-                  <input className={`${fieldClass} tabular-nums`} type="number" min={0} max={1440} value={maxDelay} disabled={locked} onChange={(event) => setMaxDelay(event.target.value)} />
+                  <input
+                    className={`${fieldClass} tabular-nums`}
+                    type="number"
+                    min={0}
+                    max={1440}
+                    value={maxDelay}
+                    disabled={locked}
+                    onChange={(event) => onChangeDraft((current) => ({ ...current, max_delay_minutes: event.target.value }))}
+                  />
                 </label>
               </>
             ) : (
               <label>
                 <FieldLabel>Пауза (мин), точно</FieldLabel>
-                <input className={`${fieldClass} tabular-nums`} type="number" min={0} max={1440} value={fixedDelay} disabled={locked} onChange={(event) => setFixedDelay(event.target.value)} />
+                <input
+                  className={`${fieldClass} tabular-nums`}
+                  type="number"
+                  min={0}
+                  max={1440}
+                  value={fixedDelay}
+                  disabled={locked}
+                  onChange={(event) => onChangeDraft((current) => ({ ...current, fixed_delay_minutes: event.target.value }))}
+                />
               </label>
             )}
             <label>
               <FieldLabel>Суточный лимит</FieldLabel>
-              <input className={`${fieldClass} tabular-nums`} type="number" min={1} max={5000} value={dailyLimit} disabled={locked} onChange={(event) => setDailyLimit(event.target.value)} />
+              <input
+                className={`${fieldClass} tabular-nums`}
+                type="number"
+                min={1}
+                max={5000}
+                value={dailyLimit}
+                disabled={locked}
+                onChange={(event) => onChangeDraft((current) => ({ ...current, daily_limit: event.target.value }))}
+              />
             </label>
           </div>
         </div>
         <label className="mt-4 block">
           <FieldLabel>Вебхук (Make.com, опционально)</FieldLabel>
-          <input className={fieldClass} type="url" placeholder="https://hook.eu1.make.com/..." value={webhook} disabled={locked} onChange={(event) => setWebhook(event.target.value)} />
+          <input
+            className={fieldClass}
+            type="url"
+            placeholder="https://hook.eu1.make.com/..."
+            value={webhook}
+            disabled={locked}
+            onChange={(event) => onChangeDraft((current) => ({ ...current, webhook_url: event.target.value }))}
+          />
           <span className="mt-1.5 block text-xs text-neutral-500">STRIKE отправит сюда телефон, статус и текст после каждой отправки.</span>
         </label>
       </section>
@@ -651,15 +640,33 @@ export function OutreachSettings({
         <div className="grid gap-4 sm:grid-cols-3">
           <label>
             <FieldLabel>Время начала</FieldLabel>
-            <input className={`${fieldClass} tabular-nums`} type="time" step={60} value={workStart} disabled={locked} onChange={(event) => setWorkStart(event.target.value)} />
+            <input
+              className={`${fieldClass} tabular-nums`}
+              type="time"
+              step={60}
+              value={workStart}
+              disabled={locked}
+              onChange={(event) => onChangeDraft((current) => ({ ...current, work_time_start: event.target.value }))}
+            />
           </label>
           <label>
             <FieldLabel>Время окончания</FieldLabel>
-            <input className={`${fieldClass} tabular-nums`} type="time" step={60} value={workEnd} disabled={locked} onChange={(event) => setWorkEnd(event.target.value)} />
+            <input
+              className={`${fieldClass} tabular-nums`}
+              type="time"
+              step={60}
+              value={workEnd}
+              disabled={locked}
+              onChange={(event) => onChangeDraft((current) => ({ ...current, work_time_end: event.target.value }))}
+            />
           </label>
           <div>
             <FieldLabel>Часовой пояс</FieldLabel>
-            <TimeZoneField value={timezone} disabled={locked} onChange={setPickedTimeZone} />
+            <TimeZoneField
+              value={timezone}
+              disabled={locked}
+              onChange={(value) => onChangeDraft((current) => ({ ...current, timezone: value }))}
+            />
           </div>
         </div>
         {workStart > workEnd ? (
@@ -676,18 +683,6 @@ export function OutreachSettings({
         suggestedSenderLabel={suggestedSenderLabel}
         onSaved={onChanged}
       />
-
-      <div className="flex flex-wrap items-center justify-end gap-3">
-        {locked ? <p className="text-sm text-neutral-500">Кампания в работе: чтобы изменить настройки, поставьте её на паузу.</p> : null}
-        <Button
-          type="button"
-          disabled={saving || locked}
-          className="h-10 rounded-xl border border-strike bg-strike px-5 font-sans text-[13px] font-semibold tracking-normal text-[#ffffff] shadow-[0_1px_2px_rgba(207,2,52,0.22)] transition-all duration-150 hover:border-[#b5022d] hover:bg-[#b5022d] hover:shadow-[0_2px_6px_rgba(207,2,52,0.26)] active:scale-[0.98]"
-          onClick={save}
-        >
-          {saving ? "Сохраняем..." : "Сохранить настройки"}
-        </Button>
-      </div>
     </div>
   );
 }

@@ -10,7 +10,6 @@ import {
   getCampaign,
   listAgentOptions,
   replanCampaignQueue,
-  updateCampaignForceActivateAgent,
 } from "@/lib/outreach";
 import { cancelCampaignQueue, outreachQueueConfigured } from "@/lib/outreach-queue";
 import { isAutomaticTimeZone, readTimeZone, readWorkTime } from "@/lib/outreach-schedule";
@@ -351,17 +350,6 @@ export async function saveCampaignGoogleSheets(
   revalidatePath("/leads");
   revalidatePath(`/leads/${id}`);
   return { ok: true, message: "Настройки Google Таблицы сохранены" };
-}
-
-/** Переключает флаг force_activate_agent — работает в черновике, на паузе и во время активной рассылки. */
-export async function saveCampaignForceActivateAgent(id: string, enabled: boolean): Promise<Result> {
-  const auth = await leadsUser();
-  if (!auth.ok) return auth;
-  const result = await updateCampaignForceActivateAgent(auth.userId, id, enabled === true);
-  if (!result.ok) return fail(result.error);
-  revalidatePath("/leads");
-  revalidatePath(`/leads/${id}`);
-  return { ok: true };
 }
 
 export type ImportChunk = {
