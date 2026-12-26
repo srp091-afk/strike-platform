@@ -75,6 +75,8 @@ export const ru = {
       teams: "Команды",
       clients: "Клиенты",
       signOut: "Выйти",
+      switching: "Переключаем кабинет…",
+      switchError: "Не удалось переключить кабинет.",
     },
     notices: {
       title: "Уведомления",
@@ -97,6 +99,13 @@ export const ru = {
       security: "Безопасность",
       notifications: "Уведомления",
       access: "Доступы",
+    },
+    delegatedBanner: {
+      title: "Открыт кабинет клиента: {clientEmail}",
+      description:
+        "Настройки профиля, безопасности и личных уведомлений на этой странице относятся к вашему личному аккаунту ({ownEmail}).",
+      returnButton: "Вернуться в мой аккаунт",
+      returning: "Переключаем…",
     },
     language: {
       title: "Язык интерфейса",
@@ -192,6 +201,11 @@ export const ru = {
       accountFound: "Аккаунт найден",
       accountPending: "Войдёт, когда зарегистрируется",
       revoke: "Отозвать",
+      delegatedTitle: "Управление доступами недоступно в кабинете клиента",
+      delegatedDescription:
+        "Вы сейчас находитесь в кабинете {clientEmail} по выданному доступу. Выдавать и отзывать доступ к этому кабинету может только его владелец.",
+      switchToOwnButton: "Переключиться в мой аккаунт",
+      errDelegatedForbidden: "Управление доступами недоступно в кабинете клиента.",
     },
   },
   chats: {

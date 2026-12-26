@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
+import { getWorkspaceContext } from "@/lib/account-context";
 import { getAuthenticatedUserId, type NotificationSettings } from "@/lib/auth-user";
 import { getDictionary, type AppDictionary } from "@/lib/i18n";
 import { getServerLocale } from "@/lib/i18n/server";
@@ -94,6 +95,13 @@ export async function updatePassword(_prev: NoticeState, formData: FormData): Pr
   if (password !== confirm) return { ...savedNotice, error: dict.settings.security.errPasswordMismatch };
 
   try {
+    const ctx = await getWorkspaceContext();
+    if (ctx.sessionUserId !== ctx.effectiveUserId) {
+      return {
+        ...savedNotice,
+        error: dict.settings.security.delegatedTitle,
+      };
+    }
     const session = await signedInClient();
     if (!session) return { ...savedNotice, error: dict.common.authRequired };
     const { error } = await session.supabase.auth.updateUser({ password });

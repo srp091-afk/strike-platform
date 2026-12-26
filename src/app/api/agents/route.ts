@@ -17,7 +17,7 @@ export async function GET(request: Request) {
       const agents = await listChatAgents();
       return Response.json(
         { agents },
-        { headers: { "Cache-Control": "private, max-age=15, stale-while-revalidate=60" } },
+        { headers: { "Cache-Control": "private, no-store" } },
       );
     }
 
@@ -44,7 +44,7 @@ export async function GET(request: Request) {
           maxWebPages: access.limits.maxWebPages,
         },
       },
-      { headers: { "Cache-Control": "private, max-age=10, stale-while-revalidate=30" } },
+      { headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (error) {
     return Response.json(

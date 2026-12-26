@@ -1,49 +1,162 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { Loader2, Lock } from "lucide-react";
+import { useState } from "react";
 
-import { grantAccess, revokeAccess, type DelegationRow } from "@/app/settings/access-actions";
+import type { DelegationRow } from "@/app/settings/access-actions";
 import { Button } from "@/components/ui/button";
+import { performWorkspaceSwitch } from "@/lib/account-switch";
 import { useI18n } from "@/lib/i18n/locale-provider";
 
 const fieldClass =
   "h-11 w-full rounded-xl border border-zinc-800 bg-black px-3 text-sm text-white outline-none transition-colors placeholder:text-zinc-600 focus:border-white";
 
-export function AccessPanel({ initialRows, loadError }: { initialRows: DelegationRow[]; loadError: string | null }) {
+export function AccessPanel({
+  initialRows,
+  loadError,
+  isDelegated = false,
+  clientEmail = "",
+  ownAccountId = "",
+  isSeatOnly = false,
+}: {
+  initialRows: DelegationRow[];
+  loadError: string | null;
+  isDelegated?: boolean;
+  clientEmail?: string;
+  ownAccountId?: string;
+  isSeatOnly?: boolean;
+}) {
   const { t } = useI18n();
-  const router = useRouter();
   const [rows, setRows] = useState(initialRows);
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState<string | null>(loadError);
   const [saved, setSaved] = useState(false);
-  const [pending, startTransition] = useTransition();
+  const [pending, setPending] = useState(false);
+  const [switchingOwn, setSwitchingOwn] = useState(false);
 
-  function grant() {
+  async function switchToOwnAccount() {
+    if (switchingOwn || !ownAccountId) return;
+    setMessage(null);
+    setSwitchingOwn(true);
+    const result = await performWorkspaceSwitch(ownAccountId, {
+      targetIsDelegated: false,
+      targetPath: "/settings",
+    });
+    if (!result.ok) {
+      setMessage(result.error || t("shell.account.switchError"));
+      setSwitchingOwn(false);
+    }
+  }
+
+  if (isDelegated) {
+    return (
+      <div className="max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-sm">
+        <div className="flex items-start gap-3.5">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-zinc-800 bg-black text-zinc-400">
+            <Lock className="size-4" strokeWidth={2} />
+          </span>
+          <div className="min-w-0 space-y-2">
+            <p className="text-sm font-semibold text-white">
+              <span>{t("settings.access.delegatedTitle")}</span>
+            </p>
+            <p className="text-sm leading-6 text-zinc-400">
+              <span>{t("settings.access.delegatedDescription", { clientEmail: clientEmail || "—" })}</span>
+            </p>
+            {message ? (
+              <p className="text-xs text-red-400">
+                <span>{message}</span>
+              </p>
+            ) : null}
+            {!isSeatOnly && ownAccountId ? (
+              <div className="pt-2">
+                <Button
+                  type="button"
+                  disabled={switchingOwn}
+                  onClick={() => void switchToOwnAccount()}
+                >
+                  {switchingOwn ? <Loader2 className="size-4 animate-spin" /> : null}
+                  <span>
+                    {switchingOwn
+                      ? t("settings.delegatedBanner.returning")
+                      : t("settings.access.switchToOwnButton")}
+                  </span>
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  async function grant() {
+    if (pending) return;
     setMessage(null);
     setSaved(false);
-    startTransition(async () => {
-      const result = await grantAccess(email);
-      if (!result.ok) {
-        setMessage(result.error);
+    setPending(true);
+    try {
+      const response = await fetch("/api/settings/access", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        code?: string;
+        row?: DelegationRow;
+      } | null;
+      if (!response.ok || !payload?.ok) {
+        setMessage(
+          payload?.code === "DELEGATED_ACCESS_MANAGEMENT_FORBIDDEN"
+            ? t("settings.access.errDelegatedForbidden")
+            : payload?.error || t("settings.access.errDelegatedForbidden"),
+        );
         return;
+      }
+      if (payload.row) {
+        setRows((current) => [payload.row!, ...current.filter((item) => item.id !== payload.row!.id)]);
       }
       setEmail("");
       setSaved(true);
-      router.refresh();
-    });
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : t("settings.access.errDelegatedForbidden"));
+    } finally {
+      setPending(false);
+    }
   }
 
-  function revoke(id: string) {
+  async function revoke(id: string) {
+    if (pending) return;
     setMessage(null);
-    startTransition(async () => {
-      const result = await revokeAccess(id);
-      if (!result.ok) {
-        setMessage(result.error);
+    setPending(true);
+    try {
+      const response = await fetch(`/api/settings/access?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+        code?: string;
+      } | null;
+      if (!response.ok || !payload?.ok) {
+        setMessage(
+          payload?.code === "DELEGATED_ACCESS_MANAGEMENT_FORBIDDEN"
+            ? t("settings.access.errDelegatedForbidden")
+            : payload?.error || t("settings.access.errDelegatedForbidden"),
+        );
         return;
       }
       setRows((current) => current.filter((row) => row.id !== id));
-    });
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : t("settings.access.errDelegatedForbidden"));
+    } finally {
+      setPending(false);
+    }
   }
 
   return (
@@ -67,10 +180,10 @@ export function AccessPanel({ initialRows, loadError }: { initialRows: Delegatio
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;
             event.preventDefault();
-            if (!pending) grant();
+            if (!pending) void grant();
           }}
         />
-        <Button type="button" disabled={pending} onClick={grant} className="shrink-0">
+        <Button type="button" disabled={pending} onClick={() => void grant()} className="shrink-0">
           <span>{pending ? t("settings.access.saving") : t("settings.access.grantButton")}</span>
         </Button>
       </div>
@@ -89,7 +202,7 @@ export function AccessPanel({ initialRows, loadError }: { initialRows: Delegatio
             <button
               type="button"
               disabled={pending}
-              onClick={() => revoke(row.id)}
+              onClick={() => void revoke(row.id)}
               className="shrink-0 text-sm font-medium text-red-300 disabled:opacity-40"
             >
               <span>{t("settings.access.revoke")}</span>

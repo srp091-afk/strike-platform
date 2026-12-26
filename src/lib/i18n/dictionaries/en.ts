@@ -77,6 +77,8 @@ export const en = {
       teams: "Teams",
       clients: "Clients",
       signOut: "Sign out",
+      switching: "Switching workspace…",
+      switchError: "Failed to switch workspace.",
     },
     notices: {
       title: "Notifications",
@@ -99,6 +101,13 @@ export const en = {
       security: "Security",
       notifications: "Notifications",
       access: "Access",
+    },
+    delegatedBanner: {
+      title: "Client workspace active: {clientEmail}",
+      description:
+        "Profile, security, and personal notification settings on this page apply to your personal account ({ownEmail}).",
+      returnButton: "Return to my account",
+      returning: "Switching…",
     },
     language: {
       title: "Interface language",
@@ -194,6 +203,11 @@ export const en = {
       accountFound: "Account found",
       accountPending: "Will join upon registration",
       revoke: "Revoke",
+      delegatedTitle: "Access management is unavailable in a client workspace",
+      delegatedDescription:
+        "You are currently viewing {clientEmail}'s workspace via delegated access. Only the workspace owner can grant or revoke access to it.",
+      switchToOwnButton: "Switch to my account",
+      errDelegatedForbidden: "Access management is unavailable in a client workspace.",
     },
   },
   chats: {

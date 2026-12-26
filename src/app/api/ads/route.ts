@@ -12,7 +12,7 @@ export async function GET() {
     const projects = await listAdProjectCards(gate.access.userId);
     return Response.json(
       { projects },
-      { headers: { "Cache-Control": "private, max-age=15, stale-while-revalidate=60" } },
+      { headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (error) {
     return Response.json(

@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 
-import { ACCOUNT_COOKIE } from "@/lib/account-context";
+import { ACCOUNT_COOKIE, getWorkspaceContext } from "@/lib/account-context";
+import { canManageDelegatedAccess, DELEGATED_ACCESS_MANAGEMENT_FORBIDDEN } from "@/lib/account-switch";
 import { getAuthenticatedUserId } from "@/lib/auth-user";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getSupabaseUrl } from "@/lib/supabase";
@@ -40,8 +41,21 @@ async function userIdByEmail(email: string) {
   return match?.id ?? null;
 }
 
-export async function listOwnedDelegations(): Promise<{ rows: DelegationRow[]; error: string | null }> {
-  const ownerId = await getAuthenticatedUserId();
+export async function listOwnedDelegations(): Promise<{
+  rows: DelegationRow[];
+  error: string | null;
+  isDelegated?: boolean;
+}> {
+  const ctx = await getWorkspaceContext();
+  const guard = canManageDelegatedAccess({
+    authUserId: ctx.sessionUserId,
+    effectiveUserId: ctx.effectiveUserId,
+  });
+  if (!guard.allowed) {
+    return { rows: [], error: null, isDelegated: true };
+  }
+
+  const ownerId = ctx.sessionUserId;
   const admin = createSupabaseAdminClient();
   const { data, error } = await admin
     .from("account_delegations")
@@ -59,11 +73,26 @@ export async function listOwnedDelegations(): Promise<{ rows: DelegationRow[]; e
       delegateId: typeof row.delegate_id === "string" ? row.delegate_id : null,
     })),
     error: null,
+    isDelegated: false,
   };
 }
 
 export async function grantAccess(emailInput: string) {
-  const ownerId = await getAuthenticatedUserId();
+  const ctx = await getWorkspaceContext();
+  const guard = canManageDelegatedAccess({
+    authUserId: ctx.sessionUserId,
+    effectiveUserId: ctx.effectiveUserId,
+  });
+  if (!guard.allowed) {
+    return {
+      ok: false as const,
+      code: DELEGATED_ACCESS_MANAGEMENT_FORBIDDEN,
+      status: 403 as const,
+      error: "Управление доступами недоступно в кабинете клиента.",
+    };
+  }
+
+  const ownerId = ctx.sessionUserId;
   const email = emailInput.trim().toLowerCase();
   if (!EMAIL_PATTERN.test(email)) return { ok: false as const, error: "Введите email." };
 
@@ -90,8 +119,22 @@ export async function grantAccess(emailInput: string) {
 }
 
 export async function revokeAccess(id: string) {
+  const ctx = await getWorkspaceContext();
+  const guard = canManageDelegatedAccess({
+    authUserId: ctx.sessionUserId,
+    effectiveUserId: ctx.effectiveUserId,
+  });
+  if (!guard.allowed) {
+    return {
+      ok: false as const,
+      code: DELEGATED_ACCESS_MANAGEMENT_FORBIDDEN,
+      status: 403 as const,
+      error: "Управление доступами недоступно в кабинете клиента.",
+    };
+  }
+
   if (!UUID_PATTERN.test(id)) return { ok: false as const, error: "Запись не найдена." };
-  const ownerId = await getAuthenticatedUserId();
+  const ownerId = ctx.sessionUserId;
   const admin = createSupabaseAdminClient();
   const { data, error } = await admin.from("account_delegations").delete().eq("id", id).eq("owner_id", ownerId).select("id");
   if (error) return { ok: false as const, error: error.message };

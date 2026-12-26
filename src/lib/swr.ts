@@ -36,6 +36,7 @@ export function preloadNavData(href: string) {
 export async function jsonFetcher<T>(url: string): Promise<T> {
   const accountId = activeAccountHeader();
   const response = await fetch(url, {
+    cache: "no-store",
     credentials: "same-origin",
     headers: accountId ? { "x-account-id": accountId } : undefined,
   });

@@ -77,6 +77,8 @@ export const sk = {
       teams: "Tímy",
       clients: "Klienti",
       signOut: "Odhlásiť sa",
+      switching: "Prepíname priestor…",
+      switchError: "Nepodarilo sa prepnúť priestor.",
     },
     notices: {
       title: "Upozornenia",
@@ -99,6 +101,13 @@ export const sk = {
       security: "Zabezpečenie",
       notifications: "Upozornenia",
       access: "Prístupy",
+    },
+    delegatedBanner: {
+      title: "Otvorený priestor klienta: {clientEmail}",
+      description:
+        "Nastavenia profilu, zabezpečenia a osobných upozornení na tejto stránke patria k vášmu osobnému účtu ({ownEmail}).",
+      returnButton: "Späť do môjho účtu",
+      returning: "Prepíname…",
     },
     language: {
       title: "Jazyk rozhrania",
@@ -194,6 +203,11 @@ export const sk = {
       accountFound: "Účet nájdený",
       accountPending: "Pripojí sa po registrácii",
       revoke: "Odobrať",
+      delegatedTitle: "Správa prístupov nie je dostupná v priestore klienta",
+      delegatedDescription:
+        "Momentálne ste v priestore {clientEmail} cez udelený prístup. Udeľovať a odoberať prístup k tomuto priestoru môže len jeho vlastník.",
+      switchToOwnButton: "Prepnúť do môjho účtu",
+      errDelegatedForbidden: "Správa prístupov nie je dostupná v priestore klienta.",
     },
   },
   chats: {
