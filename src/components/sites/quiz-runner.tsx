@@ -736,7 +736,7 @@ export function QuizRunner({
           framed={embedded}
           pinnedSplit={embedded && !compact}
           onStart={() => {
-            setPhase("step");
+            setPhase(schema.steps.length > 0 ? "step" : "lead");
             trackFunnelEvent("quiz_start", { stepId: "start", stepIndex: 0 });
           }}
           onSchemaChange={onSchemaChange}
@@ -2746,20 +2746,22 @@ function resetQuizSession(siteId?: string): void {
   memorySessionStarts.delete(scope);
 }
 
-/** Rotates sessionId and resets startedAt if the previous session is older than 30 minutes. */
+/** Rotates sessionId and resets startedAt if the previous session is older than 30 minutes or corrupted. */
 function ensureFreshQuizSession(siteId?: string): boolean {
   const scope = siteId || "default";
   const startedKey = `strike-quiz-started:${scope}`;
   try {
     const raw = window.sessionStorage.getItem(startedKey);
-    const started = raw ? Number(raw) : Number.NaN;
-    if (Number.isFinite(started) && started > 0 && Date.now() - started > ANALYTICS_MAX_COMPLETION_MS) {
-      resetQuizSession(siteId);
-      return true;
+    if (raw !== null) {
+      const started = Number(raw);
+      if (!Number.isFinite(started) || started <= 0 || Date.now() - started > ANALYTICS_MAX_COMPLETION_MS) {
+        resetQuizSession(siteId);
+        return true;
+      }
     }
   } catch {
     const started = memorySessionStarts.get(scope);
-    if (started && Date.now() - started > ANALYTICS_MAX_COMPLETION_MS) {
+    if (started && (!Number.isFinite(started) || started <= 0 || Date.now() - started > ANALYTICS_MAX_COMPLETION_MS)) {
       resetQuizSession(siteId);
       return true;
     }
@@ -2794,12 +2796,15 @@ function getQuizSessionStartedAt(siteId?: string): number {
     if (Number.isFinite(parsed) && parsed > 0 && Date.now() - parsed <= ANALYTICS_MAX_COMPLETION_MS) {
       return parsed;
     }
+    if (raw !== null) {
+      resetQuizSession(siteId);
+    }
     const now = Date.now();
     window.sessionStorage.setItem(key, String(now));
     return now;
   } catch {
     const cached = memorySessionStarts.get(scope);
-    if (cached && Date.now() - cached <= ANALYTICS_MAX_COMPLETION_MS) return cached;
+    if (cached && Number.isFinite(cached) && cached > 0 && Date.now() - cached <= ANALYTICS_MAX_COMPLETION_MS) return cached;
     const now = Date.now();
     memorySessionStarts.set(scope, now);
     return now;
@@ -2822,16 +2827,25 @@ function getQuizSessionUtm(siteId?: string) {
   try {
     const raw = window.sessionStorage.getItem(key);
     if (raw) {
-      const parsed = JSON.parse(raw) as Record<string, string>;
-      return {
-        utm_source: parsed.utm_source ?? "",
-        utm_medium: parsed.utm_medium ?? "",
-        utm_campaign: parsed.utm_campaign ?? "",
-        utm_content: parsed.utm_content ?? "",
-        utm_term: parsed.utm_term ?? "",
-      };
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const obj = parsed as Record<string, unknown>;
+        return {
+          utm_source: typeof obj.utm_source === "string" ? obj.utm_source : "",
+          utm_medium: typeof obj.utm_medium === "string" ? obj.utm_medium : "",
+          utm_campaign: typeof obj.utm_campaign === "string" ? obj.utm_campaign : "",
+          utm_content: typeof obj.utm_content === "string" ? obj.utm_content : "",
+          utm_term: typeof obj.utm_term === "string" ? obj.utm_term : "",
+        };
+      }
+      window.sessionStorage.removeItem(key);
     }
   } catch {
+    try {
+      window.sessionStorage.removeItem(key);
+    } catch {
+      // ignore storage failures
+    }
     const cached = memorySessionUtms.get(scope);
     if (cached) {
       return {

@@ -4,6 +4,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import { resolveAuthOrigin, safeNextPath } from "@/lib/auth-redirect";
 import { apexSiteSlug, hostName, internalSitePath, isAppHost, isCustomSiteHost, subdomainFromHost } from "@/lib/sites/domains";
 
+function rewritePublicSite(url: URL) {
+  const res = NextResponse.rewrite(url);
+  res.headers.set("Cache-Control", "private, no-cache, no-store, max-age=0, must-revalidate");
+  return res;
+}
+
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({
     request: {
@@ -26,13 +32,13 @@ export async function middleware(request: NextRequest) {
       if (!pathname.startsWith("/s/")) {
         const url = request.nextUrl.clone();
         url.pathname = internalSitePath(sub, pathname);
-        return NextResponse.rewrite(url);
+        return rewritePublicSite(url);
       }
     } else if (isCustomSiteHost(host) && !pathname.startsWith("/s-host/")) {
       const url = request.nextUrl.clone();
       const suffix = pathname === "/" ? "" : pathname;
       url.pathname = `/s-host/${host}${suffix}`;
-      return NextResponse.rewrite(url);
+      return rewritePublicSite(url);
     }
   }
 
@@ -41,7 +47,7 @@ export async function middleware(request: NextRequest) {
     if (site) {
       const url = request.nextUrl.clone();
       url.pathname = internalSitePath(site.slug, site.path);
-      return NextResponse.rewrite(url);
+      return rewritePublicSite(url);
     }
   }
 

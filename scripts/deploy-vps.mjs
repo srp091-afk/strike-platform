@@ -93,11 +93,18 @@ async function main() {
 
   logStep(`Deploying to ${VPS_HOST} (${VPS_DIR})`);
   const remoteCommand = [
+    "set -euo pipefail",
     `cd ${VPS_DIR}`,
     "git pull",
     "npm install",
-    'NODE_OPTIONS="--max-old-space-size=4096" npm run build',
-    "pm2 restart strike-web --update-env",
+    'PREV="$(cat .next-active 2>/dev/null || echo .next)"',
+    'if [ "$PREV" = ".next-a" ]; then TARGET=".next-b"; else TARGET=".next-a"; fi',
+    'echo "==> Building into $TARGET (live traffic continues on $PREV)"',
+    'NEXT_DIST_DIR="$TARGET" NODE_OPTIONS="--max-old-space-size=4096" npm run build',
+    'if [ -d "$PREV/static/chunks" ]; then mkdir -p "$TARGET/static/chunks" && find "$PREV/static/chunks" -maxdepth 1 -type f -mtime -7 -exec cp -n {} "$TARGET/static/chunks/" \\; || true; fi',
+    'if [ -d "$PREV/static/media" ]; then mkdir -p "$TARGET/static/media" && find "$PREV/static/media" -maxdepth 1 -type f -mtime -7 -exec cp -n {} "$TARGET/static/media/" \\; || true; fi',
+    'printf "%s\\n" "$TARGET" > .next-active',
+    'NEXT_DIST_DIR="$TARGET" pm2 restart strike-web --update-env',
     "pm2 save",
     "pm2 status",
   ].join(" && ");

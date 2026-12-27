@@ -6,6 +6,7 @@ import { useState, useSyncExternalStore } from "react";
 
 import { Switch } from "@/components/ui/switch";
 import { getCookieConsentCopy } from "@/lib/sites/cookie-consent-i18n";
+import { isCustomSiteHost, subdomainFromHost } from "@/lib/sites/domains";
 import { cn } from "@/lib/utils";
 
 const STORAGE_KEY = "strike-cookie-consent";
@@ -24,13 +25,34 @@ function subscribe(onChange: () => void) {
   };
 }
 
-/** Строка из localStorage (null — выбор ещё не сделан). На сервере считаем, что выбор сделан: баннер не рендерится. */
+/** Строка из localStorage (null — выбор ещё не сделан или значение повреждено). На сервере считаем, что выбор сделан: баннер не рендерится. */
 function readStored() {
   try {
-    return window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw === null) return null;
+    if (!raw.trim()) {
+      window.localStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      window.localStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
+    return raw;
   } catch {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore storage failures
+    }
     return null;
   }
+}
+
+const noopSubscribe = () => () => {};
+function readHostname() {
+  return window.location.hostname;
 }
 
 /** Язык опубликованного сайта (`data-site-lang` на <html> ставит SiteLanguageSync). Пустая строка — платформа STRIKE. */
@@ -58,6 +80,7 @@ export function CookieConsent() {
   const pathname = usePathname();
   const stored = useSyncExternalStore(subscribe, readStored, () => "server");
   const siteLang = useSyncExternalStore(subscribeSiteLang, readSiteLang, () => "");
+  const hostname = useSyncExternalStore(noopSubscribe, readHostname, () => "");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [analytics, setAnalytics] = useState(false);
   const [marketing, setMarketing] = useState(false);
@@ -69,8 +92,9 @@ export function CookieConsent() {
   // На сервере и при гидратации stored = "server" → баннер не рендерится, поэтому языкового мигания нет.
   if (stored !== null || dismissed) return null;
 
-  const onSite = siteLang !== "";
-  const t = getCookieConsentCopy(onSite ? siteLang : null);
+  const isSiteHost = Boolean(hostname && (subdomainFromHost(hostname) || isCustomSiteHost(hostname)));
+  const onSite = siteLang !== "" || isSiteHost;
+  const t = getCookieConsentCopy(onSite ? siteLang || undefined : null);
   const dir = onSite ? (siteLang.toLowerCase().startsWith("ar") ? "rtl" : "ltr") : "ltr";
   const btn = "max-w-full whitespace-normal break-words text-center leading-tight";
 
