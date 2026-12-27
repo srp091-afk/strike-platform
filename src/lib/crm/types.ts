@@ -149,6 +149,7 @@ export type CrmDeal = {
   legacyLeadId: string | null;
   externalId?: string | null;
   agentId?: string | null;
+  agentName?: string | null;
   title: string;
   amount: number;
   currency: string;
@@ -185,6 +186,12 @@ export type CrmDealsKpi = {
   wonCount: number;
   wonAmount: number;
   lostCount: number;
+};
+
+export type CrmWorkspaceAgent = {
+  id: string;
+  name: string;
+  agentType: "text" | "voice";
 };
 
 export type CrmDealsPageResult = {

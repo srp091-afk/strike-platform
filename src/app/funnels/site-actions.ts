@@ -9,6 +9,7 @@ import {
   isSiteLimitError,
   readOwnerSitesQuota,
 } from "@/lib/billing/sites-entitlements";
+import type { SiteCrmConfig } from "@/lib/crm/site-routing";
 import { getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import type { AnalyticsConfig, QuizSchema, SeoConfig, ThemeConfig, ThemePreset } from "@/lib/sites/quiz-schema";
 import type { LandingListItem } from "@/lib/landing-types";
@@ -87,6 +88,7 @@ export async function saveQuiz(id: string, patch: {
   draft: QuizSchema;
   analytics: AnalyticsConfig;
   seo: SeoConfig;
+  crmConfig?: SiteCrmConfig;
   agentId: string | null;
 }) {
   try {

@@ -1,9 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { ensureDefaultPipelineCore } from "@/lib/crm/core";
+import { ensureDefaultPipelineCore, isMissingAgentIdColumnError } from "@/lib/crm/core";
 import { isCrmUuid } from "@/lib/crm/normalize";
 import { isCrmPhase3TableMissingError } from "@/lib/crm/phase3";
 import {
+  type CrmAnalyticsAgentRow,
   type CrmAnalyticsLostReasonRow,
   type CrmAnalyticsOwnerRow,
   type CrmAnalyticsPeriod,
@@ -22,6 +23,8 @@ export type AnalyticsDealRow = {
   lostReason: string | null;
   ownerId: string | null;
   ownerName: string | null;
+  agentId?: string | null;
+  agentName?: string | null;
   createdAt: string;
   closedAt: string | null;
 };
@@ -87,6 +90,18 @@ export function computeCrmAnalytics(input: {
     string,
     { ownerId: string | null; ownerName: string; openCount: number; wonCount: number; wonAmount: number }
   >();
+  const agentBuckets = new Map<
+    string,
+    {
+      agentId: string;
+      agentName: string;
+      totalDeals: number;
+      openDeals: number;
+      wonDeals: number;
+      lostDeals: number;
+      wonAmount: number;
+    }
+  >();
 
   for (const deal of input.deals) {
     const stage = stagesById.get(deal.stageId);
@@ -111,6 +126,22 @@ export function computeCrmAnalytics(input: {
       wonAmount: 0,
     };
 
+    const dealAgentId = str(deal.agentId);
+    const agentAgg = dealAgentId
+      ? agentBuckets.get(dealAgentId) ?? {
+          agentId: dealAgentId,
+          agentName: str(deal.agentName) || dealAgentId.slice(0, 8),
+          totalDeals: 0,
+          openDeals: 0,
+          wonDeals: 0,
+          lostDeals: 0,
+          wonAmount: 0,
+        }
+      : null;
+    if (agentAgg) {
+      agentAgg.totalDeals += 1;
+    }
+
     if (stageType === "won") {
       wonDeals += 1;
       wonAmount += amount;
@@ -118,6 +149,10 @@ export function computeCrmAnalytics(input: {
       srcAgg.wonAmount += amount;
       ownerAgg.wonCount += 1;
       ownerAgg.wonAmount += amount;
+      if (agentAgg) {
+        agentAgg.wonDeals += 1;
+        agentAgg.wonAmount += amount;
+      }
 
       if (deal.closedAt && deal.createdAt) {
         const startMs = Date.parse(deal.createdAt);
@@ -130,6 +165,9 @@ export function computeCrmAnalytics(input: {
     } else if (stageType === "lost") {
       lostDeals += 1;
       lostAmount += amount;
+      if (agentAgg) {
+        agentAgg.lostDeals += 1;
+      }
       const reason = str(deal.lostReason) || "Причина не указана";
       const rAgg = lostReasonBuckets.get(reason) ?? { count: 0, amount: 0 };
       rAgg.count += 1;
@@ -139,10 +177,16 @@ export function computeCrmAnalytics(input: {
       openDeals += 1;
       openAmount += amount;
       ownerAgg.openCount += 1;
+      if (agentAgg) {
+        agentAgg.openDeals += 1;
+      }
     }
 
     sourceBuckets.set(srcKey, srcAgg);
     ownerBuckets.set(ownerKey, ownerAgg);
+    if (agentAgg) {
+      agentBuckets.set(agentAgg.agentId, agentAgg);
+    }
   }
 
   const totalDeals = input.deals.length;
@@ -221,6 +265,24 @@ export function computeCrmAnalytics(input: {
     }))
     .sort((a, b) => b.wonAmount - a.wonAmount || b.openCount - a.openCount);
 
+  const byAgent: CrmAnalyticsAgentRow[] = [...agentBuckets.values()]
+    .map((agg) => ({
+      agentId: agg.agentId,
+      agentName: agg.agentName,
+      totalDeals: agg.totalDeals,
+      openDeals: agg.openDeals,
+      wonDeals: agg.wonDeals,
+      lostDeals: agg.lostDeals,
+      conversionPct: agg.totalDeals > 0 ? round1((agg.wonDeals / agg.totalDeals) * 100) : 0,
+      wonAmount: Math.round(agg.wonAmount * 100) / 100,
+    }))
+    .sort(
+      (a, b) =>
+        b.totalDeals - a.totalDeals ||
+        b.wonAmount - a.wonAmount ||
+        a.agentName.localeCompare(b.agentName, "ru"),
+    );
+
   const calls = input.calls ?? [];
   const callsTotal = calls.length;
   const callsMissed = calls.filter((c) => c.status === "missed").length;
@@ -256,6 +318,7 @@ export function computeCrmAnalytics(input: {
     lostReasons,
     bySource,
     byOwner,
+    byAgent,
   };
 }
 
@@ -312,20 +375,27 @@ export async function loadCrmAnalyticsCore(
 
   const { fromIso, toIso } = resolvePeriodBounds(period, params.dateFrom, params.dateTo);
 
-  let dealsQuery = supabase
-    .from("crm_deals")
-    .select("id, stage_id, amount, source, lost_reason, owner_id, owner_name, created_at, closed_at")
-    .eq("user_id", userId)
-    .eq("pipeline_id", pipeline.id)
-    .limit(5000);
+  const buildDealsQuery = (withAgentId: boolean) => {
+    let qBuilder = supabase
+      .from("crm_deals")
+      .select(
+        withAgentId
+          ? "id, stage_id, amount, source, lost_reason, owner_id, owner_name, agent_id, created_at, closed_at"
+          : "id, stage_id, amount, source, lost_reason, owner_id, owner_name, created_at, closed_at",
+      )
+      .eq("user_id", userId)
+      .eq("pipeline_id", pipeline.id)
+      .limit(5000);
 
-  if (fromIso) dealsQuery = dealsQuery.gte("created_at", fromIso);
-  if (toIso) dealsQuery = dealsQuery.lte("created_at", toIso);
-  if (params.ownerId === "unassigned") {
-    dealsQuery = dealsQuery.is("owner_id", null);
-  } else if (params.ownerId && isCrmUuid(params.ownerId)) {
-    dealsQuery = dealsQuery.eq("owner_id", params.ownerId);
-  }
+    if (fromIso) qBuilder = qBuilder.gte("created_at", fromIso);
+    if (toIso) qBuilder = qBuilder.lte("created_at", toIso);
+    if (params.ownerId === "unassigned") {
+      qBuilder = qBuilder.is("owner_id", null);
+    } else if (params.ownerId && isCrmUuid(params.ownerId)) {
+      qBuilder = qBuilder.eq("owner_id", params.ownerId);
+    }
+    return qBuilder;
+  };
 
   let callsQuery = supabase
     .from("crm_calls")
@@ -347,11 +417,44 @@ export async function loadCrmAnalyticsCore(
     .lt("due_at", nowIso)
     .limit(2000);
 
-  const [dealsRes, callsRes, tasksRes] = await Promise.all([dealsQuery, callsQuery, tasksQuery]);
+  const [initialDealsRes, callsRes, tasksRes] = await Promise.all([
+    buildDealsQuery(true),
+    callsQuery,
+    tasksQuery,
+  ]);
+  let dealsRes = initialDealsRes;
+  if (dealsRes.error && isMissingAgentIdColumnError(dealsRes.error.message)) {
+    dealsRes = (await buildDealsQuery(false)) as unknown as typeof dealsRes;
+  }
   if (dealsRes.error) throw new Error(dealsRes.error.message);
 
-  const deals: AnalyticsDealRow[] = ((dealsRes.data ?? []) as Array<Record<string, unknown>>).map(
-    (r) => ({
+  const rawDealRows = (dealsRes.data ?? []) as unknown as Array<Record<string, unknown>>;
+  const uniqueAgentIds = [
+    ...new Set(
+      rawDealRows
+        .map((r) => str(r.agent_id))
+        .filter((id) => isCrmUuid(id)),
+    ),
+  ];
+  const agentNameById = new Map<string, string>();
+  if (uniqueAgentIds.length > 0) {
+    const agentsRes = await supabase
+      .from("agents")
+      .select("id, name")
+      .eq("user_id", userId)
+      .in("id", uniqueAgentIds);
+    if (!agentsRes.error && agentsRes.data) {
+      for (const a of agentsRes.data as Array<Record<string, unknown>>) {
+        const id = str(a.id);
+        const name = str(a.name);
+        if (id && name) agentNameById.set(id, name);
+      }
+    }
+  }
+
+  const deals: AnalyticsDealRow[] = rawDealRows.map((r) => {
+    const agentId = strOrNull(r.agent_id);
+    return {
       id: str(r.id),
       stageId: str(r.stage_id),
       amount: Number(r.amount ?? 0) || 0,
@@ -359,10 +462,12 @@ export async function loadCrmAnalyticsCore(
       lostReason: strOrNull(r.lost_reason),
       ownerId: strOrNull(r.owner_id),
       ownerName: strOrNull(r.owner_name),
+      agentId,
+      agentName: agentId ? agentNameById.get(agentId) ?? null : null,
       createdAt: str(r.created_at),
       closedAt: strOrNull(r.closed_at),
-    }),
-  );
+    };
+  });
 
   const calls: AnalyticsCallRow[] =
     callsRes.error && !isCrmTelephonyMissingError(callsRes.error.message)

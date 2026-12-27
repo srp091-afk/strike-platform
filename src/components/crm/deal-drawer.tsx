@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Bot,
   Building2,
   Calendar,
   Check,
@@ -1306,6 +1307,31 @@ export function DealDrawer({
                   <div className="mt-1 flex items-center gap-2 py-0.5 text-[13.5px] font-medium tabular-nums text-zinc-800">
                     <Calendar className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
                     <span>{formattedDealDate}</span>
+                  </div>
+                </div>
+              ) : null}
+
+              {deal.agentName || deal.conversationId ? (
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
+                    <span>{t("crm.drawer.aiAgentLabel")}</span>
+                  </p>
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-2 py-0.5">
+                    {deal.agentName ? (
+                      <span className="inline-flex min-w-0 items-center gap-1.5 text-[13.5px] font-medium text-zinc-800">
+                        <Bot className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
+                        <span className="truncate">{deal.agentName}</span>
+                      </span>
+                    ) : null}
+                    {deal.conversationId ? (
+                      <Link
+                        href={`/chats?chat=${deal.conversationId}`}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
+                      >
+                        <MessageCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>{t("crm.drawer.openChat")}</span>
+                      </Link>
+                    ) : null}
                   </div>
                 </div>
               ) : null}

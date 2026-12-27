@@ -28,6 +28,12 @@ import {
   type CrmDealSortKey,
 } from "@/lib/crm/deal-filters";
 import {
+  isMissingLandingsCrmConfigColumnError,
+  normalizeSiteCrmConfig,
+  resolveSiteCrmTarget,
+  type SiteCrmConfig,
+} from "@/lib/crm/site-routing";
+import {
   assignNextRoundRobinOwnerCore,
   listFieldDefinitionsCore,
   listTasksCore,
@@ -237,9 +243,73 @@ const CONTACT_SELECT =
 const CONTACT_SELECT_LEGACY =
   "id, user_id, name, phone, phone_normalized, email, email_normalized, company, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at";
 
-const DEAL_SELECT = `id, user_id, pipeline_id, stage_id, contact_id, legacy_lead_id, title, amount, currency, position, source, source_label, utm, answers, notes, tags, lost_reason, closed_at, next_task_at, conversation_id, owner_id, owner_name, custom_fields, created_at, updated_at, contact:crm_contacts(${CONTACT_SELECT})`;
+function buildDealSelect(hasAddress: boolean, hasAgentId: boolean): string {
+  const agentCol = hasAgentId ? ", agent_id" : "";
+  const contactCols = hasAddress ? CONTACT_SELECT : CONTACT_SELECT_LEGACY;
+  return `id, user_id, pipeline_id, stage_id, contact_id, legacy_lead_id${agentCol}, title, amount, currency, position, source, source_label, utm, answers, notes, tags, lost_reason, closed_at, next_task_at, conversation_id, owner_id, owner_name, custom_fields, created_at, updated_at, contact:crm_contacts(${contactCols})`;
+}
 
-const DEAL_SELECT_LEGACY = `id, user_id, pipeline_id, stage_id, contact_id, legacy_lead_id, title, amount, currency, position, source, source_label, utm, answers, notes, tags, lost_reason, closed_at, next_task_at, conversation_id, owner_id, owner_name, custom_fields, created_at, updated_at, contact:crm_contacts(${CONTACT_SELECT_LEGACY})`;
+export async function hydrateDealsAgentNamesCore(
+  supabase: SupabaseClient,
+  userId: string,
+  deals: CrmDeal[],
+): Promise<CrmDeal[]> {
+  if (deals.length === 0) return deals;
+  const uniqueAgentIds = [
+    ...new Set(
+      deals
+        .map((deal) => (typeof deal.agentId === "string" ? deal.agentId.trim() : ""))
+        .filter((id) => isCrmUuid(id)),
+    ),
+  ];
+  if (uniqueAgentIds.length === 0) {
+    return deals.map((deal) => ({ ...deal, agentName: null }));
+  }
+
+  const res = await supabase
+    .from("agents")
+    .select("id, name")
+    .eq("user_id", userId)
+    .in("id", uniqueAgentIds);
+
+  if (res.error || !res.data) {
+    return deals.map((deal) => ({ ...deal, agentName: deal.agentName ?? null }));
+  }
+
+  const nameById = new Map<string, string>();
+  for (const row of res.data as Array<Record<string, unknown>>) {
+    const id = str(row.id);
+    const name = str(row.name);
+    if (id && name) nameById.set(id, name);
+  }
+
+  return deals.map((deal) => ({
+    ...deal,
+    agentName: deal.agentId ? nameById.get(deal.agentId) ?? null : null,
+  }));
+}
+
+async function execDealSelectWithFallback<T>(
+  run: (selectExpr: string) => PromiseLike<{ data: T; error: { message: string; code?: string } | null }>,
+): Promise<{ data: T; error: { message: string; code?: string } | null; hasAgentId: boolean }> {
+  let hasAddress = true;
+  let hasAgentId = true;
+  let res = await run(buildDealSelect(hasAddress, hasAgentId));
+  for (let attempt = 0; attempt < 2 && res.error; attempt += 1) {
+    let changed = false;
+    if (hasAddress && isMissingContactAddressColumnError(res.error.message)) {
+      hasAddress = false;
+      changed = true;
+    }
+    if (hasAgentId && isMissingAgentIdColumnError(res.error.message)) {
+      hasAgentId = false;
+      changed = true;
+    }
+    if (!changed) break;
+    res = await run(buildDealSelect(hasAddress, hasAgentId));
+  }
+  return { ...res, hasAgentId };
+}
 
 export function parseLimit(raw: string | number | null | undefined, def: number, max: number): number {
   const num = typeof raw === "number" ? raw : raw ? Number.parseInt(raw, 10) : Number.NaN;
@@ -648,14 +718,25 @@ export async function syncLegacyLeadsToDealsCore(
   userId: string,
   pipeline: CrmPipeline,
 ): Promise<{ synced: number; skipped: number }> {
-  const legacyRes = await supabase
+  let legacyRes = await supabase
     .from("site_submissions")
     .select(
-      "id, site_id, site_type, source_type, source_title, contact_name, contact_phone, contact_email, preferred_messenger, answers, calculated_result, utm_params, bonus_title, page_url, status, deal_amount, notes, created_at, updated_at",
+      "id, site_id, site_type, source_type, source_title, contact_name, contact_phone, contact_email, preferred_messenger, answers, calculated_result, utm_params, bonus_title, page_url, status, deal_amount, notes, agent_id, created_at, updated_at",
     )
     .eq("user_id", userId)
     .order("created_at", { ascending: true })
     .limit(1000);
+
+  if (legacyRes.error && isMissingAgentIdColumnError(legacyRes.error.message)) {
+    legacyRes = (await supabase
+      .from("site_submissions")
+      .select(
+        "id, site_id, site_type, source_type, source_title, contact_name, contact_phone, contact_email, preferred_messenger, answers, calculated_result, utm_params, bonus_title, page_url, status, deal_amount, notes, created_at, updated_at",
+      )
+      .eq("user_id", userId)
+      .order("created_at", { ascending: true })
+      .limit(1000)) as unknown as typeof legacyRes;
+  }
 
   if (legacyRes.error) {
     if (/site_submissions/i.test(legacyRes.error.message)) {
@@ -666,6 +747,43 @@ export async function syncLegacyLeadsToDealsCore(
 
   const rows = (legacyRes.data ?? []) as Array<Record<string, unknown>>;
   if (rows.length === 0) return { synced: 0, skipped: 0 };
+
+  const uniqueSiteIds = [
+    ...new Set(rows.map((row) => str(row.site_id)).filter((id) => isCrmUuid(id))),
+  ];
+  const siteCrmConfigById = new Map<string, SiteCrmConfig>();
+  let needsAllPipelines = false;
+
+  if (uniqueSiteIds.length > 0) {
+    const landingsRes = await supabase
+      .from("landings")
+      .select("id, crm_config")
+      .eq("user_id", userId)
+      .in("id", uniqueSiteIds);
+
+    if (!landingsRes.error && landingsRes.data) {
+      for (const lRow of landingsRes.data as Array<Record<string, unknown>>) {
+        const lid = str(lRow.id);
+        const cfg = normalizeSiteCrmConfig(lRow.crm_config);
+        if (lid) {
+          siteCrmConfigById.set(lid, cfg);
+          if (cfg.pipelineId && cfg.pipelineId !== pipeline.id) {
+            needsAllPipelines = true;
+          }
+        }
+      }
+    } else if (
+      landingsRes.error &&
+      !isMissingLandingsCrmConfigColumnError(landingsRes.error.message) &&
+      !/landings/i.test(landingsRes.error.message)
+    ) {
+      console.error("[sync-legacy-landings]", landingsRes.error.message);
+    }
+  }
+
+  const allPipelines = needsAllPipelines
+    ? await listPipelinesWithStagesCore(supabase, userId)
+    : [pipeline];
 
   const existingDealsRes = await supabase
     .from("crm_deals")
@@ -691,6 +809,26 @@ export async function syncLegacyLeadsToDealsCore(
       continue;
     }
 
+    const siteId = str(row.site_id);
+    const siteCfg = siteId ? siteCrmConfigById.get(siteId) ?? normalizeSiteCrmConfig(null) : normalizeSiteCrmConfig(null);
+    if (!siteCfg.enabled) {
+      skipped += 1;
+      continue;
+    }
+
+    const target = resolveSiteCrmTarget(siteCfg, allPipelines, pipeline);
+    const targetPipeline = target.pipeline ?? pipeline;
+    const legacyStatus = str(row.status) || "new";
+    const stage =
+      legacyStatus === "new"
+        ? target.stage ?? mapLegacyStatusToStage(legacyStatus, targetPipeline.stages)
+        : mapLegacyStatusToStage(legacyStatus, targetPipeline.stages) ?? target.stage;
+
+    if (!stage) {
+      skipped += 1;
+      continue;
+    }
+
     const contactName = str(row.contact_name);
     const contactPhone = str(row.contact_phone);
     const contactEmail = str(row.contact_email);
@@ -702,12 +840,6 @@ export async function syncLegacyLeadsToDealsCore(
       email: contactEmail,
       telegramHandle: messenger.toLowerCase() === "telegram" ? undefined : undefined,
     });
-
-    const stage = mapLegacyStatusToStage(str(row.status) || "new", pipeline.stages);
-    if (!stage) {
-      skipped += 1;
-      continue;
-    }
 
     const createdAt = str(row.created_at) || new Date().toISOString();
     const updatedAt = str(row.updated_at) || createdAt;
@@ -726,15 +858,17 @@ export async function syncLegacyLeadsToDealsCore(
       ...(resultText ? { resultText } : {}),
       ...(str(row.page_url) ? { pageUrl: str(row.page_url) } : {}),
       ...(messenger ? { messenger } : {}),
-      ...(str(row.site_id) ? { siteId: str(row.site_id) } : {}),
+      ...(siteId ? { siteId } : {}),
     };
 
-    const insertDeal = await supabase.from("crm_deals").insert({
+    const rowAgentId = strOrNull(row.agent_id);
+    const insertPayload: Record<string, unknown> = {
       user_id: userId,
-      pipeline_id: pipeline.id,
+      pipeline_id: targetPipeline.id,
       stage_id: stage.id,
       contact_id: contact?.id ?? null,
       legacy_lead_id: legacyId,
+      ...(rowAgentId && isCrmUuid(rowAgentId) ? { agent_id: rowAgentId } : {}),
       title: buildDealTitle({
         name: contactName,
         phone: contactPhone,
@@ -754,7 +888,17 @@ export async function syncLegacyLeadsToDealsCore(
       closed_at: transition.closed_at,
       created_at: createdAt,
       updated_at: updatedAt,
-    });
+    };
+
+    let insertDeal = await supabase.from("crm_deals").insert(insertPayload);
+    if (
+      insertDeal.error &&
+      insertPayload.agent_id &&
+      isMissingAgentIdColumnError(insertDeal.error.message)
+    ) {
+      delete insertPayload.agent_id;
+      insertDeal = await supabase.from("crm_deals").insert(insertPayload);
+    }
 
     if (insertDeal.error) {
       if (insertDeal.error.code === "23505" || /duplicate key/i.test(insertDeal.error.message)) {
@@ -1577,6 +1721,7 @@ export type ListDealsOptions = {
   amountMin?: number | null;
   amountMax?: number | null;
   ownerId?: string | null;
+  agentId?: string | null;
   status?: CrmDealStatusFilter | null;
   taskStatus?: "all" | "overdue" | "no_task" | "scheduled" | null;
   dateFrom?: string | null;
@@ -1821,6 +1966,13 @@ export async function listDealsCore(
       ? options.amountMax
       : null;
   const ownerId = options?.ownerId?.trim() || null;
+  const rawAgentId = options?.agentId?.trim() || "";
+  const agentFilter =
+    rawAgentId === "none"
+      ? "none"
+      : rawAgentId && isCrmUuid(rawAgentId)
+        ? rawAgentId
+        : null;
   const sort = normalizeDealSort(options?.sort);
   const statusParam: CrmDealStatusFilter | null =
     options?.status === "open" ||
@@ -1881,24 +2033,59 @@ export async function listDealsCore(
       : null;
   const searchOr = buildDealsSearchOr(q, matchingContactIds);
 
-  // Stats query (filtered by search/source/tag/date/owner/address/amount, across all stages of the pipeline)
-  let statsQuery = supabase
-    .from("crm_deals")
-    .select("stage_id, amount, next_task_at, tags, contact_id")
-    .eq("user_id", userId)
-    .eq("pipeline_id", pipeline.id);
+  // Stats query (filtered by search/source/tag/date/owner/agent/address/amount, across all stages of the pipeline)
+  const buildStatsQuery = (applyAgentFilter: boolean) => {
+    let qBuilder = supabase
+      .from("crm_deals")
+      .select("stage_id, amount, next_task_at, tags, contact_id")
+      .eq("user_id", userId)
+      .eq("pipeline_id", pipeline.id);
 
-  if (source) statsQuery = statsQuery.eq("source", source);
-  if (tag) statsQuery = statsQuery.contains("tags", [tag]);
-  if (amountMin !== null) statsQuery = statsQuery.gte("amount", amountMin);
-  if (amountMax !== null) statsQuery = statsQuery.lte("amount", amountMax);
-  if (addressSqlIds) statsQuery = statsQuery.in("contact_id", addressSqlIds);
-  statsQuery = applyDealsOwnerAndScope(statsQuery, ownerId, options?.scopeFilter);
-  if (dateFrom) statsQuery = statsQuery.gte("created_at", dateFrom);
-  if (dateTo) statsQuery = statsQuery.lte("created_at", dateTo);
-  if (searchOr) statsQuery = statsQuery.or(searchOr);
+    if (source) qBuilder = qBuilder.eq("source", source);
+    if (tag) qBuilder = qBuilder.contains("tags", [tag]);
+    if (amountMin !== null) qBuilder = qBuilder.gte("amount", amountMin);
+    if (amountMax !== null) qBuilder = qBuilder.lte("amount", amountMax);
+    if (addressSqlIds) qBuilder = qBuilder.in("contact_id", addressSqlIds);
+    qBuilder = applyDealsOwnerAndScope(qBuilder, ownerId, options?.scopeFilter);
+    if (applyAgentFilter && agentFilter === "none") qBuilder = qBuilder.is("agent_id", null);
+    else if (applyAgentFilter && agentFilter) qBuilder = qBuilder.eq("agent_id", agentFilter);
+    if (dateFrom) qBuilder = qBuilder.gte("created_at", dateFrom);
+    if (dateTo) qBuilder = qBuilder.lte("created_at", dateTo);
+    if (searchOr) qBuilder = qBuilder.or(searchOr);
+    return qBuilder.limit(5000);
+  };
 
-  const statsRes = await statsQuery.limit(5000);
+  let statsRes = await buildStatsQuery(Boolean(agentFilter));
+  let agentIdColumnMissing = false;
+  if (statsRes.error && agentFilter && isMissingAgentIdColumnError(statsRes.error.message)) {
+    agentIdColumnMissing = true;
+    if (agentFilter !== "none") {
+      const emptyStats: Record<string, { count: number; totalAmount: number }> = {};
+      for (const st of pipeline.stages) {
+        emptyStats[st.id] = { count: 0, totalAmount: 0 };
+      }
+      return {
+        pipeline,
+        deals: [],
+        stageStats: emptyStats,
+        kpi: {
+          totalActiveCount: 0,
+          totalActiveAmount: 0,
+          newCount: 0,
+          inProgressCount: 0,
+          wonCount: 0,
+          wonAmount: 0,
+          lostCount: 0,
+        },
+        counts: { open: 0, won: 0, lost: 0 },
+        hasMore: false,
+        nextOffset: null,
+        totalCount: 0,
+        availableTags: [],
+      };
+    }
+    statsRes = await buildStatsQuery(false);
+  }
   if (statsRes.error) throwDbError(statsRes.error.message);
 
   const rawStatsRows = (statsRes.data ?? []) as unknown as Array<{
@@ -2039,6 +2226,10 @@ export async function listDealsCore(
     if (amountMax !== null) qBuilder = qBuilder.lte("amount", amountMax);
     if (addressSqlIds) qBuilder = qBuilder.in("contact_id", addressSqlIds);
     qBuilder = applyDealsOwnerAndScope(qBuilder, ownerId, options?.scopeFilter);
+    if (!agentIdColumnMissing) {
+      if (agentFilter === "none") qBuilder = qBuilder.is("agent_id", null);
+      else if (agentFilter) qBuilder = qBuilder.eq("agent_id", agentFilter);
+    }
     if (effectiveStatus === "open" || effectiveStatus === "all") {
       if (taskStatus === "overdue") qBuilder = qBuilder.lt("next_task_at", nowIso);
       else if (taskStatus === "no_task") qBuilder = qBuilder.is("next_task_at", null);
@@ -2088,10 +2279,9 @@ export async function listDealsCore(
 
   if (view === "kanban" && effectiveStatus === "open") {
     const kanbanLimit = Math.min(1000, Math.max(limit, 1000));
-    let res = await applySqlOrder(runDealsListQuery(DEAL_SELECT)).limit(kanbanLimit);
-    if (res.error && isMissingContactAddressColumnError(res.error.message)) {
-      res = await applySqlOrder(runDealsListQuery(DEAL_SELECT_LEGACY)).limit(kanbanLimit);
-    }
+    const res = await execDealSelectWithFallback((selectExpr) =>
+      applySqlOrder(runDealsListQuery(selectExpr)).limit(kanbanLimit),
+    );
     if (res.error) throwDbError(res.error.message);
 
     let deals = ((res.data ?? []) as unknown as Array<Record<string, unknown>>).map(mapDealRow);
@@ -2099,6 +2289,7 @@ export async function listDealsCore(
       deals = deals.filter((d) => Boolean(d.contactId && addressContactIdSet.has(d.contactId)));
     }
     deals = sortDeals(deals, sort, { stagePositionById });
+    deals = await hydrateDealsAgentNamesCore(supabase, userId, deals);
 
     return {
       pipeline,
@@ -2114,10 +2305,9 @@ export async function listDealsCore(
   }
 
   if (needsInMemoryProcessing) {
-    let res = await applySqlOrder(runDealsListQuery(DEAL_SELECT)).limit(1500);
-    if (res.error && isMissingContactAddressColumnError(res.error.message)) {
-      res = await applySqlOrder(runDealsListQuery(DEAL_SELECT_LEGACY)).limit(1500);
-    }
+    const res = await execDealSelectWithFallback((selectExpr) =>
+      applySqlOrder(runDealsListQuery(selectExpr)).limit(1500),
+    );
     if (res.error) throwDbError(res.error.message);
 
     let deals = ((res.data ?? []) as unknown as Array<Record<string, unknown>>).map(mapDealRow);
@@ -2125,7 +2315,11 @@ export async function listDealsCore(
       deals = deals.filter((d) => Boolean(d.contactId && addressContactIdSet.has(d.contactId)));
     }
     deals = sortDeals(deals, sort, { stagePositionById });
-    const pageDeals = deals.slice(offset, offset + limit);
+    const pageDeals = await hydrateDealsAgentNamesCore(
+      supabase,
+      userId,
+      deals.slice(offset, offset + limit),
+    );
     const hasMore = offset + limit < deals.length;
     const nextOffset = hasMore ? offset + limit : null;
 
@@ -2142,20 +2336,20 @@ export async function listDealsCore(
     };
   }
 
-  let res = await applySqlOrder(runDealsListQuery(DEAL_SELECT)).range(offset, offset + limit);
-  if (res.error && isMissingContactAddressColumnError(res.error.message)) {
-    res = await applySqlOrder(runDealsListQuery(DEAL_SELECT_LEGACY)).range(offset, offset + limit);
-  }
+  const res = await execDealSelectWithFallback((selectExpr) =>
+    applySqlOrder(runDealsListQuery(selectExpr)).range(offset, offset + limit),
+  );
   if (res.error) throwDbError(res.error.message);
 
   const rows = (res.data ?? []) as unknown as Array<Record<string, unknown>>;
   const hasMore = rows.length > limit;
   const pageRows = hasMore ? rows.slice(0, limit) : rows;
   const nextOffset = hasMore ? offset + limit : null;
+  const pageDeals = await hydrateDealsAgentNamesCore(supabase, userId, pageRows.map(mapDealRow));
 
   return {
     pipeline,
-    deals: pageRows.map(mapDealRow),
+    deals: pageDeals,
     stageStats,
     kpi,
     counts,
@@ -2276,21 +2470,12 @@ export async function createDealCore(
     updated_at: nowIso,
   };
 
-  let inserted = await supabase
-    .from("crm_deals")
-    .insert(insertDealPayload)
-    .select(DEAL_SELECT)
-    .single();
-  if (inserted.error && isMissingContactAddressColumnError(inserted.error.message)) {
-    inserted = await supabase
-      .from("crm_deals")
-      .insert(insertDealPayload)
-      .select(DEAL_SELECT_LEGACY)
-      .single();
-  }
+  const inserted = await execDealSelectWithFallback((selectExpr) =>
+    supabase.from("crm_deals").insert(insertDealPayload).select(selectExpr).single(),
+  );
 
   if (inserted.error) throwDbError(inserted.error.message);
-  const createdDeal = mapDealRow(inserted.data as Record<string, unknown>);
+  const createdDeal = mapDealRow(inserted.data as unknown as Record<string, unknown>);
   await recordDealActivityCore(supabase, {
     userId,
     dealId: createdDeal.id,
@@ -2314,22 +2499,20 @@ export async function getDealByIdCore(
   dealId: string,
 ): Promise<CrmDeal | null> {
   if (!isCrmUuid(dealId)) return null;
-  let res = await supabase
-    .from("crm_deals")
-    .select(DEAL_SELECT)
-    .eq("id", dealId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (res.error && isMissingContactAddressColumnError(res.error.message)) {
-    res = await supabase
+  const res = await execDealSelectWithFallback((selectExpr) =>
+    supabase
       .from("crm_deals")
-      .select(DEAL_SELECT_LEGACY)
+      .select(selectExpr)
       .eq("id", dealId)
       .eq("user_id", userId)
-      .maybeSingle();
-  }
+      .maybeSingle(),
+  );
   if (res.error) throwDbError(res.error.message);
-  return res.data ? mapDealRow(res.data as Record<string, unknown>) : null;
+  if (!res.data) return null;
+  const [hydrated] = await hydrateDealsAgentNamesCore(supabase, userId, [
+    mapDealRow(res.data as unknown as Record<string, unknown>),
+  ]);
+  return hydrated ?? null;
 }
 
 export async function updateDealCore(
@@ -2463,27 +2646,23 @@ export async function updateDealCore(
     }
   }
 
-  let updatedRes = await supabase
-    .from("crm_deals")
-    .update(row)
-    .eq("id", dealId)
-    .eq("user_id", userId)
-    .select(DEAL_SELECT)
-    .maybeSingle();
-  if (updatedRes.error && isMissingContactAddressColumnError(updatedRes.error.message)) {
-    updatedRes = await supabase
+  const updatedRes = await execDealSelectWithFallback((selectExpr) =>
+    supabase
       .from("crm_deals")
       .update(row)
       .eq("id", dealId)
       .eq("user_id", userId)
-      .select(DEAL_SELECT_LEGACY)
-      .maybeSingle();
-  }
+      .select(selectExpr)
+      .maybeSingle(),
+  );
 
   if (updatedRes.error) throwDbError(updatedRes.error.message);
   if (!updatedRes.data) return null;
 
-  const updated = mapDealRow(updatedRes.data as Record<string, unknown>);
+  const [updated] = await hydrateDealsAgentNamesCore(supabase, userId, [
+    mapDealRow(updatedRes.data as unknown as Record<string, unknown>),
+  ]);
+  if (!updated) return null;
 
   const stageChanged = Boolean(nextStage && nextStage.id !== current.stageId);
   const isReopen =
@@ -3010,21 +3189,24 @@ export async function getContactByIdCore(
 ): Promise<CrmContactDetailResult | null> {
   if (!isCrmUuid(contactId)) return null;
   type DbDetailResult = { data: unknown; error: { message: string; code?: string } | null };
-  let [contactRes, dealsRes]: [DbDetailResult, DbDetailResult] = await Promise.all([
+  const [initialContactRes, dealsRes]: [DbDetailResult, DbDetailResult] = await Promise.all([
     supabase
       .from("crm_contacts")
       .select(CONTACT_SELECT)
       .eq("id", contactId)
       .eq("user_id", userId)
       .maybeSingle(),
-    supabase
-      .from("crm_deals")
-      .select(DEAL_SELECT)
-      .eq("user_id", userId)
-      .eq("contact_id", contactId)
-      .order("created_at", { ascending: false })
-      .limit(50),
+    execDealSelectWithFallback((selectExpr) =>
+      supabase
+        .from("crm_deals")
+        .select(selectExpr)
+        .eq("user_id", userId)
+        .eq("contact_id", contactId)
+        .order("created_at", { ascending: false })
+        .limit(50),
+    ),
   ]);
+  let contactRes: DbDetailResult = initialContactRes;
   const [stagesRes, tasksPage] = await Promise.all([
     supabase
       .from("crm_stages")
@@ -3042,15 +3224,6 @@ export async function getContactByIdCore(
       .eq("id", contactId)
       .eq("user_id", userId)
       .maybeSingle();
-  }
-  if (dealsRes.error && isMissingContactAddressColumnError(dealsRes.error.message)) {
-    dealsRes = await supabase
-      .from("crm_deals")
-      .select(DEAL_SELECT_LEGACY)
-      .eq("user_id", userId)
-      .eq("contact_id", contactId)
-      .order("created_at", { ascending: false })
-      .limit(50);
   }
 
   if (contactRes.error) throwDbError(contactRes.error.message);

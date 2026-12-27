@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { guardModuleRoute } from "@/lib/access";
 import { deniedStatus } from "@/lib/account-context";
 import { isSiteLimitError, siteLimitErrorResponse } from "@/lib/billing/sites-entitlements";
+import type { SiteCrmConfig } from "@/lib/crm/site-routing";
 import { publishQuiz, saveQuizDraft } from "@/lib/sites/store";
 import type { AnalyticsConfig, QuizSchema, SeoConfig, ThemeConfig } from "@/lib/sites/quiz-schema";
 
@@ -21,6 +22,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       draft?: QuizSchema;
       analytics?: AnalyticsConfig;
       seo?: SeoConfig;
+      crmConfig?: SiteCrmConfig;
       agentId?: string | null;
     } | null;
     if (body?.draft && body.theme && body.analytics && body.seo && typeof body.title === "string") {
@@ -32,6 +34,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         draft: body.draft,
         analytics: body.analytics,
         seo: body.seo,
+        ...(body.crmConfig !== undefined ? { crmConfig: body.crmConfig } : {}),
         agentId: body.agentId || null,
       });
     }

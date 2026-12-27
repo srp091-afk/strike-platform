@@ -2,6 +2,13 @@ import "server-only";
 
 import { getEffectiveUserId } from "@/lib/account-context";
 import { getAuthenticatedUserId } from "@/lib/auth-user";
+import {
+  isMissingLandingsCrmConfigColumnError,
+  normalizeSiteCrmConfig,
+  serializeSiteCrmConfig,
+  validateSiteCrmConfigForUser,
+  type SiteCrmConfig,
+} from "@/lib/crm/site-routing";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import {
   isSectionType,
@@ -108,12 +115,25 @@ export async function listLandingsPreview(): Promise<LandingListItem[]> {
   return (basic.data ?? []).map((row) => mapLandingPreview(row as Record<string, unknown>));
 }
 
+const LANDING_COLUMNS =
+  "id, slug, title, subtitle, image_url, agent_id, capture_mode, welcome_message, success_message, bullets, crm_config, created_at, agents(name)";
+
+const LANDING_COLUMNS_LEGACY =
+  "id, slug, title, subtitle, image_url, agent_id, capture_mode, welcome_message, success_message, bullets, created_at, agents(name)";
+
 export async function listLandings(): Promise<LandingRecord[]> {
   const supabase = createSupabaseAdminClient();
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("landings")
-    .select("id, slug, title, subtitle, image_url, agent_id, capture_mode, welcome_message, success_message, bullets, created_at, agents(name)")
+    .select(LANDING_COLUMNS)
     .order("created_at", { ascending: false });
+
+  if (error && isMissingLandingsCrmConfigColumnError(error.message)) {
+    ({ data, error } = (await supabase
+      .from("landings")
+      .select(LANDING_COLUMNS_LEGACY)
+      .order("created_at", { ascending: false })) as unknown as { data: typeof data; error: typeof error });
+  }
 
   if (error) throw new Error(error.message);
   return (data ?? []).map((row) => mapLanding(row));
@@ -144,11 +164,19 @@ function mapLandingPreview(row: Record<string, unknown>): LandingListItem {
 
 export async function getLanding(id: string): Promise<LandingRecord | null> {
   const supabase = createSupabaseAdminClient();
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("landings")
-    .select("id, slug, title, subtitle, image_url, agent_id, capture_mode, welcome_message, success_message, bullets, created_at, agents(name)")
+    .select(LANDING_COLUMNS)
     .eq("id", id)
     .maybeSingle();
+
+  if (error && isMissingLandingsCrmConfigColumnError(error.message)) {
+    ({ data, error } = (await supabase
+      .from("landings")
+      .select(LANDING_COLUMNS_LEGACY)
+      .eq("id", id)
+      .maybeSingle()) as unknown as { data: typeof data; error: typeof error });
+  }
 
   if (error) throw new Error(error.message);
   return data ? mapLanding(data) : null;
@@ -156,11 +184,19 @@ export async function getLanding(id: string): Promise<LandingRecord | null> {
 
 export async function getLandingBySlug(slug: string): Promise<LandingRecord | null> {
   const supabase = createSupabaseAdminClient();
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("landings")
-    .select("id, slug, title, subtitle, image_url, agent_id, capture_mode, welcome_message, success_message, bullets, created_at, agents(name)")
+    .select(LANDING_COLUMNS)
     .eq("slug", slug)
     .maybeSingle();
+
+  if (error && isMissingLandingsCrmConfigColumnError(error.message)) {
+    ({ data, error } = (await supabase
+      .from("landings")
+      .select(LANDING_COLUMNS_LEGACY)
+      .eq("slug", slug)
+      .maybeSingle()) as unknown as { data: typeof data; error: typeof error });
+  }
 
   if (error) throw new Error(error.message);
   return data ? mapLanding(data) : null;
@@ -176,6 +212,7 @@ export async function saveLanding(input: {
   captureMode: "chat" | "quiz";
   welcomeMessage: string;
   successMessage: string;
+  crmConfig?: SiteCrmConfig;
   document: LandingDocument;
 }) {
   const supabase = createSupabaseAdminClient();
@@ -188,6 +225,11 @@ export async function saveLanding(input: {
     success_message: input.successMessage.slice(0, 1000),
     bullets: input.document,
   };
+  if (input.crmConfig !== undefined) {
+    const ownerUserId = await getEffectiveUserId();
+    const validated = await validateSiteCrmConfigForUser(supabase, ownerUserId, input.crmConfig);
+    row.crm_config = serializeSiteCrmConfig(validated);
+  }
   if (input.imageUrl !== undefined) row.image_url = input.imageUrl;
   if (input.preset) {
     row.theme_config = {
@@ -200,23 +242,40 @@ export async function saveLanding(input: {
   }
 
   if (input.id) {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("landings")
       .update(row)
       .eq("id", input.id)
-      .select("id, slug, title, subtitle, image_url, agent_id, capture_mode, welcome_message, success_message, bullets, created_at, agents(name)")
+      .select(LANDING_COLUMNS)
       .single();
+    if (error && isMissingLandingsCrmConfigColumnError(error.message)) {
+      delete row.crm_config;
+      ({ data, error } = (await supabase
+        .from("landings")
+        .update(row)
+        .eq("id", input.id)
+        .select(LANDING_COLUMNS_LEGACY)
+        .single()) as unknown as { data: typeof data; error: typeof error });
+    }
     if (error || !data) throw new Error(error?.message ?? "Не удалось сохранить воронку.");
     return mapLanding(data);
   }
 
   const slug = await uniqueSlug(input.title);
   const userId = await getAuthenticatedUserId();
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("landings")
     .insert({ ...row, slug, user_id: userId })
-    .select("id, slug, title, subtitle, image_url, agent_id, capture_mode, welcome_message, success_message, bullets, created_at, agents(name)")
+    .select(LANDING_COLUMNS)
     .single();
+  if (error && isMissingLandingsCrmConfigColumnError(error.message)) {
+    delete row.crm_config;
+    ({ data, error } = (await supabase
+      .from("landings")
+      .insert({ ...row, slug, user_id: userId })
+      .select(LANDING_COLUMNS_LEGACY)
+      .single()) as unknown as { data: typeof data; error: typeof error });
+  }
   if (error || !data) throw new Error(error?.message ?? "Не удалось создать воронку.");
   return mapLanding(data);
 }
@@ -249,6 +308,7 @@ function mapLanding(row: Record<string, unknown>): LandingRecord {
     captureMode: row.capture_mode === "quiz" ? "quiz" : "chat",
     welcomeMessage: String(row.welcome_message ?? ""),
     successMessage: String(row.success_message ?? ""),
+    crmConfig: normalizeSiteCrmConfig(row.crm_config),
     document: readDocument(row.bullets),
     createdAt: String(row.created_at ?? ""),
   };

@@ -13,6 +13,7 @@ import {
 } from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
 import {
+  Bot,
   CheckCircle2,
   Globe,
   Lock,
@@ -415,6 +416,14 @@ function DealCardBody({ deal, nowMs }: { deal: CrmDeal; nowMs: number | null }) 
               <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span className="truncate">{deal.contact.address}</span>
             </p>
+          ) : null}
+          {deal.agentName ? (
+            <div className="mt-1">
+              <span className="inline-flex max-w-full items-center gap-1 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10.5px] font-medium text-zinc-600">
+                <Bot className="h-2.5 w-2.5 shrink-0 text-zinc-500" aria-hidden="true" />
+                <span className="truncate">{deal.agentName}</span>
+              </span>
+            </div>
           ) : null}
         </>
       )}

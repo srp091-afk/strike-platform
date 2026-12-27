@@ -6,6 +6,7 @@ import { Languages, Loader2, Sparkles } from "lucide-react";
 
 import { saveLandingDraft } from "@/app/funnels/actions";
 import { LandingView } from "@/components/landing-view";
+import { SiteCrmRoutingSection } from "@/components/sites/site-crm-routing-section";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select-field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -131,6 +132,7 @@ export function FunnelStudio({
       captureMode: next.captureMode,
       welcomeMessage: next.welcomeMessage,
       successMessage: next.successMessage,
+      crmConfig: next.crmConfig,
       document,
     });
     if (!result.ok || !result.landing) {
@@ -307,6 +309,12 @@ function SettingsForm({
           onChange={(next) => patch({ agentId: next || null, agentName: agents.find((agent) => agent.id === next)?.name ?? null })}
         />
       </label>
+      <SiteCrmRoutingSection
+        siteId={landing.id}
+        value={landing.crmConfig}
+        onChange={(crmConfig) => patch({ crmConfig })}
+        variant="dark"
+      />
       <label className="grid gap-2">
         <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">Режим захвата</span>
         <SelectField

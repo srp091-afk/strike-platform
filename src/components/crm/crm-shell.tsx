@@ -34,7 +34,7 @@ import type {
   CrmTeamResponse,
   CrmTeamSettings,
 } from "@/lib/crm/phase3-types";
-import type { CrmDeal, CrmPipeline, CrmStage } from "@/lib/crm/types";
+import type { CrmDeal, CrmPipeline, CrmStage, CrmWorkspaceAgent } from "@/lib/crm/types";
 import { resolveTeamPermissions, type TeamPermissions } from "@/lib/team-permissions";
 
 type CrmTab = "deals" | "tasks" | "contacts" | "analytics";
@@ -50,6 +50,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
 
   // Phase 3 workspace state
   const [teamMembers, setTeamMembers] = useState<CrmTeamMember[]>([]);
+  const [workspaceAgents, setWorkspaceAgents] = useState<CrmWorkspaceAgent[]>([]);
   const [teamSettings, setTeamSettings] = useState<CrmTeamSettings>({
     userId: viewerId,
     roundRobinEnabled: false,
@@ -87,6 +88,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     dateFrom: "",
     dateTo: "",
     ownerId: "",
+    agentId: "",
     tag: "",
     address: "",
     stageIds: [],
@@ -162,8 +164,9 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
       crmFetch<{ fields: CrmFieldDefinition[] }>("/api/crm/fields?entityType=all").catch(() => null),
       crmFetch<CrmTasksPageResult>("/api/crm/tasks?bucket=overdue&limit=1").catch(() => null),
       crmFetch<{ telephonyEnabled: boolean }>("/api/crm/telephony/active").catch(() => null),
+      crmFetch<{ agents: CrmWorkspaceAgent[] }>("/api/crm/agents").catch(() => null),
     ])
-      .then(([pipeRes, teamRes, fieldsRes, tasksRes, telRes]) => {
+      .then(([pipeRes, teamRes, fieldsRes, tasksRes, telRes, agentsRes]) => {
         if (cancelled) return;
         setPipelines(pipeRes.pipelines);
         setActivePipelineId((curr) =>
@@ -193,6 +196,9 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
         }
         if (telRes) {
           setTelephonyEnabled(Boolean(telRes.telephonyEnabled));
+        }
+        if (agentsRes && Array.isArray(agentsRes.agents)) {
+          setWorkspaceAgents(agentsRes.agents);
         }
         setMigrationRequired(false);
         setError("");
@@ -251,6 +257,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     if (snap.dateFrom) params.set("dateFrom", snap.dateFrom);
     if (snap.dateTo) params.set("dateTo", snap.dateTo);
     if (snap.ownerId) params.set("ownerId", snap.ownerId);
+    if (snap.agentId) params.set("agentId", snap.agentId);
     if (snap.tag) params.set("tag", snap.tag);
     if (snap.address) params.set("address", snap.address);
     if (snap.stageIds.length > 0) params.set("stageIds", snap.stageIds.join(","));
@@ -444,6 +451,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             pipelines={pipelines}
             activePipelineId={activePipelineId}
             teamMembers={teamMembers}
+            agents={workspaceAgents}
             dealFieldDefinitions={dealFieldDefinitions}
             telephonyEnabled={telephonyEnabled}
             refreshNonce={refreshNonce}

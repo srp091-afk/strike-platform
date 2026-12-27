@@ -514,6 +514,15 @@ export function IntegrationsTab({
       {/* 1. Внешние сайты и формы */}
       {section === "sites" ? (
         <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3.5 py-2.5 text-[12px] text-zinc-600">
+            <span>{t("sites.crmRouting.externalFormsHint")}</span>
+            <Link
+              href="/funnels"
+              className="shrink-0 font-medium text-[#cf0234] hover:underline"
+            >
+              <span>/funnels →</span>
+            </Link>
+          </div>
           {canManageSettings ? (
             <form
               onSubmit={(e) => void handleCreateSource(e)}

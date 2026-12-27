@@ -2,6 +2,13 @@ import "server-only";
 
 import { getEffectiveUserId } from "@/lib/account-context";
 import { assertCanPublishSite, assertCanUseCustomDomain } from "@/lib/billing/sites-entitlements";
+import {
+  isMissingLandingsCrmConfigColumnError,
+  normalizeSiteCrmConfig,
+  serializeSiteCrmConfig,
+  validateSiteCrmConfigForUser,
+  type SiteCrmConfig,
+} from "@/lib/crm/site-routing";
 import { compactSubdomain, hostName, isCustomSiteHost, normalizeSubdomain, subdomainFromHost } from "@/lib/sites/domains";
 import { getSiteDictionary, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { getPublicSiteUrl } from "@/lib/sites/public-url";
@@ -23,6 +30,9 @@ import {
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 const SITE_COLUMNS =
+  "id, user_id, slug, title, subtitle, site_type, subdomain, custom_domain, domain_status, status, theme_config, draft_schema, published_schema, published_at, analytics_config, seo_config, crm_config, agent_id, views_count, starts_count, leads_count, created_at, agents(name)";
+
+const SITE_COLUMNS_LEGACY =
   "id, user_id, slug, title, subtitle, site_type, subdomain, custom_domain, domain_status, status, theme_config, draft_schema, published_schema, published_at, analytics_config, seo_config, agent_id, views_count, starts_count, leads_count, created_at, agents(name)";
 
 export type SiteRecord = {
@@ -42,6 +52,7 @@ export type SiteRecord = {
   published: QuizSchema | null;
   analytics: AnalyticsConfig;
   seo: SeoConfig;
+  crmConfig: SiteCrmConfig;
   agentId: string | null;
   agentName: string | null;
   views: number;
@@ -71,7 +82,7 @@ export async function createQuizSite(input: {
     ...emptySeo(input.seo?.title?.trim() || input.title),
     description: input.seo?.description?.trim() || input.subtitle.slice(0, 180),
   };
-  const { data, error } = await admin
+  let { data, error } = await admin
     .from("landings")
     .insert({
       user_id: userId,
@@ -93,6 +104,30 @@ export async function createQuizSite(input: {
     })
     .select(SITE_COLUMNS)
     .single();
+  if (error && isMissingLandingsCrmConfigColumnError(error.message)) {
+    ({ data, error } = await admin
+      .from("landings")
+      .insert({
+        user_id: userId,
+        slug: subdomain,
+        title: input.title.slice(0, 160),
+        subtitle: input.subtitle.slice(0, 280),
+        site_type: "quiz",
+        subdomain,
+        status: "draft",
+        theme_config: theme,
+        draft_schema: schema,
+        analytics_config: { ...emptyAnalytics() },
+        seo_config: seo,
+        agent_id: input.agentId,
+        capture_mode: "quiz",
+        welcome_message: "",
+        success_message: "",
+        bullets: { language, prompt: input.prompt, status: "draft", theme: { accent: theme.accentColor, background: "#0A0A0C", foreground: "#F4F4F5" }, sections: [] },
+      })
+      .select(SITE_COLUMNS_LEGACY)
+      .single());
+  }
   if (error || !data) throw new Error(error?.message ?? "Не удалось создать квиз.");
   return mapSite(data);
 }
@@ -180,7 +215,10 @@ export async function createBlankLanding(input: { title: string; preset: ThemePr
 export async function getOwnedSite(id: string) {
   const userId = await getEffectiveUserId();
   const admin = createSupabaseAdminClient();
-  const { data, error } = await admin.from("landings").select(SITE_COLUMNS).eq("id", id).eq("user_id", userId).maybeSingle();
+  let { data, error } = await admin.from("landings").select(SITE_COLUMNS).eq("id", id).eq("user_id", userId).maybeSingle();
+  if (error && isMissingLandingsCrmConfigColumnError(error.message)) {
+    ({ data, error } = await admin.from("landings").select(SITE_COLUMNS_LEGACY).eq("id", id).eq("user_id", userId).maybeSingle());
+  }
   if (error) throw new Error(error.message);
   return data ? mapSite(data) : null;
 }
@@ -193,6 +231,7 @@ export async function saveQuizDraft(id: string, patch: {
   draft?: QuizSchema;
   analytics?: AnalyticsConfig;
   seo?: SeoConfig;
+  crmConfig?: SiteCrmConfig;
   agentId?: string | null;
 }) {
   const current = await getOwnedSite(id);
@@ -204,6 +243,10 @@ export async function saveQuizDraft(id: string, patch: {
   if (patch.draft) row.draft_schema = patch.draft;
   if (patch.analytics) row.analytics_config = patch.analytics;
   if (patch.seo) row.seo_config = patch.seo;
+  if (patch.crmConfig !== undefined) {
+    const validated = await validateSiteCrmConfigForUser(admin, current.userId, patch.crmConfig);
+    row.crm_config = serializeSiteCrmConfig(validated);
+  }
   if (patch.agentId !== undefined) row.agent_id = patch.agentId;
   if (patch.subdomain && patch.subdomain !== current.subdomain) {
     const normalized = normalizeSubdomain(patch.subdomain);
@@ -220,8 +263,18 @@ export async function saveQuizDraft(id: string, patch: {
     row.custom_domain = patch.customDomain;
     row.domain_status = patch.customDomain ? "pending_dns" : "subdomain_only";
   }
-  const { error } = await admin.from("landings").update(row).eq("id", id).eq("user_id", current.userId);
-  if (error) throw new Error(error.message);
+  if (Object.keys(row).length > 0) {
+    let { error } = await admin.from("landings").update(row).eq("id", id).eq("user_id", current.userId);
+    if (error && row.crm_config !== undefined && isMissingLandingsCrmConfigColumnError(error.message)) {
+      delete row.crm_config;
+      if (Object.keys(row).length > 0) {
+        ({ error } = await admin.from("landings").update(row).eq("id", id).eq("user_id", current.userId));
+      } else {
+        error = null;
+      }
+    }
+    if (error) throw new Error(error.message);
+  }
   return getOwnedSite(id);
 }
 
@@ -265,7 +318,10 @@ export async function getPublishedByHost(host: string) {
   const column = sub ? "subdomain" : isCustomSiteHost(host) ? "custom_domain" : "";
   const value = sub || hostName(host);
   if (!column) return null;
-  const { data, error } = await admin.from("landings").select(SITE_COLUMNS).eq(column, value).maybeSingle();
+  let { data, error } = await admin.from("landings").select(SITE_COLUMNS).eq(column, value).maybeSingle();
+  if (error && isMissingLandingsCrmConfigColumnError(error.message)) {
+    ({ data, error } = await admin.from("landings").select(SITE_COLUMNS_LEGACY).eq(column, value).maybeSingle());
+  }
   if (error || !data) return null;
   const site = mapSite(data);
   if (site.status !== "published") return { site, live: false as const };
@@ -274,7 +330,10 @@ export async function getPublishedByHost(host: string) {
 
 export async function getPublishedBySubdomain(subdomain: string) {
   const admin = createSupabaseAdminClient();
-  const { data, error } = await admin.from("landings").select(SITE_COLUMNS).eq("subdomain", subdomain).maybeSingle();
+  let { data, error } = await admin.from("landings").select(SITE_COLUMNS).eq("subdomain", subdomain).maybeSingle();
+  if (error && isMissingLandingsCrmConfigColumnError(error.message)) {
+    ({ data, error } = await admin.from("landings").select(SITE_COLUMNS_LEGACY).eq("subdomain", subdomain).maybeSingle());
+  }
   if (error || !data) return null;
   const site = mapSite(data);
   return { site, live: site.status === "published" };
@@ -324,6 +383,7 @@ function mapSite(row: Record<string, unknown>): SiteRecord {
     published,
     analytics: parseAnalytics(row.analytics_config),
     seo: parseSeo(row.seo_config, title),
+    crmConfig: normalizeSiteCrmConfig(row.crm_config),
     agentId: typeof row.agent_id === "string" ? row.agent_id : null,
     agentName,
     views: Number(row.views_count ?? 0) || 0,

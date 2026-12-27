@@ -155,6 +155,17 @@ export type CrmAnalyticsOwnerRow = {
   overdueTasksCount: number;
 };
 
+export type CrmAnalyticsAgentRow = {
+  agentId: string;
+  agentName: string;
+  totalDeals: number;
+  openDeals: number;
+  wonDeals: number;
+  lostDeals: number;
+  conversionPct: number;
+  wonAmount: number;
+};
+
 export type CrmAnalyticsResponse = {
   pipelineId: string;
   pipelineName: string;
@@ -179,4 +190,5 @@ export type CrmAnalyticsResponse = {
   lostReasons: CrmAnalyticsLostReasonRow[];
   bySource: CrmAnalyticsSourceRow[];
   byOwner: CrmAnalyticsOwnerRow[];
+  byAgent: CrmAnalyticsAgentRow[];
 };

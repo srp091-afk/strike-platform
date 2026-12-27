@@ -47,6 +47,7 @@ export default async function SiteStudioPage({
         theme: site.theme,
         analytics: site.analytics,
         seo: site.seo,
+        crmConfig: site.crmConfig,
         agentId: site.agentId,
       }}
       agents={agents.filter((agent) => agent.is_active).map((agent) => ({ id: agent.id, name: agent.name }))}

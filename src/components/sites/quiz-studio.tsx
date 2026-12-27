@@ -22,6 +22,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { AccentField, LogoField } from "@/components/sites/design-fields";
 import { CalendarBookingInspector } from "@/components/sites/calendar-booking-inspector";
 import { LeadIntegrations } from "@/components/sites/lead-integrations";
+import { SiteCrmRoutingSection } from "@/components/sites/site-crm-routing-section";
 import { FooterSettings } from "@/components/sites/quiz-footer";
 import {
   SettingsAccordionRow,
@@ -43,6 +44,8 @@ import { SitesUpgradeModal, type SitesUpgradePrompt } from "@/components/sites/s
 import { saveQuiz } from "@/app/funnels/site-actions";
 import { toast as appToast } from "@/components/ui/toaster";
 import { canHideStrikeBadge, canTransferSite, canUseCustomDomain, type SitesPlanId } from "@/lib/billing/sites-plans";
+import { normalizeSiteCrmConfig, type SiteCrmConfig } from "@/lib/crm/site-routing";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import { normalizeCustomDomain, normalizeSubdomain } from "@/lib/sites/domains";
 import { getSiteDictionary, getSiteLanguageConfig, getSiteLanguageOptions, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { copyText, getPublicSiteDisplayUrl, getPublicSiteUrl, getRootDomain } from "@/lib/sites/public-url";
@@ -78,6 +81,7 @@ type StudioSite = {
   theme: ThemeConfig;
   analytics: AnalyticsConfig;
   seo: SeoConfig;
+  crmConfig: SiteCrmConfig;
   agentId: string | null;
 };
 
@@ -106,6 +110,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
   const [theme, setTheme] = useState(site.theme);
   const [analytics, setAnalytics] = useState(site.analytics);
   const [seo, setSeo] = useState(site.seo);
+  const [crmConfig, setCrmConfig] = useState<SiteCrmConfig>(() => normalizeSiteCrmConfig(site.crmConfig));
   const [agentId, setAgentId] = useState(site.agentId ?? "");
   const [subdomain, setSubdomain] = useState(site.subdomain ?? "");
   const [customDomain, setCustomDomain] = useState(site.customDomain ?? "");
@@ -156,12 +161,12 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
     return () => window.clearTimeout(timer);
   }, []);
 
-  const snapshot = useMemo(() => JSON.stringify({ title, draft, theme, analytics, seo, agentId, subdomain, customDomain }), [title, draft, theme, analytics, seo, agentId, subdomain, customDomain]);
+  const snapshot = useMemo(() => JSON.stringify({ title, draft, theme, analytics, seo, crmConfig, agentId, subdomain, customDomain }), [title, draft, theme, analytics, seo, crmConfig, agentId, subdomain, customDomain]);
   const [savedSnapshot, setSavedSnapshot] = useState(snapshot);
   const saved = savedSnapshot === snapshot;
   const [baseline, setBaseline] = useState(snapshot);
   const chain = useRef(Promise.resolve());
-  const patch = { title, subdomain, customDomain, theme, draft, analytics, seo, agentId: agentId || null };
+  const patch = { title, subdomain, customDomain, theme, draft, analytics, seo, crmConfig, agentId: agentId || null };
 
   function enqueue(task: () => Promise<void>) {
     const run = chain.current.then(task, task);
@@ -413,6 +418,8 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
       onCustomHeadCode={(customHeadCode) => setDraft((current) => ({ ...current, customHeadCode }))}
       onCustomFooterCode={(customFooterCode) => setDraft((current) => ({ ...current, customFooterCode }))}
       seo={seo}
+      crmConfig={crmConfig}
+      onCrmConfig={setCrmConfig}
       domainNote={domainNote}
       onSubdomain={setSubdomain}
       onDomain={setCustomDomain}
@@ -960,6 +967,8 @@ function Settings(props: {
   onCustomHeadCode: (value: string) => void;
   onCustomFooterCode: (value: string) => void;
   seo: SeoConfig;
+  crmConfig: SiteCrmConfig;
+  onCrmConfig: (next: SiteCrmConfig) => void;
   domainNote: string;
   footer: QuizSchema["footer"];
   onFooter: (footer: QuizSchema["footer"]) => void;
@@ -978,6 +987,7 @@ function Settings(props: {
 }) {
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
   const toggleRow = (key: string) => setOpenRows((current) => ({ ...current, [key]: !current[key] }));
+  const { t } = useI18n();
 
   const rootDomain = getRootDomain();
   const check = normalizeSubdomain(props.subdomain);
@@ -1189,25 +1199,22 @@ function Settings(props: {
           open={Boolean(openRows.crm)}
           onToggleOpen={() => toggleRow("crm")}
           badge={
-            linkedAgent ? (
-              <SettingsStatusPill label={`Подключено · ${linkedAgent.name}`} active />
+            !props.crmConfig.enabled ? (
+              <SettingsStatusPill label={t("sites.crmRouting.badgeDisabled")} active={false} />
+            ) : linkedAgent ? (
+              <SettingsStatusPill label={`${t("sites.crmRouting.badgeConnected")} · ${linkedAgent.name}`} active />
             ) : (
-              <SettingsStatusPill label="Только CRM" plain />
+              <SettingsStatusPill label={t("sites.crmRouting.badgeCrmOnly")} plain />
             )
           }
         >
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5">
-              <p className="text-xs text-neutral-600">
-                <span>Все заявки с сайта автоматически сохраняются в раздел CRM</span>
-              </p>
-              <Link
-                href={`/crm?siteId=${props.siteId}`}
-                className="inline-flex shrink-0 items-center text-xs font-medium text-[#cf0234] hover:underline"
-              >
-                <span>Открыть CRM →</span>
-              </Link>
-            </div>
+            <SiteCrmRoutingSection
+              siteId={props.siteId}
+              value={props.crmConfig}
+              onChange={props.onCrmConfig}
+              variant="light"
+            />
             <label className="block">
               <span className={settingsLabelClass}>AI-агент</span>
               <StudioSelect

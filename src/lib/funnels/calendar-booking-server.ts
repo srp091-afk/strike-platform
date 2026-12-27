@@ -4,9 +4,15 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { ingestLeadToCrmCore } from "@/lib/crm/core";
+import { fireDealCreatedHooks } from "@/lib/crm/ingest";
 import { normalizeDealAnswersPayload } from "@/lib/crm/normalize";
 import { createTaskCore } from "@/lib/crm/phase3";
+import {
+  isMissingLandingsCrmConfigColumnError,
+  normalizeSiteCrmConfig,
+  routeSiteLeadToCrmCore,
+  type SiteCrmConfig,
+} from "@/lib/crm/site-routing";
 import { recordDealActivityCore } from "@/lib/crm/timeline";
 import {
   computeAvailableSlots,
@@ -718,6 +724,7 @@ export async function syncBookingToCrm(input: {
   ownerId: string;
   siteId: string;
   siteTitle: string;
+  siteCrmConfig?: SiteCrmConfig | null;
   submissionId: string | null;
   dealId: string | null;
   contactId: string | null;
@@ -748,40 +755,84 @@ export async function syncBookingToCrm(input: {
   let contactId = input.contactId && UUID_RE.test(input.contactId) ? input.contactId : null;
 
   if (!dealId) {
+    let siteCrmCfg: SiteCrmConfig | null = input.siteCrmConfig ?? null;
+    if (!siteCrmCfg && UUID_RE.test(input.siteId)) {
+      const siteRes = await admin
+        .from("landings")
+        .select("crm_config")
+        .eq("id", input.siteId)
+        .eq("user_id", ownerId)
+        .maybeSingle();
+      if (!siteRes.error && siteRes.data) {
+        siteCrmCfg = normalizeSiteCrmConfig((siteRes.data as Record<string, unknown>).crm_config);
+      } else if (siteRes.error && !isMissingLandingsCrmConfigColumnError(siteRes.error.message)) {
+        console.error("[funnel-booking-site-crm]", siteRes.error.message);
+      }
+    }
+    const effectiveCfg = normalizeSiteCrmConfig(siteCrmCfg);
+    if (!effectiveCfg.enabled) {
+      return { dealId: null, contactId: null };
+    }
+
     try {
-      const ingested = await ingestLeadToCrmCore(admin, {
-        userId: ownerId,
-        legacyLeadId: input.submissionId,
-        source: "quiz",
-        sourceLabel: input.siteTitle,
-        name: input.name,
-        phone: input.phone,
-        email: input.email,
-        messenger: input.messenger,
-        answers: {
-          siteId: input.siteId,
-          ...(input.answers
-            ? {
-                items: input.answers.map((item) => ({
-                  questionId: item.stepId ?? "",
-                  questionTitle: item.question ?? "",
-                  answerText: item.answer ?? "",
-                })),
-              }
-            : {}),
-          booking: {
-            provider: booking.provider,
-            startAt: booking.startAt,
-            endAt: booking.endAt ?? null,
-            timezone: booking.timezone ?? null,
-            meetUrl: booking.meetUrl ?? null,
-            eventUrl: booking.eventUrl ?? null,
-            title: booking.title ?? null,
+      const ingested = await routeSiteLeadToCrmCore(admin, {
+        siteCrmConfig: effectiveCfg,
+        lead: {
+          userId: ownerId,
+          legacyLeadId: input.submissionId,
+          source: "quiz",
+          sourceLabel: input.siteTitle,
+          name: input.name,
+          phone: input.phone,
+          email: input.email,
+          messenger: input.messenger,
+          answers: {
+            siteId: input.siteId,
+            ...(input.answers
+              ? {
+                  items: input.answers.map((item) => ({
+                    questionId: item.stepId ?? "",
+                    questionTitle: item.question ?? "",
+                    answerText: item.answer ?? "",
+                  })),
+                }
+              : {}),
+            booking: {
+              provider: booking.provider,
+              startAt: booking.startAt,
+              endAt: booking.endAt ?? null,
+              timezone: booking.timezone ?? null,
+              meetUrl: booking.meetUrl ?? null,
+              eventUrl: booking.eventUrl ?? null,
+              title: booking.title ?? null,
+            },
           },
         },
       });
       dealId = ingested.dealId;
       contactId = ingested.contactId;
+      if (
+        !ingested.skipped &&
+        ingested.dealId &&
+        !ingested.updated &&
+        !ingested.deduplicated &&
+        ingested.pipelineId &&
+        ingested.stageId
+      ) {
+        await fireDealCreatedHooks({
+          userId: ownerId,
+          dealId: ingested.dealId,
+          contactId: ingested.contactId,
+          pipelineId: ingested.pipelineId,
+          stageId: ingested.stageId,
+          source: "quiz",
+          sourceLabel: input.siteTitle,
+          dealTitle: input.name || input.siteTitle,
+          contactName: input.name || null,
+        }).catch((err) =>
+          console.error("[funnel-booking-hooks]", err instanceof Error ? err.message : err),
+        );
+      }
     } catch (error) {
       console.error("[funnel-booking-ingest]", error instanceof Error ? error.message : error);
       return { dealId: null, contactId: null };

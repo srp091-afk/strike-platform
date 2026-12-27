@@ -350,6 +350,7 @@ function runTests() {
       captureMode: "chat",
       welcomeMessage: "Привет!",
       successMessage: "Спасибо!",
+      crmConfig: { enabled: true, pipelineId: null, stageId: null, dedupeOpenDeal: false },
       createdAt: "2026-12-09T00:00:00Z",
       document: {
         ...emptyDocument("prompt", "ru"),

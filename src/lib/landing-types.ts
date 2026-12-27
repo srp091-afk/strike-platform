@@ -1,3 +1,4 @@
+import type { SiteCrmConfig } from "@/lib/crm/site-routing";
 import { normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import type { SiteCardPreview } from "@/lib/sites/site-preview";
 
@@ -66,6 +67,7 @@ export type LandingRecord = {
   captureMode: "chat" | "quiz";
   welcomeMessage: string;
   successMessage: string;
+  crmConfig: SiteCrmConfig;
   document: LandingDocument;
   createdAt: string;
 };

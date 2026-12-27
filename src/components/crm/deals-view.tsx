@@ -38,6 +38,7 @@ import {
   type CrmStage,
   type CrmStageStats,
   type CrmStageType,
+  type CrmWorkspaceAgent,
 } from "@/lib/crm/types";
 import { localizeDefaultCrmLabel } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/locale-provider";
@@ -70,6 +71,7 @@ export type DealsFilterSnapshot = {
   dateFrom: string;
   dateTo: string;
   ownerId: string;
+  agentId: string;
   tag: string;
   address: string;
   stageIds: string[];
@@ -86,6 +88,7 @@ type DealsViewProps = {
   pipelines: CrmPipeline[];
   activePipelineId: string;
   teamMembers?: CrmTeamMember[];
+  agents?: CrmWorkspaceAgent[];
   dealFieldDefinitions?: CrmFieldDefinition[];
   telephonyEnabled?: boolean;
   refreshNonce: number;
@@ -136,6 +139,7 @@ export function DealsView({
   pipelines,
   activePipelineId,
   teamMembers = [],
+  agents = [],
   dealFieldDefinitions = [],
   telephonyEnabled = false,
   refreshNonce,
@@ -158,6 +162,7 @@ export function DealsView({
   const [customDateFrom, setCustomDateFrom] = useState("");
   const [customDateTo, setCustomDateTo] = useState("");
   const [ownerFilter, setOwnerFilter] = useState("");
+  const [agentFilter, setAgentFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
   const [addressInput, setAddressInput] = useState("");
   const [debouncedAddress, setDebouncedAddress] = useState("");
@@ -309,6 +314,7 @@ export function DealsView({
       dateFrom: effectiveDateFrom,
       dateTo: effectiveDateTo,
       ownerId: ownerFilter,
+      agentId: agentFilter,
       tag: tagFilter,
       address: debouncedAddress,
       stageIds: stageFilterIds,
@@ -323,6 +329,7 @@ export function DealsView({
     effectiveDateFrom,
     effectiveDateTo,
     ownerFilter,
+    agentFilter,
     tagFilter,
     debouncedAddress,
     stageFilterIds,
@@ -349,6 +356,7 @@ export function DealsView({
       if (debouncedQuery) params.set("q", debouncedQuery);
       if (source) params.set("source", source);
       if (ownerFilter) params.set("ownerId", ownerFilter);
+      if (agentFilter) params.set("agentId", agentFilter);
       if (tagFilter) params.set("tag", tagFilter);
       if (debouncedAddress) params.set("address", debouncedAddress);
       if (debouncedAmountMin) params.set("amountMin", debouncedAmountMin);
@@ -377,6 +385,7 @@ export function DealsView({
       debouncedQuery,
       source,
       ownerFilter,
+      agentFilter,
       tagFilter,
       debouncedAddress,
       debouncedAmountMin,
@@ -743,6 +752,7 @@ export function DealsView({
     setCustomDateFrom("");
     setCustomDateTo("");
     setOwnerFilter("");
+    setAgentFilter("");
     setTagFilter("");
     setAddressInput("");
     setDebouncedAddress("");
@@ -770,6 +780,7 @@ export function DealsView({
     customDateFrom,
     customDateTo,
     ownerFilter,
+    agentFilter,
     tagFilter,
     addressFilter: debouncedAddress,
     amountMin: debouncedAmountMin,
@@ -850,6 +861,21 @@ export function DealsView({
       label: t("crm.filters.chipOwner", { value: ownerLabel }),
       onRemove: () => {
         setOwnerFilter("");
+        setPage(1);
+      },
+    });
+  }
+
+  if (agentFilter) {
+    const agentLabel =
+      agentFilter === "none"
+        ? t("crm.filters.noAgent")
+        : agents.find((a) => a.id === agentFilter)?.name ?? agentFilter;
+    activeFilterChips.push({
+      id: "agent",
+      label: t("crm.filters.chipAgent", { value: agentLabel }),
+      onRemove: () => {
+        setAgentFilter("");
         setPage(1);
       },
     });
@@ -1153,6 +1179,28 @@ export function DealsView({
                       {teamMembers.map((m) => (
                         <option key={m.userId} value={m.userId}>
                           {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="grid gap-1">
+                    <span className="text-[11.5px] font-medium text-zinc-500">
+                      {t("crm.filters.agentLabel")}
+                    </span>
+                    <select
+                      value={agentFilter}
+                      onChange={(e) => {
+                        setAgentFilter(e.target.value);
+                        setPage(1);
+                      }}
+                      className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-900 outline-none"
+                    >
+                      <option value="">{t("crm.filters.allAgents")}</option>
+                      <option value="none">{t("crm.filters.noAgent")}</option>
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
                         </option>
                       ))}
                     </select>

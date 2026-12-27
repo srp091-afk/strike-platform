@@ -50,6 +50,7 @@ export async function GET(request: Request) {
         amountMin,
         amountMax,
         ownerId: url.searchParams.get("ownerId"),
+        agentId: url.searchParams.get("agentId"),
         dateFrom: url.searchParams.get("dateFrom"),
         dateTo: url.searchParams.get("dateTo"),
         sort,

@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 
 import { requireModuleAccess } from "@/lib/access";
+import type { SiteCrmConfig } from "@/lib/crm/site-routing";
 import { getLanding, saveLanding } from "@/lib/landings";
 import type { LandingDocument } from "@/lib/landing-types";
 
@@ -14,6 +15,7 @@ export async function saveLandingDraft(input: {
   captureMode: "chat" | "quiz";
   welcomeMessage: string;
   successMessage: string;
+  crmConfig?: SiteCrmConfig;
   document: LandingDocument;
 }) {
   try {
@@ -29,6 +31,7 @@ export async function saveLandingDraft(input: {
       captureMode: input.captureMode,
       welcomeMessage: input.welcomeMessage,
       successMessage: input.successMessage,
+      ...(input.crmConfig !== undefined ? { crmConfig: input.crmConfig } : {}),
       document: input.document,
     });
     revalidatePath("/funnels");

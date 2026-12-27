@@ -4,9 +4,13 @@ import { after, connection } from "next/server";
 
 import { readOwnerSitesQuota } from "@/lib/billing/sites-entitlements";
 import { isSiteLeadUnlocked } from "@/lib/billing/sites-plans";
-import { ingestLeadToCrmCore } from "@/lib/crm/core";
-import { fireDealCreatedHooks, ingestLeadToCrm } from "@/lib/crm/ingest";
+import { fireDealCreatedHooks } from "@/lib/crm/ingest";
 import { normalizeAnswers } from "@/lib/crm/leads";
+import {
+  isMissingLandingsCrmConfigColumnError,
+  normalizeSiteCrmConfig,
+  routeSiteLeadToCrmCore,
+} from "@/lib/crm/site-routing";
 import type { BookingConfirmationData } from "@/lib/funnels/calendar-booking";
 import {
   createNativeCalendarBooking,
@@ -32,12 +36,24 @@ export async function POST(request: Request) {
   if (!name && !phone && !email) return Response.json({ error: "Оставьте контакт." }, { status: 400 });
 
   const admin = createSupabaseAdminClient();
-  const site = await admin.from("landings").select("id, user_id, title, site_type, agent_id, analytics_config, status, draft_schema, published_schema").eq("id", siteId).maybeSingle();
+  let site = await admin
+    .from("landings")
+    .select("id, user_id, title, site_type, agent_id, analytics_config, crm_config, status, draft_schema, published_schema")
+    .eq("id", siteId)
+    .maybeSingle();
+  if (site.error && isMissingLandingsCrmConfigColumnError(site.error.message)) {
+    site = (await admin
+      .from("landings")
+      .select("id, user_id, title, site_type, agent_id, analytics_config, status, draft_schema, published_schema")
+      .eq("id", siteId)
+      .maybeSingle()) as typeof site;
+  }
   if (site.error || !site.data || site.data.status !== "published") {
     return Response.json({ error: "Сайт не принимает заявки." }, { status: 404 });
   }
   const ownerId = String(site.data.user_id ?? "");
   const siteTitle = String(site.data.title ?? "Сайт").slice(0, 160);
+  const siteCrmConfig = normalizeSiteCrmConfig((site.data as Record<string, unknown>).crm_config);
   const schema = parseQuizSchema(site.data.published_schema);
   const bookingCfg = schema.leadScreen.calendarBooking;
   const bookingSlotObj = object(body?.bookingSlot);
@@ -218,32 +234,38 @@ export async function POST(request: Request) {
     let shouldFireCreatedHooks = false;
     let createdPipelineId: string | null = null;
     let createdStageId: string | null = null;
-    try {
-      const ingested = await ingestLeadToCrmCore(admin, {
-        userId: ownerId,
-        legacyLeadId: submissionId,
-        source: crmSource,
-        sourceLabel: siteTitle,
-        name,
-        phone,
-        email,
-        messenger,
-        utm: notice.utm,
-        answers: crmAnswersPayload,
-      });
-      dealId = ingested.dealId;
-      contactId = ingested.contactId;
-      createdPipelineId = ingested.pipelineId ?? null;
-      createdStageId = ingested.stageId ?? null;
-      shouldFireCreatedHooks = Boolean(
-        ingested.dealId &&
-          !ingested.updated &&
-          !ingested.deduplicated &&
-          ingested.pipelineId &&
-          ingested.stageId,
-      );
-    } catch (error) {
-      console.error("[site-submit-crm]", error instanceof Error ? error.message : error);
+    if (siteCrmConfig.enabled) {
+      try {
+        const ingested = await routeSiteLeadToCrmCore(admin, {
+          siteCrmConfig,
+          lead: {
+            userId: ownerId,
+            legacyLeadId: submissionId,
+            source: crmSource,
+            sourceLabel: siteTitle,
+            name,
+            phone,
+            email,
+            messenger,
+            utm: notice.utm,
+            answers: crmAnswersPayload,
+          },
+        });
+        dealId = ingested.dealId;
+        contactId = ingested.contactId;
+        createdPipelineId = ingested.pipelineId ?? null;
+        createdStageId = ingested.stageId ?? null;
+        shouldFireCreatedHooks = Boolean(
+          !ingested.skipped &&
+            ingested.dealId &&
+            !ingested.updated &&
+            !ingested.deduplicated &&
+            ingested.pipelineId &&
+            ingested.stageId,
+        );
+      } catch (error) {
+        console.error("[site-submit-crm]", error instanceof Error ? error.message : error);
+      }
     }
 
     after(async () => {
@@ -267,13 +289,14 @@ export async function POST(request: Request) {
               }),
             ]
           : []),
-        ...(bookedMeeting
+        ...(bookedMeeting && siteCrmConfig.enabled
           ? [
               syncBookingToCrm({
                 admin,
                 ownerId,
                 siteId,
                 siteTitle,
+                siteCrmConfig,
                 submissionId,
                 dealId,
                 contactId,
@@ -308,18 +331,49 @@ export async function POST(request: Request) {
         ? deliverSiteLead(integrations, notice)
         : deliverLockedSiteLeadTeaser(integrations, { siteId, siteTitle, freeLeadLimit: quota.freeLeadLimit })
       ).catch((error) => console.error("[site-lead]", error instanceof Error ? error.message : error)),
-      ingestLeadToCrm({
-        userId: ownerId,
-        legacyLeadId: submissionId,
-        source: crmSource,
-        sourceLabel: siteTitle,
-        name,
-        phone,
-        email,
-        messenger,
-        utm: notice.utm,
-        answers: crmAnswersPayload,
-      }),
+      ...(siteCrmConfig.enabled
+        ? [
+            (async () => {
+              const ingested = await routeSiteLeadToCrmCore(admin, {
+                siteCrmConfig,
+                lead: {
+                  userId: ownerId,
+                  legacyLeadId: submissionId,
+                  source: crmSource,
+                  sourceLabel: siteTitle,
+                  name,
+                  phone,
+                  email,
+                  messenger,
+                  utm: notice.utm,
+                  answers: crmAnswersPayload,
+                },
+              });
+              if (
+                !ingested.skipped &&
+                ingested.dealId &&
+                !ingested.updated &&
+                !ingested.deduplicated &&
+                ingested.pipelineId &&
+                ingested.stageId
+              ) {
+                await fireDealCreatedHooks({
+                  userId: ownerId,
+                  dealId: ingested.dealId,
+                  contactId: ingested.contactId,
+                  pipelineId: ingested.pipelineId,
+                  stageId: ingested.stageId,
+                  source: crmSource,
+                  sourceLabel: siteTitle,
+                  dealTitle: name || siteTitle,
+                  contactName: name || null,
+                });
+              }
+            })().catch((error) =>
+              console.error("[site-submit-crm]", error instanceof Error ? error.message : error),
+            ),
+          ]
+        : []),
     ]);
   });
 

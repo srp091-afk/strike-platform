@@ -419,6 +419,76 @@ export function AnalyticsView({
               </div>
             </section>
           </div>
+
+          {/* Эффективность ИИ-агентов */}
+          <section className="rounded-2xl border border-zinc-200/80 bg-white p-5">
+            <div>
+              <h3 className="text-[15px] font-semibold text-zinc-950">
+                <span>{t("crm.analytics.agentsTitle")}</span>
+              </h3>
+              <p className="mt-0.5 text-[12px] text-zinc-500">
+                <span>{t("crm.analytics.agentsSubtitle")}</span>
+              </p>
+            </div>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-[12.5px]">
+                <thead>
+                  <tr className="border-b border-zinc-100 text-[11px] uppercase tracking-wider text-zinc-400">
+                    <th className="py-2 font-medium">
+                      <span>{t("crm.analytics.colAgent")}</span>
+                    </th>
+                    <th className="py-2 text-right font-medium">
+                      <span>{t("crm.analytics.colTotalDeals")}</span>
+                    </th>
+                    <th className="py-2 text-right font-medium">
+                      <span>{t("crm.analytics.colInProgress")}</span>
+                    </th>
+                    <th className="py-2 text-right font-medium">
+                      <span>{t("crm.analytics.colWon")}</span>
+                    </th>
+                    <th className="py-2 text-right font-medium">
+                      <span>{t("crm.analytics.colConversion")}</span>
+                    </th>
+                    <th className="py-2 text-right font-medium">
+                      <span>{t("crm.analytics.colWonAmount")}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-100">
+                  {data.byAgent.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-6 text-center text-zinc-400">
+                        <span>{t("crm.analytics.noAgentDeals")}</span>
+                      </td>
+                    </tr>
+                  ) : (
+                    data.byAgent.map((row) => (
+                      <tr key={row.agentId}>
+                        <td className="py-2 font-medium text-zinc-900">
+                          <span>{row.agentName}</span>
+                        </td>
+                        <td className="py-2 text-right tabular-nums text-zinc-600">
+                          {row.totalDeals}
+                        </td>
+                        <td className="py-2 text-right tabular-nums text-zinc-600">
+                          {row.openDeals}
+                        </td>
+                        <td className="py-2 text-right tabular-nums text-zinc-600">
+                          {row.wonDeals}
+                        </td>
+                        <td className="py-2 text-right font-medium tabular-nums text-zinc-900">
+                          {row.conversionPct}%
+                        </td>
+                        <td className="py-2 text-right font-semibold tabular-nums text-emerald-700">
+                          {formatMoney(row.wonAmount)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </>
       ) : null}
     </div>

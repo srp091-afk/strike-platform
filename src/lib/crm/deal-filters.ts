@@ -37,6 +37,7 @@ export type CrmDealsFilterCriteria = {
   stageIds?: readonly string[];
   source?: string;
   ownerId?: string;
+  agentId?: string;
   tag?: string;
   address?: string;
   amountMin?: number | null;
@@ -91,6 +92,7 @@ export function filterDeals(
   const addressQuery = criteria.address?.trim().toLowerCase() ?? "";
   const source = criteria.source?.trim() ?? "";
   const ownerId = criteria.ownerId?.trim() ?? "";
+  const agentId = criteria.agentId?.trim() ?? "";
   const tag = criteria.tag?.trim().toLowerCase() ?? "";
   const stageIdSet =
     criteria.stageIds && criteria.stageIds.length > 0 ? new Set(criteria.stageIds) : null;
@@ -126,6 +128,12 @@ export function filterDeals(
     if (ownerId === "unassigned") {
       if (deal.ownerId) return false;
     } else if (ownerId && deal.ownerId !== ownerId) {
+      return false;
+    }
+
+    if (agentId === "none") {
+      if (deal.agentId) return false;
+    } else if (agentId && deal.agentId !== agentId) {
       return false;
     }
 
@@ -325,6 +333,7 @@ export function countActivePopoverFilters(input: {
   customDateFrom: string;
   customDateTo: string;
   ownerFilter: string;
+  agentFilter?: string;
   tagFilter: string;
   addressFilter: string;
   amountMin: string;
@@ -335,6 +344,7 @@ export function countActivePopoverFilters(input: {
   if (input.source.trim()) count += 1;
   if (input.period !== "all" || input.customDateFrom.trim() || input.customDateTo.trim()) count += 1;
   if (input.ownerFilter.trim()) count += 1;
+  if (input.agentFilter?.trim()) count += 1;
   if (input.tagFilter.trim()) count += 1;
   if (input.addressFilter.trim()) count += 1;
   if (input.amountMin.trim() || input.amountMax.trim()) count += 1;

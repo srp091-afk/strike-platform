@@ -280,7 +280,7 @@ export function DealTimeline({
             </div>
             {(linkedConversation?.id ?? chatSummary?.conversationId) ? (
               <Link
-                href={`/chats?conversation=${linkedConversation?.id ?? chatSummary?.conversationId}`}
+                href={`/chats?chat=${linkedConversation?.id ?? chatSummary?.conversationId}`}
                 className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-[11.5px] font-medium text-zinc-800 transition-colors hover:border-zinc-300 hover:text-[#cf0234]"
               >
                 <span>{t("crm.drawer.openInChats")}</span>

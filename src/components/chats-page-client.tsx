@@ -50,7 +50,7 @@ export function ChatsPageClient({
   const { t } = useI18n();
   const ready = useClientReady();
   const params = useSearchParams();
-  const requestedChat = params.get("chat");
+  const requestedChat = params.get("chat") || params.get("conversation");
   const requestedAgentParam = params.get("agentId") ?? "all";
   const validRequestedAgent =
     requestedAgentParam === "all" || UUID_RE.test(requestedAgentParam) ? requestedAgentParam : "all";

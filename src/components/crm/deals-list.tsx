@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Bot,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -161,12 +162,18 @@ function DealIdentityCell({
           <p className="truncate text-[12px] text-zinc-500">
             <span>{contactLine || t("crm.deals.noContact")}</span>
           </p>
-          {address || deal.tags.length > 0 ? (
+          {address || deal.agentName || deal.tags.length > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               {address ? (
                 <span className="inline-flex max-w-[200px] items-center gap-1 text-[11px] text-zinc-400">
                   <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
                   <span className="truncate">{address}</span>
+                </span>
+              ) : null}
+              {deal.agentName ? (
+                <span className="inline-flex max-w-[180px] items-center gap-1 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10.5px] font-medium text-zinc-600">
+                  <Bot className="h-2.5 w-2.5 shrink-0 text-zinc-500" aria-hidden="true" />
+                  <span className="truncate">{deal.agentName}</span>
                 </span>
               ) : null}
               {deal.tags.slice(0, 3).map((tag) => (
