@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { handleChannelInboundCrmCore } from "@/lib/crm/agent-routing";
 import {
   ensureDefaultPipelineCore,
   ingestLeadToCrmCore,
@@ -9,9 +10,6 @@ import {
 import {
   isCrmUuid,
   normalizeAmount,
-  normalizeEmail,
-  normalizeHandle,
-  normalizePhone,
 } from "@/lib/crm/normalize";
 import {
   CRM_CHANNEL_PROVIDERS,
@@ -1167,16 +1165,6 @@ export async function deleteChannelRuleCore(
   return Boolean(res.data);
 }
 
-const PROVIDER_DISPLAY_LABEL: Record<string, string> = {
-  whatsapp: "WhatsApp",
-  telegram: "Telegram",
-  instagram: "Instagram",
-  widget: "Web-виджет",
-  messenger: "Messenger",
-  viber: "Viber",
-  email: "Email",
-};
-
 export type ChannelDealInput = {
   userId: string;
   provider: string;
@@ -1199,133 +1187,12 @@ export async function maybeCreateDealFromChannelMessageCore(
   pipelineId: string | null;
   stageId: string | null;
 }> {
-  if (!isCrmUuid(input.userId) || !isCrmUuid(input.conversationId)) {
-    return { created: false, dealId: null, contactId: null, pipelineId: null, stageId: null };
-  }
-
-  const rulesRes = await supabase
-    .from("crm_channel_rules")
-    .select("*")
-    .eq("user_id", input.userId)
-    .eq("is_active", true);
-  if (rulesRes.error) {
-    if (isCrmPhase4MissingError(rulesRes.error.message)) {
-      return { created: false, dealId: null, contactId: null, pipelineId: null, stageId: null };
-    }
-    throw new Error(rulesRes.error.message);
-  }
-
-  const rules = ((rulesRes.data ?? []) as Array<Record<string, unknown>>).map(mapChannelRuleRow);
-  const rule = matchChannelRule(rules, input.provider, input.agentId);
-  if (!rule) {
-    return { created: false, dealId: null, contactId: null, pipelineId: null, stageId: null };
-  }
-
-  if (rule.dedupeOpenDeal) {
-    // 1. Check existing open deal with same conversation_id in target pipeline
-    const byConv = await supabase
-      .from("crm_deals")
-      .select("id, contact_id")
-      .eq("user_id", input.userId)
-      .eq("pipeline_id", rule.pipelineId)
-      .eq("conversation_id", input.conversationId)
-      .is("closed_at", null)
-      .limit(1)
-      .maybeSingle();
-    if (byConv.error) throw new Error(byConv.error.message);
-    if (byConv.data) {
-      return {
-        created: false,
-        dealId: str((byConv.data as Record<string, unknown>).id),
-        contactId: strOrNull((byConv.data as Record<string, unknown>).contact_id),
-        pipelineId: rule.pipelineId,
-        stageId: rule.stageId,
-      };
-    }
-
-    // 2. Check open deal by matching normalized contact (phone/email/handle)
-    const phoneNorm = normalizePhone(input.contactPhone);
-    const emailNorm = normalizeEmail(input.contactEmail);
-    const handle = strOrNull(input.contactHandle);
-
-    const contactsRes = await supabase
-      .from("crm_contacts")
-      .select("id, phone_normalized, email_normalized, telegram_handle, instagram_handle")
-      .eq("user_id", input.userId);
-    if (contactsRes.error) throw new Error(contactsRes.error.message);
-
-    const matchedContactIds = ((contactsRes.data ?? []) as Array<Record<string, unknown>>)
-      .filter((c) => {
-        if (phoneNorm && c.phone_normalized === phoneNorm) return true;
-        if (emailNorm && c.email_normalized === emailNorm) return true;
-        if (handle) {
-          const lowHandle = normalizeHandle(handle)?.toLowerCase() ?? "";
-          const tg = normalizeHandle(strOrNull(c.telegram_handle))?.toLowerCase() ?? "";
-          const ig = normalizeHandle(strOrNull(c.instagram_handle))?.toLowerCase() ?? "";
-          if (lowHandle && (lowHandle === tg || lowHandle === ig)) return true;
-        }
-        return false;
-      })
-      .map((c) => str(c.id));
-
-    if (matchedContactIds.length > 0) {
-      const byContact = await supabase
-        .from("crm_deals")
-        .select("id, contact_id, conversation_id")
-        .eq("user_id", input.userId)
-        .eq("pipeline_id", rule.pipelineId)
-        .in("contact_id", matchedContactIds)
-        .is("closed_at", null)
-        .limit(1)
-        .maybeSingle();
-      if (byContact.error) throw new Error(byContact.error.message);
-      if (byContact.data) {
-        const existingDealId = str((byContact.data as Record<string, unknown>).id);
-        if (!byContact.data.conversation_id) {
-          await supabase
-            .from("crm_deals")
-            .update({ conversation_id: input.conversationId })
-            .eq("id", existingDealId)
-            .eq("user_id", input.userId);
-        }
-        return {
-          created: false,
-          dealId: existingDealId,
-          contactId: strOrNull((byContact.data as Record<string, unknown>).contact_id),
-          pipelineId: rule.pipelineId,
-          stageId: rule.stageId,
-        };
-      }
-    }
-  }
-
-  const providerKey = str(input.provider).toLowerCase() || "chat";
-  const label = PROVIDER_DISPLAY_LABEL[providerKey] ?? providerKey;
-  const telegramHandle =
-    providerKey === "telegram" ? strOrNull(input.contactHandle) : null;
-  const instagramHandle =
-    providerKey === "instagram" ? strOrNull(input.contactHandle) : null;
-
-  const created = await ingestLeadToCrmCore(supabase, {
-    userId: input.userId,
-    pipelineId: rule.pipelineId,
-    stageId: rule.stageId,
-    source: "chat_agent",
-    sourceLabel: label,
-    name: strOrNull(input.contactName),
-    phone: strOrNull(input.contactPhone),
-    email: strOrNull(input.contactEmail),
-    telegramHandle,
-    instagramHandle,
-    notes: strOrNull(input.messagePreview)?.slice(0, 500) ?? null,
-    conversationId: input.conversationId,
-  });
-
+  const res = await handleChannelInboundCrmCore(supabase, input);
   return {
-    created: Boolean(created.dealId && !created.updated),
-    dealId: created.dealId,
-    contactId: created.contactId,
-    pipelineId: created.pipelineId ?? rule.pipelineId,
-    stageId: created.stageId ?? rule.stageId,
+    created: res.created,
+    dealId: res.dealId,
+    contactId: res.contactId,
+    pipelineId: res.pipelineId,
+    stageId: res.stageId,
   };
 }

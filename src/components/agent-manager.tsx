@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, Check, Copy, GripVertical, Info, Link2, Loader2, Maximize, MessageSquareHeart, MessageSquareText, Mic, Pause, Play, Share2, Shield, ShieldAlert, Sparkles, TextQuote, Timer, Trash, Trash2 } from "lucide-react";
+import { Bell, Check, Copy, Database, GripVertical, Info, Link2, Loader2, Maximize, MessageSquareHeart, MessageSquareText, Mic, Pause, Play, Share2, Shield, ShieldAlert, Sparkles, TextQuote, Timer, Trash, Trash2 } from "lucide-react";
 import {
   DndContext,
   KeyboardSensor,
@@ -35,6 +35,15 @@ import { TelegramConnectModal } from "@/components/TelegramConnectModal";
 import { WidgetConnectModal } from "@/components/WidgetConnectModal";
 import { TextDemoConfigModal } from "@/components/agents/text-demo-modal";
 import { buildTextDemoUrl, type TextDemoSummary } from "@/lib/demo/text-demo-config";
+import {
+  AGENT_CRM_MODES,
+  DEFAULT_AGENT_CRM_CONFIG,
+  normalizeAgentCrmConfig,
+  serializeAgentCrmConfigForDb,
+  type AgentCrmConfig,
+  type AgentCrmMode,
+} from "@/lib/crm/agent-routing";
+import type { CrmPipeline } from "@/lib/crm/types";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import {
   ANTI_BOT_LIMITS,
@@ -1897,6 +1906,236 @@ function OutboundWebhookCard({
   );
 }
 
+function sameAgentCrmConfig(left: AgentCrmConfig, right: AgentCrmConfig) {
+  return (
+    left.mode === right.mode &&
+    (left.pipelineId ?? "") === (right.pipelineId ?? "") &&
+    (left.stageId ?? "") === (right.stageId ?? "") &&
+    (left.qualifiedStageId ?? "") === (right.qualifiedStageId ?? "") &&
+    left.dedupeOpenDeal === right.dedupeOpenDeal
+  );
+}
+
+function StrikeCrmCard({
+  value,
+  onChange,
+}: {
+  value: AgentCrmConfig;
+  onChange: (next: AgentCrmConfig) => void;
+}) {
+  const { t } = useI18n();
+  const [pipelines, setPipelines] = useState<CrmPipeline[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    const headers = new Headers();
+    const accountId = activeAccountHeader();
+    if (accountId) headers.set("x-account-id", accountId);
+    void fetch("/api/crm/pipelines", { credentials: "same-origin", headers })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json().catch(() => null)) as { pipelines?: CrmPipeline[] } | null;
+      })
+      .then((data) => {
+        if (cancelled) return;
+        if (Array.isArray(data?.pipelines)) setPipelines(data.pipelines);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const defaultPipeline = pipelines.find((p) => p.isDefault) ?? pipelines[0] ?? null;
+  const activePipeline =
+    (value.pipelineId ? pipelines.find((p) => p.id === value.pipelineId) : null) ?? defaultPipeline;
+  const activeStages = (activePipeline?.stages ?? [])
+    .filter((s) => s.stageType === "active")
+    .sort((a, b) => a.position - b.position);
+  const stageOptions = activeStages.length > 0 ? activeStages : [...(activePipeline?.stages ?? [])].sort((a, b) => a.position - b.position);
+
+  const modeLabels: Record<AgentCrmMode, { title: string; description: string }> = {
+    off: {
+      title: t("crm.agentRouting.modes.off.title"),
+      description: t("crm.agentRouting.modes.off.description"),
+    },
+    notify_manager: {
+      title: t("crm.agentRouting.modes.notify_manager.title"),
+      description: t("crm.agentRouting.modes.notify_manager.description"),
+    },
+    first_message: {
+      title: t("crm.agentRouting.modes.first_message.title"),
+      description: t("crm.agentRouting.modes.first_message.description"),
+    },
+    two_stage: {
+      title: t("crm.agentRouting.modes.two_stage.title"),
+      description: t("crm.agentRouting.modes.two_stage.description"),
+    },
+  };
+
+  function handleModeSelect(mode: AgentCrmMode) {
+    let qualifiedStageId = value.qualifiedStageId;
+    if (mode === "two_stage" && !qualifiedStageId && stageOptions.length > 1) {
+      qualifiedStageId = stageOptions[1]?.id ?? null;
+    }
+    onChange({ ...value, mode, qualifiedStageId });
+  }
+
+  function handlePipelineChange(pipelineIdRaw: string) {
+    const pipelineId = pipelineIdRaw || null;
+    const nextPipe =
+      (pipelineId ? pipelines.find((p) => p.id === pipelineId) : null) ?? defaultPipeline;
+    const nextStages = (nextPipe?.stages ?? []).filter((s) => s.stageType === "active");
+    const keepStage = value.stageId && nextStages.some((s) => s.id === value.stageId);
+    const keepQualified =
+      value.qualifiedStageId && nextStages.some((s) => s.id === value.qualifiedStageId);
+    onChange({
+      ...value,
+      pipelineId,
+      stageId: keepStage ? value.stageId : null,
+      qualifiedStageId: keepQualified ? value.qualifiedStageId : null,
+    });
+  }
+
+  return (
+    <IntegrationAccordionCard
+      title={t("crm.agentRouting.cardTitle")}
+      description={t("crm.agentRouting.cardDescription")}
+      connected={value.mode !== "off"}
+      icon={
+        <span className="grid h-8 w-8 place-items-center rounded-lg bg-amber-500/15 text-amber-400">
+          <Database className="h-4 w-4" aria-hidden />
+        </span>
+      }
+    >
+      <input
+        type="hidden"
+        name="crm_config"
+        value={JSON.stringify(serializeAgentCrmConfigForDb(value))}
+      />
+
+      <div className="grid gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
+          {t("crm.agentRouting.modeLabel")}
+        </span>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {AGENT_CRM_MODES.map((mode) => {
+            const selected = value.mode === mode;
+            const copy = modeLabels[mode];
+            return (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => handleModeSelect(mode)}
+                className={`rounded-xl border p-3 text-left transition-colors ${
+                  selected
+                    ? "border-strike bg-strike/10 text-white"
+                    : "border-zinc-800 bg-black text-zinc-300 hover:border-zinc-700"
+                }`}
+              >
+                <p className="text-sm font-medium text-white">
+                  <span>{copy.title}</span>
+                </p>
+                <p className="mt-1 text-xs leading-4 text-zinc-400">
+                  <span>{copy.description}</span>
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {value.mode !== "off" ? (
+        <div className="grid gap-4 pt-1">
+          {loading ? (
+            <p className="text-xs text-zinc-400">{t("crm.agentRouting.loadingPipelines")}</p>
+          ) : pipelines.length === 0 ? (
+            <p className="text-xs text-zinc-400">{t("crm.agentRouting.noPipelines")}</p>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1.5 text-sm text-zinc-300">
+                <span>{t("crm.agentRouting.pipelineLabel")}</span>
+                <select
+                  value={value.pipelineId ?? ""}
+                  onChange={(event) => handlePipelineChange(event.target.value)}
+                  className={fieldClass}
+                >
+                  <option value="">{t("crm.agentRouting.pipelineDefault")}</option>
+                  {pipelines.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="grid gap-1.5 text-sm text-zinc-300">
+                <span>{t("crm.agentRouting.stageLabel")}</span>
+                <select
+                  value={value.stageId ?? ""}
+                  onChange={(event) =>
+                    onChange({ ...value, stageId: event.target.value || null })
+                  }
+                  className={fieldClass}
+                >
+                  <option value="">{t("crm.agentRouting.stageDefault")}</option>
+                  {stageOptions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {value.mode === "two_stage" ? (
+                <label className="grid gap-1.5 text-sm text-zinc-300 sm:col-span-2">
+                  <span>{t("crm.agentRouting.qualifiedStageLabel")}</span>
+                  <select
+                    value={value.qualifiedStageId ?? ""}
+                    onChange={(event) =>
+                      onChange({ ...value, qualifiedStageId: event.target.value || null })
+                    }
+                    className={fieldClass}
+                  >
+                    <option value="">{t("crm.agentRouting.stageDefault")}</option>
+                    {stageOptions.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-xs leading-5 text-zinc-500">
+                    {t("crm.agentRouting.qualifiedStageHint")}
+                  </span>
+                </label>
+              ) : null}
+            </div>
+          )}
+
+          <div className="flex items-start justify-between gap-4 rounded-xl border border-zinc-800 bg-black p-3">
+            <div className="grid gap-0.5">
+              <span className="text-sm font-medium text-white">
+                {t("crm.agentRouting.dedupeLabel")}
+              </span>
+              <span className="text-xs leading-5 text-zinc-400">
+                {t("crm.agentRouting.dedupeHint")}
+              </span>
+            </div>
+            <Switch
+              checked={value.dedupeOpenDeal}
+              onCheckedChange={(dedupeOpenDeal) => onChange({ ...value, dedupeOpenDeal })}
+            />
+          </div>
+        </div>
+      ) : null}
+    </IntegrationAccordionCard>
+  );
+}
+
 function AmoCrmCard({
   agentId,
   connected,
@@ -2636,6 +2875,7 @@ function AgentDialog({
     data.set("followup_template", current.followup_template);
     data.set("humanize", JSON.stringify(current.humanize));
     data.set("anti_bot", JSON.stringify(current.anti_bot));
+    data.set("crm_config", JSON.stringify(serializeAgentCrmConfigForDb(current.crm_config)));
     data.set("read_links_in_chat", current.read_links_in_chat ? "true" : "false");
     data.set("wa_instance_id", current.wa_instance_id);
     data.set("wa_api_token", current.wa_api_token);
@@ -2983,6 +3223,10 @@ function AgentDialog({
                   <div className="grid content-start gap-6">
                     <section className="grid gap-0">
                       <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-zinc-400">CRM-системы</h3>
+                      <StrikeCrmCard
+                        value={draft.crm_config}
+                        onChange={(crm_config) => patchDraft({ crm_config })}
+                      />
                       <AmoCrmCard
                         agentId={persistedId}
                         connected={channelAgent?.amoConnected ?? false}
@@ -3133,6 +3377,7 @@ type AgentDraft = {
   followup_template: string;
   humanize: HumanizeSettings;
   anti_bot: AntiBotSettings;
+  crm_config: AgentCrmConfig;
   read_links_in_chat: boolean;
   wa_instance_id: string;
   wa_api_token: string;
@@ -3208,6 +3453,7 @@ function draftFromAgent(agent: AgentRecord | null): AgentDraft {
     followup_template: agent?.followup_template ?? "",
     humanize: agent?.humanize ?? { ...DEFAULT_HUMANIZE },
     anti_bot: agent?.anti_bot ?? { ...DEFAULT_ANTI_BOT },
+    crm_config: agent?.crm_config ? normalizeAgentCrmConfig(agent.crm_config) : { ...DEFAULT_AGENT_CRM_CONFIG },
     read_links_in_chat: agent?.read_links_in_chat ?? false,
     wa_instance_id: agent?.waInstanceId ?? "",
     wa_api_token: agent?.waApiToken ?? "",
@@ -3276,6 +3522,7 @@ function sameDraft(left: AgentDraft, right: AgentDraft) {
     left.followup_template.trim() === right.followup_template.trim() &&
     sameHumanize(left.humanize, right.humanize) &&
     sameAntiBot(left.anti_bot, right.anti_bot) &&
+    sameAgentCrmConfig(left.crm_config, right.crm_config) &&
     left.read_links_in_chat === right.read_links_in_chat &&
     sameNumber(left.followup_interval_hours, right.followup_interval_hours) &&
     sameNumber(left.followup_max_count, right.followup_max_count) &&

@@ -244,19 +244,22 @@ async function handleMessage(message: IncomingEvent) {
     conversationId: conversation.id,
     contact: message.senderId,
   });
-  await maybeCreateDealFromChannelMessage({
-    userId: String(agent.user_id),
-    provider: "instagram",
-    agentId: String(agent.id),
-    conversationId: conversation.id,
-    contactName: conversation.contactName,
-    contactHandle: conversation.contactName?.startsWith("@")
-      ? conversation.contactName
-      : message.senderId,
-    messagePreview: messageText,
-  });
+  const igChannelActive = agent.is_active === true && readActiveChannels(agent.active_channels).instagram;
+  if (igChannelActive) {
+    await maybeCreateDealFromChannelMessage({
+      userId: String(agent.user_id),
+      provider: "instagram",
+      agentId: String(agent.id),
+      conversationId: conversation.id,
+      contactName: conversation.contactName,
+      contactHandle: conversation.contactName?.startsWith("@")
+        ? conversation.contactName
+        : message.senderId,
+      messagePreview: messageText,
+    });
+  }
 
-  if (agent.is_active !== true || !readActiveChannels(agent.active_channels).instagram) return;
+  if (!igChannelActive) return;
   if (!conversation.botActive) return;
   if (
     await pauseIfDialogueOverLimit(supabase, conversation.id, {

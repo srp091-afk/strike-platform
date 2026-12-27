@@ -24,6 +24,7 @@ import { readPublicAnalytics } from "@/lib/widget-analytics";
 import type { ChatAgentOption } from "@/lib/chat-types";
 import { readAntiBot } from "@/lib/agents/anti-bot";
 import { readHumanize } from "@/lib/agents/humanize-text";
+import { normalizeAgentCrmConfig } from "@/lib/crm/agent-routing";
 import { readTextDemoConfig } from "@/lib/demo/text-demo-config";
 import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -290,6 +291,7 @@ export async function listAgents(): Promise<AgentRecord[]> {
     paymentRows,
     bookingRows,
     demoRows,
+    crmConfigRows,
   ] = await Promise.all([
     loadBaseAgentRows(supabase, userId),
     supabase.from("agents").select("id, agent_type").eq("user_id", userId),
@@ -312,7 +314,14 @@ export async function listAgents(): Promise<AgentRecord[]> {
     supabase.from("agents").select("id, stripe_secret_key, stripe_currency, yookassa_shop_id, yookassa_secret_key, prodamus_shop_url, prodamus_secret_key, payment_success_message, payment_return_url").eq("user_id", userId),
     supabase.from("agents").select("id, yclients_platform, yclients_company_id, yclients_partner_token, dikidi_booking_url").eq("user_id", userId),
     supabase.from("agents").select("id, demo_enabled, demo_slug, demo_config").eq("user_id", userId),
+    supabase.from("agents").select("id, crm_config").eq("user_id", userId),
   ]);
+
+  const crmConfigById = new Map<string, ReturnType<typeof normalizeAgentCrmConfig>>(
+    crmConfigRows.error
+      ? []
+      : (crmConfigRows.data ?? []).map((row) => [String(row.id), normalizeAgentCrmConfig(row.crm_config)] as const),
+  );
 
   const demoById = new Map<string, ReturnType<typeof readTextDemoConfig>>(
     demoRows.error
@@ -608,6 +617,7 @@ export async function listAgents(): Promise<AgentRecord[]> {
     telegram_chat_id: "telegram_chat_id" in row && row.telegram_chat_id ? String(row.telegram_chat_id) : null,
     notify_email_enabled: emails.get(String(row.id))?.enabled ?? false,
     notify_email_address: emails.get(String(row.id))?.address ?? null,
+    crm_config: crmConfigById.get(String(row.id)) ?? normalizeAgentCrmConfig(null),
     gcalConnected: calendars.get(String(row.id))?.connected ?? false,
     gcalTimezone: calendars.get(String(row.id))?.timezone ?? "UTC",
     webhook_url: webhooks.get(String(row.id))?.url ?? null,

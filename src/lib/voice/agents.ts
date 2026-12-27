@@ -92,7 +92,7 @@ function isMissingOptionalConfigColumn(message: string) {
     isMissingDemoMigration(message) ||
     isMissingLeadIntegrationsMigration(message) ||
     isMissingAmbienceMigration(message) ||
-    /integrations_config|thinking_fillers|backchanneling|silence_reengage|visual_mode|avatar_url|show_avatar_on_launcher|dialog_mode|allow_view_switch|bubble_style|sync_text_with_speech|launcher_style|launcher_animation|hook_enabled|hook_style|hook_text|hook_subtext|hook_delay_sec|hook_show_wave|hook_typing_intro/i.test(
+    /crm_pipeline_id|crm_stage_id|crm_dedupe_open_deal|integrations_config|thinking_fillers|backchanneling|silence_reengage|visual_mode|avatar_url|show_avatar_on_launcher|dialog_mode|allow_view_switch|bubble_style|sync_text_with_speech|launcher_style|launcher_animation|hook_enabled|hook_style|hook_text|hook_subtext|hook_delay_sec|hook_show_wave|hook_typing_intro/i.test(
       message,
     )
   );
@@ -217,6 +217,11 @@ function buildFallbackConfigPayload(
   }
 
   const next = { ...payload };
+  if (/crm_pipeline_id|crm_stage_id|crm_dedupe_open_deal/i.test(errorMessage)) {
+    delete next.crm_pipeline_id;
+    delete next.crm_stage_id;
+    delete next.crm_dedupe_open_deal;
+  }
   if (/integrations_config/i.test(errorMessage)) delete next.integrations_config;
   if (isMissingAmbienceMigration(errorMessage)) {
     delete next.ambience_preset;
@@ -296,7 +301,12 @@ function toVoiceConfigDbPayload(config: VoiceAgentConfig): Record<string, unknow
     demo_enabled: demo.enabled,
     demo_slug: demo.slug || null,
     demo_config: demoJson,
-    integrations_config: integrations,
+    integrations_config: {
+      ...integrations,
+      crm_pipeline_id: config.crm_pipeline_id,
+      crm_stage_id: config.crm_stage_id,
+      crm_dedupe_open_deal: config.crm_dedupe_open_deal,
+    },
   };
 }
 

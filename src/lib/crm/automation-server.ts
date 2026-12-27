@@ -1,6 +1,10 @@
 import "server-only";
 
 import {
+  handleAgentNotifyManagerCrmCore,
+  type AgentNotifyManagerCrmInput,
+} from "@/lib/crm/agent-routing";
+import {
   dispatchCrmEventCore,
   runStageTriggersCore,
 } from "@/lib/crm/automation";
@@ -66,6 +70,7 @@ export async function maybeCreateDealFromChannelMessage(input: ChannelDealInput)
           stageId: res.stageId,
           source: "chat_agent",
           provider: input.provider,
+          agentId: input.agentId ?? null,
           conversationId: input.conversationId,
         }),
         runStageTriggersCore(admin, {
@@ -81,5 +86,72 @@ export async function maybeCreateDealFromChannelMessage(input: ChannelDealInput)
     }
   } catch (error) {
     console.error("[crm-channel-autodeal]", error instanceof Error ? error.message : error);
+  }
+}
+
+export async function routeAgentNotifyManagerToCrm(
+  input: AgentNotifyManagerCrmInput,
+): Promise<void> {
+  try {
+    const admin = createSupabaseAdminClient();
+    const res = await handleAgentNotifyManagerCrmCore(admin, input);
+    if (res.skipped || !res.dealId || !res.pipelineId || !res.stageId) return;
+
+    if (res.created) {
+      await Promise.allSettled([
+        dispatchCrmEventCore(admin, input.userId, "deal.created", {
+          dealId: res.dealId,
+          contactId: res.contactId,
+          pipelineId: res.pipelineId,
+          stageId: res.stageId,
+          source: "chat_agent",
+          sourceLabel: `ИИ-агент: ${input.agentName}`.slice(0, 160),
+          agentId: input.agentId ?? null,
+          conversationId: input.conversationId,
+        }),
+        runStageTriggersCore(admin, {
+          userId: input.userId,
+          dealId: res.dealId,
+          pipelineId: res.pipelineId,
+          stageId: res.stageId,
+          stageName: res.stageName ?? null,
+          dealTitle: res.dealTitle,
+          contactId: res.contactId,
+          contactName: input.name ?? null,
+        }),
+        runDealCreatedAutomations({
+          userId: input.userId,
+          dealId: res.dealId,
+        }),
+      ]);
+      return;
+    }
+
+    if (res.stageChanged) {
+      await Promise.allSettled([
+        dispatchCrmEventCore(admin, input.userId, "deal.stage_changed", {
+          dealId: res.dealId,
+          contactId: res.contactId,
+          pipelineId: res.pipelineId,
+          stageId: res.stageId,
+          previousStageId: res.previousStageId ?? null,
+          source: "chat_agent",
+          agentId: input.agentId ?? null,
+          conversationId: input.conversationId,
+        }),
+        runStageTriggersCore(admin, {
+          userId: input.userId,
+          dealId: res.dealId,
+          pipelineId: res.pipelineId,
+          stageId: res.stageId,
+          stageName: res.stageName ?? null,
+          dealTitle: res.dealTitle,
+          contactId: res.contactId,
+          contactName: input.name ?? null,
+        }),
+      ]);
+    }
+  } catch (error) {
+    console.error("[crm-notify-routing]", error instanceof Error ? error.message : error);
   }
 }

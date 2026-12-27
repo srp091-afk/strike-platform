@@ -538,6 +538,9 @@ export type VoiceAgentConfig = {
   daily_minutes_limit: number;
   sc_per_minute: number;
   crm_leads_enabled: boolean;
+  crm_pipeline_id: string | null;
+  crm_stage_id: string | null;
+  crm_dedupe_open_deal: boolean;
   notify_on_lead: boolean;
   telegram_enabled: boolean | null;
   telegram_template: string;
@@ -658,6 +661,9 @@ export const DEFAULT_VOICE_CONFIG: VoiceAgentConfig = {
   daily_minutes_limit: 60,
   sc_per_minute: 10,
   crm_leads_enabled: true,
+  crm_pipeline_id: null,
+  crm_stage_id: null,
+  crm_dedupe_open_deal: true,
   notify_on_lead: true,
   telegram_enabled: null,
   telegram_template: "",
@@ -875,6 +881,9 @@ export const voiceConfigInputSchema = z.object({
   daily_minutes_limit: z.number().int().min(0).max(100000).optional(),
   sc_per_minute: z.number().int().min(1).max(1000).optional(),
   crm_leads_enabled: z.boolean().optional(),
+  crm_pipeline_id: z.string().trim().max(64).nullable().optional(),
+  crm_stage_id: z.string().trim().max(64).nullable().optional(),
+  crm_dedupe_open_deal: z.boolean().optional(),
   notify_on_lead: z.boolean().optional(),
   telegram_enabled: z.boolean().nullable().optional(),
   telegram_template: z.string().max(2000).nullable().optional(),
@@ -1073,6 +1082,22 @@ export function readVoiceConfig(row: Record<string, unknown> | null | undefined)
     daily_minutes_limit: clampInt(source.daily_minutes_limit, DEFAULT_VOICE_CONFIG.daily_minutes_limit, 0, 100000),
     sc_per_minute: clampInt(source.sc_per_minute, DEFAULT_VOICE_CONFIG.sc_per_minute, 1, 1000),
     crm_leads_enabled: source.crm_leads_enabled !== false,
+    crm_pipeline_id: readOptionalUuid(
+      source.crm_pipeline_id !== undefined
+        ? source.crm_pipeline_id
+        : ((source.integrations ?? source.integrations_config) as Record<string, unknown> | undefined)?.crm_pipeline_id,
+    ),
+    crm_stage_id: readOptionalUuid(
+      source.crm_stage_id !== undefined
+        ? source.crm_stage_id
+        : ((source.integrations ?? source.integrations_config) as Record<string, unknown> | undefined)?.crm_stage_id,
+    ),
+    crm_dedupe_open_deal:
+      typeof source.crm_dedupe_open_deal === "boolean"
+        ? source.crm_dedupe_open_deal
+        : typeof ((source.integrations ?? source.integrations_config) as Record<string, unknown> | undefined)?.crm_dedupe_open_deal === "boolean"
+          ? Boolean(((source.integrations ?? source.integrations_config) as Record<string, unknown>).crm_dedupe_open_deal)
+          : true,
     notify_on_lead: source.notify_on_lead !== false,
     telegram_enabled: typeof source.telegram_enabled === "boolean" ? source.telegram_enabled : null,
     telegram_template: readStringAllowEmpty(source.telegram_template, DEFAULT_VOICE_CONFIG.telegram_template, 2000),
@@ -1307,4 +1332,12 @@ function clampInt(value: unknown, fallback: number, min: number, max: number) {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.min(max, Math.max(min, Math.round(parsed)));
+}
+
+const VOICE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function readOptionalUuid(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return VOICE_UUID_RE.test(trimmed) ? trimmed : null;
 }

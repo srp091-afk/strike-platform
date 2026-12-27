@@ -66,6 +66,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ ag
       externalChatId: message.senderId,
       contactName: message.senderName,
       preview: message.text,
+      skipCrmAutoCreate: agent.is_active !== true,
     });
     if (message.token) {
       const existing = await supabase

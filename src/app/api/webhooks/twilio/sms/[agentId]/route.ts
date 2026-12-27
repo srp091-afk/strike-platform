@@ -5,6 +5,7 @@ import { after, connection, type NextRequest } from "next/server";
 import { isBotPauseActive, normalizeAgentModel, readMessageLimit } from "@/lib/agent-models";
 import { pauseIfBotLoopDetected, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
 import { normalizeDialogueForLlm } from "@/lib/chat-media";
+import { maybeCreateDealFromChannelMessage } from "@/lib/crm/automation-server";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
 import { withKnowledge } from "@/lib/knowledge";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
@@ -111,6 +112,16 @@ export async function POST(request: NextRequest, context: { params: Promise<{ ag
     await markClientReplied(supabase, conversation.id);
 
     if (agent.is_active !== true) return twiml();
+    await maybeCreateDealFromChannelMessage({
+      userId: agent.user_id,
+      provider: "sms",
+      agentId: agent.id,
+      conversationId: conversation.id,
+      contactName: from,
+      contactPhone: from,
+      contactHandle: from,
+      messagePreview: body,
+    });
     if (!conversation.botActive) {
       const { data: pause } = await supabase.from("conversations").select("bot_paused_until").eq("id", conversation.id).maybeSingle();
       if (isBotPauseActive(pause?.bot_paused_until)) return twiml();

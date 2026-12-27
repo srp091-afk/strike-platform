@@ -152,6 +152,17 @@ function createPhase4MockSupabase(initial?: Partial<Record<string, Row[]>>) {
           filters.push((row) => row[col] === val);
           return builder;
         },
+        ilike(col: string, pattern: string) {
+          const escaped = pattern
+            .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+            .replace(/\\\\%/g, "%")
+            .replace(/\\\\_/g, "_")
+            .replace(/%/g, ".*")
+            .replace(/_/g, ".");
+          const re = new RegExp(`^${escaped}$`, "i");
+          filters.push((row) => typeof row[col] === "string" && re.test(row[col]));
+          return builder;
+        },
         in(col: string, vals: unknown[]) {
           filters.push((row) => vals.includes(row[col]));
           return builder;

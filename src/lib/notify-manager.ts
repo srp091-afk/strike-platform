@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type OpenAI from "openai";
 
 import { pauseBotForHandoff } from "@/lib/bot-state";
-import { ingestLeadToCrm } from "@/lib/crm/ingest";
+import { routeAgentNotifyManagerToCrm } from "@/lib/crm/automation-server";
 import { sendLeadEmail } from "@/lib/email-notify";
 import { calendarSystemRule, calendarTimezone, runCalendarTool } from "@/lib/google-calendar";
 import { getOpenAI } from "@/lib/openai";
@@ -801,27 +801,34 @@ async function runNotifyManager(raw: string, chat: NotifyChat) {
         chat.channel === "telegram" && !/^\d+$/.test(chat.clientHandle.replace(/^@/, ""))
           ? chat.clientHandle
           : undefined;
+      const instagramHandle =
+        chat.channel === "instagram"
+          ? chat.clientName?.startsWith("@")
+            ? chat.clientName
+            : chat.clientHandle && !/^\d+$/.test(chat.clientHandle.replace(/^@/, ""))
+              ? chat.clientHandle
+              : chat.clientHandle || undefined
+          : undefined;
       const detailLines = Object.entries(extracted).map(([k, v]) => `${k}: ${v}`);
       const crmNotes = [`Причина: ${parsed.event_reason}`, `Канал: ${channelLabel(chat.channel)}`, ...detailLines]
         .filter(Boolean)
         .join("\n")
         .slice(0, 4000);
 
-      await ingestLeadToCrm({
+      await routeAgentNotifyManagerToCrm({
         userId: settings.userId,
-        source: "chat_agent",
-        sourceLabel: `ИИ-агент: ${settings.agentName}`.slice(0, 160),
+        agentId: settings.agentId || chat.agentId || null,
+        agentName: settings.agentName,
+        provider: chat.channel === "web" ? "widget" : chat.channel,
+        conversationId: chat.conversationId,
         name: pickedName,
         phone: pickedPhone,
         email: pickedEmail,
-        messenger: chat.channel,
+        messenger: channelLabel(chat.channel),
         telegramHandle,
-        conversationId: chat.conversationId,
-        answers: {
-          eventReason: parsed.event_reason,
-          extractedData: extracted,
-          messenger: channelLabel(chat.channel),
-        },
+        instagramHandle,
+        eventReason: parsed.event_reason,
+        extractedData: extracted,
         notes: crmNotes,
       });
     }
@@ -898,6 +905,7 @@ async function runNotifyManager(raw: string, chat: NotifyChat) {
 
 type AgentNotifySettings = {
   userId: string;
+  agentId: string;
   agentName: string;
   telegramChatId: string;
   notifyEmailEnabled: boolean;
@@ -926,6 +934,7 @@ async function readConversationUserId(chat: NotifyChat): Promise<string> {
 async function readAgentNotifySettings(chat: NotifyChat): Promise<AgentNotifySettings> {
   const empty: AgentNotifySettings = {
     userId: "",
+    agentId: "",
     agentName: "Агент",
     telegramChatId: "",
     notifyEmailEnabled: false,
@@ -950,7 +959,7 @@ async function readAgentNotifySettings(chat: NotifyChat): Promise<AgentNotifySet
   if (row.error) {
     if (row.error.message.includes("telegram_chat_id") || row.error.message.includes("notify_email")) {
       console.warn("[notify-manager] не удалось прочитать настройки уведомлений:", row.error.message);
-      return { ...empty, userId: await readConversationUserId(chat) };
+      return { ...empty, agentId, userId: await readConversationUserId(chat) };
     }
     throw new Error(row.error.message);
   }
@@ -960,6 +969,7 @@ async function readAgentNotifySettings(chat: NotifyChat): Promise<AgentNotifySet
   const userId = (typeof data.user_id === "string" ? data.user_id.trim() : "") || (await readConversationUserId(chat));
   return {
     userId,
+    agentId,
     agentName: typeof data.name === "string" && data.name.trim() ? data.name.trim() : "Агент",
     telegramChatId: typeof data.telegram_chat_id === "string" ? data.telegram_chat_id.trim() : "",
     notifyEmailEnabled: data.notify_email_enabled === true,

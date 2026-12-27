@@ -1,5 +1,6 @@
 import type { AntiBotSettings } from "@/lib/agents/anti-bot";
 import type { HumanizeSettings } from "@/lib/agents/humanize-text";
+import type { AgentCrmConfig } from "@/lib/crm/agent-routing";
 import type { TextDemoSummary } from "@/lib/demo/text-demo-config";
 
 export type AgentType = "text" | "voice";
@@ -219,6 +220,8 @@ export type AgentRecord = {
   telegram_chat_id: string | null;
   notify_email_enabled: boolean;
   notify_email_address: string | null;
+  /** Маршрутизация агента в встроенную STRIKE CRM. */
+  crm_config: AgentCrmConfig;
   /** Google Calendar подключён. Сам refresh token в клиент не попадает. */
   gcalConnected: boolean;
   gcalTimezone: string;

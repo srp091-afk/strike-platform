@@ -130,21 +130,24 @@ async function handleUpdate(token: string, body: unknown) {
     contact: message.chatId,
   });
   await markClientReplied(supabase, conversation.id);
-  await maybeCreateDealFromChannelMessage({
-    userId: String(agent.user_id),
-    provider: "telegram",
-    agentId: String(agent.id),
-    conversationId: conversation.id,
-    contactName: message.contactName,
-    contactHandle: message.username || message.chatId,
-    messagePreview: messageText,
-  });
 
   const channelOn =
     !agent.active_channels ||
     typeof agent.active_channels !== "object" ||
     Array.isArray(agent.active_channels) ||
     (agent.active_channels as { telegram?: unknown }).telegram !== false;
+
+  if (agent.tg_is_active === true && agent.is_active === true && channelOn) {
+    await maybeCreateDealFromChannelMessage({
+      userId: String(agent.user_id),
+      provider: "telegram",
+      agentId: String(agent.id),
+      conversationId: conversation.id,
+      contactName: message.contactName,
+      contactHandle: message.username || message.chatId,
+      messagePreview: messageText,
+    });
+  }
 
   if (agent.tg_is_active !== true || agent.is_active !== true || !channelOn) return;
   if (!conversation.botActive) {

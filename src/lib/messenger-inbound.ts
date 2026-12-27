@@ -100,6 +100,7 @@ async function handleEvent(event: Incoming) {
     externalChatId: event.senderId,
     contactName: senderName,
     preview: event.text,
+    skipCrmAutoCreate: agent.is_active !== true,
   });
   if (event.messageId && (await alreadyStored(supabase, conversation.id, event.messageId))) return;
 
@@ -225,6 +226,7 @@ async function pauseForOperator(supabase: SupabaseClient, agent: MessengerAgent,
     externalChatId: userId,
     contactName: null,
     preview: text || "Оператор ответил в Meta",
+    skipCrmAutoCreate: true,
   });
   if (messageId && (await alreadyStored(supabase, conversation.id, messageId))) {
     await pauseBotForHandoff(supabase, conversation.id, readHandoffDuration(agent.human_handoff_duration));

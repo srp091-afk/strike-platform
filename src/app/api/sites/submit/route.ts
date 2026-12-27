@@ -5,7 +5,7 @@ import { after, connection } from "next/server";
 import { readOwnerSitesQuota } from "@/lib/billing/sites-entitlements";
 import { isSiteLeadUnlocked } from "@/lib/billing/sites-plans";
 import { ingestLeadToCrmCore } from "@/lib/crm/core";
-import { ingestLeadToCrm } from "@/lib/crm/ingest";
+import { fireDealCreatedHooks, ingestLeadToCrm } from "@/lib/crm/ingest";
 import { normalizeAnswers } from "@/lib/crm/leads";
 import type { BookingConfirmationData } from "@/lib/funnels/calendar-booking";
 import {
@@ -215,6 +215,9 @@ export async function POST(request: Request) {
   if (needsImmediateDeal) {
     let dealId: string | null = null;
     let contactId: string | null = null;
+    let shouldFireCreatedHooks = false;
+    let createdPipelineId: string | null = null;
+    let createdStageId: string | null = null;
     try {
       const ingested = await ingestLeadToCrmCore(admin, {
         userId: ownerId,
@@ -230,6 +233,15 @@ export async function POST(request: Request) {
       });
       dealId = ingested.dealId;
       contactId = ingested.contactId;
+      createdPipelineId = ingested.pipelineId ?? null;
+      createdStageId = ingested.stageId ?? null;
+      shouldFireCreatedHooks = Boolean(
+        ingested.dealId &&
+          !ingested.updated &&
+          !ingested.deduplicated &&
+          ingested.pipelineId &&
+          ingested.stageId,
+      );
     } catch (error) {
       console.error("[site-submit-crm]", error instanceof Error ? error.message : error);
     }
@@ -240,6 +252,21 @@ export async function POST(request: Request) {
           ? deliverSiteLead(integrations, notice)
           : deliverLockedSiteLeadTeaser(integrations, { siteId, siteTitle, freeLeadLimit: quota.freeLeadLimit })
         ).catch((error) => console.error("[site-lead]", error instanceof Error ? error.message : error)),
+        ...(shouldFireCreatedHooks && dealId && createdPipelineId && createdStageId
+          ? [
+              fireDealCreatedHooks({
+                userId: ownerId,
+                dealId,
+                contactId,
+                pipelineId: createdPipelineId,
+                stageId: createdStageId,
+                source: crmSource,
+                sourceLabel: siteTitle,
+                dealTitle: name || siteTitle,
+                contactName: name || null,
+              }),
+            ]
+          : []),
         ...(bookedMeeting
           ? [
               syncBookingToCrm({

@@ -16,6 +16,7 @@ export async function openChannelConversation(
     externalChatId: string;
     contactName: string | null;
     preview: string;
+    skipCrmAutoCreate?: boolean;
   },
 ) {
   const integrationId = await ensureIntegration(supabase, input);
@@ -39,17 +40,19 @@ export async function openChannelConversation(
   if (existing?.id) {
     const { error } = await supabase.from("conversations").update(patch).eq("id", existing.id);
     if (error) throw new Error(error.message);
-    await maybeCreateDealFromChannelMessage({
-      userId: input.userId,
-      provider: input.provider,
-      agentId: input.agentId,
-      conversationId: existing.id as string,
-      contactName: input.contactName,
-      ...(input.provider === "email"
-        ? { contactEmail: input.externalChatId }
-        : { contactHandle: input.externalChatId }),
-      messagePreview: input.preview,
-    });
+    if (!input.skipCrmAutoCreate) {
+      await maybeCreateDealFromChannelMessage({
+        userId: input.userId,
+        provider: input.provider,
+        agentId: input.agentId,
+        conversationId: existing.id as string,
+        contactName: input.contactName,
+        ...(input.provider === "email"
+          ? { contactEmail: input.externalChatId }
+          : { contactHandle: input.externalChatId }),
+        messagePreview: input.preview,
+      });
+    }
     const flags = await readBotFlags(supabase, [existing.id as string]);
     return { id: existing.id as string, botActive: flags.get(existing.id as string) ?? true };
   }
@@ -60,17 +63,19 @@ export async function openChannelConversation(
     .select("id")
     .single();
   if (error || !data) throw new Error(error?.message ?? "Не удалось создать диалог.");
-  await maybeCreateDealFromChannelMessage({
-    userId: input.userId,
-    provider: input.provider,
-    agentId: input.agentId,
-    conversationId: data.id as string,
-    contactName: input.contactName,
-    ...(input.provider === "email"
-      ? { contactEmail: input.externalChatId }
-      : { contactHandle: input.externalChatId }),
-    messagePreview: input.preview,
-  });
+  if (!input.skipCrmAutoCreate) {
+    await maybeCreateDealFromChannelMessage({
+      userId: input.userId,
+      provider: input.provider,
+      agentId: input.agentId,
+      conversationId: data.id as string,
+      contactName: input.contactName,
+      ...(input.provider === "email"
+        ? { contactEmail: input.externalChatId }
+        : { contactHandle: input.externalChatId }),
+      messagePreview: input.preview,
+    });
+  }
   const flags = await readBotFlags(supabase, [data.id as string]);
   return { id: data.id as string, botActive: flags.get(data.id as string) ?? true };
 }

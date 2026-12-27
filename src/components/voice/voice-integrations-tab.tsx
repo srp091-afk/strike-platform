@@ -17,7 +17,7 @@ import {
   Webhook,
 } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   AmoCrmIcon,
@@ -44,6 +44,8 @@ import { IconSwitch } from "@/components/sites/studio-controls";
 import { toast } from "@/components/ui/toaster";
 import { activeAccountHeader } from "@/lib/active-account";
 import { CALENDAR_TIMEZONES } from "@/lib/calendar-timezones";
+import type { CrmPipeline } from "@/lib/crm/types";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import { copyText } from "@/lib/sites/public-url";
 import {
   DEFAULT_VOICE_ANALYTICS_GOALS,
@@ -227,7 +229,40 @@ export function VoiceIntegrationsTab({
   onCrmDisconnected: (provider: VoiceIntegrationProviderKey) => void;
 }) {
   // Группа 1: Заявки и уведомления
+  const { t } = useI18n();
   const [openCrm, setOpenCrm] = useState(false);
+  const [crmPipelines, setCrmPipelines] = useState<CrmPipeline[]>([]);
+  const [crmPipelinesLoading, setCrmPipelinesLoading] = useState(false);
+  const crmPipelinesLoadedRef = useRef(false);
+
+  useEffect(() => {
+    if ((!openCrm && !config.crm_leads_enabled) || crmPipelinesLoadedRef.current) return;
+    crmPipelinesLoadedRef.current = true;
+    setCrmPipelinesLoading(true);
+    void fetch("/api/crm/pipelines", { credentials: "same-origin", headers: authHeaders(false) })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json().catch(() => null)) as { pipelines?: CrmPipeline[] } | null;
+      })
+      .then((data) => {
+        if (Array.isArray(data?.pipelines)) setCrmPipelines(data.pipelines);
+      })
+      .catch(() => {})
+      .finally(() => setCrmPipelinesLoading(false));
+  }, [openCrm, config.crm_leads_enabled]);
+
+  const defaultCrmPipeline = crmPipelines.find((p) => p.isDefault) ?? crmPipelines[0] ?? null;
+  const selectedCrmPipeline =
+    (config.crm_pipeline_id ? crmPipelines.find((p) => p.id === config.crm_pipeline_id) : null) ??
+    defaultCrmPipeline;
+  const selectedCrmStages = (selectedCrmPipeline?.stages ?? [])
+    .filter((s) => s.stageType === "active")
+    .sort((a, b) => a.position - b.position);
+  const crmStageOptions =
+    selectedCrmStages.length > 0
+      ? selectedCrmStages
+      : [...(selectedCrmPipeline?.stages ?? [])].sort((a, b) => a.position - b.position);
+
   const [openTelegram, setOpenTelegram] = useState(false);
   const [openSheets, setOpenSheets] = useState(false);
   const [openEmail, setOpenEmail] = useState(false);
@@ -347,16 +382,89 @@ export function VoiceIntegrationsTab({
             onChange: (crm_leads_enabled) => onConfigChange({ crm_leads_enabled }),
           }}
         >
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5">
-            <p className="text-xs text-neutral-600">
-              <span>Все лиды голосового агента автоматически сохраняются в раздел CRM</span>
-            </p>
-            <Link
-              href="/crm"
-              className="inline-flex shrink-0 items-center text-xs font-medium text-[#cf0234] hover:underline"
-            >
-              <span>Открыть CRM →</span>
-            </Link>
+          <div className="grid gap-3">
+            {config.crm_leads_enabled ? (
+              crmPipelinesLoading ? (
+                <p className="text-xs text-neutral-500">{t("crm.agentRouting.loadingPipelines")}</p>
+              ) : (
+                <div className="grid gap-3 rounded-xl border border-neutral-200/80 bg-white p-3.5 sm:grid-cols-2">
+                  <label className="grid gap-1">
+                    <span className={settingsLabelClass}>{t("crm.agentRouting.pipelineLabel")}</span>
+                    <select
+                      value={config.crm_pipeline_id ?? ""}
+                      onChange={(event) => {
+                        const nextPipeId = event.target.value || null;
+                        const nextPipe =
+                          (nextPipeId ? crmPipelines.find((p) => p.id === nextPipeId) : null) ??
+                          defaultCrmPipeline;
+                        const nextStages = (nextPipe?.stages ?? []).filter((s) => s.stageType === "active");
+                        const keepStage =
+                          config.crm_stage_id && nextStages.some((s) => s.id === config.crm_stage_id);
+                        onConfigChange({
+                          crm_pipeline_id: nextPipeId,
+                          crm_stage_id: keepStage ? config.crm_stage_id : null,
+                        });
+                      }}
+                      className={settingsInputClass}
+                    >
+                      <option value="">{t("crm.agentRouting.pipelineDefault")}</option>
+                      {crmPipelines.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="grid gap-1">
+                    <span className={settingsLabelClass}>{t("crm.agentRouting.stageLabel")}</span>
+                    <select
+                      value={config.crm_stage_id ?? ""}
+                      onChange={(event) =>
+                        onConfigChange({ crm_stage_id: event.target.value || null })
+                      }
+                      className={settingsInputClass}
+                    >
+                      <option value="">{t("crm.agentRouting.stageDefault")}</option>
+                      {crmStageOptions.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <div className="flex items-start justify-between gap-3 border-t border-neutral-100 pt-3 sm:col-span-2">
+                    <div className="grid gap-0.5">
+                      <span className="text-xs font-medium text-neutral-900">
+                        {t("crm.agentRouting.dedupeLabel")}
+                      </span>
+                      <span className="text-[11.5px] leading-4 text-neutral-500">
+                        {t("crm.agentRouting.dedupeHint")}
+                      </span>
+                    </div>
+                    <IconSwitch
+                      checked={config.crm_dedupe_open_deal}
+                      label={t("crm.agentRouting.dedupeLabel")}
+                      accent="strike"
+                      onChange={(crm_dedupe_open_deal) => onConfigChange({ crm_dedupe_open_deal })}
+                    />
+                  </div>
+                </div>
+              )
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5">
+              <p className="text-xs text-neutral-600">
+                <span>Все лиды голосового агента автоматически сохраняются в раздел CRM</span>
+              </p>
+              <Link
+                href="/crm"
+                className="inline-flex shrink-0 items-center text-xs font-medium text-[#cf0234] hover:underline"
+              >
+                <span>Открыть CRM →</span>
+              </Link>
+            </div>
           </div>
         </SettingsAccordionRow>
 

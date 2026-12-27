@@ -180,6 +180,7 @@ async function handleMail(
     externalChatId: sender,
     contactName: senderName,
     preview: text,
+    skipCrmAutoCreate: agent.is_active !== true,
   });
   let inboundStored = false;
   if (messageId) {

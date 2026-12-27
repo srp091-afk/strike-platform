@@ -224,6 +224,10 @@ export async function captureVoiceLead(input: {
       if (crmSaved) {
         await ingestLeadToCrm({
           userId: agent.userId,
+          agentId: agent.id,
+          pipelineId: agent.config.crm_pipeline_id,
+          stageId: agent.config.crm_stage_id,
+          dedupeOpenDeal: agent.config.crm_dedupe_open_deal,
           legacyLeadId: existingLeadId,
           source: "voice_agent",
           sourceLabel: `Голосовой агент: ${agent.name}`.slice(0, 160),
@@ -286,6 +290,10 @@ export async function captureVoiceLead(input: {
         .eq("id", session.id);
       await ingestLeadToCrm({
         userId: agent.userId,
+        agentId: agent.id,
+        pipelineId: agent.config.crm_pipeline_id,
+        stageId: agent.config.crm_stage_id,
+        dedupeOpenDeal: agent.config.crm_dedupe_open_deal,
         legacyLeadId: newLeadId,
         source: "voice_agent",
         sourceLabel: `Голосовой агент: ${agent.name}`.slice(0, 160),

@@ -148,6 +148,7 @@ export type CrmDeal = {
   contactId: string | null;
   legacyLeadId: string | null;
   externalId?: string | null;
+  agentId?: string | null;
   title: string;
   amount: number;
   currency: string;

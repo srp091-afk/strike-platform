@@ -48,6 +48,7 @@ const COMMON_OPTIONAL_COLUMNS = [
   "telegram_chat_id",
   "notify_email_enabled",
   "notify_email_address",
+  "crm_config",
 ] as const;
 
 const EXCLUDED_VOICE_CONFIG_KEYS = new Set(["agent_id", "created_at", "updated_at"]);

@@ -181,16 +181,18 @@ async function enqueueIncoming(request: NextRequest, body: unknown): Promise<Inc
     return null;
   }
   await markClientReplied(supabase, conversationId);
-  await maybeCreateDealFromChannelMessage({
-    userId: channel.userId,
-    provider: "whatsapp",
-    agentId: channel.agentId,
-    conversationId,
-    contactName: parsed.contactName,
-    contactPhone: phoneFromHandle(parsed.from),
-    contactHandle: parsed.from,
-    messagePreview: previewSeed || "Сообщение",
-  });
+  if (channel.crmAutoCreateAllowed) {
+    await maybeCreateDealFromChannelMessage({
+      userId: channel.userId,
+      provider: "whatsapp",
+      agentId: channel.agentId,
+      conversationId,
+      contactName: parsed.contactName,
+      contactPhone: phoneFromHandle(parsed.from),
+      contactHandle: parsed.from,
+      messagePreview: previewSeed || "Сообщение",
+    });
+  }
 
   let shouldReply = true;
   if (!channel.canReply) {
@@ -1248,11 +1250,13 @@ async function resolveWhatsAppAccount(
   });
   const apiToken = String(data.wa_api_token ?? "");
 
+  const channelOn = whatsappChannelEnabled(data.active_channels);
   return {
     integrationId: integration.id,
     userId,
     agentId,
-    canReply: data.wa_is_active === true && apiToken.length > 0 && whatsappChannelEnabled(data.active_channels),
+    canReply: data.wa_is_active === true && apiToken.length > 0 && channelOn,
+    crmAutoCreateAllowed: data.is_active === true && channelOn,
     credentials: {
       idInstance: String(data.wa_instance_id ?? resolvedInstance),
       apiToken,
@@ -1288,7 +1292,7 @@ async function findWhatsAppAgent(
   supabase: AdminClient,
   hints: { instanceId: string; phone: string; token: string },
 ) {
-  const columns = "id, user_id, wa_instance_id, wa_api_token, wa_phone_number, wa_is_active, active_channels";
+  const columns = "id, user_id, is_active, wa_instance_id, wa_api_token, wa_phone_number, wa_is_active, active_channels";
 
   if (hints.instanceId) {
     const exact = await supabase.from("agents").select(columns).eq("wa_instance_id", hints.instanceId).limit(1);
@@ -1651,7 +1655,7 @@ async function applyEvolutionConnection(body: unknown) {
 async function resolveEvolutionAccount(supabase: AdminClient, instanceName: string) {
   const { data, error } = await supabase
     .from("agents")
-    .select("id, user_id, wa_instance_id, wa_api_token, wa_is_active, active_channels")
+    .select("id, user_id, is_active, wa_instance_id, wa_api_token, wa_is_active, active_channels")
     .eq("wa_instance_id", instanceName)
     .limit(1)
     .maybeSingle();
@@ -1661,11 +1665,13 @@ async function resolveEvolutionAccount(supabase: AdminClient, instanceName: stri
   const userId = String(data.user_id);
   const agentId = String(data.id);
   const integration = await ensureWhatsAppIntegration(supabase, { userId, agentId, instanceId: instanceName });
+  const channelOn = whatsappChannelEnabled(data.active_channels);
   return {
     integrationId: integration.id,
     userId,
     agentId,
-    canReply: data.wa_is_active === true && whatsappChannelEnabled(data.active_channels),
+    canReply: data.wa_is_active === true && channelOn,
+    crmAutoCreateAllowed: data.is_active === true && channelOn,
     credentials: {
       idInstance: instanceName,
       apiToken: String(data.wa_api_token ?? "evolution"),
@@ -1820,16 +1826,18 @@ async function enqueueEvolutionIncoming(
   });
   if (!dbMessageId) return null;
   await markClientReplied(supabase, conversation.id);
-  await maybeCreateDealFromChannelMessage({
-    userId: channel.userId,
-    provider: "whatsapp",
-    agentId: channel.agentId,
-    conversationId: conversation.id,
-    contactName: parsed.contactName,
-    contactPhone: phoneFromHandle(parsed.from),
-    contactHandle: parsed.from,
-    messagePreview: parsed.text,
-  });
+  if (channel.crmAutoCreateAllowed) {
+    await maybeCreateDealFromChannelMessage({
+      userId: channel.userId,
+      provider: "whatsapp",
+      agentId: channel.agentId,
+      conversationId: conversation.id,
+      contactName: parsed.contactName,
+      contactPhone: phoneFromHandle(parsed.from),
+      contactHandle: parsed.from,
+      messagePreview: parsed.text,
+    });
+  }
 
   let shouldReply = true;
   if (!channel.canReply) {

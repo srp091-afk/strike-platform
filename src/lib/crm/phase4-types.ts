@@ -19,6 +19,7 @@ export const CRM_CHANNEL_PROVIDERS = [
   "messenger",
   "viber",
   "email",
+  "sms",
   "all",
 ] as const;
 
@@ -115,6 +116,14 @@ export type CrmChannelRule = {
 export type CrmAgentOption = {
   id: string;
   name: string;
+  agentType?: "text" | "voice";
+  crmConfig?: {
+    mode: "off" | "notify_manager" | "first_message" | "two_stage";
+    pipelineId: string | null;
+    stageId: string | null;
+    qualifiedStageId: string | null;
+    dedupeOpenDeal: boolean;
+  };
 };
 
 export type CrmApiKey = {

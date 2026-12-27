@@ -29,6 +29,11 @@ import { ensureGreenIncomingWebhook, getGreenPhone } from "@/lib/green-api";
 import { leadEmailSettingsSchema } from "@/lib/lead-notify";
 import { readAntiBot, type AntiBotSettings } from "@/lib/agents/anti-bot";
 import { readHumanize, type HumanizeSettings } from "@/lib/agents/humanize-text";
+import {
+  normalizeAgentCrmConfig,
+  serializeAgentCrmConfigForDb,
+  type AgentCrmConfig,
+} from "@/lib/crm/agent-routing";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export type SaveState = {
@@ -61,6 +66,7 @@ function readAgentFields(formData: FormData) {
   const followupTemplate = String(formData.get("followup_template") ?? "").trim().slice(0, 2000);
   const humanize = readHumanizeField(formData.get("humanize"));
   const antiBot = readAntiBotField(formData.get("anti_bot"));
+  const crmConfig = formData.has("crm_config") ? readCrmConfigField(formData.get("crm_config")) : null;
   const readLinks = formData.has("read_links_in_chat") ? formData.get("read_links_in_chat") === "true" : null;
   const id = String(formData.get("id") ?? "").trim();
   const activeChannels = readChannels(formData.get("active_channels"));
@@ -364,6 +370,7 @@ function readAgentFields(formData: FormData) {
     messengerEnabled,
     humanize,
     antiBot,
+    crmConfig,
     readLinks,
   };
 }
@@ -435,6 +442,15 @@ function readAntiBotField(value: FormDataEntryValue | null): AntiBotSettings | n
   }
 }
 
+function readCrmConfigField(value: FormDataEntryValue | null): AgentCrmConfig | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    return normalizeAgentCrmConfig(JSON.parse(value));
+  } catch {
+    return null;
+  }
+}
+
 function readChannels(value: FormDataEntryValue | null): ActiveChannels {
   if (typeof value !== "string" || !value.trim()) return { ...DEFAULT_ACTIVE_CHANNELS };
   try {
@@ -494,6 +510,7 @@ async function persistAgent(formData: FormData): Promise<SaveState> {
       followup_template: fields.followupTemplate || null,
       ...(fields.humanize ? { humanize: fields.humanize } : {}),
       ...(fields.antiBot ? { anti_bot: fields.antiBot } : {}),
+      ...(fields.crmConfig ? { crm_config: serializeAgentCrmConfigForDb(fields.crmConfig) } : {}),
       ...(fields.readLinks !== null ? { read_links_in_chat: fields.readLinks } : {}),
       telegram_chat_id: fields.telegramChatId || null,
       notify_email_enabled: fields.notifyEmailEnabled,
@@ -763,6 +780,7 @@ function dropUnavailableColumns<T extends Record<string, unknown>>(
   }
   if (missingReadLinksColumn(message) && payload.read_links_in_chat === true) return null;
   const known =
+    missingCrmConfigColumn(message) ||
     missingReadLinksColumn(message) ||
     missingHumanizeColumn(message) ||
     missingAntiBotColumn(message) ||
@@ -782,6 +800,10 @@ function dropUnavailableColumns<T extends Record<string, unknown>>(
   if (!known) return null;
   const next: Record<string, unknown> = { ...payload };
   let changed = false;
+  if (missingCrmConfigColumn(message)) {
+    delete next.crm_config;
+    changed = true;
+  }
   if (missingHumanizeColumn(message)) {
     delete next.humanize;
     changed = true;
@@ -955,6 +977,10 @@ function missingDikidiColumn(message: string) {
   return message.includes("dikidi_booking_url");
 }
 
+function missingCrmConfigColumn(message: string) {
+  return message.includes("crm_config") && (message.includes("does not exist") || message.includes("schema cache") || message.includes("Could not find"));
+}
+
 function missingReadLinksColumn(message: string) {
   return message.includes("read_links_in_chat") && (message.includes("does not exist") || message.includes("schema cache") || message.includes("Could not find"));
 }
@@ -968,6 +994,7 @@ function missingAntiBotColumn(message: string) {
 }
 
 function columnError(message: string) {
+  if (missingCrmConfigColumn(message)) return "Чтобы сохранять настройки STRIKE CRM, выполните миграцию 20261238_crm_agent_routing_and_dedupe.sql.";
   if (missingReadLinksColumn(message)) return "Чтобы сохранить «Чтение ссылок из чата», выполните миграцию 20261201_chat_link_context.sql.";
   if (missingHumanizeColumn(message)) return "Чтобы сохранить «Живое общение», выполните миграцию 20261130_agent_humanize.sql.";
   if (missingAntiBotColumn(message)) return "Чтобы сохранить «Защиту от ботов», выполните миграцию 20261209_anti_bot_protection.sql.";
