@@ -2022,7 +2022,7 @@ function StrikeCrmCard({
         <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
           {t("crm.agentRouting.modeLabel")}
         </span>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div role="radiogroup" aria-label={t("crm.agentRouting.modeLabel")} className="grid gap-2 sm:grid-cols-2">
           {AGENT_CRM_MODES.map((mode) => {
             const selected = value.mode === mode;
             const copy = modeLabels[mode];
@@ -2030,19 +2030,21 @@ function StrikeCrmCard({
               <button
                 key={mode}
                 type="button"
+                role="radio"
+                aria-checked={selected}
                 onClick={() => handleModeSelect(mode)}
-                className={`rounded-xl border p-3 text-left transition-colors ${
+                className={`rounded-xl border px-3 py-2.5 text-left transition-colors duration-200 ${
                   selected
-                    ? "border-strike bg-strike/10 text-white"
-                    : "border-zinc-800 bg-black text-zinc-300 hover:border-zinc-700"
+                    ? "border-rose-500 bg-rose-50"
+                    : "border-gray-200 bg-[#ffffff] hover:bg-gray-50"
                 }`}
               >
-                <p className="text-sm font-medium text-white">
-                  <span>{copy.title}</span>
-                </p>
-                <p className="mt-1 text-xs leading-4 text-zinc-400">
-                  <span>{copy.description}</span>
-                </p>
+                <span className={`block text-sm font-medium ${selected ? "text-rose-900" : "text-gray-900"}`}>
+                  {copy.title}
+                </span>
+                <span className={`mt-0.5 block text-xs font-normal leading-4 ${selected ? "text-rose-700" : "text-gray-500"}`}>
+                  {copy.description}
+                </span>
               </button>
             );
           })}

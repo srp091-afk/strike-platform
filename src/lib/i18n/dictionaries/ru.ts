@@ -1143,7 +1143,7 @@ export const ru = {
         },
         notify_manager: {
           title: "По квалификации",
-          description: "Сделка создаётся, когда агент передаёт лида менеджеру (notify_manager)",
+          description: "Сделка создаётся, когда агент передаёт лида менеджеру",
         },
         first_message: {
           title: "На первое сообщение",

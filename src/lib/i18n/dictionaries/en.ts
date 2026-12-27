@@ -1145,7 +1145,7 @@ export const en = {
         },
         notify_manager: {
           title: "On qualification",
-          description: "Deal is created when the agent hands off the lead (notify_manager)",
+          description: "Creates a deal when the agent hands off a lead to a manager",
         },
         first_message: {
           title: "On first message",

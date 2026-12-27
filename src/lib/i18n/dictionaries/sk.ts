@@ -1145,7 +1145,7 @@ export const sk = {
         },
         notify_manager: {
           title: "Po kvalifikácii",
-          description: "Obchod sa vytvorí, keď agent odovzdá lead manažérovi (notify_manager)",
+          description: "Obchod sa vytvorí, keď agent odovzdá kontakt manažérovi",
         },
         first_message: {
           title: "Pri prvej správe",
