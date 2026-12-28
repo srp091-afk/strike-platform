@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 
-import { LeadsModulePreview } from "@/components/leads/leads-module-preview";
+import { TelegramHubClient } from "@/components/leads/telegram/telegram-hub-client";
 
 export const metadata: Metadata = {
   title: "Telegram — Лидогенерация",
 };
 
 export default function LeadsTelegramPage() {
-  return <LeadsModulePreview moduleId="telegram" />;
+  return <TelegramHubClient />;
 }

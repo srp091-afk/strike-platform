@@ -1,6 +1,8 @@
 import type { NextRequest } from "next/server";
 
 import { normalizeAgentModel, readChannelDelays, readMessageLimit } from "@/lib/agent-models";
+import { loadAgentHumanize } from "@/lib/agents/humanize";
+import { attachSiteContext } from "@/lib/agents/link-chat";
 import { pauseIfBotLoopDetected, pauseIfDialogueOverLimit, readBotFlags } from "@/lib/bot-state";
 import {
   formatMediaMessageContent,
@@ -17,15 +19,53 @@ import {
 import { maybeCreateDealFromChannelMessage } from "@/lib/crm/automation-server";
 import { markAgentReplied, markClientReplied } from "@/lib/followup";
 import { withKnowledge } from "@/lib/knowledge";
-import { interpolatePrompt } from "@/lib/utils/prompt-parser";
+import {
+  isMissingTelegramMarketingTableError,
+  normalizeBroadcastButtons,
+  normalizeTags,
+  parseBroadcastCallbackData,
+  parseTelegramStartCommand,
+} from "@/lib/leads/telegram-marketing";
+import { upsertTelegramSubscriber } from "@/lib/leads/telegram-marketing-server";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
-import { loadAgentHumanize } from "@/lib/agents/humanize";
-import { attachSiteContext } from "@/lib/agents/link-chat";
 import { replyChunks, sleep, splitPauseMs, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { markdownToTelegramHtml } from "@/lib/telegram-format";
+import { interpolatePrompt } from "@/lib/utils/prompt-parser";
 
 export const maxDuration = 300;
+
+type LoadedAgent = {
+  id: string;
+  user_id: string;
+  system_prompt: unknown;
+  model: unknown;
+  temperature: unknown;
+  is_active: unknown;
+  active_channels: unknown;
+  split_messages: unknown;
+  split_pause_min_sec: unknown;
+  split_pause_max_sec: unknown;
+  limit_agent_messages: unknown;
+  limit_client_messages: unknown;
+  limit_total_messages: unknown;
+  tg_bot_token: string | null;
+  tg_is_active: unknown;
+  channel_delays?: unknown;
+};
+
+type TelegramInboundEvent = {
+  chatId: string;
+  externalId: string;
+  text: string;
+  caption: string;
+  media: TelegramMediaHint | null;
+  contactName: string | null;
+  username: string | null;
+  firstName: string;
+  lastName: string | null;
+  languageCode: string | null;
+};
 
 export async function POST(request: NextRequest, context: { params: Promise<{ token: string }> }) {
   try {
@@ -40,33 +80,275 @@ export async function POST(request: NextRequest, context: { params: Promise<{ to
   return Response.json({ ok: true });
 }
 
-async function handleUpdate(token: string, body: unknown) {
-  const message = readMessage(body);
-  if (!message) return;
-
-  const supabase = createSupabaseAdminClient();
+async function loadAgentByTelegramToken(
+  supabase: ReturnType<typeof createSupabaseAdminClient>,
+  token: string,
+): Promise<LoadedAgent | null> {
   const columns =
     "id, user_id, system_prompt, model, temperature, is_active, active_channels, split_messages, split_pause_min_sec, split_pause_max_sec, limit_agent_messages, limit_client_messages, limit_total_messages, tg_bot_token, tg_is_active";
-  const withDelays = await supabase
-    .from("agents")
-    .select(`${columns}, channel_delays`)
-    .eq("tg_bot_token", token)
-    .maybeSingle();
-  // Пока миграция channel_delays не применена, бот продолжает отвечать без задержки.
-  const loaded = withDelays.error?.message.includes("channel_delays")
-    ? await supabase.from("agents").select(columns).eq("tg_bot_token", token).maybeSingle()
-    : withDelays;
-  const agent = loaded.data as ((typeof withDelays)["data"] & { channel_delays?: unknown }) | null;
-  const error = loaded.error;
 
-  if (error) throw new Error(error.message);
-  if (!agent?.user_id || !agent.tg_bot_token) return;
+  const lookupBy = async (column: "tg_bot_token" | "telegram_bot_token") => {
+    const withDelays = await supabase
+      .from("agents")
+      .select(`${columns}, channel_delays`)
+      .eq(column, token)
+      .maybeSingle();
+    // Пока миграция channel_delays не применена, бот продолжает отвечать без задержки.
+    if (withDelays.error?.message.includes("channel_delays")) {
+      return supabase.from("agents").select(columns).eq(column, token).maybeSingle();
+    }
+    return withDelays;
+  };
 
-  const externalId = `tg:${message.messageId}`;
+  let loaded = await lookupBy("tg_bot_token");
+  if (!loaded.error && !loaded.data) {
+    const fallback = await lookupBy("telegram_bot_token");
+    if (!fallback.error || !/telegram_bot_token/.test(fallback.error.message)) {
+      loaded = fallback;
+    }
+  }
+  if (loaded.error) throw new Error(loaded.error.message);
+  if (!loaded.data?.user_id) return null;
+  return loaded.data as unknown as LoadedAgent;
+}
+
+async function handleUpdate(token: string, body: unknown) {
+  const callbackQuery = readCallbackQuery(body);
+  const message = callbackQuery ? null : readMessage(body);
+  if (!callbackQuery && !message) return;
+
+  const supabase = createSupabaseAdminClient();
+  const agent = await loadAgentByTelegramToken(supabase, token);
+  if (!agent?.user_id) return;
+
+  if (callbackQuery) {
+    await handleCallbackQuery(supabase, token, agent, callbackQuery);
+    return;
+  }
+  if (!message) return;
+
+  const startInfo = parseTelegramStartCommand(message.text);
+  let matchedDeepLink: { id: string; code: string; assign_tags: string[]; welcome_text: string | null; clicks_count: number } | null = null;
+
+  if (startInfo.isStart && startInfo.payload) {
+    try {
+      const { data: linkRow, error: linkError } = await supabase
+        .from("tg_deep_links")
+        .select("id, code, assign_tags, welcome_text, clicks_count")
+        .eq("agent_id", agent.id)
+        .eq("code", startInfo.payload)
+        .maybeSingle();
+      if (linkError) {
+        if (!isMissingTelegramMarketingTableError(linkError)) {
+          console.warn("[telegram webhook] deep link lookup:", linkError.message);
+        }
+      } else if (linkRow?.id) {
+        matchedDeepLink = {
+          id: String(linkRow.id),
+          code: String(linkRow.code),
+          assign_tags: normalizeTags(linkRow.assign_tags ?? []),
+          welcome_text: typeof linkRow.welcome_text === "string" ? linkRow.welcome_text : null,
+          clicks_count: Number(linkRow.clicks_count ?? 0),
+        };
+      }
+    } catch (error) {
+      if (!isMissingTelegramMarketingTableError(error)) {
+        console.warn("[telegram webhook] deep link error:", error instanceof Error ? error.message : error);
+      }
+    }
+  }
+
+  // Zero-downtime subscriber upsert
+  await upsertTelegramSubscriber(supabase, {
+    userId: String(agent.user_id),
+    agentId: String(agent.id),
+    chatId: message.chatId,
+    username: message.username,
+    firstName: message.firstNameRaw,
+    lastName: message.lastName,
+    languageCode: message.languageCode,
+    source: matchedDeepLink ? "deep_link" : startInfo.isStart ? "bot_start" : "message",
+    deepLinkCode: matchedDeepLink?.code ?? null,
+    tags: matchedDeepLink?.assign_tags ?? [],
+  });
+
+  if (matchedDeepLink) {
+    try {
+      await supabase
+        .from("tg_deep_links")
+        .update({ clicks_count: matchedDeepLink.clicks_count + 1 })
+        .eq("id", matchedDeepLink.id);
+    } catch (error) {
+      console.warn("[telegram webhook] deep link click increment:", error instanceof Error ? error.message : error);
+    }
+
+    const welcomeText = matchedDeepLink.welcome_text?.trim() ?? "";
+    if (welcomeText) {
+      const { data: dup } = await supabase
+        .from("messages")
+        .select("id")
+        .eq("external_message_id", `tg:${message.messageId}`)
+        .limit(1);
+      if (dup && dup.length > 0) return;
+
+      const integrationId = await ensureTelegramIntegration(supabase, {
+        userId: String(agent.user_id),
+        agentId: String(agent.id),
+      });
+      const conversation = await upsertConversation(supabase, {
+        userId: String(agent.user_id),
+        agentId: String(agent.id),
+        integrationId,
+        externalChatId: message.chatId,
+        contactName: message.contactName,
+        preview: message.text,
+      });
+
+      await supabase.from("messages").insert({
+        conversation_id: conversation.id,
+        role: "user",
+        content: message.text,
+        status: "sent",
+        external_message_id: `tg:${message.messageId}`,
+      });
+
+      const delivered = await sendTelegramText(token, message.chatId, welcomeText);
+      await supabase.from("messages").insert({
+        conversation_id: conversation.id,
+        role: "assistant",
+        content: welcomeText,
+        status: delivered ? "sent" : "failed",
+      });
+
+      await supabase
+        .from("conversations")
+        .update({
+          last_message_preview: welcomeText.slice(0, 140),
+          last_message_at: new Date().toISOString(),
+          agent_id: agent.id,
+        })
+        .eq("id", conversation.id);
+
+      // Avoid double AI greeting for the same /start event when custom welcome_text was sent.
+      return;
+    }
+  }
+
+  await processInboundAndReply(supabase, token, agent, {
+    chatId: message.chatId,
+    externalId: `tg:${message.messageId}`,
+    text: message.text,
+    caption: message.caption,
+    media: message.media,
+    contactName: message.contactName,
+    username: message.username,
+    firstName: message.firstName,
+    lastName: message.lastName,
+    languageCode: message.languageCode,
+  });
+}
+
+async function handleCallbackQuery(
+  supabase: ReturnType<typeof createSupabaseAdminClient>,
+  token: string,
+  agent: LoadedAgent,
+  cb: NonNullable<ReturnType<typeof readCallbackQuery>>,
+) {
+  // Always dismiss the loading spinner in Telegram immediately.
+  await answerCallbackQuery(token, cb.id);
+
+  await upsertTelegramSubscriber(supabase, {
+    userId: String(agent.user_id),
+    agentId: String(agent.id),
+    chatId: cb.chatId,
+    username: cb.username,
+    firstName: cb.firstNameRaw,
+    lastName: cb.lastName,
+    languageCode: cb.languageCode,
+    source: "message",
+  });
+
+  const parsed = parseBroadcastCallbackData(cb.data);
+  if (!parsed) return;
+
+  let buttonText = "";
+  let buttonPrompt = "";
+  let isCallbackButton = false;
+
+  try {
+    const { data: broadcastRow, error: bcError } = await supabase
+      .from("tg_broadcasts")
+      .select("id, buttons, clicks_count")
+      .eq("id", parsed.broadcastId)
+      .eq("agent_id", agent.id)
+      .maybeSingle();
+
+    if (bcError) {
+      if (!isMissingTelegramMarketingTableError(bcError)) {
+        console.warn("[telegram webhook] broadcast callback lookup:", bcError.message);
+      }
+      return;
+    }
+    if (!broadcastRow?.id) return;
+
+    // Track unique click per recipient strictly once.
+    const { data: clickedRows } = await supabase
+      .from("tg_broadcast_recipients")
+      .update({ clicked_at: new Date().toISOString() })
+      .eq("broadcast_id", broadcastRow.id)
+      .eq("chat_id", cb.chatId)
+      .is("clicked_at", null)
+      .select("id");
+
+    if (clickedRows && clickedRows.length > 0) {
+      await supabase
+        .from("tg_broadcasts")
+        .update({ clicks_count: Number(broadcastRow.clicks_count ?? 0) + 1 })
+        .eq("id", broadcastRow.id);
+    }
+
+    const buttons = normalizeBroadcastButtons(broadcastRow.buttons);
+    const targetButton = buttons[parsed.buttonIndex];
+    if (targetButton && targetButton.type === "callback") {
+      isCallbackButton = true;
+      buttonText = targetButton.text.trim();
+      buttonPrompt = targetButton.prompt?.trim() ?? "";
+    }
+  } catch (error) {
+    if (!isMissingTelegramMarketingTableError(error)) {
+      console.warn("[telegram webhook] callback tracking error:", error instanceof Error ? error.message : error);
+    }
+    return;
+  }
+
+  if (!isCallbackButton) return;
+  const intentText = buttonPrompt || buttonText;
+  if (!intentText) return;
+
+  await processInboundAndReply(supabase, token, agent, {
+    chatId: cb.chatId,
+    externalId: `tgcb:${cb.id}`,
+    text: intentText.slice(0, 8000),
+    caption: "",
+    media: null,
+    contactName: cb.contactName,
+    username: cb.username,
+    firstName: cb.firstName,
+    lastName: cb.lastName,
+    languageCode: cb.languageCode,
+  });
+}
+
+async function processInboundAndReply(
+  supabase: ReturnType<typeof createSupabaseAdminClient>,
+  token: string,
+  agent: LoadedAgent,
+  event: TelegramInboundEvent,
+) {
   const { data: duplicate, error: duplicateError } = await supabase
     .from("messages")
     .select("id")
-    .eq("external_message_id", externalId)
+    .eq("external_message_id", event.externalId)
     .limit(1);
   if (duplicateError) throw new Error(duplicateError.message);
   if (duplicate && duplicate.length > 0) return;
@@ -79,19 +361,19 @@ async function handleUpdate(token: string, body: unknown) {
     userId: String(agent.user_id),
     agentId: String(agent.id),
     integrationId,
-    externalChatId: message.chatId,
-    contactName: message.contactName,
-    preview: message.text,
+    externalChatId: event.chatId,
+    contactName: event.contactName,
+    preview: event.text,
   });
 
   let storedAttachments: ChatMessageAttachment[] = [];
-  let messageText = message.text;
-  if (message.media) {
+  let messageText = event.text;
+  if (event.media) {
     const resolved = await resolveTelegramMedia(supabase, token, {
       userId: String(agent.user_id),
       conversationId: conversation.id,
-      media: message.media,
-      caption: message.caption,
+      media: event.media,
+      caption: event.caption,
     });
     if (resolved.attachment) storedAttachments = [resolved.attachment];
     messageText = resolved.text;
@@ -113,7 +395,7 @@ async function handleUpdate(token: string, body: unknown) {
     role: "user",
     content: messageText,
     status: "sent",
-    external_message_id: externalId,
+    external_message_id: event.externalId,
   };
   if (storedAttachments.length > 0) inboundPayload.attachments = storedAttachments;
 
@@ -123,11 +405,12 @@ async function handleUpdate(token: string, body: unknown) {
     ({ error: inboundError } = await supabase.from("messages").insert(inboundPayload));
   }
   if (inboundError) throw new Error(inboundError.message);
+
   const { retireTasksForConversation } = await import("@/lib/proactive/stale");
   await retireTasksForConversation(supabase, {
     userId: String(agent.user_id),
     conversationId: conversation.id,
-    contact: message.chatId,
+    contact: event.chatId,
   });
   await markClientReplied(supabase, conversation.id);
 
@@ -143,8 +426,8 @@ async function handleUpdate(token: string, body: unknown) {
       provider: "telegram",
       agentId: String(agent.id),
       conversationId: conversation.id,
-      contactName: message.contactName,
-      contactHandle: message.username || message.chatId,
+      contactName: event.contactName,
+      contactHandle: event.username || event.chatId,
       messagePreview: messageText,
     });
   }
@@ -200,7 +483,7 @@ async function handleUpdate(token: string, body: unknown) {
     const original = dialogue[lastUserIndex];
     dialogue[lastUserIndex] = {
       ...original,
-      content: `[SYSTEM_EVENT: customer_name=${message.firstName}]\n${original.content}`,
+      content: `[SYSTEM_EVENT: customer_name=${event.firstName}]\n${original.content}`,
     };
   }
 
@@ -214,7 +497,7 @@ async function handleUpdate(token: string, body: unknown) {
       systemPromptWithSplit(
         interpolatePrompt((agent.system_prompt as string) || "You are a STRIKE agent.", {
           source: "telegram",
-          client_name: message.firstName,
+          client_name: event.firstName,
         }),
         agent.split_messages,
         humanize,
@@ -238,8 +521,8 @@ async function handleUpdate(token: string, body: unknown) {
       conversationId: conversation.id,
       agentId: String(agent.id),
       channel: "telegram",
-      clientHandle: message.username ? `@${message.username}` : message.chatId,
-      clientName: message.contactName,
+      clientHandle: event.username ? `@${event.username}` : event.chatId,
+      clientName: event.contactName,
     },
   });
 
@@ -258,23 +541,7 @@ async function handleUpdate(token: string, body: unknown) {
       // Пауза «на печать» между сообщениями одного ответа (2–4 с).
       if (index > 0) await sleep(splitPauseMs(agent));
       else if (responseDelay > 0) await sleep(responseDelay * 1000);
-      let response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // Ответ ИИ — Markdown (**жирный**): конвертируем в HTML под parse_mode.
-        body: JSON.stringify({ chat_id: message.chatId, text: markdownToTelegramHtml(chunk), parse_mode: "HTML" }),
-        signal: AbortSignal.timeout(20000),
-      });
-      if (!response.ok) {
-        // Telegram строго валидирует HTML: при отклонении разметки повторяем plain text.
-        response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ chat_id: message.chatId, text: chunk }),
-          signal: AbortSignal.timeout(20000),
-        });
-      }
-      delivered = response.ok;
+      delivered = await sendTelegramText(token, event.chatId, chunk);
     } catch (sendError) {
       console.error("[telegram webhook] send", sendError instanceof Error ? sendError.message : sendError);
     }
@@ -302,6 +569,42 @@ async function handleUpdate(token: string, body: unknown) {
 
   // Ответ ушёл клиенту — запускаем отсчёт для умного follow-up.
   if (repliedOk) await markAgentReplied(supabase, conversation.id);
+}
+
+async function sendTelegramText(token: string, chatId: string, text: string): Promise<boolean> {
+  try {
+    let response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text: markdownToTelegramHtml(text), parse_mode: "HTML" }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) {
+      response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, text }),
+        signal: AbortSignal.timeout(20000),
+      });
+    }
+    return response.ok;
+  } catch (error) {
+    console.error("[telegram webhook] sendTelegramText", error instanceof Error ? error.message : error);
+    return false;
+  }
+}
+
+async function answerCallbackQuery(token: string, callbackQueryId: string): Promise<void> {
+  try {
+    await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ callback_query_id: callbackQueryId }),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (error) {
+    console.warn("[telegram webhook] answerCallbackQuery", error instanceof Error ? error.message : error);
+  }
 }
 
 type TelegramMediaHint = {
@@ -400,6 +703,37 @@ async function resolveTelegramMedia(
   }
 }
 
+function readCallbackQuery(body: unknown) {
+  const record = asRecord(body);
+  const cb = asRecord(record.callback_query);
+  const id = stringValue(cb.id);
+  const data = stringValue(cb.data);
+  const from = asRecord(cb.from);
+  const message = asRecord(cb.message);
+  const chat = asRecord(message.chat);
+  const chatId = stringValue(chat.id) || stringValue(from.id);
+  if (!id || !chatId || !data) return null;
+
+  const firstNameRaw = stringValue(from.first_name).slice(0, 120) || null;
+  const lastName = stringValue(from.last_name).slice(0, 120) || null;
+  const name = [firstNameRaw, lastName].filter(Boolean).join(" ");
+  const username = stringValue(from.username).replace(/^@/, "") || null;
+  const languageCode = stringValue(from.language_code).slice(0, 16) || null;
+  const firstName = (firstNameRaw ?? "").replace(/\s+/g, " ").slice(0, 80) || "Customer";
+
+  return {
+    id,
+    data,
+    chatId,
+    contactName: name || null,
+    username,
+    firstName,
+    firstNameRaw,
+    lastName,
+    languageCode,
+  };
+}
+
 function readMessage(body: unknown) {
   const record = asRecord(body);
   const message = asRecord(record.message);
@@ -420,10 +754,25 @@ function readMessage(body: unknown) {
       }).slice(0, 8000)
     : plainText;
 
-  const name = [stringValue(from.first_name), stringValue(from.last_name)].filter(Boolean).join(" ");
-  const username = stringValue(from.username).replace(/^@/, "");
-  const firstName = stringValue(from.first_name).replace(/\s+/g, " ").slice(0, 80) || "Customer";
-  return { chatId, messageId, text, caption, media, contactName: name || null, username: username || null, firstName };
+  const firstNameRaw = stringValue(from.first_name).slice(0, 120) || null;
+  const lastName = stringValue(from.last_name).slice(0, 120) || null;
+  const name = [firstNameRaw, lastName].filter(Boolean).join(" ");
+  const username = stringValue(from.username).replace(/^@/, "") || null;
+  const languageCode = stringValue(from.language_code).slice(0, 16) || null;
+  const firstName = (firstNameRaw ?? "").replace(/\s+/g, " ").slice(0, 80) || "Customer";
+  return {
+    chatId,
+    messageId,
+    text,
+    caption,
+    media,
+    contactName: name || null,
+    username,
+    firstName,
+    firstNameRaw,
+    lastName,
+    languageCode,
+  };
 }
 
 function readTelegramMedia(message: Record<string, unknown>): TelegramMediaHint | null {

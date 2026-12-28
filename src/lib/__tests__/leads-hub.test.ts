@@ -16,7 +16,7 @@ test("LEADS_HUB_MODULES defines all 5 modules in strict order", () => {
     LEADS_HUB_MODULES.map((mod) => ({ id: mod.id, href: mod.href, status: mod.status })),
     [
       { id: "whatsapp", href: "/leads", status: "active" },
-      { id: "telegram", href: "/leads/telegram", status: "coming_soon" },
+      { id: "telegram", href: "/leads/telegram", status: "active" },
       { id: "email", href: "/leads/email", status: "coming_soon" },
       { id: "google-ads", href: "/leads/google-ads", status: "coming_soon" },
       { id: "query-scanner", href: "/leads/scanner", status: "coming_soon" },
