@@ -4707,7 +4707,6 @@ function MessengerChannelFields({
       connectedFlag: params.get("messenger_connected") ?? "",
     });
   }, []);
-  const webhookUrl = "https://www.strikeplatform.io/api/webhooks/messenger";
 
   useEffect(() => {
     if (!query.select || !agentId) return;
@@ -4788,15 +4787,6 @@ function MessengerChannelFields({
     }
   }
 
-  async function copyWebhook() {
-    try {
-      await navigator.clipboard.writeText(webhookUrl);
-      toast.success("Webhook URL скопирован");
-    } catch {
-      toast.error("Не удалось скопировать адрес.");
-    }
-  }
-
   return (
     <div className="grid gap-4">
       <input type="hidden" name="fb_messenger_enabled" value={connected && enabled ? "true" : "false"} />
@@ -4817,9 +4807,14 @@ function MessengerChannelFields({
           </div>
         </div>
       ) : (
-        <Button type="button" className="bg-strike text-white hover:bg-strike/90" disabled={pending !== null} onClick={() => void connect()}>
+        <button
+          type="button"
+          className="w-full cursor-pointer rounded-xl bg-strike px-4 py-2.5 font-sans text-sm font-semibold text-[#ffffff] transition-all duration-200 hover:brightness-110 hover:shadow-[0_0_15px_rgba(207,2,52,0.45)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strike/60 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50"
+          disabled={pending !== null}
+          onClick={() => void connect()}
+        >
           Подключить через Facebook
-        </Button>
+        </button>
       )}
       {query.select && !connected ? (
         pages.length > 0 ? (
@@ -4838,15 +4833,6 @@ function MessengerChannelFields({
         )
       ) : null}
       {error ? <p className="text-xs text-red-400">{error}</p> : null}
-      <label className="grid gap-1.5 text-xs font-medium text-zinc-400">
-        Webhook URL
-        <span className="flex gap-2">
-          <input readOnly value={webhookUrl} className={fieldClass} />
-          <Button type="button" variant="outline" onClick={() => void copyWebhook()}>
-            Скопировать
-          </Button>
-        </span>
-      </label>
       <PaymentSetupHint>
         <li>
           Нажмите <strong>«Подключить через Facebook»</strong> и войдите в аккаунт администратора вашей бизнес-страницы.
