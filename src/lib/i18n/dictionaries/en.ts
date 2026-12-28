@@ -1490,6 +1490,101 @@ export const en = {
       "When sending a message from this campaign, a paused AI agent in that chat will be re-enabled.",
     settingsSaved: "Campaign settings saved",
     lockedSaveTooltip: "Pause the campaign to edit settings",
+    backToWhatsappCampaigns: "All WhatsApp campaigns",
+  },
+  leadsHub: {
+    eyebrow: "Growth Hub",
+    title: "Lead Generation",
+    tabsAria: "Lead generation modules",
+    soonBadge: "Soon",
+    inProgressBadge: "In development",
+    whatsappSubtitle:
+      "Personalized WhatsApp outreach with smart delays, daily limits, and automatic AI agent follow-up.",
+    newCampaign: "+ New campaign",
+    creatingCampaign: "Creating...",
+    tabs: {
+      whatsapp: "WhatsApp",
+      telegram: "Telegram",
+      email: "Email",
+      googleAds: "Google Ads",
+      queryScanner: "Query Scanner",
+    },
+    previews: {
+      telegram: {
+        title: "Telegram broadcasts & drip sequences",
+        description:
+          "Build a subscriber list from your connected Telegram bots, send segmented broadcasts, and run timed nurture sequences with instant AI agent handoff.",
+        f1Title: "Bot subscriber base",
+        f1Desc:
+          "Automatic audience collection from connected Telegram bots and Deep Links across your websites and quizzes.",
+        f2Title: "Targeted broadcasts",
+        f2Desc:
+          "Send to your entire audience or specific segments with media, PDFs, and inline buttons.",
+        f3Title: "Automated sequences",
+        f3Desc:
+          "Timed message chains (+1 day, +2 days, +3 days) with auto-stop on reply or CRM stage change.",
+        f4Title: "AI agent handoff",
+        f4Desc:
+          "Subscriber replies to any broadcast are seamlessly picked up by your AI agent.",
+        ctaHint:
+          "Connect your Telegram bot now so it automatically feeds your subscriber base once the module launches.",
+        ctaLabel: "Connect bot in Agents",
+      },
+      email: {
+        title: "Email campaigns & nurture sequences",
+        description:
+          "Trigger automated email series after quiz submissions and CRM stage changes, and send segmented broadcasts with built-in deliverability controls.",
+        f1Title: "Website & CRM nurture sequences",
+        f1Desc:
+          "A lead submits an email on a quiz or a deal moves to a stage, launching a timed email series automatically.",
+        f2Title: "Broadcast campaigns",
+        f2Desc:
+          "Segmented campaigns with dynamic variables and two clean email formats.",
+        f3Title: "Deliverability & reputation",
+        f3Desc:
+          "Connect your custom domain (SPF / DKIM / DMARC) or SMTP server with automatic unsubscribes and bounce protection.",
+        f4Title: "Opens & clicks analytics",
+        f4Desc:
+          "A clear conversion funnel for every step of your sequence.",
+        ctaHint:
+          "Set up email capture on your quizzes and landing pages to grow your audience ahead of launch.",
+        ctaLabel: "Open Websites",
+      },
+      googleAds: {
+        title: "Google Ads campaign launcher",
+        description:
+          "Build search campaign structures and track real cost per qualified lead directly alongside your quizzes and STRIKE CRM.",
+        f1Title: "Automated campaign setup",
+        f1Desc:
+          "Fast assembly of search campaign structure, keywords, and ad copy tailored to your niche.",
+        f2Title: "Quiz & CRM integration",
+        f2Desc:
+          "Pass leads and offline conversions directly into STRIKE CRM.",
+        f3Title: "Budget & bid clarity",
+        f3Desc:
+          "Straightforward cost-per-lead metrics without an overloaded interface.",
+        ctaHint:
+          "Prepare a high-converting quiz site to capture search traffic effectively.",
+        ctaLabel: "Prepare a quiz site",
+      },
+      queryScanner: {
+        title: "Intent & query scanner",
+        description:
+          "Spot high-intent buyers the moment they look for a solution, filter noise with AI, and move qualified signals straight into sales.",
+        f1Title: "High-intent demand discovery",
+        f1Desc:
+          "Monitor target queries, discussions, and buying-intent signals.",
+        f2Title: "AI filtering & qualification",
+        f2Desc:
+          "Filter out noise and surface only relevant leads.",
+        f3Title: "Instant handoff to action",
+        f3Desc:
+          "Send discovered contacts straight into CRM or outreach sequences.",
+        ctaHint:
+          "Configure your CRM pipeline and stages to receive incoming demand signals.",
+        ctaLabel: "Open CRM",
+      },
+    },
   },
   funnelBooking: {
     sectionTitle: "Calendar booking",

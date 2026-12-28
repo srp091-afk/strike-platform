@@ -22,10 +22,12 @@ import { useMemo, useState, useTransition } from "react";
 import useSWR from "swr";
 
 import { controlCampaign, createCampaignDraft, deleteCampaign, reorderCampaigns } from "@/app/leads/actions";
+import { LeadsHubShell } from "@/components/leads/leads-hub-shell";
 import { CampaignStatusBadge, ForceActivateBadge, ProgressBar } from "@/components/outreach/outreach-ui";
 import { useAdoptDefaultTimeZone } from "@/components/outreach/timezone-field";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import {
   groupAndSortCampaigns,
   isDailyLimitCampaign,
@@ -66,6 +68,7 @@ const EMPTY_FILTER_MESSAGE: Record<CampaignSectionKey, string> = {
 };
 
 function NewCampaignButton() {
+  const { dict } = useI18n();
   const [pending, startTransition] = useTransition();
   return (
     <Button
@@ -74,7 +77,7 @@ function NewCampaignButton() {
       className="h-10 shrink-0 rounded-xl border border-strike bg-strike px-4 font-sans text-[13px] font-semibold tracking-normal text-[#ffffff] shadow-[0_1px_2px_rgba(207,2,52,0.22)] transition-all duration-150 hover:border-[#b5022d] hover:bg-[#b5022d] hover:shadow-[0_2px_8px_rgba(207,2,52,0.28)] active:scale-[0.98]"
       onClick={() => startTransition(() => createCampaignDraft(browserTimeZone()))}
     >
-      {pending ? "Создаём..." : "+ Новая кампания"}
+      {pending ? dict.leadsHub.creatingCampaign : dict.leadsHub.newCampaign}
     </Button>
   );
 }
@@ -84,6 +87,7 @@ function formatDate(value: string) {
 }
 
 export function OutreachPageClient() {
+  const { dict } = useI18n();
   const ready = useClientReady();
   const { data, error, isLoading, mutate } = useSWR<CampaignList>("/api/leads", jsonFetcher, {
     revalidateOnFocus: false,
@@ -233,21 +237,12 @@ export function OutreachPageClient() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-7xl min-w-0 px-4 py-8 sm:px-6 sm:py-10">
-      <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0 max-w-2xl">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-500">Рассылки</p>
-          <h1 className="mt-1 font-sans text-[26px] font-semibold leading-snug tracking-[-0.015em] text-neutral-900">
-            Лидогенерация
-          </h1>
-          <p className="mt-1.5 text-sm leading-6 text-neutral-500">
-            Загрузите базу, выберите агента и канал: ИИ изучит сайт каждого контакта и отправит персональное первое
-            сообщение. Ответы клиентов подхватит агент.
-          </p>
-        </div>
-        <NewCampaignButton />
-      </header>
-
+    <LeadsHubShell
+      activeModule="whatsapp"
+      action={<NewCampaignButton />}
+      whatsappCount={ready && data ? campaigns.length : null}
+      subtitle={dict.leadsHub.whatsappSubtitle}
+    >
       {error ? (
         <p className="mt-8 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
           {error.message}
@@ -401,7 +396,7 @@ export function OutreachPageClient() {
           )}
         </>
       )}
-    </div>
+    </LeadsHubShell>
   );
 }
 

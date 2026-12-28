@@ -1490,6 +1490,101 @@ export const sk = {
       "Pri odoslaní správy z tejto kampane sa zastavený AI agent v danom chate znova aktivuje.",
     settingsSaved: "Nastavenia kampane boli uložené",
     lockedSaveTooltip: "Pozastavte kampaň, ak chcete zmeniť nastavenia",
+    backToWhatsappCampaigns: "Všetky WhatsApp kampane",
+  },
+  leadsHub: {
+    eyebrow: "Growth Hub",
+    title: "Generovanie leadov",
+    tabsAria: "Moduly generovania leadov",
+    soonBadge: "Čoskoro",
+    inProgressBadge: "Vo vývoji",
+    whatsappSubtitle:
+      "Personalizované WhatsApp kampane s pauzami, dennými limitmi a automatickým prevzatím konverzácií AI agentom.",
+    newCampaign: "+ Nová kampaň",
+    creatingCampaign: "Vytvárame...",
+    tabs: {
+      whatsapp: "WhatsApp",
+      telegram: "Telegram",
+      email: "Email",
+      googleAds: "Google Ads",
+      queryScanner: "Skener dopytov",
+    },
+    previews: {
+      telegram: {
+        title: "Telegram rozosielky a automatické sekvencie",
+        description:
+          "Budujte databázu odberateľov z vašich Telegram botov, spúšťajte segmentované rozosielky a vytvárajte sekvencie s okamžitým prevzatím odpovedí AI agentom.",
+        f1Title: "Databáza odberateľov botov",
+        f1Desc:
+          "Automatický zber publika z pripojených Telegram botov a Deep Links z webov a kvízov.",
+        f2Title: "Hromadné rozosielky",
+        f2Desc:
+          "Odosielanie na celú databázu alebo segmenty s médiami, PDF a inline tlačidlami.",
+        f3Title: "Automatické sekvencie",
+        f3Desc:
+          "Série správ s intervalmi (+1 deň, +2 dni, +3 dni) a automatickým zastavením pri odpovedi alebo zmene fázy v CRM.",
+        f4Title: "Prevzatie AI agentom",
+        f4Desc:
+          "Odpovede odberateľov na rozosielku okamžite preberá váš AI agent.",
+        ctaHint:
+          "Pripojte Telegram bota vopred — po spustení modulu sa automaticky stane zdrojom vašej databázy odberateľov.",
+        ctaLabel: "Pripojiť bota v Agentoch",
+      },
+      email: {
+        title: "Emailové kampane a sekvencie",
+        description:
+          "Spúšťajte automatické série e-mailov po odoslaní kvízu alebo zmene fázy v CRM a odosielajte rozosielky s kontrolou doručiteľnosti.",
+        f1Title: "Sekvencie z webov a CRM",
+        f1Desc:
+          "Klient zanechá e-mail v kvíze alebo sa obchod presunie do fázy — automaticky sa spustí séria e-mailov s flexibilnými intervalmi.",
+        f2Title: "Hromadné kampane",
+        f2Desc:
+          "Segmentované kampane s premennými a dvoma čistými formátmi e-mailov.",
+        f3Title: "Doručiteľnosť a reputácia",
+        f3Desc:
+          "Pripojenie vlastnej domény (SPF / DKIM / DMARC) alebo vlastného SMTP + automatický zoznam odhlásení a ochrana proti bounce.",
+        f4Title: "Analytika otvorení a kliknutí",
+        f4Desc:
+          "Prehľadný lievik pre každý krok vašej sekvencie.",
+        ctaHint:
+          "Nastavte zber e-mailových kontaktov cez kvízy a landing stránky, aby ste si vopred vybudovali databázu.",
+        ctaLabel: "Otvoriť Weby",
+      },
+      googleAds: {
+        title: "Automatické spustenie Google Ads",
+        description:
+          "Zostavte štruktúru vyhľadávacích kampaní a sledujte reálnu cenu kvalifikovaného leadu v prepojení s kvízmi a STRIKE CRM.",
+        f1Title: "Automatické spustenie kampaní",
+        f1Desc:
+          "Rýchle zostavenie štruktúry kampaní vo vyhľadávaní, kľúčových slov a inzerátov pre vašu oblasť.",
+        f2Title: "Prepojenie s kvízmi a CRM",
+        f2Desc:
+          "Prenos dopytov a konverzií priamo do STRIKE CRM.",
+        f3Title: "Kontrola rozpočtu a ponúk",
+        f3Desc:
+          "Zrozumiteľné metriky ceny za lead bez preplneného rozhrania.",
+        ctaHint:
+          "Pripravte konverzný kvízový web na efektívne spracovanie návštevnosti z vyhľadávania.",
+        ctaLabel: "Pripraviť kvízový web",
+      },
+      queryScanner: {
+        title: "Skener dopytov a signálov",
+        description:
+          "Nájdite potenciálnych klientov presne vo chvíli, keď hľadajú riešenie, filtrujte šum pomocou AI a presúvajte relevantné signály priamo do predaja.",
+        f1Title: "Vyhľadávanie horúceho dopytu",
+        f1Desc:
+          "Monitoring cielených dopytov, diskusií a signálov pripravenosti na nákup.",
+        f2Title: "AI filtrácia a kvalifikácia",
+        f2Desc:
+          "Odstránenie šumu a výber relevantných leadov.",
+        f3Title: "Okamžité odovzdanie do práce",
+        f3Desc:
+          "Prenos nájdených kontaktov do CRM alebo kontaktných sekvencií.",
+        ctaHint:
+          "Nastavte si v CRM pipeline a fázy spracovania leadov pre prichádzajúce signály.",
+        ctaLabel: "Otvoriť CRM",
+      },
+    },
   },
   funnelBooking: {
     sectionTitle: "Rezervácia v kalendári",

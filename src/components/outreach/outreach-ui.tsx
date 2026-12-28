@@ -17,6 +17,7 @@ export const fieldClass =
   "w-full rounded-xl border border-neutral-200 bg-[#ffffff] px-3.5 py-2.5 text-sm text-neutral-900 outline-none transition-colors duration-150 placeholder:text-neutral-400 hover:border-neutral-300 focus:border-strike disabled:bg-neutral-50 disabled:text-neutral-500 disabled:opacity-70";
 
 export function BackToCampaignsLink({ className }: { className?: string }) {
+  const { dict } = useI18n();
   return (
     <Link
       href="/leads"
@@ -26,7 +27,7 @@ export function BackToCampaignsLink({ className }: { className?: string }) {
       )}
     >
       <ArrowLeft className="size-3.5 shrink-0" aria-hidden="true" />
-      <span>Все кампании</span>
+      <span>{dict.leadsOutreach.backToWhatsappCampaigns}</span>
     </Link>
   );
 }
