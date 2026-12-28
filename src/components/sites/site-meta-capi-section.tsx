@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { StudioToggle } from "@/components/sites/studio-controls";
 import { useI18n } from "@/lib/i18n/locale-provider";
-import type { MetaCapiClientSummary, MetaCapiLogRow } from "@/lib/meta/capi";
+import type { MetaCapiClientSummary, MetaCapiLogRow } from "@/lib/meta/constants";
 import { sanitizeMetaPixelId } from "@/lib/sites/custom-code";
 
 type MetaCapiGetResponse = {
@@ -163,7 +163,8 @@ export function SiteMetaCapiSection({
   }, [applyLoadedData, siteId, t]);
 
   const statusMeta = useMemo(() => {
-    if (enabled && summary.hasToken && cleanPixelId && testEventCode.trim()) {
+    const activeTestCode = testEventCode.trim() || summary.testEventCode.trim();
+    if (enabled && summary.hasToken && cleanPixelId && activeTestCode) {
       return {
         label: t("sites.metaCapi.statusTestMode"),
         className: isDark
@@ -185,7 +186,7 @@ export function SiteMetaCapiSection({
         ? "border-neutral-700 bg-neutral-900 text-neutral-400"
         : "border-gray-200 bg-gray-100 text-gray-600",
     };
-  }, [cleanPixelId, enabled, isDark, summary.hasToken, t, testEventCode]);
+  }, [cleanPixelId, enabled, isDark, summary.hasToken, summary.testEventCode, t, testEventCode]);
 
   function formatMatchKeyChipLabels(keys: string[]): string[] {
     const labels: string[] = [];
@@ -224,13 +225,13 @@ export function SiteMetaCapiSection({
     return labels;
   }
 
-  async function saveConfig(override?: { clearToken?: boolean }) {
+  async function saveConfig(override?: { clearToken?: boolean; clearTestCode?: boolean }) {
     setSaving(true);
     setFeedback(null);
     try {
       const payload: Record<string, unknown> = {
         enabled,
-        testEventCode,
+        testEventCode: override?.clearTestCode ? "" : testEventCode,
         sendLead,
         sendSchedule,
       };
@@ -530,33 +531,58 @@ export function SiteMetaCapiSection({
           </div>
 
           {/* Test Event Code */}
-          <label className="block">
-            <span className={labelClass}>
-              <span>{t("sites.metaCapi.testEventCodeLabel")}</span>{" "}
-              <span className={isDark ? "font-normal text-neutral-500" : "font-normal text-gray-400"}>
-                ({t("sites.metaCapi.testEventCodeOptional")})
+          <div className="space-y-2">
+            <label className="block">
+              <span className={labelClass}>
+                <span>{t("sites.metaCapi.testEventCodeLabel")}</span>{" "}
+                <span className={isDark ? "font-normal text-neutral-500" : "font-normal text-gray-400"}>
+                  ({t("sites.metaCapi.testEventCodeOptional")})
+                </span>
               </span>
-            </span>
-            <input
-              className={`${inputClass} font-mono`}
-              value={testEventCode}
-              placeholder={t("sites.metaCapi.testEventCodePlaceholder")}
-              disabled={migrationRequired}
-              onChange={(event) => setTestEventCode(event.target.value)}
-            />
-            {testEventCode.trim() ? (
-              <p
+              <input
+                className={`${inputClass} font-mono`}
+                value={testEventCode}
+                placeholder={t("sites.metaCapi.testEventCodePlaceholder")}
+                disabled={migrationRequired}
+                onChange={(event) => setTestEventCode(event.target.value)}
+              />
+            </label>
+            <p className={isDark ? "text-[11px] leading-4 text-neutral-500" : "text-[11.5px] leading-4 text-gray-500"}>
+              <span>{t("sites.metaCapi.testEventCodeHint")}</span>
+            </p>
+            {testEventCode.trim() || summary.testEventCode.trim() ? (
+              <div
                 className={
                   isDark
-                    ? "mt-1.5 flex items-start gap-1.5 text-[11px] leading-4 text-amber-300"
-                    : "mt-1.5 flex items-start gap-1.5 text-[11.5px] leading-4 text-amber-700"
+                    ? "space-y-2.5 rounded-xl border border-amber-500/40 bg-amber-500/15 p-3 text-xs leading-5 text-amber-200"
+                    : "space-y-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs leading-5 text-amber-950"
                 }
               >
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span>{t("sites.metaCapi.testEventCodeWarning")}</span>
-              </p>
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden />
+                  <span>{t("sites.metaCapi.testEventCodeWarning")}</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={saving || migrationRequired}
+                  onClick={() => {
+                    if (summary.testEventCode.trim()) {
+                      void saveConfig({ clearTestCode: true });
+                    } else {
+                      setTestEventCode("");
+                    }
+                  }}
+                  className={
+                    isDark
+                      ? "inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-amber-400/50 bg-amber-500/20 px-3 text-[11.5px] font-semibold text-amber-100 transition hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-50"
+                      : "inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-amber-300 bg-[#ffffff] px-3 text-[11.5px] font-semibold text-amber-950 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+                  }
+                >
+                  <span>{t("sites.metaCapi.clearTestCodeButton")}</span>
+                </button>
+              </div>
             ) : null}
-          </label>
+          </div>
 
           {/* Events selection */}
           <div className={isDark ? "space-y-2 border-t border-neutral-800/80 pt-3" : "space-y-2.5 border-t border-gray-200 pt-3.5"}>

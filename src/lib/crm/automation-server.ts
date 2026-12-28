@@ -11,6 +11,7 @@ import {
 import { runDealCreatedAutomations } from "@/lib/crm/whatsapp-lead-automation-server";
 import { handleCrmStageChangeForEmailSequences } from "@/lib/leads/email-sequence-server";
 import { handleCrmStageChangeForTelegramSequences } from "@/lib/leads/telegram-sequence-server";
+import { handleCrmStageChangeForMetaCapi } from "@/lib/meta/capi-crm-server";
 import {
   maybeCreateDealFromChannelMessageCore,
   type ChannelDealInput,
@@ -39,6 +40,7 @@ export async function runStageTriggers(input: {
   dealId: string;
   pipelineId: string;
   stageId: string;
+  previousStageId?: string | null;
   stageName?: string | null;
   dealTitle?: string | null;
   contactId?: string | null;
@@ -69,6 +71,13 @@ export async function runStageTriggers(input: {
         stageId: input.stageId,
         contactId: input.contactId ?? null,
       }),
+      handleCrmStageChangeForMetaCapi({
+        userId: input.userId,
+        dealId: input.dealId,
+        pipelineId: input.pipelineId,
+        stageId: input.stageId,
+        previousStageId: input.previousStageId ?? null,
+      }),
     ]);
   } catch (error) {
     console.error("[crm-stage-triggers]", error instanceof Error ? error.message : error);
@@ -80,7 +89,7 @@ export async function maybeCreateDealFromChannelMessage(input: ChannelDealInput)
     const admin = createSupabaseAdminClient();
     const res = await maybeCreateDealFromChannelMessageCore(admin, input);
     if (res.created && res.dealId && res.pipelineId && res.stageId) {
-      await Promise.all([
+      await Promise.allSettled([
         dispatchCrmEventCore(admin, input.userId, "deal.created", {
           dealId: res.dealId,
           contactId: res.contactId,
@@ -113,6 +122,13 @@ export async function maybeCreateDealFromChannelMessage(input: ChannelDealInput)
           pipelineId: res.pipelineId,
           stageId: res.stageId,
           contactId: res.contactId,
+        }),
+        handleCrmStageChangeForMetaCapi({
+          userId: input.userId,
+          dealId: res.dealId,
+          pipelineId: res.pipelineId,
+          stageId: res.stageId,
+          previousStageId: null,
         }),
       ]);
     }
@@ -162,6 +178,13 @@ export async function routeAgentNotifyManagerToCrm(
           stageId: res.stageId,
           contactId: res.contactId,
         }),
+        handleCrmStageChangeForMetaCapi({
+          userId: input.userId,
+          dealId: res.dealId,
+          pipelineId: res.pipelineId,
+          stageId: res.stageId,
+          previousStageId: null,
+        }),
       ]);
       return;
     }
@@ -201,6 +224,13 @@ export async function routeAgentNotifyManagerToCrm(
           pipelineId: res.pipelineId,
           stageId: res.stageId,
           contactId: res.contactId,
+        }),
+        handleCrmStageChangeForMetaCapi({
+          userId: input.userId,
+          dealId: res.dealId,
+          pipelineId: res.pipelineId,
+          stageId: res.stageId,
+          previousStageId: res.previousStageId ?? null,
         }),
       ]);
     }

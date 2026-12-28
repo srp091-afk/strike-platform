@@ -2,8 +2,40 @@ import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 
 import { sanitizeMetaPixelId } from "@/lib/sites/custom-code";
+import {
+  META_CRM_CURRENCIES,
+  META_CRM_EVENT_PRESETS,
+  META_CUSTOM_EVENT_NAME_RE,
+  META_GRAPH_API_VERSION,
+  type CrmMetaCapiClientSummary,
+  type CrmMetaStageMapping,
+  type MetaCapiClientSummary,
+  type MetaCapiLogRow,
+  type MetaCrmEventPreset,
+} from "@/lib/meta/constants";
 
-export const META_GRAPH_API_VERSION = "v21.0";
+export {
+  META_CRM_CURRENCIES,
+  META_CRM_EVENT_PRESETS,
+  META_CUSTOM_EVENT_NAME_RE,
+  META_GRAPH_API_VERSION,
+  type CrmMetaCapiClientSummary,
+  type CrmMetaStageMapping,
+  type MetaCapiClientSummary,
+  type MetaCapiLogRow,
+  type MetaCrmEventPreset,
+};
+
+export type CrmMetaCapiStoredConfig = {
+  enabled: boolean;
+  pixelId: string;
+  tokenEncrypted: string | null;
+  tokenLast4: string | null;
+  testEventCode: string;
+  defaultCurrency: string;
+  stageMappings: CrmMetaStageMapping[];
+  updatedAt: string | null;
+};
 
 export type MetaCapiStoredConfig = {
   enabled: boolean;
@@ -13,15 +45,6 @@ export type MetaCapiStoredConfig = {
   sendLead: boolean;
   sendSchedule: boolean;
   updatedAt: string | null;
-};
-
-export type MetaCapiClientSummary = {
-  enabled: boolean;
-  hasToken: boolean;
-  tokenLast4: string | null;
-  testEventCode: string;
-  sendLead: boolean;
-  sendSchedule: boolean;
 };
 
 export type MetaAttributionData = {
@@ -35,21 +58,6 @@ export type MetaAttributionData = {
   eventSourceUrl?: string | null;
   pixelId?: string | null;
   capturedAt?: string | null;
-};
-
-export type MetaCapiLogRow = {
-  id: string;
-  eventName: string;
-  eventId: string;
-  pixelId: string;
-  isTest: boolean;
-  status: "sent" | "failed" | "skipped";
-  httpStatus: number | null;
-  eventsReceived: number | null;
-  fbtraceId: string | null;
-  matchKeys: string[];
-  errorMessage: string | null;
-  createdAt: string;
 };
 
 export type MetaCapiMatchKey =
@@ -366,12 +374,16 @@ export function buildMetaCapiRequestPayload(input: {
   eventName: string;
   eventId: string;
   eventTimeSec?: number;
-  actionSource?: string;
+  actionSource?: "website" | "system_generated" | string;
   eventSourceUrl?: string | null;
   testEventCode?: string | null;
   contact?: MetaCapiContactInput;
   attribution?: MetaAttributionData | null;
   customData?: Record<string, unknown>;
+  includeDealValue?: boolean;
+  dealValue?: number | string | null;
+  dealCurrency?: string | null;
+  defaultCurrency?: string;
   nowMs?: number;
 }): { payload: MetaCapiRequestPayload; matchKeys: MetaCapiMatchKey[] } {
   const nowMs = input.nowMs ?? Date.now();
@@ -439,19 +451,38 @@ export function buildMetaCapiRequestPayload(input: {
     matchKeys.push("fbc");
   }
 
+  const actionSource = input.actionSource?.trim() || "website";
+  const isCrmEvent = actionSource === "system_generated";
   const eventSourceUrl =
     sanitizeEventSourceUrl(input.eventSourceUrl) ?? sanitizeEventSourceUrl(attr?.eventSourceUrl);
+
+  const customData: Record<string, unknown> = isCrmEvent
+    ? {
+        event_source: "crm",
+        lead_event_source: "STRIKE CRM",
+        ...(input.customData ?? {}),
+      }
+    : { ...(input.customData ?? {}) };
+
+  if (input.includeDealValue === true) {
+    const val = normalizeDealValue(input.dealValue);
+    if (val !== null) {
+      customData.value = val;
+      customData.currency = normalizeDealCurrency(
+        input.dealCurrency,
+        input.defaultCurrency ?? "EUR",
+      );
+    }
+  }
 
   const eventObj: MetaCapiRequestPayload["data"][number] = {
     event_name: input.eventName,
     event_time: eventTime,
     event_id: input.eventId,
-    action_source: input.actionSource?.trim() || "website",
+    action_source: actionSource,
     ...(eventSourceUrl ? { event_source_url: eventSourceUrl } : {}),
     user_data: userData,
-    ...(input.customData && Object.keys(input.customData).length > 0
-      ? { custom_data: input.customData }
-      : {}),
+    ...(Object.keys(customData).length > 0 ? { custom_data: customData } : {}),
   };
 
   const cleanTestCode = sanitizeTestEventCode(input.testEventCode);
@@ -496,5 +527,174 @@ export function isMissingMetaCapiEventsTableError(message: string | null | undef
   return (
     /\bmeta_capi_events\b/i.test(message) &&
     /(does not exist|schema cache|Could not find|42P01)/i.test(message)
+  );
+}
+
+export function isMissingCrmMetaCapiConfigTableError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return (
+    /\bcrm_meta_capi_configs\b/i.test(message) &&
+    /(does not exist|schema cache|Could not find|42P01)/i.test(message)
+  );
+}
+
+export function isMissingMetaCapiCrmColumnsError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return (
+    /\b(crm_stage_id|deal_value|deal_currency)\b/i.test(message) &&
+    /(does not exist|schema cache|Could not find|42703)/i.test(message)
+  );
+}
+
+export function isValidMetaEventName(name: string | null | undefined): boolean {
+  if (typeof name !== "string") return false;
+  const trimmed = name.trim();
+  return META_CUSTOM_EVENT_NAME_RE.test(trimmed);
+}
+
+export function sanitizeMetaEventName(name: unknown): string | null {
+  if (typeof name !== "string") return null;
+  const trimmed = name.trim();
+  return META_CUSTOM_EVENT_NAME_RE.test(trimmed) ? trimmed : null;
+}
+
+export function normalizeDealCurrency(currency: unknown, fallback = "EUR"): string {
+  const cleanFallback =
+    typeof fallback === "string" && /^[A-Za-z]{3}$/.test(fallback.trim())
+      ? fallback.trim().toUpperCase()
+      : "EUR";
+  if (typeof currency !== "string") return cleanFallback;
+  const upper = currency.trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(upper) ? upper : cleanFallback;
+}
+
+export function normalizeDealValue(amount: unknown): number | null {
+  if (amount === null || amount === undefined || amount === "") return null;
+  const num = typeof amount === "number" ? amount : Number(String(amount).replace(",", "."));
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return Math.round(num * 100) / 100;
+}
+
+export function normalizeCrmStageMappings(raw: unknown): CrmMetaStageMapping[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CrmMetaStageMapping[] = [];
+  const seenIds = new Set<string>();
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const obj = asRecord(raw[i]);
+    const pipelineId = cleanString(obj.pipelineId ?? obj.pipeline_id, 64);
+    const stageId = cleanString(obj.stageId ?? obj.stage_id, 64);
+    const eventName = sanitizeMetaEventName(obj.eventName ?? obj.event_name);
+    if (!pipelineId || !stageId || !eventName) continue;
+
+    const rawId = cleanString(obj.id, 80) ?? `rule_${i}_${stageId}`;
+    const id = seenIds.has(rawId) ? `${rawId}_${i}` : rawId;
+    seenIds.add(id);
+
+    out.push({
+      id,
+      pipelineId,
+      stageId,
+      eventName,
+      includeDealValue:
+        obj.includeDealValue === true ||
+        obj.include_deal_value === true ||
+        (obj.includeDealValue === undefined &&
+          obj.include_deal_value === undefined &&
+          eventName === "Purchase"),
+      enabled: obj.enabled !== false,
+    });
+  }
+
+  return out;
+}
+
+export function normalizeCrmMetaCapiConfig(raw: unknown): CrmMetaCapiStoredConfig {
+  const obj = asRecord(raw);
+  const pixelId = sanitizeMetaPixelId(
+    typeof obj.pixelId === "string"
+      ? obj.pixelId
+      : typeof obj.pixel_id === "string"
+        ? obj.pixel_id
+        : "",
+  );
+  const tokenEncrypted = cleanString(obj.tokenEncrypted ?? obj.token_encrypted, 4096);
+  const tokenLast4 = cleanString(obj.tokenLast4 ?? obj.token_last4, 8);
+  const testEventCode = sanitizeTestEventCode(
+    typeof obj.testEventCode === "string"
+      ? obj.testEventCode
+      : typeof obj.test_event_code === "string"
+        ? obj.test_event_code
+        : "",
+  );
+  const defaultCurrency = normalizeDealCurrency(
+    obj.defaultCurrency ?? obj.default_currency,
+    "EUR",
+  );
+  const stageMappings = normalizeCrmStageMappings(obj.stageMappings ?? obj.stage_mappings);
+  const updatedAt = cleanString(obj.updatedAt ?? obj.updated_at, 64);
+
+  return {
+    enabled: obj.enabled === true,
+    pixelId,
+    tokenEncrypted,
+    tokenLast4: tokenEncrypted ? tokenLast4 : null,
+    testEventCode,
+    defaultCurrency,
+    stageMappings,
+    updatedAt,
+  };
+}
+
+/**
+ * Strips all encrypted/raw token material before sending CRM CAPI config to clients.
+ */
+export function toCrmMetaCapiClientSummary(
+  stored: CrmMetaCapiStoredConfig | unknown | null | undefined,
+): CrmMetaCapiClientSummary {
+  const cfg = normalizeCrmMetaCapiConfig(stored);
+  const hasToken = Boolean(cfg.tokenEncrypted);
+  return {
+    enabled: cfg.enabled,
+    pixelId: cfg.pixelId,
+    hasToken,
+    tokenLast4: hasToken ? cfg.tokenLast4 : null,
+    testEventCode: cfg.testEventCode,
+    defaultCurrency: cfg.defaultCurrency,
+    stageMappings: cfg.stageMappings,
+  };
+}
+
+export function buildCrmMetaEventId(
+  dealId: string,
+  stageId: string,
+  eventName: string,
+): string {
+  const safeDeal = dealId.trim().replace(/[^A-Za-z0-9_-]/g, "");
+  const safeStage = stageId.trim().replace(/[^A-Za-z0-9_-]/g, "");
+  const safeEvent = eventName.trim().replace(/[^A-Za-z0-9_-]/g, "");
+  return `crm_${safeDeal}_${safeStage}_${safeEvent}`.slice(0, 128);
+}
+
+export function resolveCrmStageMapping(
+  stageMappings: readonly CrmMetaStageMapping[],
+  pipelineId: string,
+  stageId: string,
+): CrmMetaStageMapping | null {
+  for (const mapping of stageMappings) {
+    if (!mapping.enabled) continue;
+    if (mapping.pipelineId === pipelineId && mapping.stageId === stageId) {
+      return mapping;
+    }
+  }
+  return null;
+}
+
+/**
+ * Ensures CRM CAPI events carry at least one real contact or Meta click identifier.
+ */
+export function hasMinimumCrmMatchData(matchKeys: readonly string[]): boolean {
+  return matchKeys.some(
+    (key) => key === "em" || key === "ph" || key === "fbp" || key === "fbc",
   );
 }

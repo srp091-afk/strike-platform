@@ -165,6 +165,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
             dealId: deal.id,
             pipelineId: deal.pipelineId,
             stageId: deal.stageId,
+            previousStageId: prevStageId,
             stageName,
             dealTitle: deal.title,
             contactId: deal.contactId,

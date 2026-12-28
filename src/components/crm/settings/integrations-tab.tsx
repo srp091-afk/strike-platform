@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Send,
+  ShieldCheck,
   Trash2,
   Webhook,
 } from "lucide-react";
@@ -19,6 +20,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 import { crmFetch } from "@/components/crm/crm-api";
+import { CrmMetaCapiSection } from "@/components/crm/settings/crm-meta-capi-section";
 import { TelephonyTab } from "@/components/crm/settings/telephony-tab";
 import type { CrmFieldDefinition, CrmTeamMember } from "@/lib/crm/phase3-types";
 import {
@@ -37,7 +39,7 @@ import {
 import type { CrmPipeline } from "@/lib/crm/types";
 import { useI18n } from "@/lib/i18n/locale-provider";
 
-type SubSection = "sites" | "channels" | "api" | "webhooks" | "telephony";
+type SubSection = "sites" | "channels" | "api" | "webhooks" | "telephony" | "meta_capi";
 
 const SOURCE_KIND_OPTIONS: Array<{ id: CrmInboundSourceKind; label: string; hint: string }> = [
   { id: "js_snippet", label: "JS-сниппет на сайт", hint: "Универсальный перехватчик HTML-форм" },
@@ -490,6 +492,7 @@ export function IntegrationsTab({
             ["telephony", "Телефония (SIP / АТС)", Phone],
             ["api", "REST API", KeyRound],
             ["webhooks", "Исходящие Webhooks", Webhook],
+            ["meta_capi", t("crm.integrations.metaCapi.tabLabel"), ShieldCheck],
           ] as const
         ).map(([id, label, Icon]) => (
           <button
@@ -1183,6 +1186,11 @@ export function IntegrationsTab({
           canManageSettings={canManageSettings}
           onTelephonyChanged={onTelephonyChanged}
         />
+      ) : null}
+
+      {/* 6. Meta Conversions API (CRM и ИИ-агенты) */}
+      {section === "meta_capi" ? (
+        <CrmMetaCapiSection canManageSettings={canManageSettings} />
       ) : null}
 
       {error ? <p className="text-[12.5px] font-medium text-[#cf0234]">{error}</p> : null}

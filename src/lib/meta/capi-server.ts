@@ -4,8 +4,11 @@ import { decryptSecret } from "@/lib/crypto-secrets";
 import {
   buildMetaCapiRequestPayload,
   isMissingMetaCapiColumnError,
+  isMissingMetaCapiCrmColumnsError,
   isMissingMetaCapiEventsTableError,
   META_GRAPH_API_VERSION,
+  normalizeDealCurrency,
+  normalizeDealValue,
   normalizeMetaCapiStoredConfig,
   redactMetaError,
   sanitizeTestEventCode,
@@ -30,11 +33,12 @@ export type SendMetaCapiResult = {
   eventId: string;
 };
 
-async function writeMetaCapiLog(entry: {
+type MetaCapiLogEntry = {
   userId: string;
   landingId: string | null;
   submissionId?: string | null;
   crmDealId?: string | null;
+  crmStageId?: string | null;
   pixelId: string;
   eventName: string;
   eventId: string;
@@ -46,14 +50,19 @@ async function writeMetaCapiLog(entry: {
   fbtraceId: string | null;
   matchKeys: string[];
   errorMessage: string | null;
-}): Promise<void> {
+  dealValue?: number | null;
+  dealCurrency?: string | null;
+};
+
+async function writeMetaCapiLog(entry: MetaCapiLogEntry): Promise<void> {
   try {
     const admin = createSupabaseAdminClient();
-    const { error } = await admin.from("meta_capi_events").insert({
+    const row: Record<string, unknown> = {
       user_id: entry.userId,
       landing_id: entry.landingId,
       submission_id: entry.submissionId ?? null,
       crm_deal_id: entry.crmDealId ?? null,
+      crm_stage_id: entry.crmStageId ?? null,
       pixel_id: entry.pixelId,
       event_name: entry.eventName,
       event_id: entry.eventId,
@@ -65,8 +74,21 @@ async function writeMetaCapiLog(entry: {
       fbtrace_id: entry.fbtraceId,
       match_keys: entry.matchKeys,
       error_message: entry.errorMessage,
-    });
-    if (error && !isMissingMetaCapiEventsTableError(error.message)) {
+      deal_value: entry.dealValue ?? null,
+      deal_currency: entry.dealCurrency ?? null,
+    };
+
+    let { error } = await admin.from("meta_capi_events").insert(row);
+    if (error && isMissingMetaCapiCrmColumnsError(error.message)) {
+      delete row.crm_stage_id;
+      delete row.deal_value;
+      delete row.deal_currency;
+      ({ error } = await admin.from("meta_capi_events").insert(row));
+    }
+    if (error) {
+      if (error.code === "23505" || isMissingMetaCapiEventsTableError(error.message)) {
+        return;
+      }
       console.error("[meta-capi-log]", error.message);
     }
   } catch (error) {
@@ -74,25 +96,57 @@ async function writeMetaCapiLog(entry: {
   }
 }
 
+export async function recordMetaCapiSkippedEvent(input: {
+  userId: string;
+  landingId: string | null;
+  submissionId?: string | null;
+  crmDealId?: string | null;
+  crmStageId?: string | null;
+  pixelId: string;
+  eventName: string;
+  eventId: string;
+  actionSource?: "website" | "system_generated";
+  isTest: boolean;
+  matchKeys: string[];
+  errorMessage: string;
+  dealValue?: number | null;
+  dealCurrency?: string | null;
+}): Promise<void> {
+  await writeMetaCapiLog({
+    ...input,
+    status: "skipped",
+    httpStatus: null,
+    eventsReceived: null,
+    fbtraceId: null,
+  });
+}
+
 export async function sendMetaCapiEvent(input: {
   userId: string;
   landingId: string | null;
   submissionId?: string | null;
   crmDealId?: string | null;
+  crmStageId?: string | null;
   pixelId: string;
   accessToken: string;
   testEventCode?: string | null;
   eventName: string;
   eventId: string;
+  actionSource?: "website" | "system_generated";
   eventSourceUrl?: string | null;
   contact?: MetaCapiContactInput;
   attribution?: MetaAttributionData | null;
   customData?: Record<string, unknown>;
+  includeDealValue?: boolean;
+  dealValue?: number | string | null;
+  dealCurrency?: string | null;
+  defaultCurrency?: string;
   isTest?: boolean;
 }): Promise<SendMetaCapiResult> {
   const cleanPixelId = sanitizeMetaPixelId(input.pixelId);
   const cleanToken = typeof input.accessToken === "string" ? input.accessToken.trim() : "";
   const isTest = Boolean(input.isTest);
+  const actionSource = input.actionSource ?? "website";
 
   if (!cleanPixelId) {
     return {
@@ -121,15 +175,25 @@ export async function sendMetaCapiEvent(input: {
 
   const cleanTestCode = sanitizeTestEventCode(input.testEventCode);
   const externalId = input.contact?.externalId || input.submissionId || input.crmDealId || undefined;
+  const loggedDealValue = input.includeDealValue ? normalizeDealValue(input.dealValue) : null;
+  const loggedDealCurrency =
+    loggedDealValue !== null
+      ? normalizeDealCurrency(input.dealCurrency, input.defaultCurrency ?? "EUR")
+      : null;
+
   const { payload, matchKeys } = buildMetaCapiRequestPayload({
     eventName: input.eventName,
     eventId: input.eventId,
-    actionSource: "website",
+    actionSource,
     eventSourceUrl: input.eventSourceUrl,
     testEventCode: cleanTestCode || undefined,
     contact: { ...input.contact, ...(externalId ? { externalId } : {}) },
     attribution: input.attribution,
     customData: input.customData,
+    includeDealValue: input.includeDealValue,
+    dealValue: input.dealValue,
+    dealCurrency: input.dealCurrency,
+    defaultCurrency: input.defaultCurrency,
   });
 
   const endpoint = `https://graph.facebook.com/${META_GRAPH_API_VERSION}/${encodeURIComponent(cleanPixelId)}/events`;
@@ -196,10 +260,11 @@ export async function sendMetaCapiEvent(input: {
     landingId: input.landingId,
     submissionId: input.submissionId,
     crmDealId: input.crmDealId,
+    crmStageId: input.crmStageId ?? null,
     pixelId: cleanPixelId,
     eventName: input.eventName,
     eventId: input.eventId,
-    actionSource: "website",
+    actionSource,
     isTest: isTest || Boolean(cleanTestCode),
     status,
     httpStatus,
@@ -207,6 +272,8 @@ export async function sendMetaCapiEvent(input: {
     fbtraceId,
     matchKeys,
     errorMessage,
+    dealValue: loggedDealValue,
+    dealCurrency: loggedDealCurrency,
   });
 
   return {
