@@ -9,6 +9,7 @@ import {
   runStageTriggersCore,
 } from "@/lib/crm/automation";
 import { runDealCreatedAutomations } from "@/lib/crm/whatsapp-lead-automation-server";
+import { handleCrmStageChangeForTelegramSequences } from "@/lib/leads/telegram-sequence-server";
 import {
   maybeCreateDealFromChannelMessageCore,
   type ChannelDealInput,
@@ -47,11 +48,20 @@ export async function runStageTriggers(input: {
 }): Promise<void> {
   try {
     const admin = createSupabaseAdminClient();
-    await runStageTriggersCore(admin, input, {
-      onTelegramNotify: async (chatId, text) => {
-        await sendTelegramNotification(chatId, text);
-      },
-    });
+    await Promise.allSettled([
+      runStageTriggersCore(admin, input, {
+        onTelegramNotify: async (chatId, text) => {
+          await sendTelegramNotification(chatId, text);
+        },
+      }),
+      handleCrmStageChangeForTelegramSequences({
+        userId: input.userId,
+        dealId: input.dealId,
+        pipelineId: input.pipelineId,
+        stageId: input.stageId,
+        contactId: input.contactId ?? null,
+      }),
+    ]);
   } catch (error) {
     console.error("[crm-stage-triggers]", error instanceof Error ? error.message : error);
   }
@@ -81,6 +91,13 @@ export async function maybeCreateDealFromChannelMessage(input: ChannelDealInput)
           dealTitle: input.contactName || input.contactHandle || "Обращение из чата",
           contactId: res.contactId,
           contactName: input.contactName ?? null,
+        }),
+        handleCrmStageChangeForTelegramSequences({
+          userId: input.userId,
+          dealId: res.dealId,
+          pipelineId: res.pipelineId,
+          stageId: res.stageId,
+          contactId: res.contactId,
         }),
       ]);
     }
@@ -148,6 +165,13 @@ export async function routeAgentNotifyManagerToCrm(
           dealTitle: res.dealTitle,
           contactId: res.contactId,
           contactName: input.name ?? null,
+        }),
+        handleCrmStageChangeForTelegramSequences({
+          userId: input.userId,
+          dealId: res.dealId,
+          pipelineId: res.pipelineId,
+          stageId: res.stageId,
+          contactId: res.contactId,
         }),
       ]);
     }

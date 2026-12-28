@@ -249,10 +249,10 @@ export async function upsertTelegramSubscriber(
     deepLinkCode?: string | null;
     tags?: readonly string[];
   },
-): Promise<{ id: string | null; migrationPending?: boolean }> {
+): Promise<{ id: string | null; isNew: boolean; migrationPending?: boolean }> {
   try {
     const chatId = String(input.chatId ?? "").trim();
-    if (!chatId) return { id: null };
+    if (!chatId) return { id: null, isNew: false };
 
     const { data: existing, error: lookupError } = await supabase
       .from("tg_subscribers")
@@ -264,10 +264,10 @@ export async function upsertTelegramSubscriber(
 
     if (lookupError) {
       if (isMissingTelegramMarketingTableError(lookupError)) {
-        return { id: null, migrationPending: true };
+        return { id: null, isNew: false, migrationPending: true };
       }
       console.warn("[telegram-marketing] subscriber lookup error:", lookupError.message);
-      return { id: null };
+      return { id: null, isNew: false };
     }
 
     const nowIso = new Date().toISOString();
@@ -302,7 +302,7 @@ export async function upsertTelegramSubscriber(
       if (updateError && !isMissingTelegramMarketingTableError(updateError)) {
         console.warn("[telegram-marketing] subscriber update error:", updateError.message);
       }
-      return { id: String(existing.id) };
+      return { id: String(existing.id), isNew: false };
     }
 
     const crmContactId = cleanUsername
@@ -336,18 +336,18 @@ export async function upsertTelegramSubscriber(
 
     if (insertError) {
       if (isMissingTelegramMarketingTableError(insertError)) {
-        return { id: null, migrationPending: true };
+        return { id: null, isNew: false, migrationPending: true };
       }
       console.warn("[telegram-marketing] subscriber upsert error:", insertError.message);
-      return { id: null };
+      return { id: null, isNew: false };
     }
-    return { id: inserted?.id ? String(inserted.id) : null };
+    return { id: inserted?.id ? String(inserted.id) : null, isNew: Boolean(inserted?.id) };
   } catch (error) {
     if (isMissingTelegramMarketingTableError(error)) {
-      return { id: null, migrationPending: true };
+      return { id: null, isNew: false, migrationPending: true };
     }
     console.warn("[telegram-marketing] subscriber upsert failed:", error instanceof Error ? error.message : error);
-    return { id: null };
+    return { id: null, isNew: false };
   }
 }
 
@@ -477,12 +477,14 @@ export async function sendTelegramBotMessage(
     mediaUrl?: string | null;
     broadcastId?: string;
     buttons?: readonly TelegramBroadcastButton[];
+    customReplyMarkup?: { inline_keyboard: Array<Array<{ text: string; url?: string; callback_data?: string }>> };
   },
 ): Promise<{ ok: true; messageId: number | null } | { ok: false; classified: TelegramClassifiedError }> {
   const replyMarkup =
-    payload.broadcastId && payload.buttons && payload.buttons.length > 0
+    payload.customReplyMarkup ??
+    (payload.broadcastId && payload.buttons && payload.buttons.length > 0
       ? buildTelegramReplyMarkup(payload.broadcastId, payload.buttons)
-      : undefined;
+      : undefined);
 
   const isMedia = payload.mediaType === "photo" || payload.mediaType === "document";
   const endpoint =
@@ -571,6 +573,7 @@ export async function ensureTelegramConversationAndRecordBroadcast(
     chatId: string;
     contactName: string | null;
     plainText: string;
+    externalMessageId?: string;
   },
 ): Promise<void> {
   try {
@@ -645,7 +648,7 @@ export async function ensureTelegramConversationAndRecordBroadcast(
 
     if (!conversationId) return;
 
-    const extMsgId = `tgbc:${input.broadcastId}:${input.subscriberId}`;
+    const extMsgId = input.externalMessageId ?? `tgbc:${input.broadcastId}:${input.subscriberId}`;
     const { data: dup } = await supabase
       .from("messages")
       .select("id")

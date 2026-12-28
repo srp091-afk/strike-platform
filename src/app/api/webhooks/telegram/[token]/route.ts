@@ -27,6 +27,15 @@ import {
   parseTelegramStartCommand,
 } from "@/lib/leads/telegram-marketing";
 import { upsertTelegramSubscriber } from "@/lib/leads/telegram-marketing-server";
+import {
+  isMissingTelegramSequenceTableError,
+  parseSequenceCallbackData,
+} from "@/lib/leads/telegram-sequences";
+import {
+  stopActiveEnrollmentsForReply,
+  triggerTelegramSequencesForEvent,
+} from "@/lib/leads/telegram-sequence-server";
+import { runTelegramSequenceTick } from "@/lib/leads/telegram-sequence-worker";
 import { completeWithNotifyManager } from "@/lib/notify-manager";
 import { replyChunks, sleep, splitPauseMs, systemPromptWithSplit } from "@/lib/reply";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -159,7 +168,7 @@ async function handleUpdate(token: string, body: unknown) {
   }
 
   // Zero-downtime subscriber upsert
-  await upsertTelegramSubscriber(supabase, {
+  const subResult = await upsertTelegramSubscriber(supabase, {
     userId: String(agent.user_id),
     agentId: String(agent.id),
     chatId: message.chatId,
@@ -171,6 +180,51 @@ async function handleUpdate(token: string, body: unknown) {
     deepLinkCode: matchedDeepLink?.code ?? null,
     tags: matchedDeepLink?.assign_tags ?? [],
   });
+
+  // Stop active sequences ONLY on real subscriber replies — never on the /start command that just enrolled them.
+  if (subResult.id && !startInfo.isStart) {
+    await stopActiveEnrollmentsForReply(supabase, {
+      userId: String(agent.user_id),
+      agentId: String(agent.id),
+      subscriberId: subResult.id,
+    });
+  }
+
+  // Trigger matching active sequences (new_subscriber / deep_link / tag_added).
+  if (subResult.id) {
+    const immediateIds: string[] = [];
+    if (subResult.isNew) {
+      const res = await triggerTelegramSequencesForEvent(supabase, {
+        userId: String(agent.user_id),
+        agentId: String(agent.id),
+        subscriberId: subResult.id,
+        event: { type: "new_subscriber" },
+      });
+      immediateIds.push(...res.immediateIds);
+    }
+    if (matchedDeepLink) {
+      const dlRes = await triggerTelegramSequencesForEvent(supabase, {
+        userId: String(agent.user_id),
+        agentId: String(agent.id),
+        subscriberId: subResult.id,
+        event: { type: "deep_link", code: matchedDeepLink.code },
+      });
+      immediateIds.push(...dlRes.immediateIds);
+
+      for (const tag of matchedDeepLink.assign_tags) {
+        const tagRes = await triggerTelegramSequencesForEvent(supabase, {
+          userId: String(agent.user_id),
+          agentId: String(agent.id),
+          subscriberId: subResult.id,
+          event: { type: "tag_added", tag },
+        });
+        immediateIds.push(...tagRes.immediateIds);
+      }
+    }
+    for (const enrollmentId of new Set(immediateIds)) {
+      void runTelegramSequenceTick({ enrollmentId });
+    }
+  }
 
   if (matchedDeepLink) {
     try {
@@ -257,7 +311,7 @@ async function handleCallbackQuery(
   // Always dismiss the loading spinner in Telegram immediately.
   await answerCallbackQuery(token, cb.id);
 
-  await upsertTelegramSubscriber(supabase, {
+  const subResult = await upsertTelegramSubscriber(supabase, {
     userId: String(agent.user_id),
     agentId: String(agent.id),
     chatId: cb.chatId,
@@ -267,6 +321,102 @@ async function handleCallbackQuery(
     languageCode: cb.languageCode,
     source: "message",
   });
+
+  // Check if this is a Telegram sequence inline button (tgseq:...)
+  const seqParsed = parseSequenceCallbackData(cb.data);
+  if (seqParsed) {
+    let seqButtonText = "";
+    let seqButtonPrompt = "";
+    let isSeqCallbackButton = false;
+
+    try {
+      const { data: logRow, error: logErr } = await supabase
+        .from("tg_sequence_step_logs")
+        .select("id, sequence_id, step_id, subscriber_id, clicked_at")
+        .eq("id", seqParsed.stepLogId)
+        .maybeSingle();
+
+      if (logErr) {
+        if (!isMissingTelegramSequenceTableError(logErr)) {
+          console.warn("[telegram webhook] sequence callback log lookup:", logErr.message);
+        }
+        return;
+      }
+      if (!logRow?.id) return;
+
+      const { data: seqRow } = await supabase
+        .from("tg_sequences")
+        .select("id, agent_id, stop_config")
+        .eq("id", logRow.sequence_id)
+        .eq("agent_id", agent.id)
+        .maybeSingle();
+      if (!seqRow?.id) return;
+
+      if (logRow.step_id) {
+        const { data: stepRow } = await supabase
+          .from("tg_sequence_steps")
+          .select("id, buttons, clicks_count")
+          .eq("id", logRow.step_id)
+          .maybeSingle();
+
+        if (stepRow?.id) {
+          if (!logRow.clicked_at) {
+            const { data: marked } = await supabase
+              .from("tg_sequence_step_logs")
+              .update({ clicked_at: new Date().toISOString() })
+              .eq("id", logRow.id)
+              .is("clicked_at", null)
+              .select("id");
+            if (marked && marked.length > 0) {
+              await supabase
+                .from("tg_sequence_steps")
+                .update({ clicks_count: Number(stepRow.clicks_count ?? 0) + 1 })
+                .eq("id", stepRow.id);
+            }
+          }
+
+          const buttons = normalizeBroadcastButtons(stepRow.buttons);
+          const targetBtn = buttons[seqParsed.buttonIndex];
+          if (targetBtn && targetBtn.type === "callback") {
+            isSeqCallbackButton = true;
+            seqButtonText = targetBtn.text.trim();
+            seqButtonPrompt = targetBtn.prompt?.trim() ?? "";
+          }
+        }
+      }
+
+      if (isSeqCallbackButton && subResult.id) {
+        await stopActiveEnrollmentsForReply(supabase, {
+          userId: String(agent.user_id),
+          agentId: String(agent.id),
+          subscriberId: subResult.id,
+        });
+      }
+    } catch (error) {
+      if (!isMissingTelegramSequenceTableError(error)) {
+        console.warn("[telegram webhook] sequence callback error:", error instanceof Error ? error.message : error);
+      }
+      return;
+    }
+
+    if (!isSeqCallbackButton) return;
+    const intentText = seqButtonPrompt || seqButtonText;
+    if (!intentText) return;
+
+    await processInboundAndReply(supabase, token, agent, {
+      chatId: cb.chatId,
+      externalId: `tgseqcb:${cb.id}`,
+      text: intentText.slice(0, 8000),
+      caption: "",
+      media: null,
+      contactName: cb.contactName,
+      username: cb.username,
+      firstName: cb.firstName,
+      lastName: cb.lastName,
+      languageCode: cb.languageCode,
+    });
+    return;
+  }
 
   const parsed = parseBroadcastCallbackData(cb.data);
   if (!parsed) return;

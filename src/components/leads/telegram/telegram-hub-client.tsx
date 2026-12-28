@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Bot, Clock, GitBranch, MessageSquareReply, Send, Sparkles } from "lucide-react";
+import { AlertTriangle, Bot, Loader2, Send } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import useSWR from "swr";
@@ -8,10 +8,13 @@ import useSWR from "swr";
 import { LeadsHubShell } from "@/components/leads/leads-hub-shell";
 import { TelegramBroadcastEditor } from "@/components/leads/telegram/telegram-broadcast-editor";
 import { TelegramBroadcastsTab } from "@/components/leads/telegram/telegram-broadcasts-tab";
+import { TelegramSequencesTab } from "@/components/leads/telegram/telegram-sequences-tab";
 import { TelegramSubscribersTab } from "@/components/leads/telegram/telegram-subscribers-tab";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toaster";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import type { TelegramBotOption, TelegramBroadcastRecord } from "@/lib/leads/telegram-marketing";
+import type { TelegramSequenceRecord } from "@/lib/leads/telegram-sequences";
 import { jsonFetcher, useClientReady } from "@/lib/swr";
 import { cn } from "@/lib/utils";
 
@@ -35,26 +38,66 @@ export function TelegramHubClient() {
   const [selectedBotId, setSelectedBotId] = useState<string>("");
   const [subTab, setSubTab] = useState<TelegramSubTab>("broadcasts");
   const [editingBroadcast, setEditingBroadcast] = useState<TelegramBroadcastRecord | "new" | null>(null);
+  const [editingSequence, setEditingSequence] = useState<TelegramSequenceRecord | null>(null);
+  const [creatingSequence, setCreatingSequence] = useState(false);
 
   const activeBot = useMemo(
     () => bots.find((item) => item.id === selectedBotId) ?? bots[0] ?? null,
     [bots, selectedBotId],
   );
 
-  const showNewButton = Boolean(activeBot && subTab === "broadcasts" && !editingBroadcast && !data?.migrationPending);
+  async function handleCreateSequence() {
+    if (!activeBot || creatingSequence) return;
+    setCreatingSequence(true);
+    try {
+      const res = await fetch("/api/leads/telegram/sequences", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: activeBot.id }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        sequence?: TelegramSequenceRecord;
+        error?: string;
+      };
+      if (!res.ok || !json.sequence) {
+        toast.error(json.error ?? "Не удалось создать цепочку.");
+        return;
+      }
+      setEditingSequence(json.sequence);
+    } finally {
+      setCreatingSequence(false);
+    }
+  }
+
+  const showNewBroadcastButton = Boolean(
+    activeBot && subTab === "broadcasts" && !editingBroadcast && !data?.migrationPending,
+  );
+  const showNewSequenceButton = Boolean(
+    activeBot && subTab === "sequences" && !editingSequence && !data?.migrationPending,
+  );
 
   return (
     <LeadsHubShell
       activeModule="telegram"
       subtitle={dict.leadsTelegram.subtitle}
       action={
-        showNewButton ? (
+        showNewBroadcastButton ? (
           <Button
             type="button"
             className="h-10 shrink-0 rounded-xl border border-strike bg-strike px-4 font-sans text-[13px] font-semibold tracking-normal text-[#ffffff] shadow-[0_1px_2px_rgba(207,2,52,0.22)] transition-all duration-150 hover:border-[#b5022d] hover:bg-[#b5022d] active:scale-[0.98]"
             onClick={() => setEditingBroadcast("new")}
           >
             {dict.leadsTelegram.broadcasts.newButton}
+          </Button>
+        ) : showNewSequenceButton ? (
+          <Button
+            type="button"
+            disabled={creatingSequence}
+            className="h-10 shrink-0 rounded-xl border border-strike bg-strike px-4 font-sans text-[13px] font-semibold tracking-normal text-[#ffffff] shadow-[0_1px_2px_rgba(207,2,52,0.22)] transition-all duration-150 hover:border-[#b5022d] hover:bg-[#b5022d] active:scale-[0.98]"
+            onClick={() => void handleCreateSequence()}
+          >
+            {creatingSequence ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : null}
+            {dict.leadsTelegram.sequences.newButton}
           </Button>
         ) : undefined
       }
@@ -113,6 +156,7 @@ export function TelegramHubClient() {
                     aria-selected={subTab === "broadcasts"}
                     onClick={() => {
                       setSubTab("broadcasts");
+                      setEditingSequence(null);
                     }}
                     className={cn(
                       "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-all",
@@ -130,6 +174,7 @@ export function TelegramHubClient() {
                     onClick={() => {
                       setSubTab("subscribers");
                       setEditingBroadcast(null);
+                      setEditingSequence(null);
                     }}
                     className={cn(
                       "inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-all",
@@ -159,9 +204,6 @@ export function TelegramHubClient() {
                     )}
                   >
                     <span>{dict.leadsTelegram.subTabs.sequences}</span>
-                    <span className="rounded-md bg-neutral-200/70 px-1.5 py-0.5 text-[9.5px] font-medium uppercase leading-none text-neutral-600">
-                      {dict.leadsHub.soonBadge}
-                    </span>
                   </button>
                 </div>
 
@@ -173,6 +215,7 @@ export function TelegramHubClient() {
                     onChange={(event) => {
                       setSelectedBotId(event.target.value);
                       setEditingBroadcast(null);
+                      setEditingSequence(null);
                     }}
                     className="h-9 max-w-[320px] rounded-xl border border-gray-200 bg-[#ffffff] px-3 text-[13px] font-medium text-neutral-900 outline-none hover:border-gray-300 focus:border-strike"
                   >
@@ -216,56 +259,11 @@ export function TelegramHubClient() {
               ) : null}
 
               {subTab === "sequences" ? (
-                <section className="rounded-2xl border border-gray-200 bg-[#ffffff] p-6 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-8">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <div className="flex size-11 items-center justify-center rounded-xl border border-gray-200 bg-neutral-50 text-neutral-800">
-                      <GitBranch className="size-5" strokeWidth={1.75} aria-hidden="true" />
-                    </div>
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-neutral-50 px-2.5 py-1 text-[11px] font-medium leading-none text-neutral-600">
-                      <span className="size-1.5 rounded-full bg-[#cf0234]/75" aria-hidden="true" />
-                      {dict.leadsTelegram.sequencesPreview.badge}
-                    </span>
-                  </div>
-                  <h2 className="mt-4 font-sans text-[20px] font-semibold text-neutral-900">
-                    {dict.leadsTelegram.sequencesPreview.title}
-                  </h2>
-                  <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-500">
-                    {dict.leadsTelegram.sequencesPreview.description}
-                  </p>
-                  <div className="mt-6 grid grid-cols-1 gap-3.5 md:grid-cols-3">
-                    {[
-                      {
-                        icon: Sparkles,
-                        title: dict.leadsTelegram.sequencesPreview.f1Title,
-                        desc: dict.leadsTelegram.sequencesPreview.f1Desc,
-                      },
-                      {
-                        icon: Clock,
-                        title: dict.leadsTelegram.sequencesPreview.f2Title,
-                        desc: dict.leadsTelegram.sequencesPreview.f2Desc,
-                      },
-                      {
-                        icon: MessageSquareReply,
-                        title: dict.leadsTelegram.sequencesPreview.f3Title,
-                        desc: dict.leadsTelegram.sequencesPreview.f3Desc,
-                      },
-                    ].map((feature) => {
-                      const Icon = feature.icon;
-                      return (
-                        <div
-                          key={feature.title}
-                          className="rounded-xl border border-gray-200/90 bg-neutral-50/50 p-4 sm:p-5"
-                        >
-                          <div className="flex size-8 items-center justify-center rounded-lg border border-gray-200/80 bg-[#ffffff] text-neutral-700">
-                            <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                          </div>
-                          <h3 className="mt-3 text-[14px] font-semibold text-neutral-900">{feature.title}</h3>
-                          <p className="mt-1.5 text-[13px] leading-5 text-neutral-500">{feature.desc}</p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
+                <TelegramSequencesTab
+                  bot={activeBot}
+                  editing={editingSequence}
+                  onSetEditing={setEditingSequence}
+                />
               ) : null}
             </>
           )}
