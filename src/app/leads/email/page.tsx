@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 
-import { LeadsModulePreview } from "@/components/leads/leads-module-preview";
+import { EmailHubClient } from "@/components/leads/email/email-hub-client";
 
 export const metadata: Metadata = {
   title: "Email — Лидогенерация",
 };
 
 export default function LeadsEmailPage() {
-  return <LeadsModulePreview moduleId="email" />;
+  return <EmailHubClient />;
 }

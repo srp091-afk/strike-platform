@@ -19,7 +19,7 @@ export type LeadsHubModuleConfig = {
 export const LEADS_HUB_MODULES: readonly LeadsHubModuleConfig[] = [
   { id: "whatsapp", href: "/leads", status: "active", icon: "whatsapp" },
   { id: "telegram", href: "/leads/telegram", status: "active", icon: "telegram" },
-  { id: "email", href: "/leads/email", status: "coming_soon", icon: "email" },
+  { id: "email", href: "/leads/email", status: "active", icon: "email" },
   { id: "google-ads", href: "/leads/google-ads", status: "coming_soon", icon: "google-ads" },
   { id: "query-scanner", href: "/leads/scanner", status: "coming_soon", icon: "query-scanner" },
 ] as const;
