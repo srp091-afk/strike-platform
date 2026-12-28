@@ -168,6 +168,11 @@ export function isMissingAgentIdColumnError(message: string | null | undefined):
   return /\bagent_id\b/i.test(message) && /(does not exist|schema cache|Could not find)/i.test(message);
 }
 
+export function isMissingMetaAttributionColumnError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return /\bmeta_attribution\b/i.test(message) && /(does not exist|schema cache|Could not find|42703)/i.test(message);
+}
+
 function escapeIlikeExact(value: string): string {
   return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
@@ -945,6 +950,7 @@ export type IngestLeadInput = {
   voiceSessionId?: string | null;
   callDurationSec?: number | null;
   callTranscript?: Array<{ role: "user" | "assistant"; text: string }>;
+  metaAttribution?: Record<string, unknown> | null;
 };
 
 export async function ingestLeadToCrmCore(
@@ -1056,6 +1062,13 @@ export async function ingestLeadToCrmCore(
       };
       if (contact?.id) patch.contact_id = contact.id;
       if (input.notes !== undefined) patch.notes = strOrNull(input.notes);
+      const incomingMetaAttr =
+        input.metaAttribution && typeof input.metaAttribution === "object" && !Array.isArray(input.metaAttribution) && Object.keys(input.metaAttribution).length > 0
+          ? input.metaAttribution
+          : null;
+      if (incomingMetaAttr) {
+        patch.meta_attribution = incomingMetaAttr;
+      }
       const title = buildDealTitle({
         title: input.title,
         name: input.name,
@@ -1065,7 +1078,11 @@ export async function ingestLeadToCrmCore(
       });
       if (title) patch.title = title;
 
-      await supabase.from("crm_deals").update(patch).eq("id", dealId).eq("user_id", input.userId);
+      const updLegacy = await supabase.from("crm_deals").update(patch).eq("id", dealId).eq("user_id", input.userId);
+      if (updLegacy.error && patch.meta_attribution && isMissingMetaAttributionColumnError(updLegacy.error.message)) {
+        delete patch.meta_attribution;
+        await supabase.from("crm_deals").update(patch).eq("id", dealId).eq("user_id", input.userId);
+      }
       if (input.source === "voice_agent" && input.voiceSessionId) {
         await recordVoiceCallActivityIfMissing(supabase, {
           userId: input.userId,
@@ -1130,15 +1147,36 @@ export async function ingestLeadToCrmCore(
       if (input.agentId && isCrmUuid(input.agentId)) {
         patch.agent_id = input.agentId;
       }
+      if (
+        input.metaAttribution &&
+        typeof input.metaAttribution === "object" &&
+        !Array.isArray(input.metaAttribution) &&
+        Object.keys(input.metaAttribution).length > 0
+      ) {
+        patch.meta_attribution = input.metaAttribution;
+      }
 
-      const upd = await supabase
+      let upd = await supabase
         .from("crm_deals")
         .update(patch)
         .eq("id", existingDealId)
         .eq("user_id", input.userId);
-      if (upd.error && isMissingAgentIdColumnError(upd.error.message)) {
-        delete patch.agent_id;
-        await supabase.from("crm_deals").update(patch).eq("id", existingDealId).eq("user_id", input.userId);
+      for (let attempt = 0; attempt < 2 && upd.error; attempt += 1) {
+        let changed = false;
+        if (patch.agent_id && isMissingAgentIdColumnError(upd.error.message)) {
+          delete patch.agent_id;
+          changed = true;
+        }
+        if (patch.meta_attribution && isMissingMetaAttributionColumnError(upd.error.message)) {
+          delete patch.meta_attribution;
+          changed = true;
+        }
+        if (!changed) break;
+        upd = await supabase
+          .from("crm_deals")
+          .update(patch)
+          .eq("id", existingDealId)
+          .eq("user_id", input.userId);
       }
 
       await recordDealActivityCore(supabase, {
@@ -1233,6 +1271,12 @@ export async function ingestLeadToCrmCore(
       input.conversationId && isCrmUuid(input.conversationId) ? input.conversationId : null,
     ...(input.agentId && isCrmUuid(input.agentId) ? { agent_id: input.agentId } : {}),
     ...(cleanExternalId && hasExternalIdCol ? { external_id: cleanExternalId } : {}),
+    ...(input.metaAttribution &&
+    typeof input.metaAttribution === "object" &&
+    !Array.isArray(input.metaAttribution) &&
+    Object.keys(input.metaAttribution).length > 0
+      ? { meta_attribution: input.metaAttribution }
+      : {}),
     ...(Object.keys(customFields).length > 0 ? { custom_fields: customFields } : {}),
     ...(rrOwner ? { owner_id: rrOwner.ownerId, owner_name: rrOwner.ownerName } : {}),
     created_at: nowIso,
@@ -1245,44 +1289,35 @@ export async function ingestLeadToCrmCore(
     .select("id")
     .single();
 
-  if (
-    inserted.error &&
-    insertDealRow.agent_id &&
-    isMissingAgentIdColumnError(inserted.error.message)
-  ) {
-    delete insertDealRow.agent_id;
-    inserted = await supabase
-      .from("crm_deals")
-      .insert(insertDealRow)
-      .select("id")
-      .single();
-  }
-
-  if (
-    inserted.error &&
-    cleanExternalId &&
-    hasExternalIdCol &&
-    isMissingExternalIdColumnError(inserted.error.message)
-  ) {
-    delete insertDealRow.external_id;
-    insertDealRow.utm = { ...baseUtm, external_id: cleanExternalId };
-    inserted = await supabase
-      .from("crm_deals")
-      .insert(insertDealRow)
-      .select("id")
-      .single();
-    if (
-      inserted.error &&
-      insertDealRow.agent_id &&
-      isMissingAgentIdColumnError(inserted.error.message)
-    ) {
+  for (let attempt = 0; attempt < 3 && inserted.error; attempt += 1) {
+    let changed = false;
+    if (insertDealRow.agent_id && isMissingAgentIdColumnError(inserted.error.message)) {
       delete insertDealRow.agent_id;
-      inserted = await supabase
-        .from("crm_deals")
-        .insert(insertDealRow)
-        .select("id")
-        .single();
+      changed = true;
     }
+    if (
+      insertDealRow.meta_attribution &&
+      isMissingMetaAttributionColumnError(inserted.error.message)
+    ) {
+      delete insertDealRow.meta_attribution;
+      changed = true;
+    }
+    if (
+      cleanExternalId &&
+      hasExternalIdCol &&
+      insertDealRow.external_id &&
+      isMissingExternalIdColumnError(inserted.error.message)
+    ) {
+      delete insertDealRow.external_id;
+      insertDealRow.utm = { ...baseUtm, external_id: cleanExternalId };
+      changed = true;
+    }
+    if (!changed) break;
+    inserted = await supabase
+      .from("crm_deals")
+      .insert(insertDealRow)
+      .select("id")
+      .single();
   }
 
   if (inserted.error) {

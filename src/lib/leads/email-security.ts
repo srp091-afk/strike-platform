@@ -1,4 +1,6 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+import { decryptSecret, encryptSecret } from "@/lib/crypto-secrets";
 
 const SVIX_MAX_AGE_SECONDS = 5 * 60;
 
@@ -10,16 +12,6 @@ function resolveUnsubscribeSecret(override?: string): string {
     process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
     "strike-dev-unsub-secret";
   return secret;
-}
-
-function resolveEncryptionKey(override?: string): Buffer {
-  const secret =
-    override?.trim() ||
-    process.env.EMAIL_CREDENTIALS_SECRET?.trim() ||
-    process.env.CRON_SECRET?.trim() ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    "strike-dev-smtp-secret";
-  return createHash("sha256").update(secret).digest();
 }
 
 export type UnsubscribePayload = {
@@ -95,12 +87,7 @@ export function verifyUnsubscribeToken(
 }
 
 export function encryptSmtpPassword(plain: string, secretOverride?: string): string {
-  const key = resolveEncryptionKey(secretOverride);
-  const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const encrypted = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `enc:v1:${iv.toString("base64url")}:${tag.toString("base64url")}:${encrypted.toString("base64url")}`;
+  return encryptSecret(plain, secretOverride);
 }
 
 export function decryptSmtpPassword(stored: string, secretOverride?: string): string {
@@ -108,13 +95,7 @@ export function decryptSmtpPassword(stored: string, secretOverride?: string): st
   if (parts.length !== 5 || parts[0] !== "enc" || parts[1] !== "v1") {
     throw new Error("Invalid encrypted SMTP credential format");
   }
-  const key = resolveEncryptionKey(secretOverride);
-  const iv = Buffer.from(parts[2], "base64url");
-  const tag = Buffer.from(parts[3], "base64url");
-  const ciphertext = Buffer.from(parts[4], "base64url");
-  const decipher = createDecipheriv("aes-256-gcm", key, iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+  return decryptSecret(stored, secretOverride);
 }
 
 export function verifyResendSvixSignature(input: {

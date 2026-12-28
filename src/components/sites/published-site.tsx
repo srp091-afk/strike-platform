@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 
 import { LandingView } from "@/components/landing-view";
 import { CustomCodeInjector } from "@/components/sites/custom-code-injector";
+import { MetaAttributionCapture } from "@/components/sites/meta-attribution-capture";
 import { PoweredByStrikeBadge } from "@/components/sites/quiz-footer";
 import { QuizRunner } from "@/components/sites/quiz-runner";
 import { SiteLanguageSync } from "@/components/sites/site-language-sync";
@@ -67,6 +68,7 @@ export function PublishedSite({
     return (
       <>
         <SiteLanguageSync lang={language} />
+        <MetaAttributionCapture />
         <Pixels site={site} />
         <CustomSiteCode site={site} />
         <QuizRunner
@@ -84,6 +86,7 @@ export function PublishedSite({
   if (site.siteType === "landing") {
     return (
       <>
+        <MetaAttributionCapture />
         <Pixels site={site} />
         <CustomSiteCode site={site} />
         <LandingBridge id={site.id} />

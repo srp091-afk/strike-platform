@@ -4,7 +4,12 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 
 import { adaptContactCta, defaultMessengerOptions, resolveContactFieldRequirements, resolveMessengerOptions, sameMessengerOptions } from "@/lib/sites/contact-channels";
 import { getContactFormCopy } from "@/lib/sites/contact-form-copy";
-import { clearStaleThankYouParam, trackLeadConversion } from "@/lib/sites/conversion-tracking";
+import { clearStaleThankYouParam, trackLeadConversion, trackScheduleConversion } from "@/lib/sites/conversion-tracking";
+import {
+  captureMetaAttributionFromLocation,
+  collectClientMetaAttribution,
+  generateMetaEventId,
+} from "@/lib/meta/client-attribution";
 import {
   formatLocalizedBytes,
   formatLocalizedDate,
@@ -139,6 +144,7 @@ export function QuizRunner({
   const [sending, setSending] = useState(false);
   const submittingRef = useRef(false);
   const leadTrackedRef = useRef(false);
+  const scheduleTrackedRef = useRef(false);
   const sentEventsRef = useRef<Set<string>>(new Set());
   const calcTimerRef = useRef<number | null>(null);
   const [calculating, setCalculating] = useState(false);
@@ -250,6 +256,7 @@ export function QuizRunner({
   useEffect(() => {
     if (live && !editable && !forced && phase !== "thanks") {
       clearStaleThankYouParam();
+      captureMetaAttributionFromLocation();
     }
     // Only on initial live mount so a reload with ?thank-you=1 cleans the URL without firing Lead.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -468,6 +475,12 @@ export function QuizRunner({
         return "UTC";
       }
     })();
+    const leadEventId = generateMetaEventId();
+    const scheduleEventId = isInlineNative && selectedSlot ? generateMetaEventId() : undefined;
+    const metaAttribution = collectClientMetaAttribution({
+      eventId: leadEventId,
+      ...(scheduleEventId ? { scheduleEventId } : {}),
+    });
     const payload = {
       siteId,
       name,
@@ -493,6 +506,7 @@ export function QuizRunner({
       device: detectDeviceType(),
       sessionId: getQuizSessionId(siteId),
       elapsedMs: Math.max(0, Date.now() - getQuizSessionStartedAt(siteId)),
+      metaAttribution,
       ...(isInlineNative && selectedSlot
         ? { bookingSlot: { startIso: selectedSlot.startIso, timezone: visitorTz } }
         : {}),
@@ -527,7 +541,11 @@ export function QuizRunner({
     }
     if (live && !editable && !leadTrackedRef.current) {
       leadTrackedRef.current = true;
-      trackLeadConversion({ siteTitle });
+      trackLeadConversion({ siteTitle, eventId: leadEventId });
+    }
+    if (live && !editable && respData?.booking && scheduleEventId && !scheduleTrackedRef.current) {
+      scheduleTrackedRef.current = true;
+      trackScheduleConversion({ siteTitle, eventId: scheduleEventId });
     }
     // Rotate session after successful submission so any subsequent replay starts fresh
     if (siteId) {
@@ -586,6 +604,13 @@ export function QuizRunner({
       ? normalizePhoneForSubmit(phone, phoneCountry)
       : phone;
 
+    const scheduleEventId = generateMetaEventId();
+    const leadEventId = !leadTrackedRef.current ? generateMetaEventId() : undefined;
+    const metaAttribution = collectClientMetaAttribution({
+      eventId: leadEventId ?? scheduleEventId,
+      scheduleEventId,
+    });
+
     const payload = {
       ...(bookingToken ? { bookingToken } : {}),
       timezone: visitorTz,
@@ -614,6 +639,7 @@ export function QuizRunner({
       pageUrl: typeof window !== "undefined" ? window.location.href : "",
       utm: siteId ? getQuizSessionUtm(siteId) : {},
       device: detectDeviceType(),
+      metaAttribution,
     };
 
     try {
@@ -643,9 +669,13 @@ export function QuizRunner({
       }
 
       if (data?.booking) setBookedMeeting(data.booking);
-      if (live && !editable && !leadTrackedRef.current) {
+      if (live && !editable && !leadTrackedRef.current && leadEventId) {
         leadTrackedRef.current = true;
-        trackLeadConversion({ siteTitle });
+        trackLeadConversion({ siteTitle, eventId: leadEventId });
+      }
+      if (live && !editable && !scheduleTrackedRef.current) {
+        scheduleTrackedRef.current = true;
+        trackScheduleConversion({ siteTitle, eventId: scheduleEventId });
       }
       setPhase("thanks");
     } catch {

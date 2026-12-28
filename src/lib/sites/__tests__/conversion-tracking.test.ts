@@ -5,6 +5,7 @@ import {
   clearStaleThankYouParam,
   stripThankYouParam,
   trackLeadConversion,
+  trackScheduleConversion,
   type ConversionTrackingDocument,
   type ConversionTrackingWindow,
 } from "@/lib/sites/conversion-tracking";
@@ -201,6 +202,30 @@ function runTests() {
     assert.equal(gtagCalled, true);
     assert.equal(dataLayerPushed, true);
     pass("trackLeadConversion isolates exceptions so blocked pixels never break the Thank-You screen");
+  }
+
+  // 6. eventID deduplication for Lead and Schedule
+  {
+    const fbqCalls: unknown[][] = [];
+    const win: ConversionTrackingWindow = {
+      location: { href: "https://dedupe.example.com/" },
+      history: {
+        replaceState: (_d, _u, url) => {
+          win.location!.href = String(url);
+        },
+      },
+      fbq: (...args) => {
+        fbqCalls.push(args);
+      },
+    };
+    trackLeadConversion({ siteTitle: "Dedupe Quiz", eventId: "lead-uuid-123", win, doc: {} });
+    trackScheduleConversion({ siteTitle: "Dedupe Quiz", eventId: "sched-uuid-456", win });
+    assert.deepEqual(fbqCalls, [
+      ["track", "PageView"],
+      ["track", "Lead", { content_name: "Dedupe Quiz" }, { eventID: "lead-uuid-123" }],
+      ["track", "Schedule", { content_name: "Dedupe Quiz" }, { eventID: "sched-uuid-456" }],
+    ]);
+    pass("trackLeadConversion and trackScheduleConversion pass { eventID } for CAPI deduplication");
   }
 
   console.log(`\nALL ${passed} CONVERSION TRACKING TESTS PASSED`);

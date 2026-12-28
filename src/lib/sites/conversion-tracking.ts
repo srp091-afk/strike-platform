@@ -20,9 +20,16 @@ export type ConversionTrackingDocument = {
 
 export type TrackLeadConversionOptions = {
   siteTitle?: string;
+  eventId?: string;
   yandexMetrikaId?: string | number | null;
   win?: ConversionTrackingWindow;
   doc?: ConversionTrackingDocument;
+};
+
+export type TrackScheduleConversionOptions = {
+  siteTitle?: string;
+  eventId?: string;
+  win?: ConversionTrackingWindow;
 };
 
 function resolveWindow(win?: ConversionTrackingWindow): ConversionTrackingWindow | undefined {
@@ -110,6 +117,7 @@ export function trackLeadConversion(
   }
 
   const cleanTitle = (options.siteTitle ?? "").trim();
+  const cleanEventId = (options.eventId ?? "").trim();
 
   // Meta Pixel: универсально работает и для Meta Pixel ID, и для ручного кода в Head/Footer.
   if (typeof targetWin.fbq === "function") {
@@ -119,7 +127,14 @@ export function trackLeadConversion(
       // noop
     }
     try {
-      if (cleanTitle) {
+      if (cleanEventId) {
+        targetWin.fbq(
+          "track",
+          "Lead",
+          cleanTitle ? { content_name: cleanTitle } : {},
+          { eventID: cleanEventId },
+        );
+      } else if (cleanTitle) {
         targetWin.fbq("track", "Lead", { content_name: cleanTitle });
       } else {
         targetWin.fbq("track", "Lead");
@@ -194,4 +209,32 @@ export function trackLeadConversion(
   }
 
   return { thankYouUrl };
+}
+
+/**
+ * Отправляет событие `Schedule` в Meta Pixel с опциональным `eventID` для дедупликации с Web CAPI.
+ */
+export function trackScheduleConversion(options: TrackScheduleConversionOptions = {}): void {
+  const targetWin = resolveWindow(options.win);
+  if (!targetWin || typeof targetWin.fbq !== "function") return;
+
+  const cleanTitle = (options.siteTitle ?? "").trim();
+  const cleanEventId = (options.eventId ?? "").trim();
+
+  try {
+    if (cleanEventId) {
+      targetWin.fbq(
+        "track",
+        "Schedule",
+        cleanTitle ? { content_name: cleanTitle } : {},
+        { eventID: cleanEventId },
+      );
+    } else if (cleanTitle) {
+      targetWin.fbq("track", "Schedule", { content_name: cleanTitle });
+    } else {
+      targetWin.fbq("track", "Schedule");
+    }
+  } catch {
+    // noop
+  }
 }

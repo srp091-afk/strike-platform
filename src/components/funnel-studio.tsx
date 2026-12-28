@@ -7,6 +7,7 @@ import { Languages, Loader2, Sparkles } from "lucide-react";
 import { saveLandingDraft } from "@/app/funnels/actions";
 import { LandingView } from "@/components/landing-view";
 import { SiteCrmRoutingSection } from "@/components/sites/site-crm-routing-section";
+import { SiteMetaCapiSection } from "@/components/sites/site-meta-capi-section";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select-field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -315,6 +316,14 @@ function SettingsForm({
         onChange={(crmConfig) => patch({ crmConfig })}
         variant="dark"
       />
+      <div className="grid gap-1 rounded-xl border border-neutral-800 bg-neutral-950/50 p-3.5">
+        <span className="text-xs font-semibold text-neutral-200">Аналитика и пиксели</span>
+        <SiteMetaCapiSection
+          siteId={landing.id}
+          showPixelIdInput
+          variant="dark"
+        />
+      </div>
       <label className="grid gap-2">
         <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">Режим захвата</span>
         <SelectField

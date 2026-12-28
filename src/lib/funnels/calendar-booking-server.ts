@@ -55,6 +55,7 @@ export type PublishedFunnelRow = {
   status: string;
   draft_schema: unknown;
   published_schema: unknown;
+  analytics_config?: unknown;
 };
 
 // ---------------------------------------------------------------------------
@@ -68,7 +69,7 @@ export async function findPublishedFunnelBySlugOrId(
   const clean = slugOrId.trim();
   if (!clean) return null;
   const columns =
-    "id, user_id, title, slug, subdomain, site_type, agent_id, status, draft_schema, published_schema";
+    "id, user_id, title, slug, subdomain, site_type, agent_id, status, draft_schema, published_schema, analytics_config";
 
   if (UUID_RE.test(clean)) {
     const byId = await admin
@@ -735,19 +736,35 @@ export async function syncBookingToCrm(input: {
   email?: string;
   messenger?: string | null;
   answers?: ReadonlyArray<{ question?: string; answer?: string; stepId?: string }>;
+  metaAttribution?: Record<string, unknown> | null;
 }): Promise<{ dealId: string | null; contactId: string | null }> {
   const { admin, ownerId, booking } = input;
+  const hasMetaAttr =
+    input.metaAttribution &&
+    typeof input.metaAttribution === "object" &&
+    !Array.isArray(input.metaAttribution) &&
+    Object.keys(input.metaAttribution).length > 0;
 
   if (input.submissionId && UUID_RE.test(input.submissionId)) {
-    const subUpdate = await admin
+    const subPatch: Record<string, unknown> = {
+      booking_data: booking,
+      updated_at: new Date().toISOString(),
+      ...(hasMetaAttr ? { meta_attribution: input.metaAttribution } : {}),
+    };
+    let subUpdate = await admin
       .from("site_submissions")
-      .update({
-        booking_data: booking,
-        updated_at: new Date().toISOString(),
-      })
+      .update(subPatch)
       .eq("id", input.submissionId)
       .eq("user_id", ownerId);
-    if (subUpdate.error && !isMissingColumnError(subUpdate.error.message, /booking_data|updated_at/i)) {
+    if (subUpdate.error && subPatch.meta_attribution && isMissingColumnError(subUpdate.error.message, /meta_attribution/i)) {
+      delete subPatch.meta_attribution;
+      subUpdate = await admin
+        .from("site_submissions")
+        .update(subPatch)
+        .eq("id", input.submissionId)
+        .eq("user_id", ownerId);
+    }
+    if (subUpdate.error && !isMissingColumnError(subUpdate.error.message, /booking_data|updated_at|meta_attribution/i)) {
       console.error("[funnel-booking-sub]", subUpdate.error.message);
     }
   }
@@ -787,6 +804,7 @@ export async function syncBookingToCrm(input: {
           phone: input.phone,
           email: input.email,
           messenger: input.messenger,
+          ...(hasMetaAttr ? { metaAttribution: input.metaAttribution } : {}),
           answers: {
             siteId: input.siteId,
             ...(input.answers
@@ -877,11 +895,24 @@ export async function syncBookingToCrm(input: {
           title: booking.title ?? null,
         },
       };
-      await admin
+      const dealPatch: Record<string, unknown> = {
+        answers: nextAnswers,
+        updated_at: new Date().toISOString(),
+        ...(hasMetaAttr ? { meta_attribution: input.metaAttribution } : {}),
+      };
+      const dealUpd = await admin
         .from("crm_deals")
-        .update({ answers: nextAnswers, updated_at: new Date().toISOString() })
+        .update(dealPatch)
         .eq("id", dealId)
         .eq("user_id", ownerId);
+      if (dealUpd.error && dealPatch.meta_attribution && isMissingColumnError(dealUpd.error.message, /meta_attribution/i)) {
+        delete dealPatch.meta_attribution;
+        await admin
+          .from("crm_deals")
+          .update(dealPatch)
+          .eq("id", dealId)
+          .eq("user_id", ownerId);
+      }
     }
   }
 

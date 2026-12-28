@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { after, connection } from "next/server";
 
@@ -18,9 +18,15 @@ import {
   syncBookingToCrm,
 } from "@/lib/funnels/calendar-booking-server";
 import { handleSiteFormSubmitForEmailSequences } from "@/lib/leads/email-sequence-server";
+import {
+  isMissingMetaCapiColumnError,
+  mergeMetaAttribution,
+} from "@/lib/meta/capi";
+import { dispatchLandingMetaCapiEvent } from "@/lib/meta/capi-server";
+import { sanitizeMetaPixelId } from "@/lib/sites/custom-code";
 import { deliverLockedSiteLeadTeaser, deliverSiteLead } from "@/lib/sites/lead-delivery";
 import { computeQuizResult, type QuizAnswerInput } from "@/lib/sites/quiz-calculator";
-import { parseQuizSchema } from "@/lib/sites/quiz-schema";
+import { parseAnalytics, parseQuizSchema } from "@/lib/sites/quiz-schema";
 import { resolveSubmittedBonus } from "@/lib/sites/thank-you";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -93,6 +99,19 @@ export async function POST(request: Request) {
 
   const resolvedBonus = resolveSubmittedBonus(schema, text(body?.bonusTitle));
   const calculated = schema.resultPreview.enabled ? computeQuizResult(schema, answerMap(schema, answers)) : null;
+  const analyticsPixelId = sanitizeMetaPixelId(parseAnalytics(site.data.analytics_config).metaPixelId);
+  const metaAttribution = mergeMetaAttribution(body?.metaAttribution, {
+    headers: request.headers,
+    pixelId: analyticsPixelId,
+    fallbackEventSourceUrl: text(body?.pageUrl),
+  });
+  const leadEventId = metaAttribution.eventId || randomUUID();
+  metaAttribution.eventId = leadEventId;
+  const scheduleEventId = bookedMeeting ? metaAttribution.scheduleEventId || randomUUID() : null;
+  if (scheduleEventId) {
+    metaAttribution.scheduleEventId = scheduleEventId;
+  }
+
   const payload = {
     site_id: siteId,
     user_id: ownerId,
@@ -116,12 +135,22 @@ export async function POST(request: Request) {
       ipHash: hashIp(request.headers.get("x-forwarded-for") ?? ""),
     },
   };
+  const fullInsertRow: Record<string, unknown> = {
+    ...payload,
+    calculated_result: calculated,
+    meta_attribution: metaAttribution,
+    ...(bookedMeeting ? { booking_data: bookedMeeting } : {}),
+  };
   let inserted = await admin
     .from("site_submissions")
-    .insert({ ...payload, calculated_result: calculated, ...(bookedMeeting ? { booking_data: bookedMeeting } : {}) })
+    .insert(fullInsertRow)
     .select("id")
     .maybeSingle();
-  if (inserted.error && /booking_data|calculated_result|source_type|source_title|bonus_title|page_url|updated_at|status/i.test(inserted.error.message)) {
+  if (inserted.error && isMissingMetaCapiColumnError(inserted.error.message)) {
+    delete fullInsertRow.meta_attribution;
+    inserted = await admin.from("site_submissions").insert(fullInsertRow).select("id").maybeSingle();
+  }
+  if (inserted.error && /booking_data|calculated_result|source_type|source_title|bonus_title|page_url|updated_at|status|meta_attribution/i.test(inserted.error.message)) {
     const legacy = { ...payload } as Record<string, unknown>;
     delete legacy.source_type;
     delete legacy.source_title;
@@ -256,6 +285,7 @@ export async function POST(request: Request) {
             messenger,
             utm: notice.utm,
             answers: crmAnswersPayload,
+            metaAttribution,
           },
         });
         dealId = ingested.dealId;
@@ -313,6 +343,33 @@ export async function POST(request: Request) {
                 email,
                 messenger,
                 answers,
+                metaAttribution,
+              }),
+            ]
+          : []),
+        dispatchLandingMetaCapiEvent({
+          landingId: siteId,
+          userId: ownerId,
+          eventName: "Lead",
+          eventId: leadEventId,
+          submissionId,
+          crmDealId: dealId,
+          contact: { email, phone, name },
+          attribution: metaAttribution,
+          customData: { content_name: siteTitle },
+        }),
+        ...(bookedMeeting && scheduleEventId
+          ? [
+              dispatchLandingMetaCapiEvent({
+                landingId: siteId,
+                userId: ownerId,
+                eventName: "Schedule",
+                eventId: scheduleEventId,
+                submissionId,
+                crmDealId: dealId,
+                contact: { email, phone, name },
+                attribution: metaAttribution,
+                customData: { content_name: siteTitle },
               }),
             ]
           : []),
@@ -368,7 +425,19 @@ export async function POST(request: Request) {
                   messenger,
                   utm: notice.utm,
                   answers: crmAnswersPayload,
+                  metaAttribution,
                 },
+              });
+              await dispatchLandingMetaCapiEvent({
+                landingId: siteId,
+                userId: ownerId,
+                eventName: "Lead",
+                eventId: leadEventId,
+                submissionId,
+                crmDealId: ingested.dealId,
+                contact: { email, phone, name },
+                attribution: metaAttribution,
+                customData: { content_name: siteTitle },
               });
               if (
                 !ingested.skipped &&
@@ -402,24 +471,48 @@ export async function POST(request: Request) {
                   configuredSequenceId: siteCrmConfig.emailSequenceId,
                 });
               }
-            })().catch((error) =>
-              console.error("[site-submit-crm]", error instanceof Error ? error.message : error),
-            ),
-          ]
-        : email
-          ? [
-              handleSiteFormSubmitForEmailSequences({
-                userId: ownerId,
+            })().catch(async (error) => {
+              console.error("[site-submit-crm]", error instanceof Error ? error.message : error);
+              await dispatchLandingMetaCapiEvent({
                 landingId: siteId,
-                siteTitle,
-                email,
-                name,
-                crmContactId: null,
+                userId: ownerId,
+                eventName: "Lead",
+                eventId: leadEventId,
+                submissionId,
                 crmDealId: null,
-                configuredSequenceId: siteCrmConfig.emailSequenceId,
-              }),
-            ]
-          : []),
+                contact: { email, phone, name },
+                attribution: metaAttribution,
+                customData: { content_name: siteTitle },
+              });
+            }),
+          ]
+        : [
+            dispatchLandingMetaCapiEvent({
+              landingId: siteId,
+              userId: ownerId,
+              eventName: "Lead",
+              eventId: leadEventId,
+              submissionId,
+              crmDealId: null,
+              contact: { email, phone, name },
+              attribution: metaAttribution,
+              customData: { content_name: siteTitle },
+            }),
+            ...(email
+              ? [
+                  handleSiteFormSubmitForEmailSequences({
+                    userId: ownerId,
+                    landingId: siteId,
+                    siteTitle,
+                    email,
+                    name,
+                    crmContactId: null,
+                    crmDealId: null,
+                    configuredSequenceId: siteCrmConfig.emailSequenceId,
+                  }),
+                ]
+              : []),
+          ]),
     ]);
   });
 

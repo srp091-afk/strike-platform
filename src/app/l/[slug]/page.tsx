@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { io } from "next/cache";
 
 import { LandingView } from "@/components/landing-view";
+import { MetaAttributionCapture } from "@/components/sites/meta-attribution-capture";
 import { SiteLanguageSync } from "@/components/sites/site-language-sync";
 import { getLandingBySlug } from "@/lib/landings";
 import { getSiteDirection, normalizeSiteLanguage } from "@/lib/sites/i18n";
@@ -38,6 +39,7 @@ async function PublicLanding({ params }: { params: Promise<{ slug: string }> }) 
   return (
     <main lang={language} dir={dir} className="min-h-screen" style={{ background: landing.document.theme.background }}>
       <SiteLanguageSync lang={language} />
+      <MetaAttributionCapture />
       <LandingView landing={landing} />
     </main>
   );

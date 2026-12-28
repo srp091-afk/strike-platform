@@ -1,4 +1,6 @@
-import { connection } from "next/server";
+import { randomUUID } from "node:crypto";
+
+import { after, connection } from "next/server";
 
 import { normalizeAnswers } from "@/lib/crm/leads";
 import type { BookingConfirmationData } from "@/lib/funnels/calendar-booking";
@@ -10,7 +12,13 @@ import {
   syncBookingToCrm,
   verifyBookingToken,
 } from "@/lib/funnels/calendar-booking-server";
-import { parseQuizSchema } from "@/lib/sites/quiz-schema";
+import {
+  isMissingMetaCapiColumnError,
+  mergeMetaAttribution,
+} from "@/lib/meta/capi";
+import { dispatchLandingMetaCapiEvent } from "@/lib/meta/capi-server";
+import { sanitizeMetaPixelId } from "@/lib/sites/custom-code";
+import { parseAnalytics, parseQuizSchema } from "@/lib/sites/quiz-schema";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 function text(value: unknown, maxLen = 200): string {
@@ -140,6 +148,20 @@ export async function POST(
   let submissionId: string | null = verifiedToken?.submissionId ?? null;
   let dealId: string | null = verifiedToken?.dealId ?? null;
   let contactId: string | null = verifiedToken?.contactId ?? null;
+  const isCalendarOnlyLead = !verifiedToken?.submissionId;
+
+  const analyticsPixelId = sanitizeMetaPixelId(parseAnalytics(site.analytics_config).metaPixelId);
+  const metaAttribution = mergeMetaAttribution(body.metaAttribution, {
+    headers: request.headers,
+    pixelId: analyticsPixelId,
+    fallbackEventSourceUrl: text(body.pageUrl, 500),
+  });
+  const scheduleEventId = metaAttribution.scheduleEventId || metaAttribution.eventId || randomUUID();
+  metaAttribution.scheduleEventId = scheduleEventId;
+  const leadEventId =
+    isCalendarOnlyLead && metaAttribution.eventId && metaAttribution.eventId !== scheduleEventId
+      ? metaAttribution.eventId
+      : null;
 
   if (!submissionId) {
     const payload = {
@@ -164,12 +186,21 @@ export async function POST(
         bookingOnly: true,
       },
     };
+    const fullInsertRow: Record<string, unknown> = {
+      ...payload,
+      booking_data: booked,
+      meta_attribution: metaAttribution,
+    };
     let inserted = await admin
       .from("site_submissions")
-      .insert({ ...payload, booking_data: booked })
+      .insert(fullInsertRow)
       .select("id")
       .maybeSingle();
-    if (inserted.error && /booking_data|source_type|source_title|page_url|updated_at|status/i.test(inserted.error.message)) {
+    if (inserted.error && isMissingMetaCapiColumnError(inserted.error.message)) {
+      delete fullInsertRow.meta_attribution;
+      inserted = await admin.from("site_submissions").insert(fullInsertRow).select("id").maybeSingle();
+    }
+    if (inserted.error && /booking_data|source_type|source_title|page_url|updated_at|status|meta_attribution/i.test(inserted.error.message)) {
       const legacy = {
         site_id: payload.site_id,
         user_id: payload.user_id,
@@ -208,9 +239,49 @@ export async function POST(
     email: inviteeEmail,
     messenger,
     answers,
+    metaAttribution,
   });
   dealId = synced.dealId;
   contactId = synced.contactId;
+
+  after(async () => {
+    await Promise.allSettled([
+      ...(leadEventId
+        ? [
+            dispatchLandingMetaCapiEvent({
+              landingId: site.id,
+              userId: site.user_id,
+              eventName: "Lead",
+              eventId: leadEventId,
+              submissionId,
+              crmDealId: dealId,
+              contact: {
+                email: inviteeEmail,
+                phone: inviteePhone,
+                name: inviteeName,
+              },
+              attribution: metaAttribution,
+              customData: { content_name: site.title },
+            }),
+          ]
+        : []),
+      dispatchLandingMetaCapiEvent({
+        landingId: site.id,
+        userId: site.user_id,
+        eventName: "Schedule",
+        eventId: scheduleEventId,
+        submissionId,
+        crmDealId: dealId,
+        contact: {
+          email: inviteeEmail,
+          phone: inviteePhone,
+          name: inviteeName,
+        },
+        attribution: metaAttribution,
+        customData: { content_name: site.title },
+      }),
+    ]);
+  });
 
   return Response.json({
     ok: true,

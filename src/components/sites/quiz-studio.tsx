@@ -23,6 +23,7 @@ import { AccentField, LogoField } from "@/components/sites/design-fields";
 import { CalendarBookingInspector } from "@/components/sites/calendar-booking-inspector";
 import { LeadIntegrations } from "@/components/sites/lead-integrations";
 import { SiteCrmRoutingSection } from "@/components/sites/site-crm-routing-section";
+import { SiteMetaCapiSection } from "@/components/sites/site-meta-capi-section";
 import { FooterSettings } from "@/components/sites/quiz-footer";
 import {
   SettingsAccordionRow,
@@ -1292,6 +1293,11 @@ function Settings(props: {
           <div className="mt-3 rounded-xl border border-neutral-200/80 bg-white px-3.5 py-2.5 text-xs leading-5 text-neutral-500">
             <span>После успешной отправки заявки сайт автоматически меняет URL на <code className="rounded bg-neutral-100 px-1 py-0.5 font-mono text-[11px] text-neutral-700">?thank-you=1</code> и отправляет стандартное событие <code className="rounded bg-neutral-100 px-1 py-0.5 font-mono text-[11px] text-neutral-700">Lead</code> в Meta Pixel (работает как с Meta Pixel ID, так и с ручным кодом пикселя в Head/Footer). В Meta Ads можно оптимизировать рекламу по событию Lead или по правилу «URL содержит thank-you».</span>
           </div>
+          <SiteMetaCapiSection
+            siteId={props.siteId}
+            pixelId={props.analytics.metaPixelId}
+            variant="light"
+          />
         </SettingsAccordionRow>
 
         <SettingsAccordionRow
