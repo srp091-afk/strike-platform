@@ -4,8 +4,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import {
   buildOneClickUnsubscribeApiUrl,
+  buildUnsubscribeUrl,
   defaultEmailProvider,
   sendViaSmtp,
+  type SendEmailResult,
 } from "@/lib/leads/email-delivery";
 import {
   evaluateSenderDailyQuota,
@@ -267,6 +269,57 @@ export async function syncEmailContactsFromCrm(
   return { synced, totalActive: count ?? 0, migrationPending: false };
 }
 
+export async function sendEmailViaSender(
+  sender: EmailSenderFullRow,
+  input: {
+    to: string;
+    subject: string;
+    html: string;
+    text: string;
+    unsubscribeUrl?: string;
+    tags?: Array<{ name: string; value: string }>;
+  },
+): Promise<SendEmailResult> {
+  const fromHeader = sender.name.trim()
+    ? `${sender.name.trim().replace(/[<>"]/g, "")} <${sender.from_email}>`
+    : sender.from_email;
+
+  if (sender.kind === "smtp") {
+    if (!sender.smtp_host || !sender.smtp_port || !sender.smtp_user || !sender.smtp_pass_encrypted) {
+      return { ok: false as const, error: "SMTP-настройки отправителя неполные." };
+    }
+    return sendViaSmtp(
+      {
+        smtp_host: sender.smtp_host,
+        smtp_port: sender.smtp_port,
+        smtp_secure: sender.smtp_secure !== false,
+        smtp_user: sender.smtp_user,
+        smtp_pass_encrypted: sender.smtp_pass_encrypted,
+      },
+      {
+        from: fromHeader,
+        to: input.to,
+        replyTo: sender.reply_to,
+        subject: input.subject,
+        html: input.html,
+        text: input.text,
+        unsubscribeUrl: input.unsubscribeUrl,
+      },
+    );
+  }
+
+  return defaultEmailProvider.sendEmail({
+    from: fromHeader,
+    to: input.to,
+    replyTo: sender.reply_to,
+    subject: input.subject,
+    html: input.html,
+    text: input.text,
+    unsubscribeUrl: input.unsubscribeUrl,
+    tags: input.tags,
+  });
+}
+
 export async function sendBroadcastEmailToRecipient(
   sender: EmailSenderFullRow,
   broadcast: Pick<
@@ -286,7 +339,8 @@ export async function sendBroadcastEmailToRecipient(
     email: contact.email,
     broadcastId: broadcast.id,
   });
-  const unsubUrl = buildOneClickUnsubscribeApiUrl(token);
+  const unsubPageUrl = buildUnsubscribeUrl(token);
+  const oneClickApiUrl = buildOneClickUnsubscribeApiUrl(token);
 
   const rendered = renderEmailMessage({
     templateMode: broadcast.template_mode,
@@ -295,45 +349,15 @@ export async function sendBroadcastEmailToRecipient(
     bodyText: broadcast.body_text,
     designConfig: broadcast.design_config,
     contact,
-    unsubscribeUrl: unsubUrl,
+    unsubscribeUrl: unsubPageUrl,
   });
 
-  const fromHeader = sender.name.trim()
-    ? `${sender.name.trim().replace(/[<>"]/g, "")} <${sender.from_email}>`
-    : sender.from_email;
-
-  if (sender.kind === "smtp") {
-    if (!sender.smtp_host || !sender.smtp_port || !sender.smtp_user || !sender.smtp_pass_encrypted) {
-      return { ok: false as const, error: "SMTP-настройки отправителя неполные." };
-    }
-    return sendViaSmtp(
-      {
-        smtp_host: sender.smtp_host,
-        smtp_port: sender.smtp_port,
-        smtp_secure: sender.smtp_secure !== false,
-        smtp_user: sender.smtp_user,
-        smtp_pass_encrypted: sender.smtp_pass_encrypted,
-      },
-      {
-        from: fromHeader,
-        to: contact.email,
-        replyTo: sender.reply_to,
-        subject: rendered.subject,
-        html: rendered.html,
-        text: rendered.text,
-        unsubscribeUrl: unsubUrl,
-      },
-    );
-  }
-
-  return defaultEmailProvider.sendEmail({
-    from: fromHeader,
+  return sendEmailViaSender(sender, {
     to: contact.email,
-    replyTo: sender.reply_to,
     subject: rendered.subject,
     html: rendered.html,
     text: rendered.text,
-    unsubscribeUrl: unsubUrl,
+    unsubscribeUrl: oneClickApiUrl,
     tags: [
       { name: "broadcast_id", value: broadcast.id },
       ...(recipientId ? [{ name: "recipient_id", value: recipientId }] : []),

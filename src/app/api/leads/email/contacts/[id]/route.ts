@@ -1,8 +1,10 @@
-import { connection } from "next/server";
+import { after, connection } from "next/server";
 
 import { guardModuleRoute } from "@/lib/access";
 import { deniedStatus } from "@/lib/account-context";
 import { normalizeEmailTags, type EmailContactStatus } from "@/lib/leads/email-marketing";
+import { triggerEmailSequencesForEvent } from "@/lib/leads/email-sequence-server";
+import { runEmailSequenceTick } from "@/lib/leads/email-sequence-worker";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -28,6 +30,15 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
 
     const supabase = createSupabaseAdminClient();
+    const { data: before } = body.tags !== undefined
+      ? await supabase
+          .from("email_contacts")
+          .select("tags")
+          .eq("id", id)
+          .eq("user_id", gate.access.userId)
+          .maybeSingle()
+      : { data: null };
+
     const { data, error } = await supabase
       .from("email_contacts")
       .update(patch)
@@ -37,6 +48,29 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!data) return Response.json({ error: "Контакт не найден." }, { status: 404 });
+
+    if (body.tags !== undefined && data.status === "active") {
+      const prevSet = new Set(normalizeEmailTags(before?.tags).map((t) => t.toLowerCase()));
+      const addedTags = normalizeEmailTags(patch.tags).filter((t) => !prevSet.has(t.toLowerCase()));
+      if (addedTags.length > 0) {
+        const userId = gate.access.userId;
+        after(async () => {
+          const immediateIds: string[] = [];
+          for (const tag of addedTags) {
+            const res = await triggerEmailSequencesForEvent(supabase, {
+              userId,
+              contactId: id,
+              event: { type: "tag_added", tag },
+            });
+            immediateIds.push(...res.immediateIds);
+          }
+          for (const enrollmentId of immediateIds) {
+            await runEmailSequenceTick({ enrollmentId, maxDurationMs: 12_000 }).catch(() => {});
+          }
+        });
+      }
+    }
+
     return Response.json({ contact: data }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return Response.json(

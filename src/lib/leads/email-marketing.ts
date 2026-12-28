@@ -140,6 +140,7 @@ export type EmailTemplateContact = {
   first_name?: string | null;
   last_name?: string | null;
   company?: string | null;
+  site_name?: string | null;
 };
 
 export const SMTP_DEFAULT_DAILY_LIMIT = 100;
@@ -326,6 +327,7 @@ function resolveVar(key: string, contact: EmailTemplateContact): string {
   const last = String(contact.last_name ?? "").trim();
   const company = String(contact.company ?? "").trim();
   const email = String(contact.email ?? "").trim();
+  const siteName = String(contact.site_name ?? "").trim();
   switch (key.toLowerCase()) {
     case "first_name":
       return first;
@@ -335,6 +337,8 @@ function resolveVar(key: string, contact: EmailTemplateContact): string {
       return company;
     case "email":
       return email;
+    case "site_name":
+      return siteName;
     default:
       return "";
   }
@@ -347,7 +351,7 @@ export function substituteEmailVariables(
 ): string {
   const html = options?.html === true;
   return String(template ?? "")
-    .replace(/\{\{\s*(first_name|name|company|email)\s*\}\}/gi, (_m, key: string) => {
+    .replace(/\{\{\s*(first_name|name|company|email|site_name)\s*\}\}/gi, (_m, key: string) => {
       const val = resolveVar(key, contact);
       return html ? escapeEmailHtml(val) : val;
     })
@@ -373,7 +377,7 @@ function formatParagraphsHtml(escapedBody: string, textColor: string, fontSize: 
 function escapeBodyKeepingVariables(template: string, contact: EmailTemplateContact): string {
   const tokens: string[] = [];
   const tokenized = String(template ?? "").replace(
-    /\{\{\s*(first_name|name|company|email)\s*\}\}/gi,
+    /\{\{\s*(first_name|name|company|email|site_name)\s*\}\}/gi,
     (_m, key: string) => {
       const idx = tokens.length;
       tokens.push(escapeEmailHtml(resolveVar(key, contact)));

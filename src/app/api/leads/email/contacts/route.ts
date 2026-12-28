@@ -1,4 +1,4 @@
-import { connection } from "next/server";
+import { after, connection } from "next/server";
 
 import { guardModuleRoute } from "@/lib/access";
 import { deniedStatus } from "@/lib/account-context";
@@ -9,6 +9,8 @@ import {
   normalizeEmailTags,
   type EmailContactRecord,
 } from "@/lib/leads/email-marketing";
+import { triggerEmailSequencesForEvent } from "@/lib/leads/email-sequence-server";
+import { runEmailSequenceTick } from "@/lib/leads/email-sequence-worker";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function GET(request: Request) {
@@ -98,6 +100,14 @@ export async function POST(request: Request) {
     if (!isValidEmail(norm)) return Response.json({ error: "Укажите корректный email." }, { status: 400 });
 
     const supabase = createSupabaseAdminClient();
+    const { data: existingBefore } = await supabase
+      .from("email_contacts")
+      .select("id, tags")
+      .eq("user_id", gate.access.userId)
+      .eq("email_normalized", norm)
+      .maybeSingle();
+
+    const nextTags = normalizeEmailTags(body.tags);
     const { data, error } = await supabase
       .from("email_contacts")
       .upsert(
@@ -108,7 +118,7 @@ export async function POST(request: Request) {
           first_name: typeof body.first_name === "string" ? body.first_name.trim().slice(0, 120) || null : null,
           last_name: typeof body.last_name === "string" ? body.last_name.trim().slice(0, 120) || null : null,
           company: typeof body.company === "string" ? body.company.trim().slice(0, 160) || null : null,
-          tags: normalizeEmailTags(body.tags),
+          tags: nextTags,
           source: "manual",
           status: "active",
           updated_at: new Date().toISOString(),
@@ -123,6 +133,37 @@ export async function POST(request: Request) {
         return Response.json({ error: "Примените миграцию 20261242_email_marketing_core.sql." }, { status: 503 });
       }
       throw new Error(error.message);
+    }
+
+    const isNew = !existingBefore?.id;
+    const prevTags = new Set(normalizeEmailTags(existingBefore?.tags).map((t) => t.toLowerCase()));
+    const addedTags = nextTags.filter((t) => !prevTags.has(t.toLowerCase()));
+    const contactId = String(data.id);
+    const userId = gate.access.userId;
+
+    if (isNew || addedTags.length > 0) {
+      after(async () => {
+        const immediateIds: string[] = [];
+        if (isNew) {
+          const res = await triggerEmailSequencesForEvent(supabase, {
+            userId,
+            contactId,
+            event: { type: "new_contact" },
+          });
+          immediateIds.push(...res.immediateIds);
+        }
+        for (const tag of addedTags) {
+          const res = await triggerEmailSequencesForEvent(supabase, {
+            userId,
+            contactId,
+            event: { type: "tag_added", tag },
+          });
+          immediateIds.push(...res.immediateIds);
+        }
+        for (const enrollmentId of immediateIds) {
+          await runEmailSequenceTick({ enrollmentId, maxDurationMs: 12_000 }).catch(() => {});
+        }
+      });
     }
 
     return Response.json({ contact: data }, { status: 201, headers: { "Cache-Control": "no-store" } });

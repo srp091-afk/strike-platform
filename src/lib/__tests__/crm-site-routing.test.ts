@@ -269,12 +269,14 @@ async function run() {
   };
 
   // 1. normalizeSiteCrmConfig defaults & backward compat
+  const SEQ_A_ID = "77777777-7777-4777-8777-777777777701";
   assert.deepEqual(normalizeSiteCrmConfig(null), DEFAULT_SITE_CRM_CONFIG);
   assert.deepEqual(normalizeSiteCrmConfig({}), {
     enabled: true,
     pipelineId: null,
     stageId: null,
     dedupeOpenDeal: false,
+    emailSequenceId: null,
   });
   assert.deepEqual(
     normalizeSiteCrmConfig({
@@ -282,27 +284,31 @@ async function run() {
       pipeline_id: PIPE_SECOND_ID,
       stage_id: STAGE_SEC_QUAL,
       dedupe_open_deal: true,
+      email_sequence_id: SEQ_A_ID,
     }),
     {
       enabled: false,
       pipelineId: PIPE_SECOND_ID,
       stageId: STAGE_SEC_QUAL,
       dedupeOpenDeal: true,
+      emailSequenceId: SEQ_A_ID,
     },
   );
-  // If pipelineId is missing or invalid, stageId is cleared
+  // If pipelineId is missing or invalid, stageId is cleared; invalid email_sequence_id is cleared
   assert.deepEqual(
     normalizeSiteCrmConfig({
       enabled: true,
       pipelineId: "not-a-uuid",
       stageId: STAGE_SEC_QUAL,
       dedupeOpenDeal: "yes",
+      email_sequence_id: "invalid-seq",
     }),
     {
       enabled: true,
       pipelineId: null,
       stageId: null,
       dedupeOpenDeal: false,
+      emailSequenceId: null,
     },
   );
   assert.deepEqual(
@@ -311,12 +317,14 @@ async function run() {
       pipelineId: PIPE_SECOND_ID,
       stageId: STAGE_SEC_QUAL,
       dedupeOpenDeal: true,
+      emailSequenceId: SEQ_A_ID,
     }),
     {
       enabled: true,
       pipeline_id: PIPE_SECOND_ID,
       stage_id: STAGE_SEC_QUAL,
       dedupe_open_deal: true,
+      email_sequence_id: SEQ_A_ID,
     },
   );
   pass("normalizeSiteCrmConfig & serializeSiteCrmConfig handle defaults, snake_case, and invalid values");
@@ -324,28 +332,28 @@ async function run() {
   // 2. resolveSiteCrmTarget with valid and deleted pipeline/stage
   const pipelines = makePipelines();
   const exact = resolveSiteCrmTarget(
-    { enabled: true, pipelineId: PIPE_SECOND_ID, stageId: STAGE_SEC_QUAL, dedupeOpenDeal: false },
+    { enabled: true, pipelineId: PIPE_SECOND_ID, stageId: STAGE_SEC_QUAL, dedupeOpenDeal: false, emailSequenceId: null },
     pipelines,
   );
   assert.equal(exact.pipeline?.id, PIPE_SECOND_ID);
   assert.equal(exact.stage?.id, STAGE_SEC_QUAL);
 
   const deletedPipeline = resolveSiteCrmTarget(
-    { enabled: true, pipelineId: DELETED_UUID, stageId: STAGE_SEC_QUAL, dedupeOpenDeal: false },
+    { enabled: true, pipelineId: DELETED_UUID, stageId: STAGE_SEC_QUAL, dedupeOpenDeal: false, emailSequenceId: null },
     pipelines,
   );
   assert.equal(deletedPipeline.pipeline?.id, PIPE_DEFAULT_ID);
   assert.equal(deletedPipeline.stage?.id, STAGE_DEF_NEW);
 
   const deletedStage = resolveSiteCrmTarget(
-    { enabled: true, pipelineId: PIPE_SECOND_ID, stageId: DELETED_UUID, dedupeOpenDeal: false },
+    { enabled: true, pipelineId: PIPE_SECOND_ID, stageId: DELETED_UUID, dedupeOpenDeal: false, emailSequenceId: null },
     pipelines,
   );
   assert.equal(deletedStage.pipeline?.id, PIPE_SECOND_ID);
   assert.equal(deletedStage.stage?.id, STAGE_SEC_NEW);
 
   const mismatchedStage = resolveSiteCrmTarget(
-    { enabled: true, pipelineId: PIPE_SECOND_ID, stageId: STAGE_DEF_WORK, dedupeOpenDeal: false },
+    { enabled: true, pipelineId: PIPE_SECOND_ID, stageId: STAGE_DEF_WORK, dedupeOpenDeal: false, emailSequenceId: null },
     pipelines,
   );
   assert.equal(mismatchedStage.pipeline?.id, PIPE_SECOND_ID);

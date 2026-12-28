@@ -17,6 +17,7 @@ import {
   signBookingToken,
   syncBookingToCrm,
 } from "@/lib/funnels/calendar-booking-server";
+import { handleSiteFormSubmitForEmailSequences } from "@/lib/leads/email-sequence-server";
 import { deliverLockedSiteLeadTeaser, deliverSiteLead } from "@/lib/sites/lead-delivery";
 import { computeQuizResult, type QuizAnswerInput } from "@/lib/sites/quiz-calculator";
 import { parseQuizSchema } from "@/lib/sites/quiz-schema";
@@ -121,7 +122,13 @@ export async function POST(request: Request) {
     .select("id")
     .maybeSingle();
   if (inserted.error && /booking_data|calculated_result|source_type|source_title|bonus_title|page_url|updated_at|status/i.test(inserted.error.message)) {
-    const { source_type: _source, source_title: _title, status: _status, bonus_title: _bonus, page_url: _page, updated_at: _updated, ...legacy } = payload;
+    const legacy = { ...payload } as Record<string, unknown>;
+    delete legacy.source_type;
+    delete legacy.source_title;
+    delete legacy.status;
+    delete legacy.bonus_title;
+    delete legacy.page_url;
+    delete legacy.updated_at;
     inserted = await admin.from("site_submissions").insert(legacy).select("id").maybeSingle();
   }
   if (inserted.error) return Response.json({ error: "Не удалось сохранить заявку." }, { status: 500 });
@@ -309,6 +316,20 @@ export async function POST(request: Request) {
               }),
             ]
           : []),
+        ...(email
+          ? [
+              handleSiteFormSubmitForEmailSequences({
+                userId: ownerId,
+                landingId: siteId,
+                siteTitle,
+                email,
+                name,
+                crmContactId: contactId,
+                crmDealId: dealId,
+                configuredSequenceId: siteCrmConfig.emailSequenceId,
+              }),
+            ]
+          : []),
       ]);
     });
 
@@ -369,11 +390,36 @@ export async function POST(request: Request) {
                   contactName: name || null,
                 });
               }
+              if (email) {
+                await handleSiteFormSubmitForEmailSequences({
+                  userId: ownerId,
+                  landingId: siteId,
+                  siteTitle,
+                  email,
+                  name,
+                  crmContactId: ingested.contactId,
+                  crmDealId: ingested.dealId,
+                  configuredSequenceId: siteCrmConfig.emailSequenceId,
+                });
+              }
             })().catch((error) =>
               console.error("[site-submit-crm]", error instanceof Error ? error.message : error),
             ),
           ]
-        : []),
+        : email
+          ? [
+              handleSiteFormSubmitForEmailSequences({
+                userId: ownerId,
+                landingId: siteId,
+                siteTitle,
+                email,
+                name,
+                crmContactId: null,
+                crmDealId: null,
+                configuredSequenceId: siteCrmConfig.emailSequenceId,
+              }),
+            ]
+          : []),
     ]);
   });
 

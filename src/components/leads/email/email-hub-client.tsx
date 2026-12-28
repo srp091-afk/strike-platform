@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Clock, GitBranch, Mail, ShieldCheck, Zap } from "lucide-react";
+import { AlertTriangle, Loader2, Mail } from "lucide-react";
 import { useState } from "react";
 import useSWR from "swr";
 
@@ -9,9 +9,17 @@ import { EmailBroadcastEditor } from "@/components/leads/email/email-broadcast-e
 import { EmailBroadcastsTab } from "@/components/leads/email/email-broadcasts-tab";
 import { EmailContactsTab } from "@/components/leads/email/email-contacts-tab";
 import { EmailSendersTab } from "@/components/leads/email/email-senders-tab";
+import { EmailSequenceEditor } from "@/components/leads/email/email-sequence-editor";
+import { EmailSequencesTab } from "@/components/leads/email/email-sequences-tab";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toaster";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import type { EmailBroadcastRecord, EmailSenderPublicRecord } from "@/lib/leads/email-marketing";
+import type {
+  EmailSequenceCrmPipelineOption,
+  EmailSequenceRecord,
+  EmailSequenceSiteOption,
+} from "@/lib/leads/email-sequences";
 import { jsonFetcher, useClientReady } from "@/lib/swr";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +30,8 @@ export function EmailHubClient() {
   const ready = useClientReady();
   const [subTab, setSubTab] = useState<EmailSubTab>("broadcasts");
   const [editing, setEditing] = useState<EmailBroadcastRecord | "new" | null>(null);
+  const [editingSequence, setEditingSequence] = useState<EmailSequenceRecord | null>(null);
+  const [creatingSequence, setCreatingSequence] = useState(false);
 
   const { data: sendersData, mutate: mutateSenders } = useSWR<{
     senders: EmailSenderPublicRecord[];
@@ -33,10 +43,47 @@ export function EmailHubClient() {
     migrationPending: boolean;
   }>("/api/leads/email/contacts?limit=1", jsonFetcher, { revalidateOnFocus: false });
 
+  const {
+    data: sequencesData,
+    isLoading: sequencesLoading,
+    mutate: mutateSequences,
+  } = useSWR<{
+    sequences: EmailSequenceRecord[];
+    crmPipelines: EmailSequenceCrmPipelineOption[];
+    sites: EmailSequenceSiteOption[];
+    migrationPending: boolean;
+  }>("/api/leads/email/sequences", jsonFetcher, { revalidateOnFocus: false });
+
   const senders = ready ? (sendersData?.senders ?? []) : [];
   const activeSenderExists = senders.some((s) => s.status === "active");
   const activeContacts = ready ? (contactsData?.counts.active ?? 0) : 0;
   const migrationPending = Boolean(sendersData?.migrationPending || contactsData?.migrationPending);
+  const sequences = ready ? (sequencesData?.sequences ?? []) : [];
+  const seqMigrationPending = Boolean(sequencesData?.migrationPending);
+
+  async function handleCreateSequence() {
+    if (creatingSequence) return;
+    setCreatingSequence(true);
+    try {
+      const res = await fetch("/api/leads/email/sequences", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Новая цепочка догрева" }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        sequence?: EmailSequenceRecord;
+        error?: string;
+      };
+      if (!res.ok || !json.sequence) {
+        toast.error(json.error ?? "Не удалось создать цепочку.");
+        return;
+      }
+      setEditingSequence(json.sequence);
+      void mutateSequences();
+    } finally {
+      setCreatingSequence(false);
+    }
+  }
 
   return (
     <LeadsHubShell
@@ -50,6 +97,16 @@ export function EmailHubClient() {
             className="h-10 shrink-0 rounded-xl border border-strike bg-strike px-4 font-sans text-[13px] font-semibold tracking-normal text-[#ffffff] shadow-[0_1px_2px_rgba(207,2,52,0.22)] hover:border-[#b5022d] hover:bg-[#b5022d]"
           >
             {dict.leadsEmail.broadcasts.newButton}
+          </Button>
+        ) : subTab === "sequences" && !editingSequence && !seqMigrationPending ? (
+          <Button
+            type="button"
+            disabled={creatingSequence}
+            onClick={() => void handleCreateSequence()}
+            className="h-10 shrink-0 rounded-xl border border-strike bg-strike px-4 font-sans text-[13px] font-semibold tracking-normal text-[#ffffff] shadow-[0_1px_2px_rgba(207,2,52,0.22)] hover:border-[#b5022d] hover:bg-[#b5022d]"
+          >
+            {creatingSequence ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : null}
+            {dict.leadsEmail.sequences.newButton}
           </Button>
         ) : undefined
       }
@@ -83,6 +140,7 @@ export function EmailHubClient() {
                 onClick={() => {
                   setSubTab(key);
                   if (key !== "broadcasts") setEditing(null);
+                  if (key !== "sequences") setEditingSequence(null);
                 }}
                 className={cn(
                   "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-all",
@@ -106,9 +164,9 @@ export function EmailHubClient() {
                     aria-hidden="true"
                   />
                 ) : null}
-                {key === "sequences" ? (
-                  <span className="rounded-md bg-neutral-200/70 px-1.5 py-0.5 text-[9.5px] font-medium uppercase leading-none text-neutral-600">
-                    {dict.leadsHub.soonBadge}
+                {key === "sequences" && sequences.length > 0 ? (
+                  <span className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-neutral-200/70 px-1.5 text-[10.5px] font-semibold tabular-nums text-neutral-700">
+                    {sequences.length}
                   </span>
                 ) : null}
               </button>
@@ -156,41 +214,34 @@ export function EmailHubClient() {
         {subTab === "senders" ? <EmailSendersTab onChanged={() => void mutateSenders()} /> : null}
 
         {subTab === "sequences" ? (
-          <section className="rounded-2xl border border-gray-200 bg-[#ffffff] p-6 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-8">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex size-11 items-center justify-center rounded-xl border border-gray-200 bg-neutral-50 text-neutral-800">
-                <GitBranch className="size-5" strokeWidth={1.75} />
-              </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-neutral-50 px-2.5 py-1 text-[11px] font-medium text-neutral-600">
-                <span className="size-1.5 rounded-full bg-[#cf0234]/75" />
-                {dict.leadsEmail.sequencesPreview.badge}
-              </span>
-            </div>
-            <h2 className="mt-4 font-sans text-[20px] font-semibold text-neutral-900">
-              {dict.leadsEmail.sequencesPreview.title}
-            </h2>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-500">
-              {dict.leadsEmail.sequencesPreview.description}
-            </p>
-            <div className="mt-6 grid grid-cols-1 gap-3.5 md:grid-cols-3">
-              {[
-                { icon: Zap, title: dict.leadsEmail.sequencesPreview.f1Title, desc: dict.leadsEmail.sequencesPreview.f1Desc },
-                { icon: Clock, title: dict.leadsEmail.sequencesPreview.f2Title, desc: dict.leadsEmail.sequencesPreview.f2Desc },
-                { icon: ShieldCheck, title: dict.leadsEmail.sequencesPreview.f3Title, desc: dict.leadsEmail.sequencesPreview.f3Desc },
-              ].map((f) => {
-                const Icon = f.icon;
-                return (
-                  <div key={f.title} className="rounded-xl border border-gray-200/90 bg-neutral-50/50 p-4 sm:p-5">
-                    <div className="flex size-8 items-center justify-center rounded-lg border border-gray-200/80 bg-[#ffffff] text-neutral-700">
-                      <Icon className="size-4" strokeWidth={1.75} />
-                    </div>
-                    <h3 className="mt-3 text-[14px] font-semibold text-neutral-900">{f.title}</h3>
-                    <p className="mt-1.5 text-[13px] leading-5 text-neutral-500">{f.desc}</p>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+          editingSequence ? (
+            <EmailSequenceEditor
+              initial={editingSequence}
+              senders={senders}
+              sites={sequencesData?.sites ?? []}
+              crmPipelines={sequencesData?.crmPipelines ?? []}
+              onBack={() => {
+                setEditingSequence(null);
+                void mutateSequences();
+              }}
+              onSaved={(updated) => {
+                setEditingSequence(updated);
+                void mutateSequences();
+              }}
+            />
+          ) : (
+            <EmailSequencesTab
+              sequences={sequences}
+              senders={senders}
+              sites={sequencesData?.sites ?? []}
+              crmPipelines={sequencesData?.crmPipelines ?? []}
+              loading={sequencesLoading}
+              migrationPending={seqMigrationPending}
+              onCreate={() => void handleCreateSequence()}
+              onOpen={(seq) => setEditingSequence(seq)}
+              onMutate={() => void mutateSequences()}
+            />
+          )
         ) : null}
       </div>
     </LeadsHubShell>

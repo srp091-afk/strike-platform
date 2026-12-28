@@ -26,16 +26,26 @@ export type UnsubscribePayload = {
   u: string; // user_id
   e: string; // email_normalized
   b?: string; // broadcast_id (optional)
+  s?: string; // sequence_id (optional)
+  l?: string; // sequence_step_log_id (optional)
 };
 
 export function createUnsubscribeToken(
-  input: { userId: string; email: string; broadcastId?: string | null },
+  input: {
+    userId: string;
+    email: string;
+    broadcastId?: string | null;
+    sequenceId?: string | null;
+    sequenceStepLogId?: string | null;
+  },
   secretOverride?: string,
 ): string {
   const payload: UnsubscribePayload = {
     u: input.userId,
     e: input.email.trim().toLowerCase(),
     ...(input.broadcastId ? { b: input.broadcastId } : {}),
+    ...(input.sequenceId ? { s: input.sequenceId } : {}),
+    ...(input.sequenceStepLogId ? { l: input.sequenceStepLogId } : {}),
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const sig = createHmac("sha256", resolveUnsubscribeSecret(secretOverride))
@@ -47,7 +57,13 @@ export function createUnsubscribeToken(
 export function verifyUnsubscribeToken(
   token: string | null | undefined,
   secretOverride?: string,
-): { userId: string; email: string; broadcastId: string | null } | null {
+): {
+  userId: string;
+  email: string;
+  broadcastId: string | null;
+  sequenceId?: string | null;
+  sequenceStepLogId?: string | null;
+} | null {
   const raw = String(token ?? "").trim();
   const parts = raw.split(".");
   if (parts.length !== 2) return null;
@@ -64,10 +80,14 @@ export function verifyUnsubscribeToken(
 
     const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as Partial<UnsubscribePayload>;
     if (typeof parsed.u !== "string" || !parsed.u || typeof parsed.e !== "string" || !parsed.e) return null;
+    const sequenceId = typeof parsed.s === "string" && parsed.s ? parsed.s : null;
+    const sequenceStepLogId = typeof parsed.l === "string" && parsed.l ? parsed.l : null;
     return {
       userId: parsed.u,
       email: parsed.e.trim().toLowerCase(),
       broadcastId: typeof parsed.b === "string" && parsed.b ? parsed.b : null,
+      ...(sequenceId ? { sequenceId } : {}),
+      ...(sequenceStepLogId ? { sequenceStepLogId } : {}),
     };
   } catch {
     return null;

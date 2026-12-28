@@ -1,4 +1,4 @@
-import { connection } from "next/server";
+import { after, connection } from "next/server";
 
 import { guardModuleRoute } from "@/lib/access";
 import { deniedStatus } from "@/lib/account-context";
@@ -7,6 +7,8 @@ import {
   isMissingEmailMarketingTableError,
   normalizeEmailTags,
 } from "@/lib/leads/email-marketing";
+import { triggerEmailSequencesForEvent } from "@/lib/leads/email-sequence-server";
+import { runEmailSequenceTick } from "@/lib/leads/email-sequence-worker";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function POST(request: Request) {
@@ -68,12 +70,13 @@ export async function POST(request: Request) {
     }));
 
     let imported = 0;
+    const insertedContacts: Array<{ id: string; tags: string[] }> = [];
     for (let i = 0; i < records.length; i += 200) {
       const chunk = records.slice(i, i + 200);
       const { data, error } = await supabase
         .from("email_contacts")
         .upsert(chunk, { onConflict: "user_id,email_normalized", ignoreDuplicates: true })
-        .select("id");
+        .select("id, tags");
       if (error) {
         if (isMissingEmailMarketingTableError(error)) {
           return Response.json({ error: "Примените миграцию 20261242_email_marketing_core.sql." }, { status: 503 });
@@ -81,6 +84,37 @@ export async function POST(request: Request) {
         throw new Error(error.message);
       }
       imported += (data ?? []).length;
+      for (const row of data ?? []) {
+        if (insertedContacts.length < 200) {
+          insertedContacts.push({ id: String(row.id), tags: normalizeEmailTags(row.tags) });
+        }
+      }
+    }
+
+    if (insertedContacts.length > 0) {
+      const userId = gate.access.userId;
+      after(async () => {
+        const immediateIds: string[] = [];
+        for (const item of insertedContacts) {
+          const res = await triggerEmailSequencesForEvent(supabase, {
+            userId,
+            contactId: item.id,
+            event: { type: "new_contact" },
+          });
+          immediateIds.push(...res.immediateIds);
+          for (const tag of item.tags) {
+            const tagRes = await triggerEmailSequencesForEvent(supabase, {
+              userId,
+              contactId: item.id,
+              event: { type: "tag_added", tag },
+            });
+            immediateIds.push(...tagRes.immediateIds);
+          }
+        }
+        if (immediateIds.length > 0) {
+          await runEmailSequenceTick({ maxDurationMs: 15_000 }).catch(() => {});
+        }
+      });
     }
 
     return Response.json(

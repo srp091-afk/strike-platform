@@ -12,6 +12,12 @@ import type { CrmPipeline } from "@/lib/crm/types";
 import { localizeDefaultCrmLabel } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/locale-provider";
 
+type EmailSequenceOption = {
+  id: string;
+  name: string;
+  status: "draft" | "active" | "paused" | "archived";
+};
+
 type Props = {
   siteId: string;
   value: SiteCrmConfig;
@@ -27,6 +33,7 @@ export function SiteCrmRoutingSection({
 }: Props) {
   const { locale, t } = useI18n();
   const [pipelines, setPipelines] = useState<CrmPipeline[]>([]);
+  const [emailSequences, setEmailSequences] = useState<EmailSequenceOption[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -41,6 +48,19 @@ export function SiteCrmRoutingSection({
         if (cancelled) return;
         setLoading(false);
       });
+
+    void fetch("/api/leads/email/sequences", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { sequences?: EmailSequenceOption[]; migrationPending?: boolean } | null) => {
+        if (cancelled || !json || json.migrationPending || !Array.isArray(json.sequences)) return;
+        setEmailSequences(
+          json.sequences.filter((seq) => seq.status !== "archived"),
+        );
+      })
+      .catch(() => {
+        // Silent fallback if leads module is disabled or migration is pending
+      });
+
     return () => {
       cancelled = true;
     };
@@ -86,15 +106,31 @@ export function SiteCrmRoutingSection({
     [activeStages, locale, t],
   );
 
+  const emailSequenceOptions = useMemo(
+    () => [
+      { value: "", label: t("sites.crmRouting.emailSequenceNone") },
+      ...emailSequences.map((seq) => ({
+        value: seq.id,
+        label:
+          seq.status === "draft"
+            ? `${seq.name} ${t("sites.crmRouting.emailSequenceDraftSuffix")}`
+            : seq.status === "paused"
+              ? `${seq.name} ${t("sites.crmRouting.emailSequencePausedSuffix")}`
+              : seq.name,
+      })),
+    ],
+    [emailSequences, t],
+  );
+
   function update(patch: Partial<SiteCrmConfig>) {
     onChange({ ...value, ...patch });
   }
 
   if (variant === "dark") {
     return (
-      <div className="grid gap-3 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3.5">
+      <div className="grid gap-3 rounded-xl border border-neutral-800 bg-neutral-950/70 p-3.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-zinc-200">
+          <span className="text-xs font-semibold text-neutral-200">
             {t("sites.crmRouting.title")}
           </span>
           <Link
@@ -107,18 +143,18 @@ export function SiteCrmRoutingSection({
         </div>
 
         <label className="flex cursor-pointer items-center justify-between gap-3">
-          <span className="text-xs text-zinc-300">{t("sites.crmRouting.enableToggle")}</span>
+          <span className="text-xs text-neutral-300">{t("sites.crmRouting.enableToggle")}</span>
           <button
             type="button"
             role="switch"
             aria-checked={value.enabled}
             onClick={() => update({ enabled: !value.enabled })}
             className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-              value.enabled ? "bg-rose-600" : "bg-zinc-700"
+              value.enabled ? "bg-rose-600" : "bg-neutral-700"
             }`}
           >
             <span
-              className={`inline-block size-3.5 rounded-full bg-white transition-transform ${
+              className={`inline-block size-3.5 rounded-full bg-[#ffffff] transition-transform ${
                 value.enabled ? "translate-x-4.5" : "translate-x-1"
               }`}
             />
@@ -128,14 +164,14 @@ export function SiteCrmRoutingSection({
         {value.enabled ? (
           <div className="grid gap-2.5 pt-1">
             {loading ? (
-              <div className="flex items-center gap-2 text-[11.5px] text-zinc-400">
+              <div className="flex items-center gap-2 text-[11.5px] text-neutral-400">
                 <Loader2 className="size-3 animate-spin" />
                 <span>{t("crm.loading")}</span>
               </div>
             ) : (
               <>
                 <label className="grid gap-1">
-                  <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
+                  <span className="text-[10px] font-semibold uppercase tracking-widest text-neutral-400">
                     {t("sites.crmRouting.pipelineLabel")}
                   </span>
                   <SelectField
@@ -151,7 +187,7 @@ export function SiteCrmRoutingSection({
                 </label>
 
                 <label className="grid gap-1">
-                  <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
+                  <span className="text-[10px] font-semibold uppercase tracking-widest text-neutral-400">
                     {t("sites.crmRouting.stageLabel")}
                   </span>
                   <SelectField
@@ -163,9 +199,9 @@ export function SiteCrmRoutingSection({
               </>
             )}
 
-            <div className="grid gap-1 border-t border-zinc-800/80 pt-2.5">
+            <div className="grid gap-1 border-t border-neutral-800/80 pt-2.5">
               <label className="flex cursor-pointer items-center justify-between gap-3">
-                <span className="text-xs text-zinc-300">
+                <span className="text-xs text-neutral-300">
                   {t("sites.crmRouting.dedupeToggle")}
                 </span>
                 <button
@@ -174,20 +210,38 @@ export function SiteCrmRoutingSection({
                   aria-checked={value.dedupeOpenDeal}
                   onClick={() => update({ dedupeOpenDeal: !value.dedupeOpenDeal })}
                   className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                    value.dedupeOpenDeal ? "bg-rose-600" : "bg-zinc-700"
+                    value.dedupeOpenDeal ? "bg-rose-600" : "bg-neutral-700"
                   }`}
                 >
                   <span
-                    className={`inline-block size-3.5 rounded-full bg-white transition-transform ${
+                    className={`inline-block size-3.5 rounded-full bg-[#ffffff] transition-transform ${
                       value.dedupeOpenDeal ? "translate-x-4.5" : "translate-x-1"
                     }`}
                   />
                 </button>
               </label>
-              <p className="text-[11px] leading-snug text-zinc-500">
+              <p className="text-[11px] leading-snug text-neutral-500">
                 {t("sites.crmRouting.dedupeHint")}
               </p>
             </div>
+          </div>
+        ) : null}
+
+        {emailSequences.length > 0 || value.emailSequenceId ? (
+          <div className="grid gap-1 border-t border-neutral-800/80 pt-2.5">
+            <label className="grid gap-1">
+              <span className="text-[10px] font-semibold uppercase tracking-widest text-neutral-400">
+                {t("sites.crmRouting.emailSequenceLabel")}
+              </span>
+              <SelectField
+                value={value.emailSequenceId ?? ""}
+                options={emailSequenceOptions}
+                onChange={(next) => update({ emailSequenceId: next || null })}
+              />
+            </label>
+            <p className="text-[11px] leading-snug text-neutral-500">
+              {t("sites.crmRouting.emailSequenceHint")}
+            </p>
           </div>
         ) : null}
       </div>
@@ -195,7 +249,7 @@ export function SiteCrmRoutingSection({
   }
 
   return (
-    <div className="space-y-3.5 rounded-xl border border-neutral-200/80 bg-white p-3.5">
+    <div className="space-y-3.5 rounded-xl border border-neutral-200/80 bg-[#ffffff] p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[13px] font-semibold text-neutral-900">
           {t("sites.crmRouting.title")}
@@ -264,6 +318,25 @@ export function SiteCrmRoutingSection({
               {t("sites.crmRouting.dedupeHint")}
             </p>
           </div>
+        </div>
+      ) : null}
+
+      {emailSequences.length > 0 || value.emailSequenceId ? (
+        <div className="space-y-1.5 border-t border-neutral-100 pt-3">
+          <label className="block">
+            <span className="mb-1.5 block text-xs font-medium text-neutral-600">
+              {t("sites.crmRouting.emailSequenceLabel")}
+            </span>
+            <StudioSelect
+              ariaLabel={t("sites.crmRouting.emailSequenceLabel")}
+              value={value.emailSequenceId ?? ""}
+              options={emailSequenceOptions}
+              onChange={(next) => update({ emailSequenceId: next || null })}
+            />
+          </label>
+          <p className="text-xs leading-snug text-neutral-400">
+            {t("sites.crmRouting.emailSequenceHint")}
+          </p>
         </div>
       ) : null}
     </div>

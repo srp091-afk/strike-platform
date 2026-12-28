@@ -9,6 +9,7 @@ import {
   runStageTriggersCore,
 } from "@/lib/crm/automation";
 import { runDealCreatedAutomations } from "@/lib/crm/whatsapp-lead-automation-server";
+import { handleCrmStageChangeForEmailSequences } from "@/lib/leads/email-sequence-server";
 import { handleCrmStageChangeForTelegramSequences } from "@/lib/leads/telegram-sequence-server";
 import {
   maybeCreateDealFromChannelMessageCore,
@@ -61,6 +62,13 @@ export async function runStageTriggers(input: {
         stageId: input.stageId,
         contactId: input.contactId ?? null,
       }),
+      handleCrmStageChangeForEmailSequences({
+        userId: input.userId,
+        dealId: input.dealId,
+        pipelineId: input.pipelineId,
+        stageId: input.stageId,
+        contactId: input.contactId ?? null,
+      }),
     ]);
   } catch (error) {
     console.error("[crm-stage-triggers]", error instanceof Error ? error.message : error);
@@ -93,6 +101,13 @@ export async function maybeCreateDealFromChannelMessage(input: ChannelDealInput)
           contactName: input.contactName ?? null,
         }),
         handleCrmStageChangeForTelegramSequences({
+          userId: input.userId,
+          dealId: res.dealId,
+          pipelineId: res.pipelineId,
+          stageId: res.stageId,
+          contactId: res.contactId,
+        }),
+        handleCrmStageChangeForEmailSequences({
           userId: input.userId,
           dealId: res.dealId,
           pipelineId: res.pipelineId,
@@ -140,6 +155,13 @@ export async function routeAgentNotifyManagerToCrm(
           userId: input.userId,
           dealId: res.dealId,
         }),
+        handleCrmStageChangeForEmailSequences({
+          userId: input.userId,
+          dealId: res.dealId,
+          pipelineId: res.pipelineId,
+          stageId: res.stageId,
+          contactId: res.contactId,
+        }),
       ]);
       return;
     }
@@ -167,6 +189,13 @@ export async function routeAgentNotifyManagerToCrm(
           contactName: input.name ?? null,
         }),
         handleCrmStageChangeForTelegramSequences({
+          userId: input.userId,
+          dealId: res.dealId,
+          pipelineId: res.pipelineId,
+          stageId: res.stageId,
+          contactId: res.contactId,
+        }),
+        handleCrmStageChangeForEmailSequences({
           userId: input.userId,
           dealId: res.dealId,
           pipelineId: res.pipelineId,

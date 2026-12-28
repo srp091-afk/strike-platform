@@ -26,6 +26,7 @@ import {
   type FunnelCalendarBookingConfig,
 } from "@/lib/funnels/calendar-booking";
 import { calendarApi, type AgentCalendarEntry } from "@/lib/google-calendar";
+import { handleSiteFormSubmitForEmailSequences } from "@/lib/leads/email-sequence-server";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -831,6 +832,20 @@ export async function syncBookingToCrm(input: {
           contactName: input.name || null,
         }).catch((err) =>
           console.error("[funnel-booking-hooks]", err instanceof Error ? err.message : err),
+        );
+      }
+      if (input.email?.trim()) {
+        await handleSiteFormSubmitForEmailSequences({
+          userId: ownerId,
+          landingId: input.siteId,
+          siteTitle: input.siteTitle,
+          email: input.email,
+          name: input.name,
+          crmContactId: ingested.contactId,
+          crmDealId: ingested.dealId,
+          configuredSequenceId: effectiveCfg.emailSequenceId,
+        }).catch((err) =>
+          console.error("[funnel-booking-email-seq]", err instanceof Error ? err.message : err),
         );
       }
     } catch (error) {

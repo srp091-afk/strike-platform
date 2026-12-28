@@ -2,6 +2,8 @@ import { connection } from "next/server";
 
 import { normalizeEmail } from "@/lib/leads/email-marketing";
 import { verifyUnsubscribeToken } from "@/lib/leads/email-security";
+import { stopActiveEmailEnrollmentsForEmail } from "@/lib/leads/email-sequence-server";
+import { isMissingEmailSequenceTableError } from "@/lib/leads/email-sequences";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 async function processUnsubscribe(token: string | null) {
@@ -30,6 +32,23 @@ async function processUnsubscribe(token: string | null) {
     .update({ status: "unsubscribed", updated_at: nowIso })
     .eq("user_id", verified.userId)
     .eq("email_normalized", normEmail);
+
+  await stopActiveEmailEnrollmentsForEmail(supabase, {
+    userId: verified.userId,
+    emailNormalized: normEmail,
+    reason: "unsubscribed",
+  });
+
+  if (verified.sequenceStepLogId) {
+    const { error: seqLogErr } = await supabase
+      .from("email_sequence_step_logs")
+      .update({ unsubscribed_at: nowIso })
+      .eq("id", verified.sequenceStepLogId)
+      .is("unsubscribed_at", null);
+    if (seqLogErr && !isMissingEmailSequenceTableError(seqLogErr)) {
+      console.warn("[email-unsubscribe] step log update:", seqLogErr.message);
+    }
+  }
 
   if (verified.broadcastId) {
     const { data: marked } = await supabase

@@ -4,13 +4,13 @@ import {
   ArrowLeft,
   CalendarClock,
   Loader2,
-  Monitor,
   Send,
-  Smartphone,
   Upload,
   Users,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+
+import { EmailMessagePreview } from "@/components/leads/email/email-message-preview";
 
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
@@ -503,38 +503,14 @@ export function EmailBroadcastEditor({
 
         {/* Right: sandboxed Desktop / Mobile iframe preview */}
         <div className="lg:col-span-6">
-          <div className="sticky top-6 rounded-2xl border border-gray-200 bg-[#ffffff] p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">{dict.leadsEmail.editor.previewTitle}</p>
-              <div className="inline-flex rounded-lg border border-gray-200 bg-neutral-100 p-0.5">
-                <button type="button" onClick={() => setPreviewDevice("desktop")} className={cn("inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium", previewDevice === "desktop" ? "bg-[#ffffff] text-neutral-900 shadow-xs" : "text-neutral-500")}>
-                  <Monitor className="size-3.5" />
-                  {dict.leadsEmail.editor.previewDesktop}
-                </button>
-                <button type="button" onClick={() => setPreviewDevice("mobile")} className={cn("inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium", previewDevice === "mobile" ? "bg-[#ffffff] text-neutral-900 shadow-xs" : "text-neutral-500")}>
-                  <Smartphone className="size-3.5" />
-                  {dict.leadsEmail.editor.previewMobile}
-                </button>
-              </div>
-            </div>
-
-            <div className={cn("mx-auto mt-4 overflow-hidden rounded-xl border border-gray-200 bg-[#ffffff]", previewDevice === "mobile" ? "max-w-[375px]" : "w-full")}>
-              <div className="space-y-1 border-b border-gray-200 bg-neutral-50 px-4 py-2.5 text-xs">
-                <p className="truncate text-neutral-600">
-                  <span className="font-semibold text-neutral-800">{dict.leadsEmail.editor.previewFrom}</span>{" "}
-                  {selectedSender ? `${selectedSender.name} <${selectedSender.from_email}>` : "sender@domain.com"}
-                </p>
-                <p className="truncate text-neutral-900">
-                  <span className="font-semibold">{dict.leadsEmail.editor.previewSubject}</span> {renderedPreview.subject}
-                </p>
-              </div>
-              <iframe
-                title="Email preview"
-                sandbox=""
-                srcDoc={renderedPreview.html}
-                className="h-[520px] w-full border-0 bg-[#ffffff]"
-              />
-            </div>
+          <div className="sticky top-6">
+            <EmailMessagePreview
+              device={previewDevice}
+              onDeviceChange={setPreviewDevice}
+              fromLabel={selectedSender ? `${selectedSender.name} <${selectedSender.from_email}>` : "sender@domain.com"}
+              subject={renderedPreview.subject}
+              html={renderedPreview.html}
+            />
           </div>
         </div>
       </div>

@@ -7,12 +7,14 @@ import {
 } from "@/lib/crm/core";
 import { isCrmUuid } from "@/lib/crm/normalize";
 import type { CrmPipeline, CrmStage } from "@/lib/crm/types";
+import { isMissingEmailSequenceTableError } from "@/lib/leads/email-sequences";
 
 export type SiteCrmConfig = {
   enabled: boolean;
   pipelineId: string | null;
   stageId: string | null;
   dedupeOpenDeal: boolean;
+  emailSequenceId: string | null;
 };
 
 export type SiteCrmConfigDb = {
@@ -20,6 +22,7 @@ export type SiteCrmConfigDb = {
   pipeline_id: string | null;
   stage_id: string | null;
   dedupe_open_deal: boolean;
+  email_sequence_id: string | null;
 };
 
 export const DEFAULT_SITE_CRM_CONFIG: SiteCrmConfig = {
@@ -27,6 +30,7 @@ export const DEFAULT_SITE_CRM_CONFIG: SiteCrmConfig = {
   pipelineId: null,
   stageId: null,
   dedupeOpenDeal: false,
+  emailSequenceId: null,
 };
 
 function uuidOrNull(value: unknown): string | null {
@@ -60,12 +64,14 @@ export function normalizeSiteCrmConfig(raw: unknown): SiteCrmConfig {
   const rawDedupe =
     obj.dedupe_open_deal !== undefined ? obj.dedupe_open_deal : obj.dedupeOpenDeal;
   const dedupeOpenDeal = typeof rawDedupe === "boolean" ? rawDedupe : false;
+  const emailSequenceId = uuidOrNull(obj.email_sequence_id ?? obj.emailSequenceId);
 
   return {
     enabled,
     pipelineId,
     stageId,
     dedupeOpenDeal,
+    emailSequenceId,
   };
 }
 
@@ -76,6 +82,7 @@ export function serializeSiteCrmConfig(config: SiteCrmConfig): SiteCrmConfigDb {
     pipeline_id: normalized.pipelineId,
     stage_id: normalized.stageId,
     dedupe_open_deal: normalized.dedupeOpenDeal,
+    email_sequence_id: normalized.emailSequenceId,
   };
 }
 
@@ -166,6 +173,23 @@ export async function validateSiteCrmConfigForUser(
     const row = stageRes.data as Record<string, unknown> | null;
     if (!row || String(row.pipeline_id ?? "") !== cfg.pipelineId) {
       throw new Error("Выбранный этап воронки CRM не найден.");
+    }
+  }
+
+  if (cfg.emailSequenceId) {
+    const seqRes = await supabase
+      .from("email_sequences")
+      .select("id")
+      .eq("id", cfg.emailSequenceId)
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (seqRes.error) {
+      if (!isMissingEmailSequenceTableError(seqRes.error)) {
+        throw new Error(seqRes.error.message);
+      }
+    } else if (!seqRes.data) {
+      throw new Error("Выбранная Email-цепочка не найдена.");
     }
   }
 
