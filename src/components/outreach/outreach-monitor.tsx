@@ -1,14 +1,28 @@
 ﻿"use client";
 
-import { AlertTriangle, Download, FlaskConical, Loader2, Pause, Play, RefreshCw, Square } from "lucide-react";
-import { useState, useTransition } from "react";
+import { AlertTriangle, Download, FlaskConical, Loader2, Pause, Play, RefreshCw, Search, Square, Trash2, X } from "lucide-react";
+import { useMemo, useState, useTransition } from "react";
 
 import { controlCampaign } from "@/app/leads/actions";
 import { LogStatusBadge, ProgressBar, RatioBar, cardClass } from "@/components/outreach/outreach-ui";
 import { useEffectiveTimeZone } from "@/components/outreach/timezone-field";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
-import { computeRemainingToday, type OutreachCampaign, type OutreachCounts, type OutreachLog } from "@/lib/outreach-types";
+import { interpolate } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n/locale-provider";
+import {
+  filterOutreachContacts,
+  getEffectiveOutreachContactStatus,
+  isOutreachContactDeletable,
+  type OutreachContactStatusFilter,
+} from "@/lib/outreach/contact-search";
+import {
+  computeRemainingToday,
+  type OutreachCampaign,
+  type OutreachCounts,
+  type OutreachLog,
+  type OutreachStatus,
+} from "@/lib/outreach-types";
 
 type SandboxResponse = {
   error?: string;
@@ -30,6 +44,13 @@ export function OutreachMonitor({
   logsLoading = false,
   counts,
   nextDispatchAt = null,
+  searchQuery = "",
+  onSearchQueryChange,
+  statusFilter = "all",
+  onStatusFilterChange,
+  serverFiltered = false,
+  matchedCount,
+  onContactDeleted,
   onChanged,
 }: {
   campaign: OutreachCampaign;
@@ -37,8 +58,22 @@ export function OutreachMonitor({
   logsLoading?: boolean;
   counts: OutreachCounts;
   nextDispatchAt?: string | null;
+  searchQuery?: string;
+  onSearchQueryChange?: (value: string) => void;
+  statusFilter?: OutreachContactStatusFilter;
+  onStatusFilterChange?: (filter: OutreachContactStatusFilter) => void;
+  serverFiltered?: boolean;
+  matchedCount?: number;
+  onContactDeleted?: (payload: {
+    contactId: string;
+    counts: OutreachCounts;
+    campaignStatus: OutreachStatus;
+    nextDispatchAt: string | null;
+  }) => void;
   onChanged: () => void;
 }) {
+  const { dict } = useI18n();
+  const outreachDict = dict.leadsOutreach;
   const [pending, startTransition] = useTransition();
   const [pendingAction, setPendingAction] = useState<"start" | "pause" | "stop" | null>(null);
   const [sandboxLoading, setSandboxLoading] = useState(false);
@@ -46,6 +81,62 @@ export function OutreachMonitor({
   const [lastSandboxVariantIndex, setLastSandboxVariantIndex] = useState<number | null>(null);
   const [syncLoading, setSyncLoading] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const visibleLogs = useMemo(() => {
+    if (serverFiltered) return logs;
+    return filterOutreachContacts(logs, searchQuery, statusFilter);
+  }, [logs, searchQuery, statusFilter, serverFiltered]);
+
+  const hasActiveFilter = searchQuery.trim().length > 0 || statusFilter !== "all";
+  const matchedTotal = serverFiltered ? (matchedCount ?? logs.length) : visibleLogs.length;
+
+  async function handleDeleteQueuedContact(log: OutreachLog) {
+    if (deletingId) return;
+    setDeletingId(log.id);
+    try {
+      const response = await fetch(`/api/leads/${campaign.id}/contacts/${log.id}`, {
+        method: "DELETE",
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        code?: string;
+        error?: string;
+        campaignStatus?: OutreachStatus;
+        counts?: OutreachCounts;
+        nextDispatchAt?: string | null;
+      };
+      if (response.status === 409 || payload.code === "contact_already_processed") {
+        setConfirmDeleteId(null);
+        toast.error(outreachDict.monitorAlreadyProcessedToast);
+        onChanged();
+        return;
+      }
+      if (!response.ok || !payload.ok || !payload.counts) {
+        if (response.status === 404) setConfirmDeleteId(null);
+        toast.error(payload.error ?? outreachDict.monitorDeleteErrorToast);
+        onChanged();
+        return;
+      }
+      setConfirmDeleteId(null);
+      toast.success(outreachDict.monitorDeletedToast);
+      if (onContactDeleted) {
+        onContactDeleted({
+          contactId: log.id,
+          counts: payload.counts,
+          campaignStatus: payload.campaignStatus ?? campaign.status,
+          nextDispatchAt: payload.nextDispatchAt ?? null,
+        });
+      } else {
+        onChanged();
+      }
+    } catch {
+      toast.error(outreachDict.monitorDeleteErrorToast);
+    } finally {
+      setDeletingId(null);
+    }
+  }
 
   function control(action: "start" | "pause" | "stop") {
     setPendingAction(action);
@@ -360,66 +451,230 @@ export function OutreachMonitor({
       </section>
 
       <section className={`${cardClass} !p-0 overflow-hidden`}>
-        <div className="flex flex-wrap items-center justify-between gap-2 px-6 py-4">
-          <h2 className="font-sans text-[16px] font-semibold tracking-[-0.01em] leading-snug text-neutral-900">База и статусы</h2>
-          <div className="flex items-center gap-3">
-            {logsLoading ? (
-              <span className="inline-flex items-center gap-1.5 text-xs text-neutral-500">
-                <Loader2 className="size-3.5 animate-spin" />
-                Загружаем контакты...
-              </span>
-            ) : null}
-            {counts.total > logs.length ? (
-              <span className="text-xs tabular-nums text-neutral-500">
-                Показаны первые {logs.length} из {counts.total}
-              </span>
-            ) : counts.total > 0 ? (
-              <span className="text-xs tabular-nums text-neutral-500">Всего контактов: {counts.total}</span>
-            ) : null}
+        <div className="flex flex-col gap-3 px-6 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-sans text-[16px] font-semibold tracking-[-0.01em] leading-snug text-neutral-900">База и статусы</h2>
+            <div className="flex items-center gap-3">
+              {logsLoading ? (
+                <span className="inline-flex items-center gap-1.5 text-xs text-neutral-500">
+                  <Loader2 className="size-3.5 animate-spin" />
+                  Загружаем контакты...
+                </span>
+              ) : null}
+              {hasActiveFilter ? (
+                <span className="text-xs font-medium tabular-nums text-neutral-600">
+                  {interpolate(outreachDict.monitorFoundCount, { found: matchedTotal, total: counts.total })}
+                </span>
+              ) : counts.total > logs.length ? (
+                <span className="text-xs tabular-nums text-neutral-500">
+                  {interpolate(outreachDict.monitorShownLimitCount, { shown: logs.length, total: counts.total })}
+                </span>
+              ) : counts.total > 0 ? (
+                <span className="text-xs tabular-nums text-neutral-500">
+                  {interpolate(outreachDict.monitorTotalCount, { total: counts.total })}
+                </span>
+              ) : null}
+            </div>
           </div>
+
+          {counts.total > 0 && onSearchQueryChange && onStatusFilterChange ? (
+            <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+              <div className="relative w-full max-w-md">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-neutral-400"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(event) => {
+                    setConfirmDeleteId(null);
+                    onSearchQueryChange(event.target.value);
+                  }}
+                  placeholder={outreachDict.monitorSearchPlaceholder}
+                  aria-label={outreachDict.monitorSearchPlaceholder}
+                  className="h-9 w-full rounded-xl border border-neutral-200 bg-[#ffffff] py-1.5 pr-9 pl-9 text-sm text-neutral-900 outline-none transition-colors placeholder:text-neutral-400 hover:border-neutral-300 focus:border-strike"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    aria-label={outreachDict.monitorClearSearchAria}
+                    onClick={() => {
+                      setConfirmDeleteId(null);
+                      onSearchQueryChange("");
+                    }}
+                    className="absolute top-1/2 right-2 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={outreachDict.monitorStatusActionColumn}>
+                {(
+                  [
+                    { value: "all", label: outreachDict.monitorFilterAll, count: counts.total },
+                    { value: "queued", label: outreachDict.monitorFilterQueued, count: queuedCount },
+                    { value: "sent", label: outreachDict.monitorFilterSent, count: counts.sent },
+                    ...(counts.failed > 0 || statusFilter === "failed"
+                      ? [{ value: "failed" as const, label: outreachDict.monitorFilterFailed, count: counts.failed }]
+                      : []),
+                  ] as ReadonlyArray<{ value: OutreachContactStatusFilter; label: string; count: number }>
+                ).map((chip) => {
+                  const activeChip = statusFilter === chip.value;
+                  return (
+                    <button
+                      key={chip.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeChip}
+                      onClick={() => {
+                        setConfirmDeleteId(null);
+                        onStatusFilterChange(chip.value);
+                      }}
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors ${
+                        activeChip
+                          ? "border-strike bg-strike font-sans text-[#ffffff]"
+                          : "border-neutral-200/80 bg-[#ffffff] text-neutral-600 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+                      }`}
+                    >
+                      <span>{chip.label}</span>
+                      <span
+                        className={`inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[11px] font-semibold leading-none tabular-nums ${
+                          activeChip ? "bg-[#ffffff]/20 text-[#ffffff]" : "bg-neutral-100 text-neutral-600"
+                        }`}
+                      >
+                        {chip.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
         </div>
-        {logs.length === 0 ? (
+        {counts.total === 0 && logs.length === 0 ? (
           <p className="border-t border-neutral-200/80 px-6 py-10 text-sm text-neutral-500">
             База пуста. Загрузите файл во вкладке «Настройки», и контакты появятся здесь.
           </p>
+        ) : visibleLogs.length === 0 && !logsLoading ? (
+          <div className="flex flex-col items-center justify-center gap-3 border-t border-neutral-200/80 px-6 py-12 text-center">
+            <p className="text-sm text-neutral-500">{outreachDict.monitorNoMatches}</p>
+            {hasActiveFilter && onSearchQueryChange && onStatusFilterChange ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setConfirmDeleteId(null);
+                  onSearchQueryChange("");
+                  onStatusFilterChange("all");
+                }}
+                className="h-8 rounded-lg border-neutral-200 bg-[#ffffff] px-3 text-xs font-medium text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+              >
+                {outreachDict.monitorResetSearch}
+              </Button>
+            ) : null}
+          </div>
         ) : (
           <div className="max-h-[560px] overflow-auto border-t border-neutral-200/80">
             <table className="w-full min-w-max text-left text-sm">
-              <thead className="sticky top-0 z-10 border-b border-neutral-200/80 bg-neutral-50/95 text-[11px] font-semibold uppercase tracking-[0.06em] text-neutral-500 backdrop-blur-sm">
+              <thead className="sticky top-0 z-10 border-b border-neutral-200/80 bg-neutral-50 text-[11px] font-semibold uppercase tracking-[0.06em] text-neutral-500">
                 <tr>
                   {columns.map((column) => (
                     <th key={column} className="whitespace-nowrap px-4 py-3 font-semibold">
                       {column}
                     </th>
                   ))}
-                  <th className="whitespace-nowrap border-l border-neutral-200/80 px-4 py-3 font-semibold text-strike">STRIKE_Status</th>
-                  <th className="whitespace-nowrap px-4 py-3 font-semibold text-strike">STRIKE_Sent_Time</th>
+                  <th className="whitespace-nowrap border-l border-neutral-200/80 px-4 py-3 font-semibold text-strike">STRIKE_Sent_Time</th>
                   <th className="whitespace-nowrap px-4 py-3 font-semibold text-strike">STRIKE_Message</th>
+                  <th className="sticky right-0 z-20 whitespace-nowrap border-l border-neutral-200 bg-neutral-50 px-4 py-3 font-semibold text-strike shadow-[-4px_0_8px_-4px_rgba(16,24,40,0.06)]">
+                    {outreachDict.monitorStatusActionColumn}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100">
-                {logs.map((log) => (
-                  <tr key={log.id} className="align-top transition-colors hover:bg-neutral-50/70">
-                    {columns.map((column) => (
-                      <td key={column} className="max-w-[220px] truncate px-4 py-3.5 tabular-nums text-neutral-700" title={log.contact_data[column]}>
-                        {log.contact_data[column] || "—"}
+                {visibleLogs.map((log) => {
+                  const effectiveStatus = getEffectiveOutreachContactStatus(log);
+                  const canDelete = isOutreachContactDeletable(effectiveStatus);
+                  const isConfirming = confirmDeleteId === log.id;
+                  const isDeleting = deletingId === log.id;
+                  return (
+                    <tr key={log.id} className="group align-top transition-colors hover:bg-neutral-50/70">
+                      {columns.map((column) => (
+                        <td key={column} className="max-w-[220px] truncate px-4 py-3.5 tabular-nums text-neutral-700" title={log.contact_data[column]}>
+                          {log.contact_data[column] || "—"}
+                        </td>
+                      ))}
+                      <td className="whitespace-nowrap border-l border-neutral-200/80 px-4 py-3.5 text-xs tabular-nums text-neutral-500" suppressHydrationWarning>
+                        {formatTime(log.strike_sent_time)}
                       </td>
-                    ))}
-                    <td className="border-l border-neutral-200/80 px-4 py-3.5">
-                      <LogStatusBadge status={log.strike_status} title={log.strike_error ?? undefined} />
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3.5 text-xs tabular-nums text-neutral-500" suppressHydrationWarning>
-                      {formatTime(log.strike_sent_time)}
-                    </td>
-                    <td className="min-w-[280px] max-w-[420px] px-4 py-3.5 text-neutral-700">
-                      {log.strike_status === "error" ? (
-                        <span className="text-rose-700">{log.strike_error ?? "Ошибка"}</span>
-                      ) : (
-                        <span className="line-clamp-3 whitespace-pre-wrap">{log.strike_message ?? "—"}</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                      <td className="min-w-[260px] max-w-[400px] px-4 py-3.5 text-neutral-700">
+                        {log.strike_status === "error" ? (
+                          <span className="text-rose-700">{log.strike_error ?? "Ошибка"}</span>
+                        ) : (
+                          <span className="line-clamp-3 whitespace-pre-wrap">{log.strike_message ?? "—"}</span>
+                        )}
+                      </td>
+                      <td className="sticky right-0 z-10 whitespace-nowrap border-l border-neutral-200 bg-[#ffffff] px-4 py-3 shadow-[-4px_0_8px_-4px_rgba(16,24,40,0.06)] transition-colors group-hover:bg-neutral-50">
+                        <div className="flex min-w-[168px] items-center justify-between gap-2.5">
+                          {log.is_processing ? (
+                            <span className="inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-sky-200/80 bg-sky-50/90 px-2.5 text-[11.5px] font-medium leading-none text-sky-700">
+                              <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                              {outreachDict.monitorProcessingBadge}
+                            </span>
+                          ) : (
+                            <LogStatusBadge status={log.strike_status} title={log.strike_error ?? undefined} />
+                          )}
+
+                          {canDelete ? (
+                            isConfirming ? (
+                              <div className="flex items-center gap-1">
+                                <span className="text-[11px] font-medium text-neutral-600">
+                                  {outreachDict.monitorDeleteConfirmPrompt}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => void handleDeleteQueuedContact(log)}
+                                  className="inline-flex h-6 items-center gap-1 rounded-md bg-strike px-2 font-sans text-[11px] font-semibold text-[#ffffff] transition-colors hover:bg-[#b5022d] disabled:opacity-60"
+                                >
+                                  {isDeleting ? <Loader2 className="size-3 animate-spin" aria-hidden="true" /> : null}
+                                  {outreachDict.monitorDeleteConfirmYes}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="inline-flex h-6 items-center rounded-md border border-neutral-200 bg-[#ffffff] px-2 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-neutral-50 disabled:opacity-60"
+                                >
+                                  {outreachDict.monitorDeleteConfirmNo}
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                title={outreachDict.monitorDeleteTooltip}
+                                aria-label={outreachDict.monitorDeleteTooltip}
+                                disabled={deletingId !== null}
+                                onClick={() => setConfirmDeleteId(log.id)}
+                                className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-neutral-200/80 bg-[#ffffff] text-neutral-500 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <Trash2 className="size-3.5" aria-hidden="true" />
+                              </button>
+                            )
+                          ) : (
+                            <span
+                              title={outreachDict.monitorAlreadyProcessedTooltip}
+                              className="inline-flex size-7 shrink-0 select-none items-center justify-center text-xs text-neutral-400"
+                            >
+                              —
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -2,7 +2,7 @@ import { connection } from "next/server";
 
 import { guardModuleRoute } from "@/lib/access";
 import { deniedStatus } from "@/lib/account-context";
-import { getCampaign, listLogs } from "@/lib/outreach";
+import { getCampaign, listAllLogs } from "@/lib/outreach";
 
 function cell(value: string) {
   // Защита от CSV-инъекций в Excel/Google Sheets: формулы начинаются с = + - @.
@@ -20,7 +20,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     const campaign = await getCampaign(gate.access.userId, id);
     if (!campaign) return Response.json({ error: "Кампания не найдена." }, { status: 404 });
 
-    const logs = await listLogs(id, 5000);
+    const logs = await listAllLogs(id, 5000);
     const header = [...campaign.source_columns, "STRIKE_Status", "STRIKE_Sent_Time", "STRIKE_Message"];
     const lines = [header.map(cell).join(",")];
     for (const log of logs) {

@@ -5,12 +5,17 @@ import { after } from "next/server";
 import { effectiveActiveChannels, readActiveChannels, readTelegramType, telegramChannelLabel } from "@/lib/agent-models";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { isEvolutionInstance } from "@/lib/evolution-api";
+import {
+  filterOutreachContacts,
+  type OutreachContactStatusFilter,
+} from "@/lib/outreach/contact-search";
 import { normalizeExactTextVariants } from "@/lib/outreach/exact-text-variants";
 import { cancelCampaignQueue, enqueueAt } from "@/lib/outreach-queue";
 import { buildDuplicateCampaignPayload } from "@/lib/outreach-reactivation";
 import { validateForceActivateCampaignEdit } from "@/lib/outreach-settings-dirty";
 import { nextWindowStart, normalizeSchedule, planSendDelays, queueNeedsReplan, zonedDayStart } from "@/lib/outreach-schedule";
 import {
+  OUTREACH_MAX_ROWS,
   computeRemainingToday,
   readGoogleSheetsConfig,
   readOutreachChannel,
@@ -21,6 +26,7 @@ import {
   type OutreachCounts,
   type OutreachLog,
   type OutreachLogStatus,
+  type OutreachStatus,
 } from "@/lib/outreach-types";
 import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -89,6 +95,7 @@ export function mapLog(row: Record<string, unknown>): OutreachLog {
       row.strike_error === "processing" || row.strike_error === "scheduled" || typeof row.strike_error !== "string"
         ? null
         : row.strike_error,
+    is_processing: row.strike_error === "processing",
   };
 }
 
@@ -719,6 +726,27 @@ export async function listLogs(campaignId: string, limit = 500): Promise<Outreac
   return (data ?? []).map((row) => mapLog(row as Record<string, unknown>));
 }
 
+/** Loads all campaign logs in 1000-row pages (bypassing PostgREST's default 1000-row cap). */
+export async function listAllLogs(campaignId: string, maxRows = OUTREACH_MAX_ROWS): Promise<OutreachLog[]> {
+  const supabase = createSupabaseAdminClient();
+  const pageSize = 1000;
+  const collected: OutreachLog[] = [];
+  for (let offset = 0; offset < maxRows; offset += pageSize) {
+    const end = Math.min(offset + pageSize - 1, maxRows - 1);
+    const { data, error } = await supabase
+      .from("outreach_logs")
+      .select("id, row_index, contact_data, strike_status, strike_sent_time, strike_message, strike_error")
+      .eq("campaign_id", campaignId)
+      .order("row_index", { ascending: true })
+      .range(offset, end);
+    if (error) throw new Error(error.message);
+    const rows = (data ?? []).map((row) => mapLog(row as Record<string, unknown>));
+    collected.push(...rows);
+    if (rows.length < end - offset + 1) break;
+  }
+  return collected;
+}
+
 async function nextDispatchAt(campaignId: string) {
   const supabase = createSupabaseAdminClient();
   const { data, error } = await supabase
@@ -764,14 +792,18 @@ function triggerBackgroundHeal(campaign: OutreachCampaign) {
 export async function loadCampaignState(
   userId: string,
   id: string,
-  options?: { logsLimit?: number },
+  options?: { logsLimit?: number; query?: string; statusFilter?: OutreachContactStatusFilter },
 ) {
   const campaign = await getCampaign(userId, id);
   if (!campaign) return null;
   if (campaign.status === "active") triggerBackgroundHeal(campaign);
   const logsLimit = options?.logsLimit ?? 500;
-  const [logs, counts, sentToday, nextDispatch] = await Promise.all([
-    listLogs(id, logsLimit),
+  const query = options?.query?.trim() ?? "";
+  const statusFilter: OutreachContactStatusFilter = options?.statusFilter ?? "all";
+  const hasFilter = query.length > 0 || statusFilter !== "all";
+
+  const [rawLogs, counts, sentToday, nextDispatch] = await Promise.all([
+    hasFilter ? listAllLogs(id) : listLogs(id, logsLimit),
     countLogs([id]),
     countSentToday([campaign]),
     nextDispatchAt(id),
@@ -786,10 +818,14 @@ export async function loadCampaignState(
     daily_limit: campaign.daily_limit,
     remaining_today: remainingToday,
   };
+  const filteredLogs = hasFilter ? filterOutreachContacts(rawLogs, query, statusFilter) : rawLogs;
+  const matchedCount = hasFilter ? filteredLogs.length : base.total;
+  const logs = hasFilter ? filteredLogs.slice(0, logsLimit) : filteredLogs;
   return {
     campaign,
     logs,
-    logsComplete: logsLimit >= 500 || logs.length >= base.total,
+    matchedCount,
+    logsComplete: hasFilter ? filteredLogs.length <= logsLimit : logs.length >= base.total,
     nextDispatchAt: nextDispatch,
     counts: {
       ...base,
@@ -797,6 +833,134 @@ export async function loadCampaignState(
       daily_limit: campaign.daily_limit,
       remaining_today: remainingToday,
     },
+  };
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type DeleteQueuedContactResult =
+  | {
+      ok: true;
+      deletedId: string;
+      campaignStatus: OutreachStatus;
+      counts: OutreachCounts;
+      nextDispatchAt: string | null;
+    }
+  | {
+      ok: false;
+      status: 404 | 409;
+      code: "campaign_not_found" | "contact_not_found" | "contact_already_processed";
+      error: string;
+      currentStatus?: string;
+    };
+
+/**
+ * Atomically deletes a single contact from `outreach_logs` strictly while it is unprocessed in queue
+ * (`strike_status = 'queued'` AND not actively claimed by the worker via `strike_error = 'processing'`).
+ * Recomputes KPI counts and keeps active campaign queue/status consistent if the last queued contact was removed.
+ */
+export async function deleteQueuedOutreachContact(
+  userId: string,
+  campaignId: string,
+  contactId: string,
+): Promise<DeleteQueuedContactResult> {
+  const campaign = await getCampaign(userId, campaignId);
+  if (!campaign) {
+    return { ok: false, status: 404, code: "campaign_not_found", error: "Кампания не найдена." };
+  }
+  if (!UUID_RE.test(contactId)) {
+    return { ok: false, status: 404, code: "contact_not_found", error: "Контакт не найден." };
+  }
+
+  const supabase = createSupabaseAdminClient();
+  const { data: deleted, error: deleteError } = await supabase
+    .from("outreach_logs")
+    .delete()
+    .eq("id", contactId)
+    .eq("campaign_id", campaignId)
+    .eq("strike_status", "queued")
+    .or("strike_error.is.null,strike_error.neq.processing")
+    .select("id");
+  if (deleteError) throw new Error(deleteError.message);
+
+  if (!deleted || deleted.length === 0) {
+    const { data: existing, error: existingError } = await supabase
+      .from("outreach_logs")
+      .select("id, strike_status, strike_error")
+      .eq("id", contactId)
+      .eq("campaign_id", campaignId)
+      .maybeSingle();
+    if (existingError) throw new Error(existingError.message);
+    if (!existing) {
+      return { ok: false, status: 404, code: "contact_not_found", error: "Контакт не найден." };
+    }
+    return {
+      ok: false,
+      status: 409,
+      code: "contact_already_processed",
+      error: "Контакт уже обработан или отправляется — удалить нельзя.",
+      currentStatus:
+        existing.strike_error === "processing" ? "processing" : String(existing.strike_status ?? ""),
+    };
+  }
+
+  const [countsMap, sentTodayMap] = await Promise.all([
+    countLogs([campaignId]),
+    countSentToday([campaign]),
+  ]);
+  const sentTodayCount = sentTodayMap.get(campaignId) ?? 0;
+  const remainingToday = computeRemainingToday(campaign.daily_limit, sentTodayCount);
+  const base = countsMap.get(campaignId) ?? {
+    total: 0,
+    sent: 0,
+    failed: 0,
+    sent_today: 0,
+    daily_limit: campaign.daily_limit,
+    remaining_today: remainingToday,
+  };
+
+  let nextCampaignStatus: OutreachStatus = campaign.status;
+  if (campaign.status === "active") {
+    const countQueuedMarker = async (marker: "scheduled" | "processing" | null) => {
+      const q = supabase
+        .from("outreach_logs")
+        .select("id", { count: "exact", head: true })
+        .eq("campaign_id", campaignId)
+        .eq("strike_status", "queued");
+      const { count, error } = await (marker ? q.eq("strike_error", marker) : q.is("strike_error", null));
+      if (error) throw new Error(error.message);
+      return count ?? 0;
+    };
+    const [scheduledLeft, waitingLeft, processingLeft] = await Promise.all([
+      countQueuedMarker("scheduled"),
+      countQueuedMarker(null),
+      countQueuedMarker("processing"),
+    ]);
+    if (scheduledLeft === 0 && waitingLeft === 0 && processingLeft === 0) {
+      nextCampaignStatus = base.sent + base.failed > 0 ? "completed" : "draft";
+      await supabase
+        .from("outreach_campaigns")
+        .update({ status: nextCampaignStatus, updated_at: new Date().toISOString() })
+        .eq("id", campaignId)
+        .eq("user_id", userId);
+      await cancelOutreachCampaignPlan(campaignId);
+    } else if (scheduledLeft === 0 && processingLeft === 0 && waitingLeft > 0) {
+      await scheduleOpenBatch(campaignId);
+    }
+  }
+
+  const nextDispatch = await nextDispatchAt(campaignId);
+  return {
+    ok: true,
+    deletedId: contactId,
+    campaignStatus: nextCampaignStatus,
+    counts: {
+      ...base,
+      sent_today: sentTodayCount,
+      daily_limit: campaign.daily_limit,
+      remaining_today: remainingToday,
+    },
+    nextDispatchAt: nextDispatch,
   };
 }
 

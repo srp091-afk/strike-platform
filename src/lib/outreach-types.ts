@@ -219,6 +219,8 @@ export type OutreachLog = {
   strike_sent_time: string | null;
   strike_message: string | null;
   strike_error: string | null;
+  /** True when the worker has claimed the queued row and is actively sending it. */
+  is_processing?: boolean;
 };
 
 /**

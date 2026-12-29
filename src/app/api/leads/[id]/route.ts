@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { guardModuleRoute } from "@/lib/access";
 import { deniedStatus } from "@/lib/account-context";
 import { loadCampaignState, updateCampaignForceActivateAgent } from "@/lib/outreach";
+import { parseOutreachStatusFilter } from "@/lib/outreach/contact-search";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   await connection();
@@ -13,7 +14,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const { id } = await params;
     const url = new URL(request.url);
     const logsLimit = url.searchParams.get("logs") === "sample" ? 5 : 500;
-    const state = await loadCampaignState(gate.access.userId, id, { logsLimit });
+    const query = url.searchParams.get("q") ?? "";
+    const statusFilter = parseOutreachStatusFilter(url.searchParams.get("status"));
+    const state = await loadCampaignState(gate.access.userId, id, { logsLimit, query, statusFilter });
     if (!state) return Response.json({ error: "Кампания не найдена." }, { status: 404 });
     return Response.json(state, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

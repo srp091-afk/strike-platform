@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toaster";
 import { useI18n } from "@/lib/i18n/locale-provider";
+import type { OutreachContactStatusFilter } from "@/lib/outreach/contact-search";
 import { normalizeExactTextVariants } from "@/lib/outreach/exact-text-variants";
 import {
   applySavedSnapshotToCampaign,
@@ -21,12 +22,19 @@ import {
   toCampaignSettingsPayload,
   type OutreachSettingsSnapshot,
 } from "@/lib/outreach-settings-dirty";
-import type { OutreachAgentOption, OutreachCampaign, OutreachCounts, OutreachLog } from "@/lib/outreach-types";
+import type {
+  OutreachAgentOption,
+  OutreachCampaign,
+  OutreachCounts,
+  OutreachLog,
+  OutreachStatus,
+} from "@/lib/outreach-types";
 import { jsonFetcher } from "@/lib/swr";
 
 export type CampaignState = {
   campaign: OutreachCampaign;
   logs: OutreachLog[];
+  matchedCount?: number;
   logsComplete?: boolean;
   counts: OutreachCounts;
   nextDispatchAt?: string | null;
@@ -49,8 +57,32 @@ export function OutreachWorkspace({ initial, agents }: { initial: CampaignState;
   const { dict } = useI18n();
   const id = initial.campaign.id;
   const [tab, setTab] = useState<WorkspaceTab>("settings");
+  const [monitorQuery, setMonitorQuery] = useState("");
+  const [debouncedMonitorQuery, setDebouncedMonitorQuery] = useState("");
+  const [monitorStatusFilter, setMonitorStatusFilter] = useState<OutreachContactStatusFilter>("all");
   const pageVisible = usePageVisible();
-  const swrKey = tab === "monitoring" ? `/api/leads/${id}` : `/api/leads/${id}?logs=sample`;
+
+  useEffect(() => {
+    const handle = setTimeout(() => setDebouncedMonitorQuery(monitorQuery), 250);
+    return () => clearTimeout(handle);
+  }, [monitorQuery]);
+
+  const [lastKnownTotal, setLastKnownTotal] = useState(initial.counts.total);
+  const effectiveFilterQuery = debouncedMonitorQuery.trim();
+  const hasMonitorFilter = effectiveFilterQuery.length > 0 || monitorStatusFilter !== "all";
+  const needsServerFilter = lastKnownTotal > 500;
+  const serverFiltered = tab === "monitoring" && needsServerFilter && hasMonitorFilter;
+
+  const swrKey = (() => {
+    if (tab !== "monitoring") return `/api/leads/${id}?logs=sample`;
+    if (serverFiltered) {
+      const params = new URLSearchParams();
+      if (effectiveFilterQuery) params.set("q", effectiveFilterQuery);
+      if (monitorStatusFilter !== "all") params.set("status", monitorStatusFilter);
+      return `/api/leads/${id}?${params.toString()}`;
+    }
+    return `/api/leads/${id}`;
+  })();
 
   // Поллинг работает только на вкладке «Мониторинг» при активной кампании и видимой вкладке браузера.
   const { data, isValidating, mutate } = useSWR<CampaignState>(swrKey, jsonFetcher, {
@@ -62,7 +94,36 @@ export function OutreachWorkspace({ initial, agents }: { initial: CampaignState;
       tab === "monitoring" && pageVisible && latest?.campaign.status === "active" ? 5000 : 0,
   });
   const state = data ?? initial;
-  const logsLoading = tab === "monitoring" && state.logsComplete === false && isValidating;
+  if (state.counts.total !== lastKnownTotal && state.counts.total > lastKnownTotal) {
+    setLastKnownTotal(state.counts.total);
+  }
+  const logsLoading = tab === "monitoring" && isValidating && (state.logsComplete === false || serverFiltered);
+
+  function handleContactDeleted(payload: {
+    contactId: string;
+    counts: OutreachCounts;
+    campaignStatus: OutreachStatus;
+    nextDispatchAt: string | null;
+  }) {
+    setLastKnownTotal(payload.counts.total);
+    void mutate(
+      (prev) =>
+        prev
+          ? {
+              ...prev,
+              campaign: { ...prev.campaign, status: payload.campaignStatus },
+              logs: prev.logs.filter((row) => row.id !== payload.contactId),
+              matchedCount:
+                typeof prev.matchedCount === "number"
+                  ? Math.max(0, prev.matchedCount - 1)
+                  : undefined,
+              counts: payload.counts,
+              nextDispatchAt: payload.nextDispatchAt,
+            }
+          : prev,
+      { revalidate: true },
+    );
+  }
 
   const effectiveTimeZone = useEffectiveTimeZone(state.campaign.timezone, state.campaign.timezone_is_default);
   useAdoptDefaultTimeZone(
@@ -247,6 +308,13 @@ export function OutreachWorkspace({ initial, agents }: { initial: CampaignState;
               logsLoading={logsLoading}
               counts={state.counts}
               nextDispatchAt={state.nextDispatchAt}
+              searchQuery={monitorQuery}
+              onSearchQueryChange={setMonitorQuery}
+              statusFilter={monitorStatusFilter}
+              onStatusFilterChange={setMonitorStatusFilter}
+              serverFiltered={serverFiltered}
+              matchedCount={state.matchedCount}
+              onContactDeleted={handleContactDeleted}
               onChanged={() => void mutate()}
             />
           </TabsContent>
