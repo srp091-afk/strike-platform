@@ -22,7 +22,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CreativeThumb } from "@/components/leads/meta-ads/creative-thumb";
 import { MetaAdsCopyVariantsEditor } from "@/components/leads/meta-ads/meta-ads-copy-variants-editor";
 import { MetaAdsLeadFormBuilder } from "@/components/leads/meta-ads/meta-ads-lead-form-builder";
-import { Button } from "@/components/ui/button";
+import {
+  META_BTN_PRIMARY_MD,
+  META_BTN_PRIMARY_SM,
+  META_BTN_SECONDARY_MD,
+  META_BTN_SECONDARY_SM,
+  META_CALLOUT_CLASS,
+  META_CARD_CLASS,
+  META_INPUT_CLASS,
+  META_LABEL_CLASS,
+} from "@/components/leads/meta-ads/meta-ads-ui";
 import { toast } from "@/components/ui/toaster";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import type {
@@ -54,9 +63,6 @@ type SourcesResponse = {
   sites: MetaAdSourceSite[];
   defaultPrivacyPolicyUrl: string;
 };
-
-const fieldClass =
-  "h-10 w-full rounded-xl border border-gray-200 bg-[#ffffff] px-3 text-[13.5px] text-gray-900 outline-none placeholder:text-gray-400 hover:border-gray-300 focus:border-strike";
 
 export function MetaAdsCampaignWizard({
   connection,
@@ -526,28 +532,28 @@ export function MetaAdsCampaignWizard({
   const isPublishedReady = publishedCampaign?.status === "paused_ready";
 
   return (
-    <section className="rounded-2xl border border-gray-200 bg-[#ffffff] p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200/80 pb-4">
+    <section className={cn(META_CARD_CLASS, "p-5 font-sans sm:p-6")}>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 pb-4">
         <div className="flex items-center gap-2.5">
-          <span className="grid size-9 place-items-center rounded-xl border border-gray-200 bg-neutral-50 text-gray-800">
+          <span className="grid size-9 place-items-center rounded-xl bg-neutral-100 text-neutral-900">
             <Sparkles className="size-4" aria-hidden="true" />
           </span>
-          <h2 className="font-sans text-[18px] font-semibold tracking-[-0.01em] text-gray-900">
+          <h2 className="font-sans text-lg font-semibold tracking-tight text-neutral-900">
             {isEditing ? dict.leadsMetaAds.editWizardTitle : w.title}
           </h2>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex h-8 items-center gap-1 rounded-lg border border-gray-200 bg-[#ffffff] px-2.5 text-xs font-medium text-gray-600 hover:bg-neutral-50 hover:text-gray-900"
+          className={META_BTN_SECONDARY_SM}
         >
-          <X className="size-3.5" />
+          <X className="size-3.5 text-neutral-500" aria-hidden="true" />
           <span>{w.close}</span>
         </button>
       </div>
 
-      {/* Step indicator */}
-      <div className="mt-4 flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+      {/* Segmented step indicator */}
+      <div className="mt-4 flex items-center gap-1 overflow-x-auto rounded-xl bg-neutral-100/80 p-1 scrollbar-none">
         {stepsMeta.map((s) => {
           const active = step === s.id;
           const done = step > s.id;
@@ -558,15 +564,26 @@ export function MetaAdsCampaignWizard({
               disabled={publishing || isPublishedReady || s.id > step}
               onClick={() => setStep(s.id)}
               className={cn(
-                "inline-flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+                "inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-1.5 font-sans text-xs transition-all",
                 active
-                  ? "border-gray-900 bg-gray-900 text-[#ffffff]"
+                  ? "bg-[#ffffff] font-semibold text-neutral-900 shadow-xs"
                   : done
-                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                    : "border-gray-200 bg-neutral-50 text-gray-500",
+                    ? "font-medium text-neutral-700 hover:text-neutral-900"
+                    : "font-medium text-neutral-400",
               )}
             >
-              <span className="font-semibold tabular-nums">{done ? "✓" : s.id}</span>
+              <span
+                className={cn(
+                  "inline-flex size-4 items-center justify-center rounded-full text-[10px] font-semibold tabular-nums",
+                  active
+                    ? "bg-neutral-900 text-[#ffffff]"
+                    : done
+                      ? "bg-neutral-200 text-neutral-700"
+                      : "bg-neutral-200/70 text-neutral-400",
+                )}
+              >
+                {done ? <Check className="size-2.5" strokeWidth={3} aria-hidden="true" /> : s.id}
+              </span>
               <span>{s.label}</span>
             </button>
           );
@@ -574,20 +591,17 @@ export function MetaAdsCampaignWizard({
       </div>
 
       {loadingSources ? (
-        <div className="flex items-center justify-center py-14 text-sm text-gray-500">
-          <Loader2 className="mr-2 size-4 animate-spin" />
+        <div className="flex items-center justify-center py-14 font-sans text-sm text-neutral-500">
+          <Loader2 className="mr-2 size-4 animate-spin text-neutral-400" aria-hidden="true" />
           {dict.leadsMetaAds.loadingAssets}
         </div>
       ) : projects.length === 0 ? (
-        <div className="mt-6 rounded-2xl border border-dashed border-gray-200 bg-neutral-50/60 px-6 py-12 text-center">
-          <p className="text-[16px] font-semibold text-gray-900">{w.noProjectsTitle}</p>
-          <p className="mx-auto mt-1.5 max-w-md text-[13px] text-gray-500">{w.noProjectsDesc}</p>
-          <Link
-            href="/ads/new"
-            className="mt-5 inline-flex h-10 items-center gap-1.5 rounded-xl border border-strike bg-strike px-5 text-[13px] font-semibold text-[#ffffff] hover:border-[#b5022d] hover:bg-[#b5022d]"
-          >
+        <div className="mt-6 rounded-2xl border border-dashed border-neutral-200 bg-neutral-50/60 px-6 py-12 text-center">
+          <p className="font-sans text-sm font-semibold text-neutral-900">{w.noProjectsTitle}</p>
+          <p className="mx-auto mt-1.5 max-w-md font-sans text-xs leading-5 text-neutral-500">{w.noProjectsDesc}</p>
+          <Link href="/ads/new" className={cn(META_BTN_PRIMARY_MD, "mt-5")}>
             <span>{w.noProjectsCta}</span>
-            <ArrowUpRight className="size-4" />
+            <ArrowUpRight className="size-4" aria-hidden="true" />
           </Link>
         </div>
       ) : (
@@ -596,7 +610,7 @@ export function MetaAdsCampaignWizard({
           {step === 1 ? (
             <div className="space-y-5">
               <div>
-                <label className="mb-1.5 block text-[13px] font-semibold text-gray-900">
+                <label className={META_LABEL_CLASS}>
                   {w.projectLabel}
                 </label>
                 <select
@@ -605,7 +619,7 @@ export function MetaAdsCampaignWizard({
                     const next = projects.find((p) => p.id === e.target.value);
                     if (next) applyProjectDefaults(next, defaultPrivacyUrl);
                   }}
-                  className={fieldClass}
+                  className={META_INPUT_CLASS}
                 >
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -617,8 +631,9 @@ export function MetaAdsCampaignWizard({
 
               {selectedProject ? (
                 <div>
-                  <label className="mb-2 block text-[13px] font-semibold text-gray-900">
-                    {w.creativesLabel} ({selectedCreativeIds.length}/5)
+                  <label className={cn(META_LABEL_CLASS, "mb-2")}>
+                    {w.creativesLabel}{" "}
+                    <span className="tabular-nums text-neutral-500">({selectedCreativeIds.length}/5)</span>
                   </label>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
                     {selectedProject.creatives.map((cr) => {
@@ -631,24 +646,24 @@ export function MetaAdsCampaignWizard({
                           className={cn(
                             "group relative overflow-hidden rounded-xl border p-1.5 text-left transition-all",
                             picked
-                              ? "border-gray-900 bg-neutral-100 ring-1 ring-gray-900"
-                              : "border-gray-200 bg-[#ffffff] hover:border-gray-300",
+                              ? "border-neutral-900 bg-neutral-100 ring-1 ring-neutral-900"
+                              : "border-neutral-200 bg-[#ffffff] hover:border-neutral-300",
                           )}
                         >
                           <div className="relative aspect-[4/5] w-full overflow-hidden rounded-lg bg-neutral-100">
                             <CreativeThumb creative={cr} />
-                            <span className="absolute top-1.5 left-1.5 z-10 rounded-md bg-[#000000]/70 px-1.5 py-0.5 text-[10px] font-semibold text-[#ffffff]">
+                            <span className="absolute top-1.5 left-1.5 z-10 rounded-md bg-[#000000]/70 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#ffffff]">
                               {cr.aspectRatio}
                             </span>
                             <span
                               className={cn(
                                 "absolute top-1.5 right-1.5 z-10 grid size-5 place-items-center rounded-full border",
                                 picked
-                                  ? "border-gray-900 bg-gray-900 text-[#ffffff]"
-                                  : "border-gray-300 bg-[#ffffff]/90 text-transparent",
+                                  ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                                  : "border-neutral-300 bg-[#ffffff]/90 text-transparent",
                               )}
                             >
-                              <Check className="size-3" strokeWidth={3} />
+                              <Check className="size-3" strokeWidth={3} aria-hidden="true" />
                             </span>
                           </div>
                         </button>
@@ -665,7 +680,9 @@ export function MetaAdsCampaignWizard({
           {/* STEP 2 */}
           {step === 2 ? (
             <div className="space-y-5">
-              <p className="text-[14px] font-semibold text-gray-900">{w.destTitle}</p>
+              <p className="font-sans text-sm font-semibold tracking-tight text-neutral-900">
+                {w.destTitle}
+              </p>
               <div className="grid gap-3 md:grid-cols-2">
                 <button
                   type="button"
@@ -673,20 +690,20 @@ export function MetaAdsCampaignWizard({
                   className={cn(
                     "flex flex-col items-start rounded-2xl border p-4 text-left transition-all",
                     destinationType === "lead_form"
-                      ? "border-gray-900 bg-neutral-50 ring-1 ring-gray-900"
-                      : "border-gray-200 bg-[#ffffff] hover:border-gray-300",
+                      ? "border-neutral-900 bg-neutral-50 ring-1 ring-neutral-900"
+                      : "border-neutral-200 bg-[#ffffff] hover:border-neutral-300",
                   )}
                 >
                   <div className="flex w-full items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-2 text-[14px] font-semibold text-gray-900">
-                      <FileText className="size-4 text-gray-700" />
+                    <span className="inline-flex items-center gap-2 font-sans text-sm font-semibold text-neutral-900">
+                      <FileText className="size-4 text-neutral-700" strokeWidth={1.8} aria-hidden="true" />
                       {w.destLeadFormTitle}
                     </span>
-                    <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">
+                    <span className="rounded-full border border-neutral-200 bg-neutral-100 px-2.5 py-0.5 font-sans text-[11px] font-medium text-neutral-700">
                       {w.destLeadFormBadge}
                     </span>
                   </div>
-                  <p className="mt-1.5 text-xs leading-5 text-gray-500">{w.destLeadFormDesc}</p>
+                  <p className="mt-1.5 font-sans text-xs leading-5 text-neutral-500">{w.destLeadFormDesc}</p>
                 </button>
 
                 <button
@@ -695,15 +712,15 @@ export function MetaAdsCampaignWizard({
                   className={cn(
                     "flex flex-col items-start rounded-2xl border p-4 text-left transition-all",
                     destinationType === "website"
-                      ? "border-gray-900 bg-neutral-50 ring-1 ring-gray-900"
-                      : "border-gray-200 bg-[#ffffff] hover:border-gray-300",
+                      ? "border-neutral-900 bg-neutral-50 ring-1 ring-neutral-900"
+                      : "border-neutral-200 bg-[#ffffff] hover:border-neutral-300",
                   )}
                 >
-                  <span className="inline-flex items-center gap-2 text-[14px] font-semibold text-gray-900">
-                    <Globe className="size-4 text-gray-700" />
+                  <span className="inline-flex items-center gap-2 font-sans text-sm font-semibold text-neutral-900">
+                    <Globe className="size-4 text-neutral-700" strokeWidth={1.8} aria-hidden="true" />
                     {w.destWebsiteTitle}
                   </span>
-                  <p className="mt-1.5 text-xs leading-5 text-gray-500">{w.destWebsiteDesc}</p>
+                  <p className="mt-1.5 font-sans text-xs leading-5 text-neutral-500">{w.destWebsiteDesc}</p>
                 </button>
               </div>
 
@@ -717,9 +734,9 @@ export function MetaAdsCampaignWizard({
                   defaultPrivacyPolicyUrl={defaultPrivacyUrl}
                 />
               ) : (
-                <div className="space-y-4 rounded-2xl border border-gray-200 bg-neutral-50/60 p-4">
+                <div className="space-y-4 rounded-2xl border border-neutral-200 bg-neutral-50/60 p-4 sm:p-5">
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-gray-700">
+                    <label className={META_LABEL_CLASS}>
                       {w.siteSelectLabel}
                     </label>
                     <select
@@ -733,7 +750,7 @@ export function MetaAdsCampaignWizard({
                           setPixelId(site.pixelId ?? connection.selectedPixelId ?? "");
                         }
                       }}
-                      className={fieldClass}
+                      className={META_INPUT_CLASS}
                     >
                       <option value="">{w.siteManualOption}</option>
                       {sites.map((s) => (
@@ -744,7 +761,7 @@ export function MetaAdsCampaignWizard({
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-gray-700">
+                    <label className={META_LABEL_CLASS}>
                       {w.websiteUrlLabel}
                     </label>
                     <input
@@ -752,17 +769,17 @@ export function MetaAdsCampaignWizard({
                       value={websiteUrl}
                       onChange={(e) => setWebsiteUrl(e.target.value)}
                       placeholder={w.websiteUrlPlaceholder}
-                      className={fieldClass}
+                      className={META_INPUT_CLASS}
                     />
                   </div>
                   {selectedSite?.pixelId ? (
-                    <p className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700">
-                      <CheckCircle2 className="size-3.5" />
+                    <p className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-[#ffffff] px-3 py-1 font-sans text-xs font-medium text-neutral-700">
+                      <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
                       {w.pixelDetectedNote.replace("{pixel}", selectedSite.pixelId)}
                     </p>
                   ) : (
                     <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-gray-700">
+                      <label className={META_LABEL_CLASS}>
                         {w.pixelManualLabel}
                       </label>
                       <input
@@ -770,7 +787,7 @@ export function MetaAdsCampaignWizard({
                         value={pixelId}
                         onChange={(e) => setPixelId(e.target.value.replace(/\D/g, ""))}
                         placeholder="123456789012345"
-                        className={fieldClass}
+                        className={cn(META_INPUT_CLASS, "tabular-nums")}
                       />
                     </div>
                   )}
@@ -783,11 +800,11 @@ export function MetaAdsCampaignWizard({
           {step === 3 ? (
             <div className="space-y-5">
               <div className="relative">
-                <label className="mb-1.5 block text-[13px] font-semibold text-gray-900">
+                <label className={META_LABEL_CLASS}>
                   {w.geoSearchLabel}
                 </label>
                 <div className="relative">
-                  <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-gray-400" />
+                  <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-neutral-400" aria-hidden="true" />
                   <input
                     type="text"
                     value={geoQuery}
@@ -797,27 +814,27 @@ export function MetaAdsCampaignWizard({
                       if (nextVal.trim().length < 2) setGeoResults([]);
                     }}
                     placeholder={w.geoSearchPlaceholder}
-                    className={cn(fieldClass, "pl-9")}
+                    className={cn(META_INPUT_CLASS, "pl-10")}
                   />
                 </div>
                 {geoSearching ? (
-                  <p className="mt-1.5 text-xs text-gray-500">{w.geoSearching}</p>
+                  <p className="mt-1.5 font-sans text-xs text-neutral-500">{w.geoSearching}</p>
                 ) : null}
                 {geoResults.length > 0 ? (
-                  <div className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border border-gray-200 bg-[#ffffff] py-1 shadow-lg">
+                  <div className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border border-neutral-200 bg-[#ffffff] py-1 shadow-lg">
                     {geoResults.map((loc) => (
                       <button
                         key={`${loc.type}-${loc.key}`}
                         type="button"
                         onClick={() => addLocation(loc)}
-                        className="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-neutral-50"
+                        className="flex w-full items-center justify-between px-3.5 py-2 text-left font-sans text-xs transition-colors hover:bg-neutral-50"
                       >
-                        <span className="font-medium text-gray-900">
+                        <span className="font-medium text-neutral-900">
                           {loc.name}
                           {loc.region ? `, ${loc.region}` : ""}
                           {loc.country_name ? ` (${loc.country_name})` : ""}
                         </span>
-                        <span className="rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] uppercase text-gray-500">
+                        <span className="rounded-md bg-neutral-100 px-1.5 py-0.5 text-[10px] uppercase text-neutral-500">
                           {loc.type}
                         </span>
                       </button>
@@ -831,15 +848,15 @@ export function MetaAdsCampaignWizard({
                   {locations.map((loc) => (
                     <div
                       key={`${loc.type}-${loc.key}`}
-                      className="inline-flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-neutral-50 px-3 py-1.5 text-xs text-gray-800"
+                      className="inline-flex flex-wrap items-center gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-1.5 font-sans text-xs text-neutral-800"
                     >
-                      <MapPin className="size-3.5 text-gray-500" />
+                      <MapPin className="size-3.5 text-neutral-500" aria-hidden="true" />
                       <span className="font-medium">{loc.name}</span>
                       {loc.type === "city" ? (
                         <select
                           value={loc.radius ?? 25}
                           onChange={(e) => updateCityRadius(loc.key, Number(e.target.value))}
-                          className="rounded-md border border-gray-200 bg-[#ffffff] px-1.5 py-0.5 text-[11px] text-gray-700"
+                          className="rounded-md border border-neutral-200 bg-[#ffffff] px-1.5 py-0.5 text-[11px] tabular-nums text-neutral-700"
                         >
                           {[25, 35, 50, 80].map((km) => (
                             <option key={km} value={km}>
@@ -851,9 +868,9 @@ export function MetaAdsCampaignWizard({
                       <button
                         type="button"
                         onClick={() => setLocations((prev) => prev.filter((item) => !(item.key === loc.key && item.type === loc.type)))}
-                        className="text-gray-400 hover:text-rose-600"
+                        className="text-neutral-400 transition-colors hover:text-rose-600"
                       >
-                        <X className="size-3.5" />
+                        <X className="size-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   ))}
@@ -862,7 +879,7 @@ export function MetaAdsCampaignWizard({
 
               <div className="grid gap-4 sm:grid-cols-3">
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-gray-700">
+                  <label className={META_LABEL_CLASS}>
                     {w.ageLabel} (min)
                   </label>
                   <input
@@ -872,11 +889,11 @@ export function MetaAdsCampaignWizard({
                     disabled={specialCategory}
                     value={specialCategory ? 18 : ageMin}
                     onChange={(e) => setAgeMin(Math.max(18, Math.min(65, Number(e.target.value) || 18)))}
-                    className={fieldClass}
+                    className={cn(META_INPUT_CLASS, "tabular-nums")}
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-gray-700">
+                  <label className={META_LABEL_CLASS}>
                     {w.ageLabel} (max)
                   </label>
                   <input
@@ -886,18 +903,18 @@ export function MetaAdsCampaignWizard({
                     disabled={specialCategory}
                     value={specialCategory ? 65 : ageMax}
                     onChange={(e) => setAgeMax(Math.max(18, Math.min(65, Number(e.target.value) || 65)))}
-                    className={fieldClass}
+                    className={cn(META_INPUT_CLASS, "tabular-nums")}
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-gray-700">
+                  <label className={META_LABEL_CLASS}>
                     {w.genderLabel}
                   </label>
                   <select
                     disabled={specialCategory}
                     value={specialCategory ? "all" : gender}
                     onChange={(e) => setGender(e.target.value as "all" | "female" | "male")}
-                    className={fieldClass}
+                    className={META_INPUT_CLASS}
                   >
                     <option value="all">{w.genderAll}</option>
                     <option value="female">{w.genderFemale}</option>
@@ -906,22 +923,22 @@ export function MetaAdsCampaignWizard({
                 </div>
               </div>
 
-              <label className="flex items-start gap-2.5 rounded-xl border border-gray-200 bg-neutral-50/60 p-3.5 text-xs">
+              <label className="flex items-start gap-3 rounded-xl border border-neutral-200 bg-neutral-50/70 p-4 font-sans text-xs">
                 <input
                   type="checkbox"
                   checked={specialCategory}
                   onChange={(e) => setSpecialCategory(e.target.checked)}
-                  className="mt-0.5 size-4"
+                  className="mt-0.5 size-4 accent-neutral-900"
                 />
                 <span>
-                  <span className="block font-semibold text-gray-900">{w.specialCategoryLabel}</span>
-                  <span className="mt-0.5 block text-gray-500">{w.specialCategoryHint}</span>
+                  <span className="block font-medium text-neutral-900">{w.specialCategoryLabel}</span>
+                  <span className="mt-0.5 block leading-5 text-neutral-500">{w.specialCategoryHint}</span>
                 </span>
               </label>
 
               {needsEuDsa ? (
                 <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5">
-                  <label className="mb-1.5 block text-xs font-semibold text-amber-900">
+                  <label className="mb-1.5 block font-sans text-xs font-medium text-amber-900">
                     {w.euDsaLabel}
                   </label>
                   <input
@@ -929,9 +946,9 @@ export function MetaAdsCampaignWizard({
                     value={dsaCompany}
                     onChange={(e) => setDsaCompany(e.target.value)}
                     placeholder={w.euDsaPlaceholder}
-                    className={fieldClass}
+                    className={META_INPUT_CLASS}
                   />
-                  <p className="mt-1 text-[11.5px] text-amber-800">{w.euDsaHint}</p>
+                  <p className="mt-1.5 font-sans text-xs text-amber-800">{w.euDsaHint}</p>
                 </div>
               ) : null}
             </div>
@@ -942,18 +959,18 @@ export function MetaAdsCampaignWizard({
             <div className="space-y-5">
               <div className="grid gap-4 md:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block text-[13px] font-semibold text-gray-900">
+                  <label className={META_LABEL_CLASS}>
                     {w.campaignNameLabel}
                   </label>
                   <input
                     type="text"
                     value={campaignName}
                     onChange={(e) => setCampaignName(e.target.value)}
-                    className={fieldClass}
+                    className={META_INPUT_CLASS}
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-[13px] font-semibold text-gray-900">
+                  <label className={META_LABEL_CLASS}>
                     {w.dailyBudgetLabel.replace("{currency}", connection.selectedCurrency)}
                   </label>
                   <input
@@ -962,16 +979,18 @@ export function MetaAdsCampaignWizard({
                     step={isZeroDecimalCurrency(connection.selectedCurrency) ? 100 : 1}
                     value={dailyBudget}
                     onChange={(e) => setDailyBudget(e.target.value)}
-                    className={fieldClass}
+                    className={cn(META_INPUT_CLASS, "tabular-nums")}
                   />
-                  <p className="mt-1 text-xs text-gray-500">
+                  <p className="mt-1.5 font-sans text-xs tabular-nums text-neutral-500">
                     {w.weeklyEstimate.replace("{amount}", weeklyEstimateFormatted)}
                   </p>
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-gray-200 bg-neutral-50/70 p-4">
-                <p className="text-[13px] font-semibold text-gray-900">{w.summaryTitle}</p>
+              <div className="rounded-2xl border border-neutral-200 bg-neutral-50/70 p-4 sm:p-5">
+                <p className="font-sans text-sm font-semibold tracking-tight text-neutral-900">
+                  {w.summaryTitle}
+                </p>
                 {selectedProject ? (
                   <div className="mt-3 flex flex-wrap gap-2">
                     {selectedProject.creatives
@@ -980,7 +999,7 @@ export function MetaAdsCampaignWizard({
                         <div
                           key={cr.id}
                           className={cn(
-                            "relative h-24 shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-neutral-100",
+                            "relative h-24 shrink-0 overflow-hidden rounded-lg border border-neutral-200 bg-neutral-100",
                             cr.aspectRatio === "9:16" ? "aspect-[9/16]" : "aspect-[4/5]",
                           )}
                         >
@@ -989,10 +1008,12 @@ export function MetaAdsCampaignWizard({
                       ))}
                   </div>
                 ) : null}
-                <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
+                <dl className="mt-4 grid gap-3 border-t border-neutral-200/70 pt-4 font-sans text-xs sm:grid-cols-2">
                   <div>
-                    <dt className="text-gray-500">{w.summaryProject}</dt>
-                    <dd className="font-semibold text-gray-900">{selectedCreativeIds.length}</dd>
+                    <dt className="text-neutral-500">{w.summaryProject}</dt>
+                    <dd className="mt-0.5 font-semibold tabular-nums text-neutral-900">
+                      {selectedCreativeIds.length}
+                    </dd>
                   </div>
                   {(() => {
                     const pCount = adCopyConfig.primaryTexts.filter((s) => s.trim()).length;
@@ -1000,8 +1021,8 @@ export function MetaAdsCampaignWizard({
                     if (pCount <= 1 && hCount <= 1) return null;
                     return (
                       <div>
-                        <dt className="text-gray-500">{dict.leadsMetaAds.copyVariants.summaryLabel}</dt>
-                        <dd className="font-semibold text-gray-900">
+                        <dt className="text-neutral-500">{dict.leadsMetaAds.copyVariants.summaryLabel}</dt>
+                        <dd className="mt-0.5 font-semibold text-neutral-900">
                           {dict.leadsMetaAds.copyVariants.summaryVariants
                             .replace("{texts}", String(pCount))
                             .replace("{headlines}", String(hCount))}
@@ -1010,28 +1031,28 @@ export function MetaAdsCampaignWizard({
                     );
                   })()}
                   <div>
-                    <dt className="text-gray-500">{w.summaryDest}</dt>
-                    <dd className="font-semibold text-gray-900">
+                    <dt className="text-neutral-500">{w.summaryDest}</dt>
+                    <dd className="mt-0.5 font-semibold text-neutral-900">
                       {destinationType === "lead_form" ? dict.leadsMetaAds.destLeadForm : dict.leadsMetaAds.destWebsite}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-gray-500">{w.summaryGeo}</dt>
-                    <dd className="font-semibold text-gray-900">
+                    <dt className="text-neutral-500">{w.summaryGeo}</dt>
+                    <dd className="mt-0.5 font-semibold text-neutral-900">
                       {locations.map((l) => l.name).join(", ")}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-gray-500">{w.summaryBudget}</dt>
-                    <dd className="font-semibold text-gray-900">
+                    <dt className="text-neutral-500">{w.summaryBudget}</dt>
+                    <dd className="mt-0.5 font-semibold tabular-nums text-neutral-900">
                       {dailyBudget} {connection.selectedCurrency} / day
                     </dd>
                   </div>
                 </dl>
               </div>
 
-              <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-3 text-xs leading-5 text-emerald-800">
-                <ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-600" />
+              <div className={META_CALLOUT_CLASS}>
+                <ShieldCheck className="mt-0.5 size-4 shrink-0 text-neutral-500" aria-hidden="true" />
                 <span>{w.pausedSafetyNote}</span>
               </div>
             </div>
@@ -1041,63 +1062,80 @@ export function MetaAdsCampaignWizard({
           {step === 5 ? (
             <div className="py-4">
               {publishing ? (
-                <div className="flex flex-col items-center rounded-2xl border border-gray-200 bg-neutral-50/70 px-6 py-12 text-center">
-                  <Loader2 className="size-8 animate-spin text-gray-800" />
-                  <p className="mt-4 text-[16px] font-semibold text-gray-900">{w.publishingTitle}</p>
-                  <p className="mt-1.5 max-w-md text-[13px] leading-5 text-gray-500">{w.publishingDesc}</p>
+                <div className="flex flex-col items-center rounded-2xl border border-neutral-200 bg-neutral-50/70 px-6 py-12 text-center">
+                  <Loader2 className="size-8 animate-spin text-neutral-800" aria-hidden="true" />
+                  <p className="mt-4 font-sans text-base font-semibold tracking-tight text-neutral-900">
+                    {w.publishingTitle}
+                  </p>
+                  <p className="mt-1.5 max-w-md font-sans text-xs leading-5 text-neutral-500">
+                    {w.publishingDesc}
+                  </p>
                 </div>
               ) : isPublishedReady ? (
-                <div className="flex flex-col items-center rounded-2xl border border-emerald-200 bg-emerald-50/70 px-6 py-10 text-center">
-                  <CheckCircle2 className="size-10 text-emerald-600" />
-                  <p className="mt-3 text-[18px] font-semibold text-gray-900">{w.publishedTitle}</p>
-                  <p className="mt-1.5 max-w-md text-[13px] leading-5 text-gray-600">{w.publishedDesc}</p>
+                <div className="flex flex-col items-center rounded-2xl border border-neutral-200 bg-neutral-50/60 px-6 py-10 text-center">
+                  <span className="grid size-12 place-items-center rounded-2xl border border-neutral-200 bg-[#ffffff] text-neutral-900 shadow-xs">
+                    <CheckCircle2 className="size-6" strokeWidth={1.9} aria-hidden="true" />
+                  </span>
+                  <p className="mt-4 font-sans text-lg font-semibold tracking-tight text-neutral-900">
+                    {w.publishedTitle}
+                  </p>
+                  <p className="mt-1.5 max-w-md font-sans text-xs leading-5 text-neutral-500">
+                    {w.publishedDesc}
+                  </p>
                   <div className="mt-6 flex flex-wrap justify-center gap-2.5">
-                    <Button
+                    <button
                       type="button"
                       disabled={activating}
                       onClick={() => void handleLaunchNow()}
-                      className="h-10 rounded-xl border border-strike bg-strike px-5 font-sans text-[13.5px] font-semibold text-[#ffffff] hover:border-[#b5022d] hover:bg-[#b5022d]"
+                      className={META_BTN_PRIMARY_MD}
                     >
-                      {activating ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Play className="mr-1.5 size-4" />}
-                      {w.publishedLaunchNow}
-                    </Button>
-                    <Button
+                      {activating ? (
+                        <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Play className="size-3.5" aria-hidden="true" />
+                      )}
+                      <span>{w.publishedLaunchNow}</span>
+                    </button>
+                    <button
                       type="button"
-                      variant="outline"
                       onClick={onCompleted}
-                      className="h-10 rounded-xl border-gray-300 bg-[#ffffff] px-4 text-[13px] font-medium text-gray-800 hover:bg-neutral-50"
+                      className={META_BTN_SECONDARY_MD}
                     >
                       {w.publishedKeepPaused}
-                    </Button>
+                    </button>
                     <a
                       href={buildMetaAdsManagerUrl(connection.selectedAdAccountId, publishedCampaign.metaCampaignId)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex h-10 items-center gap-1 rounded-xl border border-gray-300 bg-[#ffffff] px-4 text-[13px] font-medium text-gray-800 hover:bg-neutral-50"
+                      className={META_BTN_SECONDARY_MD}
                     >
                       <span>{dict.leadsMetaAds.openAdsManager}</span>
-                      <ArrowUpRight className="size-3.5" />
+                      <ArrowUpRight className="size-3.5 text-neutral-500" aria-hidden="true" />
                     </a>
                   </div>
                 </div>
               ) : (
-                <div className="flex flex-col items-center rounded-2xl border border-gray-200 bg-neutral-50/60 px-6 py-10 text-center">
+                <div className="flex flex-col items-center rounded-2xl border border-neutral-200 bg-neutral-50/60 px-6 py-10 text-center">
                   {publishError ? (
-                    <div className="mb-4 w-full max-w-lg rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-left text-xs leading-5 text-rose-700">
+                    <div className="mb-4 w-full max-w-lg rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-left font-sans text-xs leading-5 text-rose-700">
                       <p className="font-semibold">{w.publishedErrorTitle}</p>
                       <p className="mt-1">{publishError}</p>
                     </div>
                   ) : null}
-                  <ShieldCheck className="size-9 text-gray-700" />
-                  <p className="mt-3 text-[16px] font-semibold text-gray-900">{campaignName}</p>
-                  <p className="mt-1 max-w-md text-xs leading-5 text-gray-500">{w.pausedSafetyNote}</p>
-                  <Button
+                  <ShieldCheck className="size-9 text-neutral-700" strokeWidth={1.7} aria-hidden="true" />
+                  <p className="mt-3 font-sans text-base font-semibold tracking-tight text-neutral-900">
+                    {campaignName}
+                  </p>
+                  <p className="mt-1 max-w-md font-sans text-xs leading-5 text-neutral-500">
+                    {w.pausedSafetyNote}
+                  </p>
+                  <button
                     type="button"
                     onClick={() => void handlePublish()}
-                    className="mt-5 h-11 rounded-xl border border-strike bg-strike px-6 font-sans text-[14px] font-semibold text-[#ffffff] hover:border-[#b5022d] hover:bg-[#b5022d]"
+                    className={cn(META_BTN_PRIMARY_MD, "mt-5 px-6")}
                   >
                     {publishError ? dict.leadsMetaAds.retryPublishButton : w.publishButton}
-                  </Button>
+                  </button>
                 </div>
               )}
             </div>
@@ -1105,26 +1143,25 @@ export function MetaAdsCampaignWizard({
 
           {/* Footer nav */}
           {!isPublishedReady && !publishing ? (
-            <div className="flex items-center justify-between border-t border-gray-200/80 pt-4">
-              <Button
+            <div className="flex items-center justify-between border-t border-neutral-100 pt-4">
+              <button
                 type="button"
-                variant="outline"
                 disabled={step === 1}
                 onClick={() => setStep((prev) => (prev > 1 ? ((prev - 1) as 1 | 2 | 3 | 4 | 5) : prev))}
-                className="h-9 rounded-xl border-gray-200 bg-[#ffffff] px-4 text-xs font-medium text-gray-700 hover:bg-neutral-50 disabled:opacity-40"
+                className={META_BTN_SECONDARY_SM}
               >
-                <ArrowLeft className="mr-1.5 size-3.5" />
-                {w.back}
-              </Button>
+                <ArrowLeft className="size-3.5 text-neutral-500" aria-hidden="true" />
+                <span>{w.back}</span>
+              </button>
               {step < 5 ? (
-                <Button
+                <button
                   type="button"
                   onClick={goNext}
-                  className="h-9 rounded-xl border border-strike bg-strike px-5 font-sans text-xs font-semibold text-[#ffffff] hover:border-[#b5022d] hover:bg-[#b5022d]"
+                  className={cn(META_BTN_PRIMARY_SM, "px-5")}
                 >
-                  {w.next}
-                  <ArrowRight className="ml-1.5 size-3.5" />
-                </Button>
+                  <span>{w.next}</span>
+                  <ArrowRight className="size-3.5" aria-hidden="true" />
+                </button>
               ) : null}
             </div>
           ) : null}

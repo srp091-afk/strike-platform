@@ -3,14 +3,15 @@
 import { Info, Plus, Trash2 } from "lucide-react";
 
 import { META_AD_CTA_OPTIONS } from "@/components/leads/meta-ads/creative-thumb";
+import {
+  META_CALLOUT_CLASS,
+  META_INPUT_CLASS,
+  META_LABEL_CLASS,
+  META_TEXTAREA_CLASS,
+} from "@/components/leads/meta-ads/meta-ads-ui";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import type { NormalizedMetaAdCopyConfig } from "@/lib/meta/ads-utils";
 import { cn } from "@/lib/utils";
-
-const fieldClass =
-  "h-10 w-full rounded-xl border border-gray-200 bg-[#ffffff] px-3 text-[13.5px] text-gray-900 outline-none placeholder:text-gray-400 hover:border-gray-300 focus:border-strike";
-const textareaClass =
-  "w-full rounded-xl border border-gray-200 bg-[#ffffff] px-3 py-2.5 text-[13.5px] text-gray-900 outline-none placeholder:text-gray-400 hover:border-gray-300 focus:border-strike";
 
 function syncCopy(
   current: NormalizedMetaAdCopyConfig,
@@ -47,17 +48,18 @@ export function MetaAdsCopyVariantsEditor({
   const descriptionList = value.descriptions;
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-start gap-2.5 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs leading-5 text-sky-900">
-        <Info className="mt-0.5 size-4 shrink-0 text-sky-600" aria-hidden="true" />
+    <div className="space-y-4 font-sans">
+      <div className={META_CALLOUT_CLASS}>
+        <Info className="mt-0.5 size-4 shrink-0 text-neutral-500" aria-hidden="true" />
         <span>{c.hint}</span>
       </div>
 
       {/* Primary texts (1-5) */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <label className="text-[13px] font-semibold text-gray-900">
-            {c.primaryTextsLabel} ({primaryList.length}/5)
+          <label className="font-sans text-xs font-medium text-neutral-700">
+            {c.primaryTextsLabel}{" "}
+            <span className="tabular-nums text-neutral-500">({primaryList.length}/5)</span>
           </label>
           {primaryList.length < 5 ? (
             <button
@@ -65,9 +67,9 @@ export function MetaAdsCopyVariantsEditor({
               onClick={() =>
                 onChange(syncCopy(value, { primaryTexts: [...primaryList, ""] }))
               }
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-[#ffffff] px-2.5 text-[11.5px] font-medium text-gray-700 hover:border-gray-300 hover:bg-neutral-50"
+              className="inline-flex h-8 items-center gap-1 rounded-xl border border-neutral-200 bg-[#ffffff] px-3 font-sans text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
             >
-              <Plus className="size-3.5" />
+              <Plus className="size-3.5 text-neutral-500" aria-hidden="true" />
               <span>{c.addVariant}</span>
             </button>
           ) : null}
@@ -84,7 +86,7 @@ export function MetaAdsCopyVariantsEditor({
                   next[idx] = e.target.value;
                   onChange(syncCopy(value, { primaryTexts: next }));
                 }}
-                className={textareaClass}
+                className={META_TEXTAREA_CLASS}
               />
               {primaryList.length > 1 ? (
                 <button
@@ -95,9 +97,9 @@ export function MetaAdsCopyVariantsEditor({
                     const next = primaryList.filter((_, i) => i !== idx);
                     onChange(syncCopy(value, { primaryTexts: next }));
                   }}
-                  className="grid size-10 shrink-0 place-items-center rounded-xl border border-gray-200 bg-[#ffffff] text-gray-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                  className="grid size-10 shrink-0 place-items-center rounded-xl border border-neutral-200 bg-[#ffffff] text-neutral-400 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
                 >
-                  <Trash2 className="size-3.5" />
+                  <Trash2 className="size-3.5" aria-hidden="true" />
                 </button>
               ) : null}
             </div>
@@ -108,8 +110,9 @@ export function MetaAdsCopyVariantsEditor({
       {/* Headlines (1-5) */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <label className="text-[13px] font-semibold text-gray-900">
-            {c.headlinesLabel} ({headlineList.length}/5)
+          <label className="font-sans text-xs font-medium text-neutral-700">
+            {c.headlinesLabel}{" "}
+            <span className="tabular-nums text-neutral-500">({headlineList.length}/5)</span>
           </label>
           {headlineList.length < 5 ? (
             <button
@@ -117,9 +120,9 @@ export function MetaAdsCopyVariantsEditor({
               onClick={() =>
                 onChange(syncCopy(value, { headlines: [...headlineList, ""] }))
               }
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-[#ffffff] px-2.5 text-[11.5px] font-medium text-gray-700 hover:border-gray-300 hover:bg-neutral-50"
+              className="inline-flex h-8 items-center gap-1 rounded-xl border border-neutral-200 bg-[#ffffff] px-3 font-sans text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
             >
-              <Plus className="size-3.5" />
+              <Plus className="size-3.5 text-neutral-500" aria-hidden="true" />
               <span>{c.addVariant}</span>
             </button>
           ) : null}
@@ -137,12 +140,12 @@ export function MetaAdsCopyVariantsEditor({
                     next[idx] = e.target.value;
                     onChange(syncCopy(value, { headlines: next }));
                   }}
-                  className={cn(fieldClass, "pr-14")}
+                  className={cn(META_INPUT_CLASS, "pr-14")}
                 />
                 <span
                   className={cn(
-                    "pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[11px] tabular-nums",
-                    text.length > 40 ? "font-semibold text-amber-600" : "text-gray-400",
+                    "pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 font-sans text-xs tabular-nums",
+                    text.length > 40 ? "font-medium text-amber-600" : "text-neutral-500",
                   )}
                 >
                   {text.length}/40
@@ -157,9 +160,9 @@ export function MetaAdsCopyVariantsEditor({
                     const next = headlineList.filter((_, i) => i !== idx);
                     onChange(syncCopy(value, { headlines: next }));
                   }}
-                  className="grid size-10 shrink-0 place-items-center rounded-xl border border-gray-200 bg-[#ffffff] text-gray-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                  className="grid size-10 shrink-0 place-items-center rounded-xl border border-neutral-200 bg-[#ffffff] text-neutral-400 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
                 >
-                  <Trash2 className="size-3.5" />
+                  <Trash2 className="size-3.5" aria-hidden="true" />
                 </button>
               ) : null}
             </div>
@@ -170,8 +173,9 @@ export function MetaAdsCopyVariantsEditor({
       {/* Descriptions (0-5) */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <label className="text-[13px] font-semibold text-gray-900">
-            {c.descriptionsLabel} ({descriptionList.length}/5)
+          <label className="font-sans text-xs font-medium text-neutral-700">
+            {c.descriptionsLabel}{" "}
+            <span className="tabular-nums text-neutral-500">({descriptionList.length}/5)</span>
           </label>
           {descriptionList.length < 5 ? (
             <button
@@ -179,9 +183,9 @@ export function MetaAdsCopyVariantsEditor({
               onClick={() =>
                 onChange(syncCopy(value, { descriptions: [...descriptionList, ""] }))
               }
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200 bg-[#ffffff] px-2.5 text-[11.5px] font-medium text-gray-700 hover:border-gray-300 hover:bg-neutral-50"
+              className="inline-flex h-8 items-center gap-1 rounded-xl border border-neutral-200 bg-[#ffffff] px-3 font-sans text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
             >
-              <Plus className="size-3.5" />
+              <Plus className="size-3.5 text-neutral-500" aria-hidden="true" />
               <span>{c.addVariant}</span>
             </button>
           ) : null}
@@ -199,7 +203,7 @@ export function MetaAdsCopyVariantsEditor({
                     next[idx] = e.target.value;
                     onChange(syncCopy(value, { descriptions: next }));
                   }}
-                  className={fieldClass}
+                  className={META_INPUT_CLASS}
                 />
                 <button
                   type="button"
@@ -209,9 +213,9 @@ export function MetaAdsCopyVariantsEditor({
                     const next = descriptionList.filter((_, i) => i !== idx);
                     onChange(syncCopy(value, { descriptions: next }));
                   }}
-                  className="grid size-10 shrink-0 place-items-center rounded-xl border border-gray-200 bg-[#ffffff] text-gray-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                  className="grid size-10 shrink-0 place-items-center rounded-xl border border-neutral-200 bg-[#ffffff] text-neutral-400 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
                 >
-                  <Trash2 className="size-3.5" />
+                  <Trash2 className="size-3.5" aria-hidden="true" />
                 </button>
               </div>
             ))}
@@ -221,13 +225,13 @@ export function MetaAdsCopyVariantsEditor({
 
       {/* CTA Button */}
       <div>
-        <label className="mb-1.5 block text-[13px] font-semibold text-gray-900">
+        <label className={META_LABEL_CLASS}>
           {w.ctaLabel}
         </label>
         <select
           value={value.ctaType || "LEARN_MORE"}
           onChange={(e) => onChange(syncCopy(value, { ctaType: e.target.value }))}
-          className={cn(fieldClass, "pr-8")}
+          className={cn(META_INPUT_CLASS, "pr-8")}
         >
           {META_AD_CTA_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>

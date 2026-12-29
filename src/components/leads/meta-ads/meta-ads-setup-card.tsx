@@ -13,7 +13,13 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { Button } from "@/components/ui/button";
+import {
+  META_BTN_PRIMARY_MD,
+  META_BTN_SECONDARY_SM,
+  META_CARD_CLASS,
+  META_INPUT_CLASS,
+  META_LABEL_CLASS,
+} from "@/components/leads/meta-ads/meta-ads-ui";
 import { toast } from "@/components/ui/toaster";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import type {
@@ -30,11 +36,6 @@ type AssetsPayload = {
   pixels: MetaPixelItem[];
   connection: MetaAdsConnectionSummary;
 };
-
-const selectClass =
-  "h-10 w-full rounded-xl border border-gray-200 bg-[#ffffff] px-3 text-[13.5px] text-gray-900 outline-none hover:border-gray-300 focus:border-strike";
-const inputClass =
-  "h-10 w-full rounded-xl border border-gray-200 bg-[#ffffff] px-3 text-[13.5px] text-gray-900 outline-none placeholder:text-gray-400 hover:border-gray-300 focus:border-strike";
 
 export function MetaAdsSetupCard({
   connection,
@@ -209,7 +210,8 @@ export function MetaAdsSetupCard({
     if (effectiveReadiness === "ready") {
       return {
         label: dict.leadsMetaAds.statusReady,
-        cls: "border-emerald-200 bg-emerald-50 text-emerald-700",
+        cls: "border-neutral-200 bg-neutral-50 text-neutral-800",
+        dot: "bg-emerald-500",
         isOk: true,
       };
     }
@@ -217,6 +219,7 @@ export function MetaAdsSetupCard({
       return {
         label: dict.leadsMetaAds.statusUnsettled,
         cls: "border-rose-200 bg-rose-50 text-rose-700",
+        dot: "bg-rose-500",
         isOk: false,
       };
     }
@@ -224,6 +227,7 @@ export function MetaAdsSetupCard({
       return {
         label: dict.leadsMetaAds.statusDisabled,
         cls: "border-rose-200 bg-rose-50 text-rose-700",
+        dot: "bg-rose-500",
         isOk: false,
       };
     }
@@ -231,12 +235,14 @@ export function MetaAdsSetupCard({
       return {
         label: dict.leadsMetaAds.statusReview,
         cls: "border-amber-200 bg-amber-50 text-amber-800",
+        dot: "bg-amber-500",
         isOk: false,
       };
     }
     return {
       label: dict.leadsMetaAds.statusMissingPayment,
       cls: "border-amber-200 bg-amber-50 text-amber-900",
+      dot: "bg-amber-500",
       isOk: false,
     };
   })();
@@ -252,13 +258,13 @@ export function MetaAdsSetupCard({
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 font-sans">
       {/* Status top bar */}
-      <section className="flex flex-col gap-3 rounded-2xl border border-gray-200 bg-[#ffffff] p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <section className={cn(META_CARD_CLASS, "flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5")}>
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="size-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
-            <p className="text-[14px] font-semibold text-gray-900">
+            <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+            <p className="font-sans text-sm font-semibold tracking-tight text-neutral-900">
               {dict.leadsMetaAds.connectedAs.replace(
                 "{name}",
                 connection.metaUserName || dict.leadsMetaAds.connectedDefaultName,
@@ -266,60 +272,54 @@ export function MetaAdsSetupCard({
             </p>
           </div>
           {formattedExpiry ? (
-            <p className="mt-0.5 text-xs text-gray-500">
+            <p className="mt-0.5 font-sans text-xs text-neutral-500">
               {dict.leadsMetaAds.tokenExpires.replace("{date}", formattedExpiry)}
             </p>
           ) : null}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button
+          <button
             type="button"
-            variant="outline"
             disabled={refreshing}
             onClick={() => void loadAssets({ adAccountId: selectedAdAccountId || undefined, isManual: true })}
-            className="h-9 rounded-xl border-gray-200 bg-[#ffffff] px-3 text-xs font-medium text-gray-700 hover:bg-neutral-50"
+            className={META_BTN_SECONDARY_SM}
           >
             {refreshing ? (
-              <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+              <Loader2 className="size-3.5 animate-spin text-neutral-500" aria-hidden="true" />
             ) : (
-              <RefreshCw className="mr-1.5 size-3.5" />
+              <RefreshCw className="size-3.5 text-neutral-500" aria-hidden="true" />
             )}
-            {refreshing ? dict.leadsMetaAds.refreshing : dict.leadsMetaAds.refreshButton}
-          </Button>
+            <span>{refreshing ? dict.leadsMetaAds.refreshing : dict.leadsMetaAds.refreshButton}</span>
+          </button>
           {oauthConfigured ? (
             // OAuth redirect route (full browser navigation to Facebook Login).
             // eslint-disable-next-line @next/next/no-html-link-for-pages
-            <a
-              href="/api/leads/meta-ads/oauth/start"
-              className="inline-flex h-9 items-center rounded-xl border border-gray-200 bg-[#ffffff] px-3 text-xs font-medium text-gray-700 transition-colors hover:bg-neutral-50"
-            >
+            <a href="/api/leads/meta-ads/oauth/start" className={META_BTN_SECONDARY_SM}>
               {dict.leadsMetaAds.reconnectButton}
             </a>
           ) : null}
-          <Button
+          <button
             type="button"
-            variant="outline"
             disabled={disconnecting}
             onClick={() => void handleDisconnect()}
-            className="h-9 rounded-xl border-gray-200 bg-[#ffffff] px-3 text-xs font-medium text-rose-600 hover:border-rose-200 hover:bg-rose-50"
+            className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-xs font-medium text-rose-600 transition-colors hover:border-rose-200 hover:bg-rose-50 disabled:pointer-events-none disabled:opacity-50"
           >
             {disconnecting ? (
-              <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
             ) : (
-              <Unlink className="mr-1.5 size-3.5" />
+              <Unlink className="size-3.5" aria-hidden="true" />
             )}
-            {dict.leadsMetaAds.disconnectButton}
-          </Button>
+            <span>{dict.leadsMetaAds.disconnectButton}</span>
+          </button>
           {onCollapse ? (
-            <Button
+            <button
               type="button"
-              variant="outline"
               onClick={onCollapse}
-              className="h-9 rounded-xl border-gray-200 bg-[#ffffff] px-3 text-xs font-medium text-gray-700 hover:bg-neutral-50"
+              className={META_BTN_SECONDARY_SM}
             >
-              <ChevronUp className="mr-1 size-3.5" />
-              {dict.leadsMetaAds.collapseSetupButton}
-            </Button>
+              <ChevronUp className="size-3.5 text-neutral-500" aria-hidden="true" />
+              <span>{dict.leadsMetaAds.collapseSetupButton}</span>
+            </button>
           ) : null}
         </div>
       </section>
@@ -330,10 +330,10 @@ export function MetaAdsSetupCard({
           <div className="flex items-start gap-2.5">
             <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden="true" />
             <div>
-              <p className="text-[13.5px] font-semibold text-amber-900">
+              <p className="font-sans text-sm font-semibold text-amber-900">
                 {dict.leadsMetaAds.missingScopesTitle}
               </p>
-              <p className="mt-0.5 text-xs leading-5 text-amber-800">
+              <p className="mt-0.5 font-sans text-xs leading-5 text-amber-800">
                 {dict.leadsMetaAds.missingScopesDesc}
               </p>
             </div>
@@ -343,7 +343,7 @@ export function MetaAdsSetupCard({
             // eslint-disable-next-line @next/next/no-html-link-for-pages
             <a
               href="/api/leads/meta-ads/oauth/start"
-              className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-amber-300 bg-[#ffffff] px-3.5 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100/60"
+              className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-amber-300 bg-[#ffffff] px-3.5 font-sans text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100/60"
             >
               {dict.leadsMetaAds.grantScopesButton}
             </a>
@@ -352,26 +352,28 @@ export function MetaAdsSetupCard({
       ) : null}
 
       {/* Main setup form */}
-      <section className="rounded-2xl border border-gray-200 bg-[#ffffff] p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-6">
-        <h2 className="font-sans text-[17px] font-semibold tracking-[-0.01em] text-gray-900">
+      <section className={cn(META_CARD_CLASS, "p-5 sm:p-6")}>
+        <h2 className="font-sans text-lg font-semibold tracking-tight text-neutral-900">
           {dict.leadsMetaAds.setupTitle}
         </h2>
-        <p className="mt-1 text-[13px] leading-5 text-gray-500">{dict.leadsMetaAds.setupSubtitle}</p>
+        <p className="mt-1 font-sans text-xs leading-5 text-neutral-500">
+          {dict.leadsMetaAds.setupSubtitle}
+        </p>
 
         {loadingAssets ? (
-          <div className="mt-5 flex items-center gap-2 text-sm text-gray-500">
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          <div className="mt-5 flex items-center gap-2 font-sans text-sm text-neutral-500">
+            <Loader2 className="size-4 animate-spin text-neutral-400" aria-hidden="true" />
             {dict.leadsMetaAds.loadingAssets}
           </div>
         ) : (
           <div className="mt-6 space-y-6">
             {/* 1. Ad Account */}
             <div className="space-y-2.5">
-              <label className="block text-[13.5px] font-semibold text-gray-900">
+              <label className={META_LABEL_CLASS}>
                 {dict.leadsMetaAds.adAccountLabel}
               </label>
               {adAccounts.length === 0 ? (
-                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 font-sans text-xs text-amber-900">
                   {dict.leadsMetaAds.adAccountEmpty}
                 </p>
               ) : (
@@ -383,7 +385,7 @@ export function MetaAdsSetupCard({
                     setSelectedPixelId("");
                     if (nextId) void loadAssets({ adAccountId: nextId, isManual: true });
                   }}
-                  className={selectClass}
+                  className={META_INPUT_CLASS}
                 >
                   <option value="">{dict.leadsMetaAds.adAccountPlaceholder}</option>
                   {adAccounts.map((acc) => (
@@ -397,13 +399,16 @@ export function MetaAdsSetupCard({
               {hasSelectedAccount ? (
                 <div
                   className={cn(
-                    "flex flex-col gap-2.5 rounded-xl border px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between",
+                    "flex flex-col gap-2.5 rounded-xl border px-4 py-3 sm:flex-row sm:items-center sm:justify-between",
                     readinessBadge.cls,
                   )}
                 >
-                  <div className="flex items-center gap-2 text-xs font-semibold">
+                  <div className="flex items-center gap-2 font-sans text-xs font-medium">
                     {readinessBadge.isOk ? (
-                      <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+                      <span
+                        className={cn("size-1.5 shrink-0 rounded-full", readinessBadge.dot)}
+                        aria-hidden="true"
+                      />
                     ) : (
                       <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
                     )}
@@ -415,21 +420,19 @@ export function MetaAdsSetupCard({
                         href={effectiveBillingUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-gray-300 bg-[#ffffff] px-2.5 text-xs font-semibold text-gray-900 transition-colors hover:bg-neutral-50"
+                        className={META_BTN_SECONDARY_SM}
                       >
                         <span>{dict.leadsMetaAds.billingCta}</span>
-                        <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                        <ArrowUpRight className="size-3.5 text-neutral-500" aria-hidden="true" />
                       </a>
-                      <Button
+                      <button
                         type="button"
-                        variant="outline"
-                        size="sm"
                         disabled={refreshing}
                         onClick={() => void loadAssets({ adAccountId: selectedAdAccountId, isManual: true })}
-                        className="h-8 rounded-lg border-gray-300 bg-[#ffffff] px-2.5 text-xs text-gray-700 hover:bg-neutral-50"
+                        className={META_BTN_SECONDARY_SM}
                       >
                         {dict.leadsMetaAds.recheckButton}
-                      </Button>
+                      </button>
                     </div>
                   ) : null}
                 </div>
@@ -437,19 +440,19 @@ export function MetaAdsSetupCard({
             </div>
 
             {/* 2. Facebook Page + Instagram */}
-            <div className="space-y-2.5 border-t border-gray-200/70 pt-5">
-              <label className="block text-[13.5px] font-semibold text-gray-900">
+            <div className="space-y-2.5 border-t border-neutral-100 pt-6">
+              <label className={META_LABEL_CLASS}>
                 {dict.leadsMetaAds.pageLabel}
               </label>
               {pages.length === 0 ? (
-                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 font-sans text-xs text-amber-900">
                   {dict.leadsMetaAds.pageEmpty}
                 </p>
               ) : (
                 <select
                   value={selectedPageId}
                   onChange={(e) => setSelectedPageId(e.target.value)}
-                  className={selectClass}
+                  className={META_INPUT_CLASS}
                 >
                   <option value="">{dict.leadsMetaAds.pagePlaceholder}</option>
                   {pages.map((page) => (
@@ -463,20 +466,20 @@ export function MetaAdsSetupCard({
               {hasSelectedPage ? (
                 <div className="space-y-2.5">
                   {effectiveIgUsername ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">
-                      <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 font-sans text-xs font-medium text-neutral-700">
+                      <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
                       {dict.leadsMetaAds.igConnectedLabel.replace("{username}", effectiveIgUsername)}
                     </span>
                   ) : (
-                    <p className="text-xs text-gray-500">{dict.leadsMetaAds.igFallbackNote}</p>
+                    <p className="font-sans text-xs text-neutral-500">{dict.leadsMetaAds.igFallbackNote}</p>
                   )}
 
                   {!effectiveLeadgenTos ? (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-3.5">
-                      <p className="text-xs font-semibold text-amber-900">
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-4">
+                      <p className="font-sans text-xs font-semibold text-amber-900">
                         {dict.leadsMetaAds.leadgenTosTitle}
                       </p>
-                      <p className="mt-1 text-xs leading-5 text-amber-800">
+                      <p className="mt-1 font-sans text-xs leading-5 text-amber-800">
                         {dict.leadsMetaAds.leadgenTosDesc}
                       </p>
                       <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -484,21 +487,19 @@ export function MetaAdsSetupCard({
                           href={connection.leadgenTosUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-300 bg-[#ffffff] px-3 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100/60"
+                          className="inline-flex h-9 items-center gap-1 rounded-xl border border-amber-300 bg-[#ffffff] px-3.5 font-sans text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100/60"
                         >
                           <span>{dict.leadsMetaAds.leadgenTosCta}</span>
                           <ArrowUpRight className="size-3.5" aria-hidden="true" />
                         </a>
-                        <Button
+                        <button
                           type="button"
-                          variant="outline"
-                          size="sm"
                           disabled={refreshing}
                           onClick={() => void loadAssets({ adAccountId: selectedAdAccountId || undefined, isManual: true })}
-                          className="h-8 rounded-lg border-gray-300 bg-[#ffffff] px-3 text-xs text-gray-700 hover:bg-neutral-50"
+                          className={META_BTN_SECONDARY_SM}
                         >
                           {dict.leadsMetaAds.leadgenTosRecheck}
-                        </Button>
+                        </button>
                       </div>
                     </div>
                   ) : null}
@@ -507,16 +508,16 @@ export function MetaAdsSetupCard({
             </div>
 
             {/* 3. Pixel + EU Company name */}
-            <div className="grid gap-4 border-t border-gray-200/70 pt-5 md:grid-cols-2">
+            <div className="grid gap-4 border-t border-neutral-100 pt-6 md:grid-cols-2">
               <div>
-                <label className="mb-1.5 block text-[13.5px] font-semibold text-gray-900">
+                <label className={META_LABEL_CLASS}>
                   {dict.leadsMetaAds.pixelLabel}{" "}
-                  <span className="font-normal text-gray-400">{dict.leadsMetaAds.pixelOptional}</span>
+                  <span className="font-normal text-neutral-400">{dict.leadsMetaAds.pixelOptional}</span>
                 </label>
                 <select
                   value={selectedPixelId}
                   onChange={(e) => setSelectedPixelId(e.target.value)}
-                  className={selectClass}
+                  className={META_INPUT_CLASS}
                 >
                   <option value="">{dict.leadsMetaAds.pixelNone}</option>
                   {pixels.map((px) => (
@@ -528,7 +529,7 @@ export function MetaAdsSetupCard({
               </div>
 
               <div>
-                <label className="mb-1.5 block text-[13.5px] font-semibold text-gray-900">
+                <label className={META_LABEL_CLASS}>
                   {dict.leadsMetaAds.dsaLabel}
                 </label>
                 <input
@@ -536,41 +537,41 @@ export function MetaAdsSetupCard({
                   value={dsaCompany}
                   onChange={(e) => setDsaCompany(e.target.value)}
                   placeholder={dict.leadsMetaAds.dsaPlaceholder}
-                  className={inputClass}
+                  className={META_INPUT_CLASS}
                 />
-                <p className="mt-1 text-[11.5px] text-gray-500">{dict.leadsMetaAds.dsaHint}</p>
+                <p className="mt-1.5 font-sans text-xs text-neutral-500">{dict.leadsMetaAds.dsaHint}</p>
               </div>
             </div>
 
-            <div className="flex justify-end border-t border-gray-200/70 pt-4">
-              <Button
+            <div className="flex justify-end border-t border-neutral-100 pt-4">
+              <button
                 type="button"
                 disabled={saving}
                 onClick={() => void handleSave()}
-                className="h-10 rounded-xl border border-strike bg-strike px-5 font-sans text-[13.5px] font-semibold text-[#ffffff] hover:border-[#b5022d] hover:bg-[#b5022d]"
+                className={META_BTN_PRIMARY_MD}
               >
-                {saving ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : null}
-                {saving ? dict.leadsMetaAds.saving : dict.leadsMetaAds.saveButton}
-              </Button>
+                {saving ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+                <span>{saving ? dict.leadsMetaAds.saving : dict.leadsMetaAds.saveButton}</span>
+              </button>
             </div>
           </div>
         )}
       </section>
 
       {/* Readiness checklist */}
-      <section className="rounded-2xl border border-gray-200 bg-[#ffffff] p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-        <h3 className="font-sans text-[15px] font-semibold text-gray-900">
+      <section className={cn(META_CARD_CLASS, "p-5")}>
+        <h3 className="font-sans text-sm font-semibold tracking-tight text-neutral-900">
           {dict.leadsMetaAds.checklistTitle}
         </h3>
         <ul className="mt-4 grid gap-2.5 sm:grid-cols-2">
           {checklist.map((item) => (
-            <li key={item.label} className="flex items-center gap-2.5 text-[13.5px]">
+            <li key={item.label} className="flex items-center gap-2.5 font-sans text-xs">
               {item.ok ? (
-                <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                <CheckCircle2 className="size-4 shrink-0 text-neutral-900" aria-hidden="true" />
               ) : (
-                <Circle className="size-4 shrink-0 text-gray-300" aria-hidden="true" />
+                <Circle className="size-4 shrink-0 text-neutral-300" aria-hidden="true" />
               )}
-              <span className={item.ok ? "font-medium text-gray-900" : "text-gray-500"}>
+              <span className={item.ok ? "font-medium text-neutral-900" : "text-neutral-500"}>
                 {item.label}
               </span>
             </li>
