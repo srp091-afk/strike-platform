@@ -1,10 +1,11 @@
 "use client";
 
-import { Mail, Megaphone, MessageCircle, Radar, Send, Target, type LucideIcon } from "lucide-react";
+import { Mail, Megaphone, MessageCircle, Radar, Send } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 
+import { MetaLoopIcon } from "@/components/leads/meta-ads/meta-loop-icon";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import {
   LEADS_HUB_MODULES,
@@ -13,11 +14,17 @@ import {
 } from "@/lib/leads/hub-modules";
 import { cn } from "@/lib/utils";
 
-const MODULE_ICONS: Record<LeadsHubModuleId, LucideIcon> = {
+type TabIconComponent = ComponentType<{
+  className?: string;
+  strokeWidth?: number | string;
+  "aria-hidden"?: boolean | "true" | "false";
+}>;
+
+const MODULE_ICONS: Record<LeadsHubModuleId, TabIconComponent> = {
+  "meta-ads": MetaLoopIcon,
   whatsapp: MessageCircle,
   telegram: Send,
   email: Mail,
-  "meta-ads": Target,
   "google-ads": Megaphone,
   "query-scanner": Radar,
 };

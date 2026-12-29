@@ -20,7 +20,7 @@ export function BackToCampaignsLink({ className }: { className?: string }) {
   const { dict } = useI18n();
   return (
     <Link
-      href="/leads"
+      href="/leads/whatsapp"
       className={cn(
         "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-neutral-200/80 bg-[#ffffff] px-2.5 text-xs font-medium text-neutral-600 shadow-[0_1px_2px_rgba(16,24,40,0.03)] transition-all duration-150 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-strike/30",
         className,

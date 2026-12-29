@@ -96,7 +96,7 @@ export async function createCampaignDraft(timezoneInput?: string, options?: { fo
   if (error || !data) {
     throw new Error(error?.message.includes("outreach_campaigns") ? "Примените миграцию 20261104_outreach.sql." : (error?.message ?? "Не удалось создать кампанию."));
   }
-  revalidatePath("/leads");
+  revalidatePath("/leads/whatsapp");
   redirect(`/leads/${data.id}`);
 }
 
@@ -125,7 +125,7 @@ export async function adoptCampaignTimeZone(id: string, timezoneInput: string): 
   if (!confirmed.error) {
     if ((confirmed.data ?? []).length === 0) return { ok: true, changed: false };
     if (campaign.status === "active") await replanCampaignQueue(id, { force: true });
-    revalidatePath("/leads");
+    revalidatePath("/leads/whatsapp");
     return { ok: true, changed: true };
   }
   if (!/timezone_is_default/.test(confirmed.error.message)) return fail(confirmed.error.message);
@@ -140,7 +140,7 @@ export async function adoptCampaignTimeZone(id: string, timezoneInput: string): 
   if (retry.error) return fail(retry.error.message);
   if ((retry.data ?? []).length === 0) return { ok: true, changed: false };
   if (campaign.status === "active") await replanCampaignQueue(id, { force: true });
-  revalidatePath("/leads");
+  revalidatePath("/leads/whatsapp");
   return { ok: true, changed: true };
 }
 
@@ -311,7 +311,7 @@ export async function saveCampaignSettings(id: string, input: CampaignSettingsIn
     return fail(/work_time_start|timezone/.test(error.message) ? "Примените миграцию 20261111_outreach_work_schedule.sql." : error.message);
   }
 
-  revalidatePath("/leads");
+  revalidatePath("/leads/whatsapp");
   revalidatePath(`/leads/${id}`);
   return { ok: true };
 }
@@ -347,7 +347,7 @@ export async function saveCampaignGoogleSheets(
     return fail(error.message);
   }
 
-  revalidatePath("/leads");
+  revalidatePath("/leads/whatsapp");
   revalidatePath(`/leads/${id}`);
   return { ok: true, message: "Настройки Google Таблицы сохранены" };
 }
@@ -411,7 +411,7 @@ export async function importContacts(id: string, chunk: ImportChunk): Promise<Re
     const { error } = await supabase.from("outreach_logs").insert(records);
     if (error) return fail(error.message);
   }
-  revalidatePath("/leads");
+  revalidatePath("/leads/whatsapp");
   return { ok: true };
 }
 
@@ -481,7 +481,7 @@ export async function controlCampaign(id: string, action: "start" | "pause" | "s
     if (!wasActive) await supabase.from("outreach_campaigns").update({ status: campaign.status }).eq("id", id).eq("user_id", userId);
     return fail(result.error);
   }
-  revalidatePath("/leads");
+  revalidatePath("/leads/whatsapp");
   if (result.opensAt) return { ok: true, message: "Кампания запущена. Отправка начнётся в рабочем окне." };
   if (result.queued > 0) return { ok: true, message: `Кампания запущена: в очереди ${result.queued} сообщений` };
   return { ok: true, message: "Кампания запущена" };
@@ -499,7 +499,7 @@ export async function deleteCampaign(id: string): Promise<Result> {
     .select("id");
   if (error) return fail(error.message);
   if ((data?.length ?? 0) > 0) await cancelCampaignQueue(id);
-  revalidatePath("/leads");
+  revalidatePath("/leads/whatsapp");
   return { ok: true };
 }
 
@@ -525,7 +525,7 @@ export async function reorderCampaigns(ids: string[]): Promise<{ ok: boolean; er
     };
   }
 
-  revalidatePath("/leads");
+  revalidatePath("/leads/whatsapp");
   return { ok: true };
 }
 

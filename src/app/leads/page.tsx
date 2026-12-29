@@ -1,11 +1,5 @@
-﻿import type { Metadata } from "next";
+﻿import { redirect } from "next/navigation";
 
-import { OutreachPageClient } from "@/components/outreach/outreach-page-client";
-
-export const metadata: Metadata = {
-  title: "Лидогенерация",
-};
-
-export default function OutreachPage() {
-  return <OutreachPageClient />;
+export default function LeadsIndexPage() {
+  redirect("/leads/meta-ads");
 }

@@ -7,7 +7,6 @@ import {
   Settings2,
   ShieldAlert,
   Sparkles,
-  Target,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import useSWR, { mutate as swrMutate } from "swr";
@@ -17,6 +16,7 @@ import { MetaAdsCampaignEditDialog } from "@/components/leads/meta-ads/meta-ads-
 import { MetaAdsCampaignWizard } from "@/components/leads/meta-ads/meta-ads-campaign-wizard";
 import { MetaAdsCampaignsList } from "@/components/leads/meta-ads/meta-ads-campaigns-list";
 import { MetaAdsSetupCard } from "@/components/leads/meta-ads/meta-ads-setup-card";
+import { MetaLoopIcon } from "@/components/leads/meta-ads/meta-loop-icon";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { useI18n } from "@/lib/i18n/locale-provider";
@@ -241,7 +241,7 @@ export function MetaAdsHubClient() {
           <section className="rounded-2xl border border-gray-200 bg-[#ffffff] p-6 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-8">
             <div className="flex items-start gap-3.5">
               <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-gray-200 bg-neutral-50 text-gray-800">
-                <Target className="size-5" strokeWidth={1.8} aria-hidden="true" />
+                <MetaLoopIcon className="size-6" strokeWidth={1.85} aria-hidden="true" />
               </span>
               <div className="min-w-0">
                 <h2 className="font-sans text-[20px] font-semibold leading-snug tracking-[-0.015em] text-gray-900">
@@ -260,7 +260,7 @@ export function MetaAdsHubClient() {
                     num: "1",
                     title: dict.leadsMetaAds.step1Title,
                     desc: dict.leadsMetaAds.step1Desc,
-                    Icon: Target,
+                    Icon: MetaLoopIcon,
                   },
                   {
                     num: "2",

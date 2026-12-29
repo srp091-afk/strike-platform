@@ -18,10 +18,10 @@ export type LeadsHubModuleConfig = {
 };
 
 export const LEADS_HUB_MODULES: readonly LeadsHubModuleConfig[] = [
-  { id: "whatsapp", href: "/leads", status: "active", icon: "whatsapp" },
+  { id: "meta-ads", href: "/leads/meta-ads", status: "active", icon: "meta-ads" },
+  { id: "whatsapp", href: "/leads/whatsapp", status: "active", icon: "whatsapp" },
   { id: "telegram", href: "/leads/telegram", status: "active", icon: "telegram" },
   { id: "email", href: "/leads/email", status: "active", icon: "email" },
-  { id: "meta-ads", href: "/leads/meta-ads", status: "active", icon: "meta-ads" },
   { id: "google-ads", href: "/leads/google-ads", status: "coming_soon", icon: "google-ads" },
   { id: "query-scanner", href: "/leads/scanner", status: "coming_soon", icon: "query-scanner" },
 ] as const;
@@ -36,12 +36,13 @@ export function getLeadsHubModule(id: LeadsHubModuleId): LeadsHubModuleConfig {
 
 export function resolveActiveLeadsModule(pathname: string | null | undefined): LeadsHubModuleId {
   const raw = pathname?.trim() ?? "";
-  if (!raw) return "whatsapp";
+  if (!raw) return "meta-ads";
   const withoutQuery = raw.split(/[?#]/)[0] ?? "";
   const normalized = withoutQuery.replace(/\/+$/, "") || "/";
 
+  if (normalized === "/leads") return "meta-ads";
+
   for (const mod of LEADS_HUB_MODULES) {
-    if (mod.href === "/leads") continue;
     if (normalized === mod.href || normalized.startsWith(`${mod.href}/`)) {
       return mod.id;
     }

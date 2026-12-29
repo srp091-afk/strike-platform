@@ -207,40 +207,41 @@ export function MetaAdsLeadFormBuilder({
         : lf.thankYouActionWebsite;
 
   return (
-    <div className="rounded-2xl border border-gray-200 bg-neutral-50/60 p-4 sm:p-5">
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
-        {/* LEFT COLUMN: 4-tab editor */}
-        <div className="min-w-0 space-y-4">
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-            {tabs.map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
+    <div className="space-y-4 rounded-2xl border border-gray-200 bg-neutral-50/60 p-4 sm:p-5">
+      {/* Full-width 4-tab bar above the 2-column editor/preview grid */}
+      <div className="flex flex-wrap items-center gap-2">
+        {tabs.map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors",
+                active
+                  ? "border-gray-900 bg-gray-900 text-[#ffffff]"
+                  : "border-gray-200 bg-[#ffffff] text-gray-700 hover:border-gray-300 hover:bg-neutral-50",
+              )}
+            >
+              <span>{tab.label}</span>
+              {tab.warn ? (
+                <span
                   className={cn(
-                    "inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors",
-                    active
-                      ? "border-gray-900 bg-gray-900 text-[#ffffff]"
-                      : "border-gray-200 bg-[#ffffff] text-gray-700 hover:border-gray-300 hover:bg-neutral-50",
+                    "size-1.5 rounded-full",
+                    active ? "bg-amber-300" : "bg-amber-500",
                   )}
-                >
-                  <span>{tab.label}</span>
-                  {tab.warn ? (
-                    <span
-                      className={cn(
-                        "size-1.5 rounded-full",
-                        active ? "bg-amber-300" : "bg-amber-500",
-                      )}
-                      aria-hidden="true"
-                    />
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
+                  aria-hidden="true"
+                />
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
 
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
+        {/* LEFT COLUMN: active tab form */}
+        <div className="min-w-0">
           <div className="rounded-2xl border border-gray-200 bg-[#ffffff] p-4">
             {/* TAB 1: INTRO */}
             {activeTab === "intro" ? (
@@ -590,7 +591,7 @@ export function MetaAdsLeadFormBuilder({
                       onChange={(e) =>
                         update({ locale: e.target.value as MetaLeadFormLocale })
                       }
-                      className={fieldClass}
+                      className={cn(fieldClass, "pr-8")}
                     >
                       {META_LEAD_FORM_LOCALES.map((loc) => (
                         <option key={loc} value={loc}>
@@ -688,7 +689,7 @@ export function MetaAdsLeadFormBuilder({
                           thankYouButtonType: e.target.value as MetaLeadFormThankYouButtonType,
                         })
                       }
-                      className={fieldClass}
+                      className={cn(fieldClass, "pr-8")}
                     >
                       <option value="VIEW_WEBSITE">{lf.thankYouActionWebsite}</option>
                       <option value="CALL_BUSINESS">{lf.thankYouActionCall}</option>
@@ -743,7 +744,7 @@ export function MetaAdsLeadFormBuilder({
         </div>
 
         {/* RIGHT COLUMN: Live Phone Preview */}
-        <div className="lg:sticky lg:top-4 lg:self-start">
+        <div className="min-w-0 lg:sticky lg:top-4 lg:self-start">
           <div className="mx-auto max-w-[280px] rounded-[28px] border-[5px] border-gray-900 bg-neutral-100 p-2.5 shadow-md">
             <div className="mb-2 flex items-center justify-between px-2 pt-0.5">
               <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">

@@ -330,8 +330,9 @@ export function MetaAdsCampaignEditDialog({
         if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
-      <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-gray-200 bg-[#ffffff] p-5 shadow-xl sm:p-6">
-        <div className="flex items-start justify-between gap-3 border-b border-gray-200/80 pb-4">
+      <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-[#ffffff] shadow-xl">
+        {/* Fixed header */}
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-gray-200 bg-[#ffffff] px-5 py-4 sm:px-6">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2
@@ -361,12 +362,14 @@ export function MetaAdsCampaignEditDialog({
           </button>
         </div>
 
-        <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-gray-200 bg-neutral-50/90 px-3.5 py-2.5 text-xs leading-5 text-gray-600">
-          <Info className="mt-0.5 size-4 shrink-0 text-gray-500" />
-          <span>{d.immutableNotice}</span>
-        </div>
+        {/* Scrollable body */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 sm:px-6">
+          <div className="flex items-start gap-2.5 rounded-xl border border-gray-200 bg-neutral-50/90 px-3.5 py-2.5 text-xs leading-5 text-gray-600">
+            <Info className="mt-0.5 size-4 shrink-0 text-gray-500" />
+            <span>{d.immutableNotice}</span>
+          </div>
 
-        <div className="mt-5 space-y-6">
+          <div className="mt-5 space-y-6">
           {/* Block 1: Basics & Budget */}
           <div className="space-y-3">
             <h3 className="font-sans text-[14px] font-semibold text-gray-900">
@@ -705,13 +708,15 @@ export function MetaAdsCampaignEditDialog({
           ) : null}
         </div>
 
-        {saveError ? (
-          <div className="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs leading-5 text-rose-700">
-            {saveError}
-          </div>
-        ) : null}
+          {saveError ? (
+            <div className="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs leading-5 text-rose-700">
+              {saveError}
+            </div>
+          ) : null}
+        </div>
 
-        <div className="mt-6 flex flex-wrap items-center justify-end gap-2.5 border-t border-gray-200/80 pt-4">
+        {/* Fixed footer */}
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2.5 border-t border-gray-200 bg-[#ffffff] px-5 py-3.5 sm:px-6">
           <Button
             type="button"
             variant="outline"

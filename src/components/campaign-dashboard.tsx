@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import TextareaAutosize from "react-textarea-autosize";
 
 import { CreativeRender } from "@/components/creatives/CreativeRender";
+import { MetaLoopIcon } from "@/components/leads/meta-ads/meta-loop-icon";
 import { RefreshCreativesDialog, type RefreshCreativesPayload } from "@/components/refresh-creatives-dialog";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
@@ -312,6 +313,7 @@ export function CampaignDashboard({
             className="border-white/20 bg-transparent text-white hover:bg-white/5 hover:text-white"
           >
             <Link href={`/leads/meta-ads?projectId=${encodeURIComponent(projectId)}`}>
+              <MetaLoopIcon className="size-4" strokeWidth={1.9} />
               Запустить в Meta Ads →
             </Link>
           </Button>
