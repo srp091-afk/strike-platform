@@ -10,10 +10,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import {
-  CreativeThumb,
-  META_AD_CTA_OPTIONS,
-} from "@/components/leads/meta-ads/creative-thumb";
+import { CreativeThumb } from "@/components/leads/meta-ads/creative-thumb";
+import { MetaAdsCopyVariantsEditor } from "@/components/leads/meta-ads/meta-ads-copy-variants-editor";
 import { MetaAdsLeadFormBuilder } from "@/components/leads/meta-ads/meta-ads-lead-form-builder";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
@@ -23,19 +21,20 @@ import {
   fromMinorCurrencyUnits,
   isEuLocation,
   isZeroDecimalCurrency,
+  normalizeAdCopyConfig,
   normalizeLeadFormConfig,
+  validateAdCopyConfig,
   validateLeadFormConfig,
   type MetaAdCampaignRecord,
   type MetaAdsConnectionSummary,
   type MetaGeoLocation,
+  type NormalizedMetaAdCopyConfig,
   type NormalizedMetaLeadFormConfig,
 } from "@/lib/meta/ads-utils";
 import { cn } from "@/lib/utils";
 
 const fieldClass =
   "h-10 w-full rounded-xl border border-gray-200 bg-[#ffffff] px-3 text-[13.5px] text-gray-900 outline-none placeholder:text-gray-400 hover:border-gray-300 focus:border-strike disabled:bg-neutral-100 disabled:text-gray-500";
-const textareaClass =
-  "w-full rounded-xl border border-gray-200 bg-[#ffffff] px-3 py-2.5 text-[13.5px] text-gray-900 outline-none placeholder:text-gray-400 hover:border-gray-300 focus:border-strike";
 
 export function MetaAdsCampaignEditDialog({
   campaign,
@@ -88,10 +87,9 @@ export function MetaAdsCampaignEditDialog({
   );
 
   // Creative & Copy
-  const [primaryText, setPrimaryText] = useState(campaign.adCopyConfig.primaryText ?? "");
-  const [adHeadline, setAdHeadline] = useState(campaign.adCopyConfig.headline ?? "");
-  const [adDescription, setAdDescription] = useState(campaign.adCopyConfig.description ?? "");
-  const [ctaType, setCtaType] = useState(campaign.adCopyConfig.ctaType || "LEARN_MORE");
+  const [adCopyConfig, setAdCopyConfig] = useState<NormalizedMetaAdCopyConfig>(() =>
+    normalizeAdCopyConfig(campaign.adCopyConfig),
+  );
   const [websiteUrl, setWebsiteUrl] = useState(campaign.destinationUrl ?? "");
   const [selectedCreativeIds, setSelectedCreativeIds] = useState<string[]>(
     campaign.creativeIds ?? [],
@@ -228,8 +226,9 @@ export function MetaAdsCampaignEditDialog({
       setSaveError(w.validationEuDsa);
       return;
     }
-    if (!primaryText.trim() || !adHeadline.trim()) {
-      setSaveError(w.validationCopy);
+    const copyErr = validateAdCopyConfig(adCopyConfig);
+    if (copyErr) {
+      setSaveError(copyErr);
       return;
     }
     if (selectedCreativeIds.length === 0) {
@@ -268,12 +267,7 @@ export function MetaAdsCampaignEditDialog({
           name: trimmedName,
           dailyBudgetMajor: budgetNum,
           ...(campaign.destinationType === "website" ? { destinationUrl: websiteUrl.trim() } : {}),
-          adCopyConfig: {
-            primaryText: primaryText.trim(),
-            headline: adHeadline.trim(),
-            description: adDescription.trim(),
-            ctaType,
-          },
+          adCopyConfig: normalizeAdCopyConfig(adCopyConfig),
           targetingConfig: {
             locations,
             ageMin: hasSpecialCategory ? 18 : ageMin,
@@ -568,71 +562,22 @@ export function MetaAdsCampaignEditDialog({
               {d.sectionCreative}
             </h3>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2">
-                <label className="mb-1.5 block text-xs font-semibold text-gray-700">
-                  {w.primaryTextLabel}
-                </label>
-                <textarea
-                  rows={3}
-                  value={primaryText}
-                  onChange={(e) => setPrimaryText(e.target.value)}
-                  className={textareaClass}
-                />
-              </div>
+            <MetaAdsCopyVariantsEditor value={adCopyConfig} onChange={setAdCopyConfig} />
+
+            {campaign.destinationType === "website" ? (
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-gray-700">
-                  {w.headlineLabel}
+                  {w.websiteUrlLabel}
                 </label>
                 <input
-                  type="text"
-                  value={adHeadline}
-                  onChange={(e) => setAdHeadline(e.target.value)}
+                  type="url"
+                  value={websiteUrl}
+                  onChange={(e) => setWebsiteUrl(e.target.value)}
+                  placeholder={w.websiteUrlPlaceholder}
                   className={fieldClass}
                 />
               </div>
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-gray-700">
-                  {w.ctaLabel}
-                </label>
-                <select
-                  value={ctaType}
-                  onChange={(e) => setCtaType(e.target.value)}
-                  className={fieldClass}
-                >
-                  {META_AD_CTA_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1.5 block text-xs font-semibold text-gray-700">
-                  {w.descriptionLabel}
-                </label>
-                <input
-                  type="text"
-                  value={adDescription}
-                  onChange={(e) => setAdDescription(e.target.value)}
-                  className={fieldClass}
-                />
-              </div>
-              {campaign.destinationType === "website" ? (
-                <div className="sm:col-span-2">
-                  <label className="mb-1.5 block text-xs font-semibold text-gray-700">
-                    {w.websiteUrlLabel}
-                  </label>
-                  <input
-                    type="url"
-                    value={websiteUrl}
-                    onChange={(e) => setWebsiteUrl(e.target.value)}
-                    placeholder={w.websiteUrlPlaceholder}
-                    className={fieldClass}
-                  />
-                </div>
-              ) : null}
-            </div>
+            ) : null}
 
             <div>
               <label className="mb-2 block text-xs font-semibold text-gray-700">

@@ -180,23 +180,28 @@ export function parseAdStrategy(value: unknown): AdStrategy | null {
   const hook = text(strategy.hook_concept);
   // Region is optional in stored strategies (pre-feature rows): "" = none.
   const region = text(strategy.region);
-  const headlines = texts(creatives.headlines, 5);
-  const subheadlines = texts(creatives.subheadlines, 5);
-  const benefits = texts(creatives.benefits, 10);
+  // Flexible bounds allow user edits (add/remove items) in PATCH /api/ads/[id]
+  const headlines = textsRange(creatives.headlines, 1, 12);
+  const subheadlines = textsRange(creatives.subheadlines, 1, 12);
+  const benefits = textsRange(creatives.benefits, 1, 20);
   // Anti-benefits are optional in stored strategies (pre-feature rows).
   const antiBenefits = Array.isArray(creatives.anti_benefits)
-    ? creatives.anti_benefits.map((item) => text(item)).filter(Boolean).slice(0, 10)
+    ? creatives.anti_benefits.map((item) => text(item)).filter(Boolean).slice(0, 20)
     : [];
-  const buttons = texts(creatives.buttons, 3);
+  const buttons = textsRange(creatives.buttons, 1, 10);
   // Badges are optional in stored strategies; default to the hook trigger.
   const badges = Array.isArray(creatives.badges)
-    ? creatives.badges.map((item) => text(item)).filter(Boolean).slice(0, 8)
+    ? creatives.badges.map((item) => text(item)).filter(Boolean).slice(0, 12)
     : [];
-  const primaryTexts = texts(facebook.primary_texts, 2);
-  const adHeadlines = texts(facebook.headlines, 3);
-  const descriptions = texts(facebook.descriptions, 3);
+  const primaryTexts = textsRange(facebook.primary_texts, 1, 5);
+  const adHeadlines = textsRange(facebook.headlines, 1, 5);
+  const descriptions = Array.isArray(facebook.descriptions)
+    ? facebook.descriptions.map((item) => text(item)).filter(Boolean).slice(0, 5)
+    : [];
   const formHeadline = text(lead.headline);
-  const bullets = texts(lead.welcome_screen_bullets, 4);
+  const bullets = Array.isArray(lead.welcome_screen_bullets)
+    ? lead.welcome_screen_bullets.map((item) => text(item)).filter(Boolean).slice(0, 8)
+    : [];
   const questions = leadQuestions(lead.questions);
   const thanks = record(lead.thank_you_screen);
   const thanksHeadline = thanks ? text(thanks.headline) : "";
@@ -213,13 +218,9 @@ export function parseAdStrategy(value: unknown): AdStrategy | null {
     !buttons ||
     !primaryTexts ||
     !adHeadlines ||
-    !descriptions ||
     !formHeadline ||
-    !bullets ||
     !questions ||
-    !thanksHeadline ||
-    !thanksDescription ||
-    !callToAction
+    !thanksHeadline
   ) {
     return null;
   }
@@ -376,22 +377,21 @@ function text(value: unknown) {
   return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
 }
 
-function texts(value: unknown, count: number) {
-  if (!Array.isArray(value) || value.length !== count) return null;
-  const items = value.map((item) => text(item));
-  if (items.some((item) => !item)) return null;
+function textsRange(value: unknown, min: number, max: number) {
+  if (!Array.isArray(value)) return null;
+  const items = value.map((item) => text(item)).filter(Boolean).slice(0, max);
+  if (items.length < min) return null;
   return items;
 }
 
 function leadQuestions(value: unknown): AdLeadQuestion[] | null {
-  if (!Array.isArray(value) || value.length < 2 || value.length > 4) return null;
+  if (!Array.isArray(value) || value.length > 15) return null;
   const questions = value.flatMap((item) => {
     const row = record(item);
     if (!row) return [];
     const question = text(row.question);
-    if (!question || !Array.isArray(row.options) || row.options.length < 2 || row.options.length > 4) return [];
-    const options = row.options.map((option) => text(option));
-    if (options.some((option) => !option)) return [];
+    if (!question || !Array.isArray(row.options)) return [];
+    const options = row.options.map((option) => text(option)).filter(Boolean).slice(0, 10);
     return [{ question, options }];
   });
   return questions.length === value.length ? questions : null;

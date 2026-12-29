@@ -3,9 +3,12 @@ import "server-only";
 import { isIP } from "node:net";
 
 import {
+  buildMetaAdCreativePayload,
   evaluateAdAccountReadiness,
   isEuLocation,
+  isMultiTextAdCopy,
   normalizeAdAccountId,
+  normalizeAdCopyConfig,
   parseCampaignInsights,
   type MetaAdAccountItem,
   type MetaCampaignMetrics,
@@ -547,65 +550,81 @@ export async function createMetaAdCreative(
     primaryText: string;
     headline: string;
     description?: string | null;
+    primaryTexts?: string[];
+    headlines?: string[];
+    descriptions?: string[];
     ctaType: string;
     destinationType: "lead_form" | "website";
     leadFormId?: string | null;
     destinationUrl?: string | null;
+    leadFormFallbackUrl?: string | null;
   },
 ): Promise<{ id: string }> {
   const normalizedId = normalizeAdAccountId(adAccountId);
-  const linkData: Record<string, unknown> = {
-    image_hash: params.imageHash,
-    message: params.primaryText.trim(),
-    name: params.headline.trim(),
-    ...(params.description?.trim() ? { description: params.description.trim() } : {}),
-  };
-
-  if (params.destinationType === "lead_form") {
-    linkData.link = "https://fb.me/";
-    linkData.call_to_action = {
-      type: params.ctaType || "LEARN_MORE",
-      value: { lead_gen_form_id: params.leadFormId },
-    };
-  } else {
-    const url = (params.destinationUrl ?? "").trim();
-    linkData.link = url;
-    linkData.call_to_action = {
-      type: params.ctaType || "LEARN_MORE",
-      value: { link: url },
-    };
-  }
-
-  const buildBody = (withIg: boolean) => ({
-    name: params.name.trim().slice(0, 120),
-    object_story_spec: {
-      page_id: params.pageId,
-      ...(withIg && params.instagramUserId?.trim()
-        ? { instagram_user_id: params.instagramUserId.trim() }
-        : {}),
-      link_data: linkData,
-    },
+  const hasIg = Boolean(params.instagramUserId?.trim());
+  const normalizedCopy = normalizeAdCopyConfig({
+    primaryText: params.primaryText,
+    headline: params.headline,
+    description: params.description ?? "",
+    primaryTexts: params.primaryTexts,
+    headlines: params.headlines,
+    descriptions: params.descriptions,
+    ctaType: params.ctaType,
   });
+  const isMulti = isMultiTextAdCopy(normalizedCopy);
 
-  try {
+  const sendCreative = async (includeInstagram: boolean, forceLinkData: boolean) => {
+    const jsonBody = buildMetaAdCreativePayload({
+      name: params.name,
+      pageId: params.pageId,
+      instagramUserId: params.instagramUserId,
+      imageHash: params.imageHash,
+      adCopy: normalizedCopy,
+      destinationType: params.destinationType,
+      leadFormId: params.leadFormId,
+      destinationUrl: params.destinationUrl,
+      leadFormFallbackUrl: params.leadFormFallbackUrl,
+      includeInstagram,
+      forceLinkData,
+    });
     const res = await graphFetchJson<{ id?: string }>(`/act_${normalizedId}/adcreatives`, {
       accessToken: userAccessToken,
       method: "POST",
-      jsonBody: buildBody(Boolean(params.instagramUserId?.trim())),
+      jsonBody,
     });
     if (!res.id) throw new Error("Meta did not return an ad creative ID.");
     return { id: res.id };
+  };
+
+  try {
+    return await sendCreative(hasIg, false);
   } catch (err) {
-    if (params.instagramUserId?.trim() && /instagram/i.test(err instanceof Error ? err.message : String(err))) {
-      const retry = await graphFetchJson<{ id?: string }>(`/act_${normalizedId}/adcreatives`, {
-        accessToken: userAccessToken,
-        method: "POST",
-        jsonBody: buildBody(false),
-      });
-      if (!retry.id) throw new Error("Meta did not return an ad creative ID.");
-      return { id: retry.id };
+    const msg = err instanceof Error ? err.message : String(err);
+    const shouldRetryNoIg = hasIg && /instagram/i.test(msg);
+    let lastErr: unknown = err;
+
+    if (shouldRetryNoIg) {
+      try {
+        return await sendCreative(false, false);
+      } catch (igRetryErr) {
+        lastErr = igRetryErr;
+      }
     }
-    throw err;
+
+    const retryMsg = lastErr instanceof Error ? lastErr.message : String(lastErr);
+    if (isMulti && /asset_feed_spec|degrees_of_freedom|1815316|2446|dynamic creative/i.test(retryMsg)) {
+      console.warn("[meta-ads] asset_feed_spec rejected, falling back to link_data:", redactMetaError(retryMsg, userAccessToken));
+      try {
+        return await sendCreative(hasIg && !shouldRetryNoIg, true);
+      } catch (fallbackErr) {
+        if (hasIg && /instagram/i.test(fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr))) {
+          return await sendCreative(false, true);
+        }
+        throw fallbackErr;
+      }
+    }
+
+    throw lastErr;
   }
 }
 

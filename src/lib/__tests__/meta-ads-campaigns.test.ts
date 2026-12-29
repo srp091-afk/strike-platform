@@ -3,15 +3,18 @@ import { test } from "node:test";
 
 import {
   buildLeadgenFormPayload,
+  buildMetaAdCreativePayload,
   buildMetaTargetingSpec,
   buildUtmDestinationUrl,
   formatMinorCurrency,
   fromMinorCurrencyUnits,
   isEuLocation,
+  normalizeAdCopyConfig,
   normalizeLeadFormConfig,
   parseCampaignInsights,
   preparePublishedCampaignUpdate,
   toMinorCurrencyUnits,
+  validateAdCopyConfig,
 } from "@/lib/meta/ads-utils";
 
 test("isEuLocation accurately detects EU vs non-EU targeting locations", () => {
@@ -536,4 +539,179 @@ test("buildLeadgenFormPayload covers intro styles, custom questions, contact fie
       }),
     /телефона/,
   );
+});
+
+test("normalizeAdCopyConfig and validateAdCopyConfig support legacy single-text and 1..5 arrays", () => {
+  const legacy = normalizeAdCopyConfig({
+    primaryText: "  Main copy  ",
+    headline: "  Big Headline ",
+    description: "  Short desc ",
+    ctaType: "GET_QUOTE",
+  });
+  assert.deepEqual(legacy.primaryTexts, ["Main copy"]);
+  assert.deepEqual(legacy.headlines, ["Big Headline"]);
+  assert.deepEqual(legacy.descriptions, ["Short desc"]);
+  assert.equal(legacy.primaryText, "Main copy");
+  assert.equal(legacy.headline, "Big Headline");
+  assert.equal(legacy.description, "Short desc");
+  assert.equal(legacy.ctaType, "GET_QUOTE");
+
+  const capped = normalizeAdCopyConfig({
+    primaryText: "",
+    headline: "",
+    primaryTexts: ["p1", " ", "p2", "p3", "p4", "p5", "p6"],
+    headlines: ["h1", "h2", ""],
+    descriptions: ["d1", "d2"],
+    ctaType: "SIGN_UP",
+  });
+  assert.deepEqual(capped.primaryTexts, ["p1", "p2", "p3", "p4", "p5"]);
+  assert.equal(capped.primaryText, "p1");
+  assert.deepEqual(capped.headlines, ["h1", "h2"]);
+  assert.equal(capped.headline, "h1");
+  assert.deepEqual(capped.descriptions, ["d1", "d2"]);
+  assert.equal(capped.description, "d1");
+
+  assert.equal(validateAdCopyConfig(capped), null);
+  assert.match(
+    validateAdCopyConfig({ primaryText: "", headline: "Ok", primaryTexts: ["  "], ctaType: "LEARN_MORE" }) ?? "",
+    /основной текст/,
+  );
+  assert.match(
+    validateAdCopyConfig({ primaryText: "Ok", headline: "", headlines: [], ctaType: "LEARN_MORE" }) ?? "",
+    /заголовок/,
+  );
+});
+
+test("preparePublishedCampaignUpdate detects changes in 2nd text/headline variant", () => {
+  const existing = {
+    name: "Multi Copy Test",
+    currency: "EUR",
+    dailyBudgetMinor: 1500,
+    destinationType: "website" as const,
+    destinationUrl: "https://example.com",
+    adCopyConfig: normalizeAdCopyConfig({
+      primaryText: "P1",
+      headline: "H1",
+      primaryTexts: ["P1", "P2"],
+      headlines: ["H1", "H2"],
+      descriptions: ["D1"],
+      ctaType: "LEARN_MORE",
+    }),
+    targetingConfig: {
+      locations: [{ key: "US", name: "United States", type: "country" as const }],
+      ageMin: 18,
+      ageMax: 65,
+      gender: "all" as const,
+      specialAdCategory: "NONE" as const,
+    },
+    creativeIds: ["cr-1"],
+  };
+
+  const unchanged = preparePublishedCampaignUpdate({
+    existing,
+    input: {
+      adCopyConfig: {
+        primaryTexts: ["P1", "P2"],
+        headlines: ["H1", "H2"],
+        descriptions: ["D1"],
+        ctaType: "LEARN_MORE",
+      },
+    },
+  });
+  assert.equal(unchanged.creativesNeedUpdate, false);
+
+  const modifiedSecond = preparePublishedCampaignUpdate({
+    existing,
+    input: {
+      adCopyConfig: {
+        primaryTexts: ["P1", "P2 edited"],
+        headlines: ["H1", "H2"],
+        descriptions: ["D1"],
+        ctaType: "LEARN_MORE",
+      },
+    },
+  });
+  assert.equal(modifiedSecond.creativesNeedUpdate, true);
+
+  const addedThirdHeadline = preparePublishedCampaignUpdate({
+    existing,
+    input: {
+      adCopyConfig: {
+        primaryTexts: ["P1", "P2"],
+        headlines: ["H1", "H2", "H3"],
+        descriptions: ["D1"],
+        ctaType: "LEARN_MORE",
+      },
+    },
+  });
+  assert.equal(addedThirdHeadline.creativesNeedUpdate, true);
+});
+
+test("buildMetaAdCreativePayload emits link_data for 1 variant and asset_feed_spec for multi-text (website & lead_form)", () => {
+  // Single variant -> standard object_story_spec.link_data
+  const single = buildMetaAdCreativePayload({
+    name: "Single",
+    pageId: "123",
+    instagramUserId: "456",
+    imageHash: "hash_1",
+    adCopy: { primaryText: "One", headline: "Title", description: "Desc", ctaType: "LEARN_MORE" },
+    destinationType: "website",
+    destinationUrl: "https://example.com?utm_source=meta",
+  });
+  assert.equal("asset_feed_spec" in single, false);
+  const ossSingle = single.object_story_spec as Record<string, unknown>;
+  assert.equal(ossSingle.page_id, "123");
+  assert.equal(ossSingle.instagram_user_id, "456");
+  assert.ok(ossSingle.link_data);
+
+  // Multi variant (website) -> asset_feed_spec
+  const multiWeb = buildMetaAdCreativePayload({
+    name: "Multi Web",
+    pageId: "123",
+    imageHash: "hash_2",
+    adCopy: {
+      primaryTexts: ["Body 1", "Body 2"],
+      headlines: ["Head 1", "Head 2"],
+      descriptions: ["Desc 1"],
+      ctaType: "GET_QUOTE",
+    },
+    destinationType: "website",
+    destinationUrl: "https://example.com/offer",
+  });
+  const ossWeb = multiWeb.object_story_spec as Record<string, unknown>;
+  assert.equal("link_data" in ossWeb, false);
+  const afsWeb = multiWeb.asset_feed_spec as Record<string, unknown>;
+  assert.deepEqual(afsWeb.ad_formats, ["SINGLE_IMAGE"]);
+  assert.equal(afsWeb.optimization_type, "DEGREES_OF_FREEDOM");
+  assert.deepEqual(afsWeb.images, [{ hash: "hash_2" }]);
+  assert.deepEqual(afsWeb.bodies, [{ text: "Body 1" }, { text: "Body 2" }]);
+  assert.deepEqual(afsWeb.titles, [{ text: "Head 1" }, { text: "Head 2" }]);
+  assert.deepEqual(afsWeb.descriptions, [{ text: "Desc 1" }]);
+  assert.deepEqual(afsWeb.call_to_action_types, ["GET_QUOTE"]);
+  assert.deepEqual(afsWeb.link_urls, [{ website_url: "https://example.com/offer" }]);
+
+  // Multi variant (lead_form) -> asset_feed_spec with call_to_actions + link_urls fallback
+  const multiLead = buildMetaAdCreativePayload({
+    name: "Multi Lead",
+    pageId: "123",
+    imageHash: "hash_3",
+    adCopy: {
+      primaryTexts: ["Lead body 1", "Lead body 2"],
+      headlines: ["Lead head 1"],
+      ctaType: "SIGN_UP",
+    },
+    destinationType: "lead_form",
+    leadFormId: "999888",
+    leadFormFallbackUrl: "https://www.strikeplatform.io/privacy",
+  });
+  const afsLead = multiLead.asset_feed_spec as Record<string, unknown>;
+  assert.deepEqual(afsLead.ad_formats, ["SINGLE_IMAGE"]);
+  assert.equal(afsLead.optimization_type, "DEGREES_OF_FREEDOM");
+  assert.deepEqual(afsLead.call_to_action_types, ["SIGN_UP"]);
+  assert.deepEqual(afsLead.call_to_actions, [
+    { type: "SIGN_UP", value: { lead_gen_form_id: "999888" } },
+  ]);
+  assert.deepEqual(afsLead.link_urls, [
+    { website_url: "https://www.strikeplatform.io/privacy" },
+  ]);
 });

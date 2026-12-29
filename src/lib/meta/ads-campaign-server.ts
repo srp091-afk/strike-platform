@@ -27,9 +27,11 @@ import {
   isMissingMetaAdsTableError,
   mapMetaAdCampaignRow,
   normalizeAdAccountId,
+  normalizeAdCopyConfig,
   normalizeLeadFormConfig,
   preparePublishedCampaignUpdate,
   toMinorCurrencyUnits,
+  validateAdCopyConfig,
   validateLeadFormConfig,
   type MetaAdCampaignRecord,
   type MetaAdCopyConfig,
@@ -207,9 +209,9 @@ export async function listMetaAdCampaignSources(
         };
       }),
       facebookSetup: {
-        primaryTexts: strategy?.facebook_setup.primary_texts ?? [],
-        headlines: strategy?.facebook_setup.headlines ?? [],
-        descriptions: strategy?.facebook_setup.descriptions ?? [],
+        primaryTexts: (strategy?.facebook_setup.primary_texts ?? []).slice(0, 5),
+        headlines: (strategy?.facebook_setup.headlines ?? []).slice(0, 5),
+        descriptions: (strategy?.facebook_setup.descriptions ?? []).slice(0, 5),
       },
       leadForm: {
         headline: strategy?.lead_form.headline ?? "",
@@ -378,6 +380,12 @@ export async function createMetaAdCampaignDraft(input: {
     currency = connRes.data.selected_currency.trim().toUpperCase();
   }
 
+  const normalizedCreateCopy = normalizeAdCopyConfig(input.adCopyConfig);
+  const createCopyErr = validateAdCopyConfig(input.adCopyConfig);
+  if (createCopyErr) {
+    return { migrationRequired: false, error: createCopyErr };
+  }
+
   const dailyBudgetMinor = toMinorCurrencyUnits(input.dailyBudgetMajor, currency);
   const cleanPixel = sanitizeMetaPixelId(input.pixelId) || null;
   const nowIso = new Date().toISOString();
@@ -393,12 +401,7 @@ export async function createMetaAdCampaignDraft(input: {
       pixel_id: input.destinationType === "website" ? cleanPixel : null,
       privacy_policy_url: input.destinationType === "lead_form" ? (input.privacyPolicyUrl ?? "").trim() : null,
       lead_form_config: input.destinationType === "lead_form" ? normalizedCreateLeadForm : {},
-      ad_copy_config: {
-        primaryText: (input.adCopyConfig.primaryText ?? "").trim(),
-        headline: (input.adCopyConfig.headline ?? "").trim(),
-        description: (input.adCopyConfig.description ?? "").trim(),
-        ctaType: (input.adCopyConfig.ctaType ?? "LEARN_MORE").trim() || "LEARN_MORE",
-      },
+      ad_copy_config: normalizedCreateCopy,
       targeting_config: input.targetingConfig,
       daily_budget_minor: dailyBudgetMinor,
       currency,
@@ -598,18 +601,38 @@ export async function publishMetaAdCampaign(input: {
       }
 
       if (!metaAdIds[i]) {
+        const normalizedCopy = normalizeAdCopyConfig({
+          ...campaign.adCopyConfig,
+          primaryTexts:
+            campaign.adCopyConfig.primaryTexts && campaign.adCopyConfig.primaryTexts.length > 0
+              ? campaign.adCopyConfig.primaryTexts
+              : [campaign.adCopyConfig.primaryText || campaign.name],
+          headlines:
+            campaign.adCopyConfig.headlines && campaign.adCopyConfig.headlines.length > 0
+              ? campaign.adCopyConfig.headlines
+              : [campaign.adCopyConfig.headline || campaign.name],
+        });
+        const leadFormFallbackUrl =
+          campaign.leadFormConfig.thankYouWebsiteUrl ||
+          campaign.leadFormConfig.followUpActionUrl ||
+          campaign.privacyPolicyUrl ||
+          "https://www.strikeplatform.io/privacy";
         const adCreative = await createMetaAdCreative(userAccessToken, adAccountId, {
           name: `${campaign.name} — Creative ${i + 1}`,
           pageId,
           instagramUserId: igUserId,
           imageHash,
-          primaryText: campaign.adCopyConfig.primaryText || campaign.name,
-          headline: campaign.adCopyConfig.headline || campaign.name,
-          description: campaign.adCopyConfig.description || null,
-          ctaType: campaign.adCopyConfig.ctaType || "LEARN_MORE",
+          primaryText: normalizedCopy.primaryText,
+          headline: normalizedCopy.headline,
+          description: normalizedCopy.description || null,
+          primaryTexts: normalizedCopy.primaryTexts,
+          headlines: normalizedCopy.headlines,
+          descriptions: normalizedCopy.descriptions,
+          ctaType: normalizedCopy.ctaType || "LEARN_MORE",
           destinationType: campaign.destinationType,
           leadFormId: metaFormId,
           destinationUrl: utmUrl,
+          leadFormFallbackUrl,
         });
 
         const ad = await createMetaAd(userAccessToken, adAccountId, {
@@ -781,6 +804,12 @@ export async function updateMetaAdCampaignDraft(input: {
     throw new Error("Нет доступа к выбранным креативам.");
   }
 
+  const normalizedDraftCopy = normalizeAdCopyConfig(input.adCopyConfig);
+  const draftCopyErr = validateAdCopyConfig(input.adCopyConfig);
+  if (draftCopyErr) {
+    throw new Error(draftCopyErr);
+  }
+
   const dailyBudgetMinor = toMinorCurrencyUnits(input.dailyBudgetMajor, existing.currency);
   const cleanPixel = sanitizeMetaPixelId(input.pixelId) || null;
 
@@ -794,12 +823,7 @@ export async function updateMetaAdCampaignDraft(input: {
       pixel_id: input.destinationType === "website" ? cleanPixel : null,
       privacy_policy_url: input.destinationType === "lead_form" ? (input.privacyPolicyUrl ?? "").trim() : null,
       lead_form_config: input.destinationType === "lead_form" ? normalizedDraftLeadForm : {},
-      ad_copy_config: {
-        primaryText: (input.adCopyConfig.primaryText ?? "").trim(),
-        headline: (input.adCopyConfig.headline ?? "").trim(),
-        description: (input.adCopyConfig.description ?? "").trim(),
-        ctaType: (input.adCopyConfig.ctaType ?? "LEARN_MORE").trim() || "LEARN_MORE",
-      },
+      ad_copy_config: normalizedDraftCopy,
       targeting_config: input.targetingConfig,
       daily_budget_minor: dailyBudgetMinor,
       creative_ids: uniqueCreativeIds,
@@ -959,18 +983,28 @@ export async function updatePublishedMetaAdCampaign(input: {
           nextImageHashes[creativeId] = imageHash;
         }
 
+        const normalizedPlanCopy = normalizeAdCopyConfig(plan.adCopyConfig);
+        const leadFormFallbackUrl =
+          plan.leadFormConfig.thankYouWebsiteUrl ||
+          plan.leadFormConfig.followUpActionUrl ||
+          plan.privacyPolicyUrl ||
+          "https://www.strikeplatform.io/privacy";
         const adCreative = await createMetaAdCreative(userAccessToken, adAccountId, {
           name: `${plan.name} — Creative ${i + 1}`,
           pageId,
           instagramUserId: igUserId,
           imageHash,
-          primaryText: plan.adCopyConfig.primaryText,
-          headline: plan.adCopyConfig.headline,
-          description: plan.adCopyConfig.description || null,
-          ctaType: plan.adCopyConfig.ctaType || "LEARN_MORE",
+          primaryText: normalizedPlanCopy.primaryText,
+          headline: normalizedPlanCopy.headline,
+          description: normalizedPlanCopy.description || null,
+          primaryTexts: normalizedPlanCopy.primaryTexts,
+          headlines: normalizedPlanCopy.headlines,
+          descriptions: normalizedPlanCopy.descriptions,
+          ctaType: normalizedPlanCopy.ctaType || "LEARN_MORE",
           destinationType: existing.destinationType,
           leadFormId: nextMetaFormId,
           destinationUrl: utmUrl,
+          leadFormFallbackUrl,
         });
 
         const existingAdId = existing.metaAdIds[i];

@@ -19,10 +19,8 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import {
-  CreativeThumb,
-  META_AD_CTA_OPTIONS,
-} from "@/components/leads/meta-ads/creative-thumb";
+import { CreativeThumb } from "@/components/leads/meta-ads/creative-thumb";
+import { MetaAdsCopyVariantsEditor } from "@/components/leads/meta-ads/meta-ads-copy-variants-editor";
 import { MetaAdsLeadFormBuilder } from "@/components/leads/meta-ads/meta-ads-lead-form-builder";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
@@ -37,13 +35,16 @@ import {
   isEuLocation,
   isZeroDecimalCurrency,
   mapAppLocaleToMetaLeadLocale,
+  normalizeAdCopyConfig,
   normalizeLeadFormConfig,
+  validateAdCopyConfig,
   validateLeadFormConfig,
   type MetaAdCampaignRecord,
   type MetaAdDestinationType,
   type MetaAdsConnectionSummary,
   type MetaGeoLocation,
   type MetaSpecialAdCategory,
+  type NormalizedMetaAdCopyConfig,
   type NormalizedMetaLeadFormConfig,
 } from "@/lib/meta/ads-utils";
 import { cn } from "@/lib/utils";
@@ -56,8 +57,6 @@ type SourcesResponse = {
 
 const fieldClass =
   "h-10 w-full rounded-xl border border-gray-200 bg-[#ffffff] px-3 text-[13.5px] text-gray-900 outline-none placeholder:text-gray-400 hover:border-gray-300 focus:border-strike";
-const textareaClass =
-  "w-full rounded-xl border border-gray-200 bg-[#ffffff] px-3 py-2.5 text-[13.5px] text-gray-900 outline-none placeholder:text-gray-400 hover:border-gray-300 focus:border-strike";
 
 export function MetaAdsCampaignWizard({
   connection,
@@ -93,12 +92,19 @@ export function MetaAdsCampaignWizard({
   const [selectedCreativeIds, setSelectedCreativeIds] = useState<string[]>(
     editingCampaign?.creativeIds ?? [],
   );
-  const [primaryText, setPrimaryText] = useState(editingCampaign?.adCopyConfig.primaryText ?? "");
-  const [adHeadline, setAdHeadline] = useState(editingCampaign?.adCopyConfig.headline ?? "");
-  const [adDescription, setAdDescription] = useState(
-    editingCampaign?.adCopyConfig.description ?? "",
+  const [adCopyConfig, setAdCopyConfig] = useState<NormalizedMetaAdCopyConfig>(() =>
+    editingCampaign
+      ? normalizeAdCopyConfig(editingCampaign.adCopyConfig)
+      : {
+          primaryText: "",
+          headline: "",
+          description: "",
+          primaryTexts: [""],
+          headlines: [""],
+          descriptions: [],
+          ctaType: "LEARN_MORE",
+        },
   );
-  const [ctaType, setCtaType] = useState(editingCampaign?.adCopyConfig.ctaType || "LEARN_MORE");
 
   // Step 2
   const [destinationType, setDestinationType] = useState<MetaAdDestinationType>(
@@ -172,9 +178,18 @@ export function MetaAdsCampaignWizard({
   const applyProjectDefaults = (proj: MetaAdSourceProject, privacyFallback: string) => {
     setSelectedProjectId(proj.id);
     setSelectedCreativeIds(proj.creatives.slice(0, 3).map((c) => c.id));
-    setPrimaryText(proj.facebookSetup.primaryTexts[0] ?? "");
-    setAdHeadline(proj.facebookSetup.headlines[0] ?? proj.name);
-    setAdDescription(proj.facebookSetup.descriptions[0] ?? "");
+    const loadedPrimary = proj.facebookSetup.primaryTexts.slice(0, 5);
+    const loadedHeadlines = proj.facebookSetup.headlines.slice(0, 5);
+    const loadedDescriptions = proj.facebookSetup.descriptions.slice(0, 5);
+    setAdCopyConfig({
+      primaryTexts: loadedPrimary.length > 0 ? loadedPrimary : [""],
+      headlines: loadedHeadlines.length > 0 ? loadedHeadlines : [proj.name],
+      descriptions: loadedDescriptions,
+      primaryText: loadedPrimary[0] ?? "",
+      headline: loadedHeadlines[0] ?? proj.name,
+      description: loadedDescriptions[0] ?? "",
+      ctaType: "LEARN_MORE",
+    });
     const mappedQuestions = proj.leadForm.questions.slice(0, 15).map((q, idx) => {
       const cleanOpts = (q.options ?? []).map((opt) => opt.trim()).filter(Boolean).slice(0, 10);
       return {
@@ -324,7 +339,8 @@ export function MetaAdsCampaignWizard({
   function validateStep(current: number): string | null {
     if (current === 1) {
       if (selectedCreativeIds.length === 0) return w.validationCreatives;
-      if (!primaryText.trim() || !adHeadline.trim()) return w.validationCopy;
+      const copyErr = validateAdCopyConfig(adCopyConfig);
+      if (copyErr) return copyErr;
     }
     if (current === 2) {
       if (destinationType === "website") {
@@ -383,12 +399,7 @@ export function MetaAdsCampaignWizard({
                 defaultPrivacyUrl,
             })
           : {},
-      adCopyConfig: {
-        primaryText: primaryText.trim(),
-        headline: adHeadline.trim(),
-        description: adDescription.trim(),
-        ctaType,
-      },
+      adCopyConfig: normalizeAdCopyConfig(adCopyConfig),
       targetingConfig: {
         locations,
         ageMin,
@@ -647,57 +658,7 @@ export function MetaAdsCampaignWizard({
                 </div>
               ) : null}
 
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="md:col-span-2">
-                  <label className="mb-1.5 block text-[13px] font-semibold text-gray-900">
-                    {w.primaryTextLabel}
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={primaryText}
-                    onChange={(e) => setPrimaryText(e.target.value)}
-                    className={textareaClass}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-[13px] font-semibold text-gray-900">
-                    {w.headlineLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={adHeadline}
-                    onChange={(e) => setAdHeadline(e.target.value)}
-                    className={fieldClass}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-[13px] font-semibold text-gray-900">
-                    {w.ctaLabel}
-                  </label>
-                  <select
-                    value={ctaType}
-                    onChange={(e) => setCtaType(e.target.value)}
-                    className={fieldClass}
-                  >
-                    {META_AD_CTA_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="md:col-span-2">
-                  <label className="mb-1.5 block text-[13px] font-semibold text-gray-900">
-                    {w.descriptionLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={adDescription}
-                    onChange={(e) => setAdDescription(e.target.value)}
-                    className={fieldClass}
-                  />
-                </div>
-              </div>
+              <MetaAdsCopyVariantsEditor value={adCopyConfig} onChange={setAdCopyConfig} />
             </div>
           ) : null}
 
@@ -1033,6 +994,21 @@ export function MetaAdsCampaignWizard({
                     <dt className="text-gray-500">{w.summaryProject}</dt>
                     <dd className="font-semibold text-gray-900">{selectedCreativeIds.length}</dd>
                   </div>
+                  {(() => {
+                    const pCount = adCopyConfig.primaryTexts.filter((s) => s.trim()).length;
+                    const hCount = adCopyConfig.headlines.filter((s) => s.trim()).length;
+                    if (pCount <= 1 && hCount <= 1) return null;
+                    return (
+                      <div>
+                        <dt className="text-gray-500">{dict.leadsMetaAds.copyVariants.summaryLabel}</dt>
+                        <dd className="font-semibold text-gray-900">
+                          {dict.leadsMetaAds.copyVariants.summaryVariants
+                            .replace("{texts}", String(pCount))
+                            .replace("{headlines}", String(hCount))}
+                        </dd>
+                      </div>
+                    );
+                  })()}
                   <div>
                     <dt className="text-gray-500">{w.summaryDest}</dt>
                     <dd className="font-semibold text-gray-900">

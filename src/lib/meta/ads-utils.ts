@@ -672,8 +672,197 @@ export type MetaAdCopyConfig = {
   primaryText: string;
   headline: string;
   description?: string;
+  primaryTexts?: string[];
+  headlines?: string[];
+  descriptions?: string[];
   ctaType: string;
 };
+
+export type NormalizedMetaAdCopyConfig = {
+  primaryText: string;
+  headline: string;
+  description: string;
+  primaryTexts: string[];
+  headlines: string[];
+  descriptions: string[];
+  ctaType: string;
+};
+
+function cleanVariantList(raw: unknown, fallback?: unknown): string[] {
+  const source = Array.isArray(raw)
+    ? raw
+    : typeof fallback === "string" && fallback.trim()
+      ? [fallback]
+      : [];
+  const out: string[] = [];
+  for (const item of source) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    out.push(trimmed);
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+export function normalizeAdCopyConfig(
+  raw?: Partial<MetaAdCopyConfig> | null,
+): NormalizedMetaAdCopyConfig {
+  const primaryTexts = cleanVariantList(raw?.primaryTexts, raw?.primaryText);
+  const headlines = cleanVariantList(raw?.headlines, raw?.headline);
+  const descriptions = cleanVariantList(raw?.descriptions, raw?.description);
+  const ctaType = (raw?.ctaType ?? "LEARN_MORE").trim() || "LEARN_MORE";
+
+  return {
+    primaryTexts,
+    headlines,
+    descriptions,
+    ctaType,
+    primaryText: primaryTexts[0] ?? "",
+    headline: headlines[0] ?? "",
+    description: descriptions[0] ?? "",
+  };
+}
+
+export function validateAdCopyConfig(
+  raw?: Partial<MetaAdCopyConfig> | null,
+): string | null {
+  const rawPrimaryCount = Array.isArray(raw?.primaryTexts)
+    ? raw.primaryTexts.filter((s) => typeof s === "string" && s.trim()).length
+    : raw?.primaryText?.trim()
+      ? 1
+      : 0;
+  const rawHeadlineCount = Array.isArray(raw?.headlines)
+    ? raw.headlines.filter((s) => typeof s === "string" && s.trim()).length
+    : raw?.headline?.trim()
+      ? 1
+      : 0;
+  const rawDescCount = Array.isArray(raw?.descriptions)
+    ? raw.descriptions.filter((s) => typeof s === "string" && s.trim()).length
+    : raw?.description?.trim()
+      ? 1
+      : 0;
+
+  if (rawPrimaryCount < 1) {
+    return "Добавьте хотя бы один основной текст объявления.";
+  }
+  if (rawHeadlineCount < 1) {
+    return "Добавьте хотя бы один заголовок объявления.";
+  }
+  if (rawPrimaryCount > 5 || rawHeadlineCount > 5 || rawDescCount > 5) {
+    return "Можно добавить максимум 5 вариантов каждого текста.";
+  }
+  return null;
+}
+
+export function isMultiTextAdCopy(copy: NormalizedMetaAdCopyConfig): boolean {
+  return (
+    copy.primaryTexts.length > 1 ||
+    copy.headlines.length > 1 ||
+    copy.descriptions.length > 1
+  );
+}
+
+/**
+ * Builds the Meta Graph API v21.0 AdCreative payload.
+ * Uses standard object_story_spec.link_data for single-variant copy,
+ * and asset_feed_spec (optimization_type: DEGREES_OF_FREEDOM) for multi-text variants.
+ */
+export function buildMetaAdCreativePayload(params: {
+  name: string;
+  pageId: string;
+  instagramUserId?: string | null;
+  imageHash: string;
+  adCopy: Partial<MetaAdCopyConfig>;
+  destinationType: "lead_form" | "website";
+  leadFormId?: string | null;
+  destinationUrl?: string | null;
+  leadFormFallbackUrl?: string | null;
+  includeInstagram?: boolean;
+  forceLinkData?: boolean;
+}): Record<string, unknown> {
+  const copy = normalizeAdCopyConfig(params.adCopy);
+  const withIg = params.includeInstagram !== false && Boolean(params.instagramUserId?.trim());
+  const objectStorySpecBase: Record<string, unknown> = {
+    page_id: params.pageId,
+    ...(withIg ? { instagram_user_id: params.instagramUserId!.trim() } : {}),
+  };
+
+  const useAssetFeed = isMultiTextAdCopy(copy) && !params.forceLinkData;
+
+  if (!useAssetFeed) {
+    const linkData: Record<string, unknown> = {
+      image_hash: params.imageHash,
+      message: copy.primaryText,
+      name: copy.headline,
+      ...(copy.description ? { description: copy.description } : {}),
+    };
+
+    if (params.destinationType === "lead_form") {
+      linkData.link = params.leadFormFallbackUrl?.trim() || "https://fb.me/";
+      linkData.call_to_action = {
+        type: copy.ctaType,
+        value: { lead_gen_form_id: params.leadFormId },
+      };
+    } else {
+      const url = (params.destinationUrl ?? "").trim();
+      linkData.link = url;
+      linkData.call_to_action = {
+        type: copy.ctaType,
+        value: { link: url },
+      };
+    }
+
+    return {
+      name: params.name.trim().slice(0, 120),
+      object_story_spec: {
+        ...objectStorySpecBase,
+        link_data: linkData,
+      },
+    };
+  }
+
+  const assetFeedSpec: Record<string, unknown> = {
+    ad_formats: ["SINGLE_IMAGE"],
+    optimization_type: "DEGREES_OF_FREEDOM",
+    images: [{ hash: params.imageHash }],
+    bodies: copy.primaryTexts.map((text) => ({ text })),
+    titles: copy.headlines.map((text) => ({ text })),
+    ...(copy.descriptions.length > 0
+      ? { descriptions: copy.descriptions.map((text) => ({ text })) }
+      : {}),
+    call_to_action_types: [copy.ctaType],
+  };
+
+  if (params.destinationType === "lead_form") {
+    const fallbackUrl = params.leadFormFallbackUrl?.trim() || "https://fb.me/";
+    assetFeedSpec.call_to_actions = [
+      {
+        type: copy.ctaType,
+        value: { lead_gen_form_id: params.leadFormId },
+      },
+    ];
+    assetFeedSpec.link_urls = [{ website_url: fallbackUrl }];
+  } else {
+    const url = (params.destinationUrl ?? "").trim();
+    assetFeedSpec.link_urls = [{ website_url: url }];
+  }
+
+  return {
+    name: params.name.trim().slice(0, 120),
+    object_story_spec: objectStorySpecBase,
+    asset_feed_spec: assetFeedSpec,
+  };
+}
+
+function adCopyFingerprint(copy: NormalizedMetaAdCopyConfig): string {
+  return JSON.stringify({
+    primaryTexts: copy.primaryTexts,
+    headlines: copy.headlines,
+    descriptions: copy.descriptions,
+    ctaType: copy.ctaType,
+  });
+}
 
 export type MetaTargetingConfig = {
   locations: MetaGeoLocation[];
@@ -1095,10 +1284,11 @@ export function mapMetaAdCampaignRow(row: Record<string, unknown>): MetaAdCampai
       row.lead_form_config && typeof row.lead_form_config === "object"
         ? (row.lead_form_config as MetaLeadFormConfig)
         : {},
-    adCopyConfig:
+    adCopyConfig: normalizeAdCopyConfig(
       row.ad_copy_config && typeof row.ad_copy_config === "object"
-        ? (row.ad_copy_config as MetaAdCopyConfig)
-        : { primaryText: "", headline: "", ctaType: "LEARN_MORE" },
+        ? (row.ad_copy_config as Partial<MetaAdCopyConfig>)
+        : undefined,
+    ),
     targetingConfig:
       row.targeting_config && typeof row.targeting_config === "object"
         ? (row.targeting_config as MetaTargetingConfig)
@@ -1235,30 +1425,41 @@ export function preparePublishedCampaignUpdate(params: {
   };
   const targetingSpec = buildMetaTargetingSpec(targetingConfig);
 
-  const mergedCopy: MetaAdCopyConfig = {
-    primaryText: (
-      input.adCopyConfig?.primaryText !== undefined
-        ? input.adCopyConfig.primaryText
-        : existing.adCopyConfig.primaryText ?? ""
-    ).trim(),
-    headline: (
-      input.adCopyConfig?.headline !== undefined
-        ? input.adCopyConfig.headline
-        : existing.adCopyConfig.headline ?? ""
-    ).trim(),
-    description: (
-      input.adCopyConfig?.description !== undefined
-        ? input.adCopyConfig.description
-        : existing.adCopyConfig.description ?? ""
-    ).trim(),
-    ctaType:
-      (
-        input.adCopyConfig?.ctaType !== undefined
-          ? input.adCopyConfig.ctaType
-          : existing.adCopyConfig.ctaType ?? "LEARN_MORE"
-      ).trim() || "LEARN_MORE",
-  };
-  if (!mergedCopy.primaryText || !mergedCopy.headline) {
+  const prevCopy = normalizeAdCopyConfig(existing.adCopyConfig);
+  const copyErr = input.adCopyConfig ? validateAdCopyConfig({
+    primaryTexts: input.adCopyConfig.primaryTexts ?? (input.adCopyConfig.primaryText !== undefined ? [input.adCopyConfig.primaryText] : prevCopy.primaryTexts),
+    headlines: input.adCopyConfig.headlines ?? (input.adCopyConfig.headline !== undefined ? [input.adCopyConfig.headline] : prevCopy.headlines),
+    descriptions: input.adCopyConfig.descriptions ?? (input.adCopyConfig.description !== undefined ? (input.adCopyConfig.description ? [input.adCopyConfig.description] : []) : prevCopy.descriptions),
+    ctaType: input.adCopyConfig.ctaType ?? prevCopy.ctaType,
+  }) : null;
+  if (copyErr) {
+    throw new Error(copyErr);
+  }
+  const mergedCopy: NormalizedMetaAdCopyConfig = normalizeAdCopyConfig(
+    input.adCopyConfig
+      ? {
+          primaryTexts:
+            input.adCopyConfig.primaryTexts ??
+            (input.adCopyConfig.primaryText !== undefined
+              ? [input.adCopyConfig.primaryText]
+              : prevCopy.primaryTexts),
+          headlines:
+            input.adCopyConfig.headlines ??
+            (input.adCopyConfig.headline !== undefined
+              ? [input.adCopyConfig.headline]
+              : prevCopy.headlines),
+          descriptions:
+            input.adCopyConfig.descriptions ??
+            (input.adCopyConfig.description !== undefined
+              ? input.adCopyConfig.description
+                ? [input.adCopyConfig.description]
+                : []
+              : prevCopy.descriptions),
+          ctaType: input.adCopyConfig.ctaType ?? prevCopy.ctaType,
+        }
+      : prevCopy,
+  );
+  if (mergedCopy.primaryTexts.length === 0 || mergedCopy.headlines.length === 0) {
     throw new Error("Заполните текст поста и заголовок объявления.");
   }
 
@@ -1339,11 +1540,7 @@ export function preparePublishedCampaignUpdate(params: {
 
   const adSetNeedsUpdate = nameChanged || budgetChanged || targetingChanged;
 
-  const copyChanged =
-    mergedCopy.primaryText !== (existing.adCopyConfig.primaryText ?? "").trim() ||
-    mergedCopy.headline !== (existing.adCopyConfig.headline ?? "").trim() ||
-    (mergedCopy.description ?? "") !== (existing.adCopyConfig.description ?? "").trim() ||
-    mergedCopy.ctaType !== ((existing.adCopyConfig.ctaType ?? "LEARN_MORE").trim() || "LEARN_MORE");
+  const copyChanged = adCopyFingerprint(mergedCopy) !== adCopyFingerprint(prevCopy);
   const urlChanged =
     existing.destinationType === "website" &&
     destinationUrl !== (existing.destinationUrl ?? "").trim();

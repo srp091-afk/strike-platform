@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Clock, Copy, Download, Folder, Info, Loader2, Pencil, RefreshCw, Sparkles, Trash2, ZoomIn } from "lucide-react";
+import { Check, Clock, Copy, Download, Folder, Info, Loader2, Pencil, Plus, RefreshCw, Sparkles, Trash2, X, ZoomIn } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -11,7 +11,6 @@ import { CreativeRender } from "@/components/creatives/CreativeRender";
 import { MetaLoopIcon } from "@/components/leads/meta-ads/meta-loop-icon";
 import { RefreshCreativesDialog, type RefreshCreativesPayload } from "@/components/refresh-creatives-dialog";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -21,6 +20,7 @@ import { formatRuDate, toDateInputValue } from "@/lib/ad-project-media";
 import { downloadActiveCreativesAsZip } from "@/lib/export-utils";
 import type { AdGeneration, AdStrategy } from "@/lib/ad-types";
 import { limitBadgeWords } from "@/lib/badge-copy";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import { cn } from "@/lib/utils";
 import { resolveCreativeFormat } from "@/lib/creative-format";
 import { resolveCreativeStyleId } from "@/lib/studio-styles";
@@ -301,7 +301,7 @@ export function CampaignDashboard({
           <Button
             type="button"
             disabled={refreshing || !strategy}
-            className="bg-strike font-bold text-white shadow-[0_0_15px_rgba(207,2,52,0.45)] transition-all hover:brightness-110 hover:shadow-[0_0_15px_rgba(207,2,52,0.45)]"
+            className="border border-strike bg-strike font-sans font-semibold text-[#ffffff] transition-colors hover:border-[#b5022d] hover:bg-[#b5022d]"
             onClick={() => setRefreshOpen(true)}
           >
             {refreshing ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
@@ -336,9 +336,9 @@ export function CampaignDashboard({
             <AccordionItem className="border-b border-white/10" value="texts">
               <AccordionTrigger>Тексты для креативов</AccordionTrigger>
               <AccordionContent className="grid gap-5">
-                <div className="flex gap-3 rounded-lg border border-blue-500/20 bg-blue-500/10 p-4">
-                  <Info className="h-5 w-5 shrink-0 text-blue-300/70" />
-                  <p className="text-sm leading-relaxed text-neutral-300">
+                <div className="flex gap-2.5 rounded-xl border border-sky-200 bg-sky-50 p-3.5 text-sky-900">
+                  <Info className="mt-0.5 size-4 shrink-0 text-sky-600" />
+                  <p className="text-xs leading-5 text-sky-900">
                     Чтобы изменить тексты на самих креативах (заголовки, буллеты, бейджи), редактируйте поля
                     ниже. Изменения применятся после генерации.
                   </p>
@@ -352,7 +352,8 @@ export function CampaignDashboard({
                           ? strategy.creatives.badges
                           : [strategy.strategy.hook_concept]
                       }
-                      multiline
+                      minItems={1}
+                      maxItems={12}
                       onCommit={(items) =>
                         saveStrategy({
                           ...strategy,
@@ -363,6 +364,8 @@ export function CampaignDashboard({
                     <EditableList
                       label="Заголовки"
                       items={strategy.creatives.headlines}
+                      minItems={1}
+                      maxItems={12}
                       onCommit={(items) =>
                         saveStrategy({
                           ...strategy,
@@ -373,6 +376,8 @@ export function CampaignDashboard({
                     <EditableList
                       label="Подзаголовки"
                       items={strategy.creatives.subheadlines}
+                      minItems={1}
+                      maxItems={12}
                       onCommit={(items) =>
                         saveStrategy({
                           ...strategy,
@@ -384,6 +389,8 @@ export function CampaignDashboard({
                       label="Выгоды"
                       items={strategy.creatives.benefits}
                       marked
+                      minItems={1}
+                      maxItems={20}
                       onCommit={(items) =>
                         saveStrategy({
                           ...strategy,
@@ -394,6 +401,9 @@ export function CampaignDashboard({
                     <EditableList
                       label="АНТИ-БУЛЛИТЫ (ДЛЯ ДО/ПОСЛЕ)"
                       items={strategy.creatives.anti_benefits ?? []}
+                      minItems={0}
+                      maxItems={20}
+                      emptyHintKey="emptyAntiBullets"
                       onCommit={(items) =>
                         saveStrategy({
                           ...strategy,
@@ -404,6 +414,8 @@ export function CampaignDashboard({
                     <EditableList
                       label="Кнопки"
                       items={strategy.creatives.buttons}
+                      minItems={1}
+                      maxItems={10}
                       onCommit={(items) =>
                         saveStrategy({
                           ...strategy,
@@ -471,7 +483,8 @@ export function CampaignDashboard({
                     <EditableList
                       label="Основной текст поста"
                       items={strategy.facebook_setup.primary_texts}
-                      multiline
+                      minItems={1}
+                      maxItems={5}
                       onCommit={(items) =>
                         saveStrategy({
                           ...strategy,
@@ -482,6 +495,8 @@ export function CampaignDashboard({
                     <EditableList
                       label="Заголовок объявления"
                       items={strategy.facebook_setup.headlines}
+                      minItems={1}
+                      maxItems={5}
                       onCommit={(items) =>
                         saveStrategy({
                           ...strategy,
@@ -492,6 +507,8 @@ export function CampaignDashboard({
                     <EditableList
                       label="Описание объявления"
                       items={strategy.facebook_setup.descriptions}
+                      minItems={0}
+                      maxItems={5}
                       onCommit={(items) =>
                         saveStrategy({
                           ...strategy,
@@ -524,6 +541,8 @@ export function CampaignDashboard({
                       label="Выгоды на первом экране"
                       items={strategy.lead_form.welcome_screen_bullets}
                       marked
+                      minItems={0}
+                      maxItems={8}
                       onCommit={(items) =>
                         saveStrategy({
                           ...strategy,
@@ -586,11 +605,21 @@ export function CampaignDashboard({
           </Accordion>
         </Card>
 
-        <section className="lg:col-span-2">
+        <section className="lg:col-span-2 lg:sticky lg:top-6 lg:self-start">
           <Tabs value={activeTab} onValueChange={setActiveTab}>
-            <TabsList>
-              <TabsTrigger value="active">Активные креативы</TabsTrigger>
-              <TabsTrigger value="archive">Архив генераций</TabsTrigger>
+            <TabsList className="inline-flex h-auto rounded-xl border border-gray-200 bg-neutral-100/80 p-1">
+              <TabsTrigger
+                value="active"
+                className="rounded-lg px-3.5 py-1.5 text-xs font-medium text-gray-600 data-[state=active]:bg-[#ffffff] data-[state=active]:font-semibold data-[state=active]:text-gray-900 data-[state=active]:shadow-xs"
+              >
+                Активные креативы
+              </TabsTrigger>
+              <TabsTrigger
+                value="archive"
+                className="rounded-lg px-3.5 py-1.5 text-xs font-medium text-gray-600 data-[state=active]:bg-[#ffffff] data-[state=active]:font-semibold data-[state=active]:text-gray-900 data-[state=active]:shadow-xs"
+              >
+                Архив генераций
+              </TabsTrigger>
             </TabsList>
             <TabsContent value="active">
               {refreshing ? (
@@ -752,34 +781,130 @@ function EditableList({
   label,
   items,
   marked = false,
-  multiline = false,
+  minItems = 1,
+  maxItems = 12,
+  emptyHintKey,
   onCommit,
 }: {
   label: string;
   items: string[];
   marked?: boolean;
-  multiline?: boolean;
+  minItems?: number;
+  maxItems?: number;
+  emptyHintKey?: "emptyAntiBullets";
   onCommit: (items: string[]) => Promise<boolean> | boolean | void;
 }) {
+  const { dict } = useI18n();
+  const a = dict.adsDashboard;
+  const [adding, setAdding] = useState(false);
+  const [newText, setNewText] = useState("");
+  const [savingNew, setSavingNew] = useState(false);
+
+  async function handleAdd() {
+    const trimmed = newText.trim();
+    if (!trimmed || savingNew) return;
+    setSavingNew(true);
+    try {
+      const ok = await onCommit([...items, trimmed]);
+      if (ok !== false) {
+        setNewText("");
+        setAdding(false);
+      }
+    } finally {
+      setSavingNew(false);
+    }
+  }
+
   return (
     <div className="grid gap-2">
-      <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-500">{label}</p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-500">
+          {label} ({items.length}/{maxItems})
+        </p>
+        {items.length < maxItems && !adding ? (
+          <button
+            type="button"
+            onClick={() => setAdding(true)}
+            className="inline-flex h-6 items-center gap-1 rounded-md border border-gray-200 bg-[#ffffff] px-2 text-[11px] font-medium text-gray-700 hover:border-gray-300 hover:bg-neutral-50"
+          >
+            <Plus className="size-3" />
+            <span>{a.addItem}</span>
+          </button>
+        ) : null}
+      </div>
+
+      {items.length === 0 && !adding && emptyHintKey ? (
+        <p className="rounded-xl border border-dashed border-gray-200 bg-neutral-50/70 px-3 py-2.5 text-xs text-gray-500">
+          {a[emptyHintKey]}
+        </p>
+      ) : null}
+
       <ul className="grid gap-2">
         {items.map((item, index) => (
           <li key={`${label}-${index}`}>
             <EditableRow
               text={item}
               marked={marked}
-              multiline={multiline}
               onCommit={(value) => {
                 const next = [...items];
                 next[index] = value;
                 return onCommit(next);
               }}
+              onDelete={
+                items.length > minItems
+                  ? () => {
+                      const next = items.filter((_, i) => i !== index);
+                      return onCommit(next);
+                    }
+                  : undefined
+              }
             />
           </li>
         ))}
       </ul>
+
+      {adding ? (
+        <div className="rounded-xl border border-gray-300 bg-[#ffffff] p-2.5">
+          <TextareaAutosize
+            autoFocus
+            value={newText}
+            minRows={1}
+            maxRows={6}
+            placeholder={a.newItemPlaceholder}
+            onChange={(event) => setNewText(event.target.value)}
+            onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                event.preventDefault();
+                void handleAdd();
+              } else if (event.key === "Escape") {
+                setAdding(false);
+                setNewText("");
+              }
+            }}
+            className="w-full resize-none bg-transparent text-sm leading-5 text-gray-900 outline-none placeholder:text-gray-400"
+          />
+          <div className="mt-2 flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setAdding(false);
+                setNewText("");
+              }}
+              className="rounded-lg border border-gray-200 bg-[#ffffff] px-2.5 py-1 text-xs font-medium text-gray-600 hover:bg-neutral-50"
+            >
+              {a.cancelButton}
+            </button>
+            <button
+              type="button"
+              disabled={!newText.trim() || savingNew}
+              onClick={() => void handleAdd()}
+              className="rounded-lg border border-strike bg-strike px-2.5 py-1 text-xs font-semibold text-[#ffffff] hover:border-[#b5022d] hover:bg-[#b5022d] disabled:opacity-50"
+            >
+              {a.addItem}
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -787,18 +912,21 @@ function EditableList({
 function EditableRow({
   text,
   marked = false,
-  multiline = false,
   onCommit,
+  onDelete,
 }: {
   text: string;
   marked?: boolean;
-  multiline?: boolean;
   onCommit: (value: string) => Promise<boolean> | boolean | void;
+  onDelete?: () => Promise<boolean> | boolean | void;
 }) {
+  const { dict } = useI18n();
+  const a = dict.adsDashboard;
   const [draft, setDraft] = useState(text);
   const [baseline, setBaseline] = useState(text);
   const [pending, setPending] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     setDraft(text);
@@ -811,8 +939,12 @@ function EditableRow({
     return () => clearTimeout(timer);
   }, [saved]);
 
-  // Same rule as EditableText: a contextual "Сохранить" appears for EVERY
-  // editable field in the panel as soon as its value diverges from baseline.
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1400);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
   const isDirty = draft.trim().length > 0 && draft.trim() !== baseline.trim();
 
   async function save() {
@@ -832,8 +964,6 @@ function EditableRow({
   }
 
   function commit() {
-    // Blur keeps the previous autosave behaviour; the explicit button is
-    // the primary affordance while the field is being edited.
     if (!isDirty) {
       setDraft(baseline);
       return;
@@ -841,62 +971,72 @@ function EditableRow({
     void save();
   }
 
-  function handleKeyDown(event: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
+  function handleKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
     if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-      event.preventDefault();
-      void save();
-      return;
-    }
-    if (!multiline && event.key === "Enter") {
       event.preventDefault();
       void save();
     }
   }
 
+  async function handleCopy() {
+    await copyText(draft || text);
+    setCopied(true);
+  }
+
   return (
-    <div className="flex items-start justify-between gap-3 rounded-lg border border-zinc-800 bg-black/40 px-3 py-2">
-      <div className={cn("flex min-w-0 flex-1 gap-2 text-sm leading-6 text-zinc-200", marked && "items-start")}>
-        {marked ? <Check className="mt-1 size-3.5 shrink-0 text-zinc-400" /> : null}
-        {multiline ? (
+    <div className="rounded-xl border border-gray-200 bg-[#ffffff] px-3 py-2.5 transition-colors hover:border-gray-300">
+      <div className="flex items-start gap-2">
+        <div className={cn("flex min-w-0 flex-1 gap-2 text-sm leading-5 text-gray-900", marked && "items-start")}>
+          {marked ? <Check className="mt-1 size-3.5 shrink-0 text-emerald-600" /> : null}
           <TextareaAutosize
             value={draft}
-            minRows={2}
-            maxRows={8}
+            minRows={1}
+            maxRows={10}
             onChange={(event) => setDraft(event.target.value)}
             onBlur={commit}
             onKeyDown={handleKeyDown}
-            className="scrollbar-macos min-w-0 flex-1 resize-none bg-transparent outline-none"
+            className="min-w-0 flex-1 resize-none bg-transparent text-sm leading-5 text-gray-900 outline-none"
           />
-        ) : (
-          <input
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={commit}
-            onKeyDown={handleKeyDown}
-            className="min-w-0 flex-1 bg-transparent outline-none"
-          />
-        )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {saved ? (
+            <span className="grid size-7 place-items-center rounded-lg bg-emerald-50 text-emerald-600">
+              <Check className="size-3.5" strokeWidth={2.5} />
+            </span>
+          ) : isDirty ? (
+            <button
+              type="button"
+              disabled={pending}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void save()}
+              className="rounded-lg border border-strike bg-strike px-2 py-1 text-[11px] font-semibold text-[#ffffff] hover:border-[#b5022d] hover:bg-[#b5022d] disabled:opacity-50"
+            >
+              {pending ? "…" : a.saveButton}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            title={a.copyItem}
+            aria-label={a.copyItem}
+            onClick={() => void handleCopy()}
+            className="grid size-7 place-items-center rounded-lg border border-transparent text-gray-400 hover:border-gray-200 hover:bg-neutral-50 hover:text-gray-700"
+          >
+            {copied ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+          </button>
+          {onDelete ? (
+            <button
+              type="button"
+              title={a.deleteItem}
+              aria-label={a.deleteItem}
+              disabled={pending}
+              onClick={() => void onDelete()}
+              className="grid size-7 place-items-center rounded-lg border border-transparent text-gray-400 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+            >
+              <Trash2 className="size-3.5" />
+            </button>
+          ) : null}
+        </div>
       </div>
-      {saved ? (
-        <span className="animate-in grid size-8 shrink-0 place-items-center rounded-md bg-strike/15 text-strike-soft">
-          <Check className="size-4" strokeWidth={3} />
-        </span>
-      ) : isDirty ? (
-        <button
-          type="button"
-          disabled={pending}
-          // Keep focus in the field: blur would autosave + unmount the button.
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => void save()}
-          className="animate-in shrink-0 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-white shadow-lg transition-all hover:brightness-110 disabled:opacity-50"
-        >
-          {pending ? "Сохраняем…" : "Сохранить"}
-        </button>
-      ) : null}
-      <Button type="button" variant="ghost" size="sm" className="h-8 shrink-0 px-2 text-zinc-400" onClick={() => copyText(text)}>
-        <Copy className="size-3.5" />
-        Скопировать
-      </Button>
     </div>
   );
 }
@@ -1262,12 +1402,60 @@ function LeadQuestions({
   questions: AdStrategy["lead_form"]["questions"];
   onCommit: (questions: AdStrategy["lead_form"]["questions"]) => Promise<boolean>;
 }) {
+  const { dict } = useI18n();
+  const a = dict.adsDashboard;
+  const [addingQuestion, setAddingQuestion] = useState(false);
+  const [newQuestionText, setNewQuestionText] = useState("");
+  const [addingOptionFor, setAddingOptionFor] = useState<number | null>(null);
+  const [newOptionText, setNewOptionText] = useState("");
+
+  async function handleAddQuestion() {
+    const trimmed = newQuestionText.trim();
+    if (!trimmed) return;
+    const ok = await onCommit([...questions, { question: trimmed, options: [] }]);
+    if (ok) {
+      setNewQuestionText("");
+      setAddingQuestion(false);
+    }
+  }
+
+  async function handleAddOption(qIdx: number) {
+    const trimmed = newOptionText.trim();
+    const q = questions[qIdx];
+    if (!trimmed || !q) return;
+    const next = [...questions];
+    next[qIdx] = { ...q, options: [...q.options, trimmed] };
+    const ok = await onCommit(next);
+    if (ok) {
+      setNewOptionText("");
+      setAddingOptionFor(null);
+    }
+  }
+
   return (
     <div className="grid gap-3">
-      <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-500">Вопросы</p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-500">
+          Вопросы ({questions.length}/15)
+        </p>
+        {questions.length < 15 && !addingQuestion ? (
+          <button
+            type="button"
+            onClick={() => setAddingQuestion(true)}
+            className="inline-flex h-6 items-center gap-1 rounded-md border border-gray-200 bg-[#ffffff] px-2 text-[11px] font-medium text-gray-700 hover:border-gray-300 hover:bg-neutral-50"
+          >
+            <Plus className="size-3" />
+            <span>{a.addQuestion}</span>
+          </button>
+        ) : null}
+      </div>
+
       <ul className="grid gap-3">
         {questions.map((question, index) => (
-          <li key={`${question.question}-${index}`} className="grid gap-2">
+          <li
+            key={`lq-${index}`}
+            className="grid gap-2.5 rounded-xl border border-gray-200 bg-neutral-50/70 p-3"
+          >
             <EditableRow
               text={question.question}
               onCommit={(value) => {
@@ -1275,17 +1463,160 @@ function LeadQuestions({
                 next[index] = { ...question, question: value };
                 return onCommit(next);
               }}
+              onDelete={() => {
+                const next = questions.filter((_, i) => i !== index);
+                return onCommit(next);
+              }}
             />
-            <div className="flex flex-wrap gap-2">
+
+            <div className="flex flex-wrap items-center gap-2 pl-1">
               {question.options.map((answer, optionIndex) => (
-                <Badge key={`${answer}-${optionIndex}`} variant="outline" className="text-zinc-400">
-                  {answer}
-                </Badge>
+                <div
+                  key={`opt-${index}-${optionIndex}`}
+                  className="inline-flex max-w-full items-center gap-1 rounded-lg border border-gray-200 bg-[#ffffff] py-1 pr-1 pl-2.5"
+                >
+                  <input
+                    type="text"
+                    defaultValue={answer}
+                    key={`${answer}-${optionIndex}`}
+                    onBlur={(event) => {
+                      const val = event.target.value.trim();
+                      if (!val || val === answer) {
+                        event.target.value = answer;
+                        return;
+                      }
+                      const next = [...questions];
+                      const nextOpts = [...question.options];
+                      nextOpts[optionIndex] = val;
+                      next[index] = { ...question, options: nextOpts };
+                      void onCommit(next);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.currentTarget.blur();
+                      }
+                    }}
+                    size={Math.max(6, Math.min(28, answer.length + 1))}
+                    className="min-w-0 max-w-full bg-transparent text-xs text-gray-800 outline-none"
+                  />
+                  <button
+                    type="button"
+                    title={a.deleteItem}
+                    aria-label={a.deleteItem}
+                    onClick={() => {
+                      const next = [...questions];
+                      next[index] = {
+                        ...question,
+                        options: question.options.filter((_, oi) => oi !== optionIndex),
+                      };
+                      void onCommit(next);
+                    }}
+                    className="grid size-5 shrink-0 place-items-center rounded text-gray-400 hover:bg-rose-50 hover:text-rose-600"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
               ))}
+
+              {question.options.length < 10 ? (
+                addingOptionFor === index ? (
+                  <div className="inline-flex items-center gap-1 rounded-lg border border-gray-300 bg-[#ffffff] px-2 py-0.5">
+                    <input
+                      autoFocus
+                      type="text"
+                      value={newOptionText}
+                      placeholder={a.newOptionPlaceholder}
+                      onChange={(event) => setNewOptionText(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          void handleAddOption(index);
+                        } else if (event.key === "Escape") {
+                          setAddingOptionFor(null);
+                          setNewOptionText("");
+                        }
+                      }}
+                      className="w-28 bg-transparent text-xs text-gray-900 outline-none placeholder:text-gray-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleAddOption(index)}
+                      className="grid size-5 place-items-center rounded text-emerald-600 hover:bg-emerald-50"
+                    >
+                      <Check className="size-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddingOptionFor(null);
+                        setNewOptionText("");
+                      }}
+                      className="grid size-5 place-items-center rounded text-gray-400 hover:bg-neutral-100"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddingOptionFor(index);
+                      setNewOptionText("");
+                    }}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-dashed border-gray-300 bg-[#ffffff] px-2 text-[11px] font-medium text-gray-600 hover:border-gray-400 hover:text-gray-900"
+                  >
+                    <Plus className="size-3" />
+                    <span>{a.addOption}</span>
+                  </button>
+                )
+              ) : null}
             </div>
           </li>
         ))}
       </ul>
+
+      {addingQuestion ? (
+        <div className="rounded-xl border border-gray-300 bg-[#ffffff] p-2.5">
+          <TextareaAutosize
+            autoFocus
+            value={newQuestionText}
+            minRows={1}
+            maxRows={4}
+            placeholder={a.newQuestionPlaceholder}
+            onChange={(event) => setNewQuestionText(event.target.value)}
+            onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                event.preventDefault();
+                void handleAddQuestion();
+              } else if (event.key === "Escape") {
+                setAddingQuestion(false);
+                setNewQuestionText("");
+              }
+            }}
+            className="w-full resize-none bg-transparent text-sm leading-5 text-gray-900 outline-none placeholder:text-gray-400"
+          />
+          <div className="mt-2 flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setAddingQuestion(false);
+                setNewQuestionText("");
+              }}
+              className="rounded-lg border border-gray-200 bg-[#ffffff] px-2.5 py-1 text-xs font-medium text-gray-600 hover:bg-neutral-50"
+            >
+              {a.cancelButton}
+            </button>
+            <button
+              type="button"
+              disabled={!newQuestionText.trim()}
+              onClick={() => void handleAddQuestion()}
+              className="rounded-lg border border-strike bg-strike px-2.5 py-1 text-xs font-semibold text-[#ffffff] hover:border-[#b5022d] hover:bg-[#b5022d] disabled:opacity-50"
+            >
+              {a.addItem}
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
