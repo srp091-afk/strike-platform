@@ -378,20 +378,295 @@ export type MetaGeoLocation = {
   radius?: number;
 };
 
+export const META_LEAD_FORM_LOCALES = [
+  "RU_RU",
+  "EN_US",
+  "SK_SK",
+  "CS_CZ",
+  "DE_DE",
+  "IT_IT",
+  "PL_PL",
+  "ES_ES",
+  "UK_UA",
+] as const;
+
+export type MetaLeadFormLocale = (typeof META_LEAD_FORM_LOCALES)[number];
+
+export const META_LEAD_FORM_CONTACT_FIELDS = [
+  "FULL_NAME",
+  "PHONE",
+  "EMAIL",
+  "CITY",
+  "COMPANY_NAME",
+] as const;
+
+export type MetaLeadFormContactField = (typeof META_LEAD_FORM_CONTACT_FIELDS)[number];
+
+export type MetaLeadFormIntroStyle = "LIST_STYLE" | "PARAGRAPH_STYLE";
+export type MetaLeadFormThankYouButtonType = "VIEW_WEBSITE" | "CALL_BUSINESS" | "DOWNLOAD";
+
+export type MetaLeadFormCustomQuestion = {
+  id: string;
+  type: "multiple_choice" | "short_answer";
+  label: string;
+  options: string[];
+};
+
 export type MetaLeadFormQuestionConfig = {
   label: string;
   options?: string[];
 };
 
 export type MetaLeadFormConfig = {
+  locale?: MetaLeadFormLocale;
+  showIntro?: boolean;
   headline?: string;
+  introStyle?: MetaLeadFormIntroStyle;
   introBullets?: string[];
+  introParagraph?: string;
+  customQuestions?: MetaLeadFormCustomQuestion[];
+  /** Legacy fallback from pre-builder rows. */
   questions?: MetaLeadFormQuestionConfig[];
+  contactHeadline?: string;
+  contactFields?: MetaLeadFormContactField[];
+  privacyPolicyText?: string;
   thankYouTitle?: string;
   thankYouBody?: string;
+  thankYouButtonType?: MetaLeadFormThankYouButtonType;
   thankYouButtonText?: string;
+  thankYouWebsiteUrl?: string;
+  thankYouPhone?: string;
   followUpActionUrl?: string;
 };
+
+export type NormalizedMetaLeadFormConfig = {
+  locale: MetaLeadFormLocale;
+  showIntro: boolean;
+  headline: string;
+  introStyle: MetaLeadFormIntroStyle;
+  introBullets: string[];
+  introParagraph: string;
+  customQuestions: MetaLeadFormCustomQuestion[];
+  contactHeadline: string;
+  contactFields: MetaLeadFormContactField[];
+  privacyPolicyText: string;
+  thankYouTitle: string;
+  thankYouBody: string;
+  thankYouButtonType: MetaLeadFormThankYouButtonType;
+  thankYouButtonText: string;
+  thankYouWebsiteUrl: string;
+  thankYouPhone: string;
+  followUpActionUrl: string;
+};
+
+export function mapAppLocaleToMetaLeadLocale(appLocale?: string | null): MetaLeadFormLocale {
+  const norm = (appLocale ?? "").trim().toLowerCase();
+  if (norm === "sk") return "SK_SK";
+  if (norm === "en") return "EN_US";
+  if (norm === "ru") return "RU_RU";
+  return "RU_RU";
+}
+
+function isValidHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function normalizePhoneForMeta(raw: string): string {
+  const trimmed = raw.trim();
+  const digits = trimmed.replace(/[^\d]/g, "");
+  if (!digits) return "";
+  return trimmed.startsWith("+") ? `+${digits}` : `+${digits}`;
+}
+
+function isValidPhoneForMeta(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!/^\+?[0-9][0-9\s\-()]{5,20}$/.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D/g, "");
+  return digits.length >= 6 && digits.length <= 15;
+}
+
+export function normalizeLeadFormConfig(
+  raw?: MetaLeadFormConfig | null,
+  defaults?: {
+    locale?: MetaLeadFormLocale;
+    fallbackHeadline?: string;
+    fallbackWebsiteUrl?: string;
+  },
+): NormalizedMetaLeadFormConfig {
+  const cfg = raw ?? {};
+  const validLocales = new Set<string>(META_LEAD_FORM_LOCALES);
+  const locale: MetaLeadFormLocale =
+    cfg.locale && validLocales.has(cfg.locale)
+      ? cfg.locale
+      : (defaults?.locale && validLocales.has(defaults.locale) ? defaults.locale : "RU_RU");
+
+  const showIntro = cfg.showIntro !== false;
+  const headline = (cfg.headline ?? defaults?.fallbackHeadline ?? "").trim().slice(0, 60);
+  const introStyle: MetaLeadFormIntroStyle =
+    cfg.introStyle === "PARAGRAPH_STYLE" ? "PARAGRAPH_STYLE" : "LIST_STYLE";
+  const introBullets = Array.isArray(cfg.introBullets)
+    ? cfg.introBullets
+        .map((item) => (typeof item === "string" ? item.trim() : ""))
+        .filter(Boolean)
+        .slice(0, 5)
+    : [];
+  const introParagraph = typeof cfg.introParagraph === "string" ? cfg.introParagraph.trim() : "";
+
+  let customQuestions: MetaLeadFormCustomQuestion[] = [];
+  if (Array.isArray(cfg.customQuestions)) {
+    customQuestions = cfg.customQuestions.slice(0, 15).map((q, idx) => {
+      const qType: "multiple_choice" | "short_answer" =
+        q?.type === "multiple_choice" ? "multiple_choice" : "short_answer";
+      const cleanOpts =
+        qType === "multiple_choice" && Array.isArray(q.options)
+          ? q.options
+              .map((opt) => (typeof opt === "string" ? opt.trim() : ""))
+              .filter(Boolean)
+              .slice(0, 10)
+          : [];
+      return {
+        id: typeof q?.id === "string" && q.id.trim() ? q.id.trim() : `q_${idx + 1}`,
+        type: qType,
+        label: typeof q?.label === "string" ? q.label.trim().slice(0, 200) : "",
+        options: cleanOpts,
+      };
+    });
+  } else if (Array.isArray(cfg.questions)) {
+    customQuestions = cfg.questions.slice(0, 15).map((q, idx) => {
+      const cleanOpts = Array.isArray(q?.options)
+        ? q.options
+            .map((opt) => (typeof opt === "string" ? opt.trim() : ""))
+            .filter(Boolean)
+            .slice(0, 10)
+        : [];
+      return {
+        id: `q_${idx + 1}`,
+        type: cleanOpts.length >= 2 ? "multiple_choice" : "short_answer",
+        label: typeof q?.label === "string" ? q.label.trim().slice(0, 200) : "",
+        options: cleanOpts.length >= 2 ? cleanOpts : [],
+      };
+    });
+  }
+
+  const validContactSet = new Set<string>(META_LEAD_FORM_CONTACT_FIELDS);
+  let contactFields: MetaLeadFormContactField[];
+  if (Array.isArray(cfg.contactFields)) {
+    const seen = new Set<MetaLeadFormContactField>();
+    contactFields = [];
+    for (const item of cfg.contactFields) {
+      if (typeof item === "string" && validContactSet.has(item)) {
+        const typed = item as MetaLeadFormContactField;
+        if (!seen.has(typed)) {
+          seen.add(typed);
+          contactFields.push(typed);
+        }
+      }
+    }
+  } else {
+    contactFields = ["FULL_NAME", "PHONE", "EMAIL"];
+  }
+
+  const contactHeadline = (cfg.contactHeadline ?? "").trim().slice(0, 60);
+  const privacyPolicyText = (cfg.privacyPolicyText ?? "").trim().slice(0, 60) || "Privacy Policy";
+
+  const thankYouButtonType: MetaLeadFormThankYouButtonType =
+    cfg.thankYouButtonType === "CALL_BUSINESS" || cfg.thankYouButtonType === "DOWNLOAD"
+      ? cfg.thankYouButtonType
+      : "VIEW_WEBSITE";
+  const thankYouTitle = (cfg.thankYouTitle ?? "").trim().slice(0, 60);
+  const thankYouBody = (cfg.thankYouBody ?? "").trim().slice(0, 300);
+  const thankYouButtonText = (cfg.thankYouButtonText ?? "").trim().slice(0, 60);
+  const followUpActionUrl = (cfg.followUpActionUrl ?? "").trim();
+  const thankYouWebsiteUrl =
+    (cfg.thankYouWebsiteUrl ?? "").trim() ||
+    followUpActionUrl ||
+    (defaults?.fallbackWebsiteUrl ?? "").trim();
+  const thankYouPhone = (cfg.thankYouPhone ?? "").trim();
+
+  return {
+    locale,
+    showIntro,
+    headline,
+    introStyle,
+    introBullets,
+    introParagraph,
+    customQuestions,
+    contactHeadline,
+    contactFields,
+    privacyPolicyText,
+    thankYouTitle,
+    thankYouBody,
+    thankYouButtonType,
+    thankYouButtonText,
+    thankYouWebsiteUrl,
+    thankYouPhone,
+    followUpActionUrl: followUpActionUrl || thankYouWebsiteUrl,
+  };
+}
+
+export function validateLeadFormConfig(input: {
+  leadFormConfig?: MetaLeadFormConfig | null;
+  privacyPolicyUrl?: string | null;
+}): string | null {
+  const privacyUrl = (input.privacyPolicyUrl ?? "").trim();
+  if (!isValidHttpUrl(privacyUrl)) {
+    return "Укажите корректную ссылку на политику конфиденциальности (https://...).";
+  }
+
+  const cfg = normalizeLeadFormConfig(input.leadFormConfig);
+  if (cfg.contactFields.length < 1) {
+    return "Выберите хотя бы одно контактное поле в лид-форме.";
+  }
+
+  for (const q of cfg.customQuestions) {
+    if (!q.label.trim()) {
+      return "Заполните текст всех добавленных вопросов лид-формы.";
+    }
+    if (q.type === "multiple_choice" && q.options.filter((o) => o.trim()).length < 2) {
+      return "Для вопроса с вариантами ответа укажите минимум 2 варианта.";
+    }
+  }
+
+  if (cfg.thankYouButtonType === "CALL_BUSINESS") {
+    if (!isValidPhoneForMeta(cfg.thankYouPhone)) {
+      return "Укажите корректный номер телефона для кнопки звонка (например, +421900123456).";
+    }
+  } else if (cfg.thankYouWebsiteUrl && !isValidHttpUrl(cfg.thankYouWebsiteUrl)) {
+    return "Укажите корректную ссылку для кнопки на экране «Спасибо» (https://...).";
+  }
+
+  return null;
+}
+
+function leadFormFingerprint(cfg: NormalizedMetaLeadFormConfig): string {
+  return JSON.stringify({
+    locale: cfg.locale,
+    showIntro: cfg.showIntro,
+    headline: cfg.headline,
+    introStyle: cfg.introStyle,
+    introBullets: cfg.introBullets.map((b) => b.trim()).filter(Boolean),
+    introParagraph: cfg.introParagraph,
+    customQuestions: cfg.customQuestions.map((q) => ({
+      type: q.type,
+      label: q.label.trim(),
+      options: q.type === "multiple_choice" ? q.options.map((o) => o.trim()).filter(Boolean) : [],
+    })),
+    contactHeadline: cfg.contactHeadline,
+    contactFields: cfg.contactFields,
+    privacyPolicyText: cfg.privacyPolicyText,
+    thankYouTitle: cfg.thankYouTitle,
+    thankYouBody: cfg.thankYouBody,
+    thankYouButtonType: cfg.thankYouButtonType,
+    thankYouButtonText: cfg.thankYouButtonText,
+    thankYouWebsiteUrl: cfg.thankYouWebsiteUrl,
+    thankYouPhone: cfg.thankYouPhone,
+  });
+}
 
 export type MetaAdCopyConfig = {
   primaryText: string;
@@ -528,34 +803,38 @@ export function buildLeadgenFormPayload(input: {
   followUpActionUrl?: string | null;
   leadFormConfig?: MetaLeadFormConfig | null;
 }): Record<string, unknown> {
-  const cfg = input.leadFormConfig ?? {};
   const privacyUrl = input.privacyPolicyUrl.trim();
-  const followUpUrl = (
-    input.followUpActionUrl?.trim() ||
-    cfg.followUpActionUrl?.trim() ||
-    privacyUrl
-  );
+  const cfg = normalizeLeadFormConfig(input.leadFormConfig);
+  const validationError = validateLeadFormConfig({
+    leadFormConfig: cfg,
+    privacyPolicyUrl: privacyUrl,
+  });
+  if (validationError) {
+    throw new Error(validationError);
+  }
+
+  const candidateUrls = [
+    cfg.thankYouWebsiteUrl,
+    input.followUpActionUrl ?? "",
+    cfg.followUpActionUrl,
+    privacyUrl,
+  ];
+  const followUpUrl = candidateUrls.find((u) => u && isValidHttpUrl(u))?.trim() ?? privacyUrl;
 
   // Meta Graph API v21.0 requires PHONE (NOT PHONE_NUMBER) for leadgen_forms questions.
-  const questions: Array<Record<string, unknown>> = [
-    { type: "FULL_NAME" },
-    { type: "EMAIL" },
-    { type: "PHONE" },
-  ];
+  const questions: Array<Record<string, unknown>> = cfg.contactFields.map((field) => ({
+    type: field,
+  }));
 
-  const customQuestions = (cfg.questions ?? []).slice(0, 3);
-  customQuestions.forEach((q, idx) => {
-    const label = (q.label ?? "").trim();
+  cfg.customQuestions.slice(0, 15).forEach((q, idx) => {
+    const label = q.label.trim().slice(0, 200);
     if (!label) return;
-    const validOptions = (q.options ?? [])
-      .map((opt) => opt.trim())
-      .filter(Boolean)
-      .slice(0, 6);
-    if (validOptions.length >= 2) {
+    if (q.type === "multiple_choice") {
+      const validOptions = q.options.map((opt) => opt.trim()).filter(Boolean).slice(0, 10);
       questions.push({
         type: "CUSTOM",
         key: `q_${idx + 1}`,
-        label: label.slice(0, 200),
+        label,
         options: validOptions.map((value, optIdx) => ({
           value: value.slice(0, 100),
           key: `opt_${idx + 1}_${optIdx + 1}`,
@@ -565,42 +844,65 @@ export function buildLeadgenFormPayload(input: {
       questions.push({
         type: "CUSTOM",
         key: `q_${idx + 1}`,
-        label: label.slice(0, 200),
+        label,
       });
     }
   });
 
   const payload: Record<string, unknown> = {
     name: input.name.trim().slice(0, 120) || "STRIKE Lead Form",
+    locale: cfg.locale,
     questions,
     privacy_policy: {
       url: privacyUrl,
-      link_text: "Privacy Policy",
+      link_text: cfg.privacyPolicyText.slice(0, 60) || "Privacy Policy",
     },
     follow_up_action_url: followUpUrl,
   };
 
-  const headline = (cfg.headline ?? "").trim();
-  const bullets = (cfg.introBullets ?? []).map((b) => b.trim()).filter(Boolean).slice(0, 4);
-  if (headline || bullets.length > 0) {
-    payload.context_card = {
-      title: (headline || input.name).slice(0, 60),
-      style: bullets.length > 0 ? "LIST_STYLE" : "PARAGRAPH_STYLE",
-      ...(bullets.length > 0 ? { content: bullets } : { content: [headline.slice(0, 120)] }),
-    };
+  if (cfg.contactHeadline) {
+    payload.question_page_custom_headline = cfg.contactHeadline.slice(0, 60);
   }
 
-  const tyTitle = (cfg.thankYouTitle ?? "").trim();
-  const tyBody = (cfg.thankYouBody ?? "").trim();
-  if (tyTitle || tyBody) {
-    payload.thank_you_page = {
-      title: (tyTitle || "Thank you!").slice(0, 60),
-      body: (tyBody || "We will contact you shortly.").slice(0, 300),
-      button_text: (cfg.thankYouButtonText ?? "").trim().slice(0, 40) || "Visit website",
-      button_type: "VIEW_WEBSITE",
-      website_url: followUpUrl,
-    };
+  if (cfg.showIntro && cfg.headline) {
+    const introContent =
+      cfg.introStyle === "PARAGRAPH_STYLE"
+        ? cfg.introParagraph
+            .split("\n")
+            .map((line) => line.trim())
+            .filter(Boolean)
+        : cfg.introBullets.map((b) => b.trim()).filter(Boolean).slice(0, 5);
+
+    if (introContent.length > 0) {
+      payload.context_card = {
+        title: cfg.headline.slice(0, 60),
+        style: cfg.introStyle,
+        content: introContent,
+      };
+    }
   }
+
+  const defaultButtonText =
+    cfg.thankYouButtonType === "CALL_BUSINESS"
+      ? "Call us"
+      : cfg.thankYouButtonType === "DOWNLOAD"
+        ? "Download"
+        : "Visit website";
+
+  const thankYouPage: Record<string, unknown> = {
+    title: (cfg.thankYouTitle || "Thank you!").slice(0, 60),
+    body: (cfg.thankYouBody || "We will contact you shortly.").slice(0, 300),
+    button_type: cfg.thankYouButtonType,
+    button_text: (cfg.thankYouButtonText || defaultButtonText).slice(0, 60),
+  };
+
+  if (cfg.thankYouButtonType === "CALL_BUSINESS") {
+    thankYouPage.business_phone_number = normalizePhoneForMeta(cfg.thankYouPhone);
+  } else {
+    thankYouPage.website_url = followUpUrl;
+  }
+
+  payload.thank_you_page = thankYouPage;
 
   return payload;
 }
@@ -836,6 +1138,8 @@ export type PublishedCampaignEditInput = {
   adCopyConfig?: Partial<MetaAdCopyConfig>;
   targetingConfig?: MetaTargetingConfig;
   creativeIds?: string[];
+  leadFormConfig?: MetaLeadFormConfig;
+  privacyPolicyUrl?: string | null;
 };
 
 export type PreparedPublishedCampaignUpdate = {
@@ -846,12 +1150,15 @@ export type PreparedPublishedCampaignUpdate = {
   targetingConfig: MetaTargetingConfig;
   targetingSpec: Record<string, unknown>;
   creativeIds: string[];
+  leadFormConfig: NormalizedMetaLeadFormConfig | MetaLeadFormConfig;
+  privacyPolicyUrl: string | null;
   isEu: boolean;
   dsaBeneficiary: string;
   dsaPayor: string;
   nameChanged: boolean;
   budgetChanged: boolean;
   targetingChanged: boolean;
+  leadFormChanged: boolean;
   adSetNeedsUpdate: boolean;
   creativesNeedUpdate: boolean;
 };
@@ -871,7 +1178,10 @@ export function preparePublishedCampaignUpdate(params: {
     | "adCopyConfig"
     | "targetingConfig"
     | "creativeIds"
-  >;
+  > & {
+    leadFormConfig?: MetaLeadFormConfig;
+    privacyPolicyUrl?: string | null;
+  };
   input: PublishedCampaignEditInput;
   fallbackDsa?: { beneficiary?: string | null; payor?: string | null };
 }): PreparedPublishedCampaignUpdate {
@@ -978,6 +1288,45 @@ export function preparePublishedCampaignUpdate(params: {
     throw new Error("Выберите хотя бы 1 креатив.");
   }
 
+  let leadFormConfig: NormalizedMetaLeadFormConfig | MetaLeadFormConfig = existing.leadFormConfig ?? {};
+  let privacyPolicyUrl: string | null = null;
+  let leadFormChanged = false;
+
+  if (existing.destinationType === "lead_form") {
+    const prevPrivacy = (existing.privacyPolicyUrl ?? "").trim();
+    const nextPrivacy = (
+      input.privacyPolicyUrl !== undefined
+        ? (input.privacyPolicyUrl ?? "")
+        : prevPrivacy
+    ).trim();
+    privacyPolicyUrl = nextPrivacy || null;
+
+    const prevForm = normalizeLeadFormConfig(existing.leadFormConfig);
+    const nextForm =
+      input.leadFormConfig !== undefined
+        ? normalizeLeadFormConfig(input.leadFormConfig, { locale: prevForm.locale })
+        : prevForm;
+    leadFormConfig = nextForm;
+
+    leadFormChanged =
+      leadFormFingerprint(nextForm) !== leadFormFingerprint(prevForm) ||
+      nextPrivacy !== prevPrivacy;
+
+    if (
+      leadFormChanged ||
+      input.leadFormConfig !== undefined ||
+      input.privacyPolicyUrl !== undefined
+    ) {
+      const formErr = validateLeadFormConfig({
+        leadFormConfig: nextForm,
+        privacyPolicyUrl: nextPrivacy,
+      });
+      if (formErr) {
+        throw new Error(formErr);
+      }
+    }
+  }
+
   const nameChanged = name !== existing.name;
   const budgetChanged = dailyBudgetMinor !== existing.dailyBudgetMinor;
 
@@ -1001,7 +1350,7 @@ export function preparePublishedCampaignUpdate(params: {
   const creativesListChanged =
     creativeIds.length !== existing.creativeIds.length ||
     creativeIds.some((id, idx) => id !== existing.creativeIds[idx]);
-  const creativesNeedUpdate = copyChanged || urlChanged || creativesListChanged;
+  const creativesNeedUpdate = copyChanged || urlChanged || creativesListChanged || leadFormChanged;
 
   return {
     name,
@@ -1011,12 +1360,15 @@ export function preparePublishedCampaignUpdate(params: {
     targetingConfig,
     targetingSpec,
     creativeIds,
+    leadFormConfig,
+    privacyPolicyUrl,
     isEu,
     dsaBeneficiary,
     dsaPayor,
     nameChanged,
     budgetChanged,
     targetingChanged,
+    leadFormChanged,
     adSetNeedsUpdate,
     creativesNeedUpdate,
   };

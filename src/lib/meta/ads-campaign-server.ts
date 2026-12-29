@@ -27,8 +27,10 @@ import {
   isMissingMetaAdsTableError,
   mapMetaAdCampaignRow,
   normalizeAdAccountId,
+  normalizeLeadFormConfig,
   preparePublishedCampaignUpdate,
   toMinorCurrencyUnits,
+  validateLeadFormConfig,
   type MetaAdCampaignRecord,
   type MetaAdCopyConfig,
   type MetaAdDestinationType,
@@ -309,6 +311,7 @@ export async function createMetaAdCampaignDraft(input: {
     return { migrationRequired: false, error: "Укажите дневной бюджет больше нуля." };
   }
 
+  let normalizedCreateLeadForm: MetaLeadFormConfig = {};
   if (input.destinationType === "website") {
     const dest = (input.destinationUrl ?? "").trim();
     try {
@@ -320,14 +323,13 @@ export async function createMetaAdCampaignDraft(input: {
       return { migrationRequired: false, error: "Укажите корректную ссылку на сайт (https://...)." };
     }
   } else {
-    const pp = (input.privacyPolicyUrl ?? "").trim();
-    try {
-      const parsed = new URL(pp);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        return { migrationRequired: false, error: "Некорректная ссылка на политику конфиденциальности." };
-      }
-    } catch {
-      return { migrationRequired: false, error: "Укажите корректную ссылку на политику конфиденциальности." };
+    normalizedCreateLeadForm = normalizeLeadFormConfig(input.leadFormConfig);
+    const formErr = validateLeadFormConfig({
+      leadFormConfig: normalizedCreateLeadForm,
+      privacyPolicyUrl: input.privacyPolicyUrl,
+    });
+    if (formErr) {
+      return { migrationRequired: false, error: formErr };
     }
   }
 
@@ -390,7 +392,7 @@ export async function createMetaAdCampaignDraft(input: {
       destination_url: input.destinationType === "website" ? (input.destinationUrl ?? "").trim() : null,
       pixel_id: input.destinationType === "website" ? cleanPixel : null,
       privacy_policy_url: input.destinationType === "lead_form" ? (input.privacyPolicyUrl ?? "").trim() : null,
-      lead_form_config: input.leadFormConfig ?? {},
+      lead_form_config: input.destinationType === "lead_form" ? normalizedCreateLeadForm : {},
       ad_copy_config: {
         primaryText: (input.adCopyConfig.primaryText ?? "").trim(),
         headline: (input.adCopyConfig.headline ?? "").trim(),
@@ -532,7 +534,10 @@ export async function publishMetaAdCampaign(input: {
       const formPayload = buildLeadgenFormPayload({
         name: `${campaign.name} — Form`,
         privacyPolicyUrl: privacyUrl,
-        followUpActionUrl: campaign.leadFormConfig.followUpActionUrl || privacyUrl,
+        followUpActionUrl:
+          campaign.leadFormConfig.thankYouWebsiteUrl ||
+          campaign.leadFormConfig.followUpActionUrl ||
+          privacyUrl,
         leadFormConfig: campaign.leadFormConfig,
       });
       const createdForm = await createMetaLeadForm(pageAccessToken!, pageId, formPayload);
@@ -732,6 +737,7 @@ export async function updateMetaAdCampaignDraft(input: {
     throw new Error("Укажите дневной бюджет больше нуля.");
   }
 
+  let normalizedDraftLeadForm: MetaLeadFormConfig = {};
   if (input.destinationType === "website") {
     const dest = (input.destinationUrl ?? "").trim();
     try {
@@ -743,14 +749,13 @@ export async function updateMetaAdCampaignDraft(input: {
       throw new Error("Укажите корректную ссылку на сайт (https://...).");
     }
   } else {
-    const pp = (input.privacyPolicyUrl ?? "").trim();
-    try {
-      const parsed = new URL(pp);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        throw new Error("Некорректная ссылка на политику конфиденциальности.");
-      }
-    } catch {
-      throw new Error("Укажите корректную ссылку на политику конфиденциальности.");
+    normalizedDraftLeadForm = normalizeLeadFormConfig(input.leadFormConfig);
+    const formErr = validateLeadFormConfig({
+      leadFormConfig: normalizedDraftLeadForm,
+      privacyPolicyUrl: input.privacyPolicyUrl,
+    });
+    if (formErr) {
+      throw new Error(formErr);
     }
   }
 
@@ -788,7 +793,7 @@ export async function updateMetaAdCampaignDraft(input: {
       destination_url: input.destinationType === "website" ? (input.destinationUrl ?? "").trim() : null,
       pixel_id: input.destinationType === "website" ? cleanPixel : null,
       privacy_policy_url: input.destinationType === "lead_form" ? (input.privacyPolicyUrl ?? "").trim() : null,
-      lead_form_config: input.leadFormConfig ?? {},
+      lead_form_config: input.destinationType === "lead_form" ? normalizedDraftLeadForm : {},
       ad_copy_config: {
         primaryText: (input.adCopyConfig.primaryText ?? "").trim(),
         headline: (input.adCopyConfig.headline ?? "").trim(),
@@ -884,8 +889,36 @@ export async function updatePublishedMetaAdCampaign(input: {
   const userAccessToken = decryptSecret(String(conn.access_token_encrypted));
   const nextImageHashes: Record<string, string> = { ...existing.metaImageHashes };
   const nextAdIds: string[] = [...existing.metaAdIds];
+  let nextMetaFormId = existing.metaFormId;
 
   try {
+    // Meta Graph API forbids editing leadgen forms in place — create a versioned form and rebind ads.
+    if (existing.destinationType === "lead_form" && plan.leadFormChanged) {
+      if (conn.leadgen_tos_accepted !== true) {
+        throw new Error("Сначала примите правила лид-форм Meta для выбранной Страницы Facebook.");
+      }
+      if (
+        typeof conn.selected_page_token_encrypted !== "string" ||
+        !conn.selected_page_token_encrypted.trim()
+      ) {
+        throw new Error("Нет токена Страницы Facebook. Пересохраните страницу в настройках Meta Ads.");
+      }
+      const pageAccessToken = decryptSecret(conn.selected_page_token_encrypted);
+      const versionStamp = new Date().toISOString().replace(/[-:TZ.]/g, "").slice(2, 14);
+      const privacyUrl = plan.privacyPolicyUrl || "https://www.strikeplatform.io/privacy";
+      const formPayload = buildLeadgenFormPayload({
+        name: `${plan.name.slice(0, 95)} · v${versionStamp}`,
+        privacyPolicyUrl: privacyUrl,
+        followUpActionUrl:
+          plan.leadFormConfig.thankYouWebsiteUrl ||
+          plan.leadFormConfig.followUpActionUrl ||
+          privacyUrl,
+        leadFormConfig: plan.leadFormConfig,
+      });
+      const createdForm = await createMetaLeadForm(pageAccessToken, pageId, formPayload);
+      nextMetaFormId = createdForm.id;
+    }
+
     if (plan.nameChanged) {
       await updateMetaCampaignName(userAccessToken, existing.metaCampaignId, plan.name);
     }
@@ -936,7 +969,7 @@ export async function updatePublishedMetaAdCampaign(input: {
           description: plan.adCopyConfig.description || null,
           ctaType: plan.adCopyConfig.ctaType || "LEARN_MORE",
           destinationType: existing.destinationType,
-          leadFormId: existing.metaFormId,
+          leadFormId: nextMetaFormId,
           destinationUrl: utmUrl,
         });
 
@@ -978,6 +1011,10 @@ export async function updatePublishedMetaAdCampaign(input: {
       name: plan.name,
       daily_budget_minor: plan.dailyBudgetMinor,
       destination_url: existing.destinationType === "website" ? plan.destinationUrl : null,
+      privacy_policy_url: existing.destinationType === "lead_form" ? plan.privacyPolicyUrl : null,
+      lead_form_config:
+        existing.destinationType === "lead_form" ? plan.leadFormConfig : existing.leadFormConfig,
+      meta_form_id: nextMetaFormId,
       ad_copy_config: plan.adCopyConfig,
       targeting_config: plan.targetingConfig,
       creative_ids: plan.creativeIds,

@@ -105,6 +105,10 @@ export async function PATCH(
               ? { targetingConfig: body.targetingConfig }
               : {}),
             ...(Array.isArray(body.creativeIds) ? { creativeIds: body.creativeIds } : {}),
+            ...(body.leadFormConfig !== undefined ? { leadFormConfig: body.leadFormConfig } : {}),
+            ...(body.privacyPolicyUrl !== undefined
+              ? { privacyPolicyUrl: body.privacyPolicyUrl }
+              : {}),
           },
         });
         return Response.json({ campaign }, { headers: { "Cache-Control": "no-store" } });

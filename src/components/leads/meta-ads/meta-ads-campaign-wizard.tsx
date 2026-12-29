@@ -11,11 +11,9 @@ import {
   Loader2,
   MapPin,
   Play,
-  Plus,
   Search,
   ShieldCheck,
   Sparkles,
-  Trash2,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -25,6 +23,7 @@ import {
   CreativeThumb,
   META_AD_CTA_OPTIONS,
 } from "@/components/leads/meta-ads/creative-thumb";
+import { MetaAdsLeadFormBuilder } from "@/components/leads/meta-ads/meta-ads-lead-form-builder";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { useI18n } from "@/lib/i18n/locale-provider";
@@ -37,11 +36,15 @@ import {
   fromMinorCurrencyUnits,
   isEuLocation,
   isZeroDecimalCurrency,
+  mapAppLocaleToMetaLeadLocale,
+  normalizeLeadFormConfig,
+  validateLeadFormConfig,
   type MetaAdCampaignRecord,
   type MetaAdDestinationType,
   type MetaAdsConnectionSummary,
   type MetaGeoLocation,
   type MetaSpecialAdCategory,
+  type NormalizedMetaLeadFormConfig,
 } from "@/lib/meta/ads-utils";
 import { cn } from "@/lib/utils";
 
@@ -101,12 +104,14 @@ export function MetaAdsCampaignWizard({
   const [destinationType, setDestinationType] = useState<MetaAdDestinationType>(
     editingCampaign?.destinationType ?? "lead_form",
   );
-  const [formHeadline, setFormHeadline] = useState(editingCampaign?.leadFormConfig.headline ?? "");
-  const [formBulletsText, setFormBulletsText] = useState(
-    (editingCampaign?.leadFormConfig.introBullets ?? []).join("\n"),
-  );
-  const [customQuestions, setCustomQuestions] = useState<string[]>(
-    (editingCampaign?.leadFormConfig.questions ?? []).map((q) => q.label),
+  const [leadFormConfig, setLeadFormConfig] = useState<NormalizedMetaLeadFormConfig>(() =>
+    editingCampaign
+      ? normalizeLeadFormConfig(editingCampaign.leadFormConfig, {
+          locale: mapAppLocaleToMetaLeadLocale(locale),
+        })
+      : normalizeLeadFormConfig(undefined, {
+          locale: mapAppLocaleToMetaLeadLocale(locale),
+        }),
   );
   const [privacyPolicyUrl, setPrivacyPolicyUrl] = useState(editingCampaign?.privacyPolicyUrl ?? "");
   const [selectedSiteId, setSelectedSiteId] = useState("");
@@ -170,9 +175,38 @@ export function MetaAdsCampaignWizard({
     setPrimaryText(proj.facebookSetup.primaryTexts[0] ?? "");
     setAdHeadline(proj.facebookSetup.headlines[0] ?? proj.name);
     setAdDescription(proj.facebookSetup.descriptions[0] ?? "");
-    setFormHeadline(proj.leadForm.headline || proj.name);
-    setFormBulletsText(proj.leadForm.welcomeBullets.join("\n"));
-    setCustomQuestions(proj.leadForm.questions.slice(0, 2).map((q) => q.question));
+    const mappedQuestions = proj.leadForm.questions.slice(0, 15).map((q, idx) => {
+      const cleanOpts = (q.options ?? []).map((opt) => opt.trim()).filter(Boolean).slice(0, 10);
+      return {
+        id: `q_${idx + 1}`,
+        type: (cleanOpts.length >= 2 ? "multiple_choice" : "short_answer") as
+          | "multiple_choice"
+          | "short_answer",
+        label: q.question.trim(),
+        options: cleanOpts.length >= 2 ? cleanOpts : [],
+      };
+    });
+    const appMetaLocale = mapAppLocaleToMetaLeadLocale(locale);
+    setLeadFormConfig(
+      normalizeLeadFormConfig(
+        {
+          locale: appMetaLocale,
+          showIntro: true,
+          headline: proj.leadForm.headline || proj.name,
+          introStyle: proj.leadForm.welcomeBullets.length > 0 ? "LIST_STYLE" : "PARAGRAPH_STYLE",
+          introBullets: proj.leadForm.welcomeBullets.slice(0, 5),
+          introParagraph: "",
+          customQuestions: mappedQuestions,
+          contactFields: ["FULL_NAME", "PHONE", "EMAIL"],
+          thankYouTitle: proj.leadForm.thankYouHeadline || "",
+          thankYouBody: proj.leadForm.thankYouDescription || "",
+          thankYouButtonType: "VIEW_WEBSITE",
+          thankYouButtonText: proj.leadForm.callToAction || "",
+          thankYouWebsiteUrl: privacyFallback,
+        },
+        { locale: appMetaLocale },
+      ),
+    );
     setPrivacyPolicyUrl((prev) => prev || privacyFallback);
     setCampaignName(`${proj.name} — Meta Ads`);
   };
@@ -301,12 +335,11 @@ export function MetaAdsCampaignWizard({
           return w.validationWebsite;
         }
       } else {
-        try {
-          const u = new URL(privacyPolicyUrl.trim());
-          if (u.protocol !== "http:" && u.protocol !== "https:") return w.validationPrivacy;
-        } catch {
-          return w.validationPrivacy;
-        }
+        const formErr = validateLeadFormConfig({
+          leadFormConfig,
+          privacyPolicyUrl,
+        });
+        if (formErr) return formErr;
       }
     }
     if (current === 3) {
@@ -341,22 +374,14 @@ export function MetaAdsCampaignWizard({
       privacyPolicyUrl: destinationType === "lead_form" ? privacyPolicyUrl.trim() : null,
       leadFormConfig:
         destinationType === "lead_form"
-          ? {
-              headline: formHeadline.trim(),
-              introBullets: formBulletsText
-                .split("\n")
-                .map((line) => line.trim())
-                .filter(Boolean)
-                .slice(0, 4),
-              questions: customQuestions
-                .map((q) => q.trim())
-                .filter(Boolean)
-                .slice(0, 3)
-                .map((label) => ({ label })),
-              thankYouTitle: selectedProject?.leadForm.thankYouHeadline || undefined,
-              thankYouBody: selectedProject?.leadForm.thankYouDescription || undefined,
-              followUpActionUrl: websiteUrl.trim() || privacyPolicyUrl.trim() || defaultPrivacyUrl,
-            }
+          ? normalizeLeadFormConfig({
+              ...leadFormConfig,
+              followUpActionUrl:
+                leadFormConfig.thankYouWebsiteUrl.trim() ||
+                websiteUrl.trim() ||
+                privacyPolicyUrl.trim() ||
+                defaultPrivacyUrl,
+            })
           : {},
       adCopyConfig: {
         primaryText: primaryText.trim(),
@@ -722,77 +747,14 @@ export function MetaAdsCampaignWizard({
               </div>
 
               {destinationType === "lead_form" ? (
-                <div className="space-y-4 rounded-2xl border border-gray-200 bg-neutral-50/60 p-4">
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-gray-700">
-                      {w.formHeadlineLabel}
-                    </label>
-                    <input
-                      type="text"
-                      value={formHeadline}
-                      onChange={(e) => setFormHeadline(e.target.value)}
-                      className={fieldClass}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-gray-700">
-                      {w.formBulletsLabel}
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={formBulletsText}
-                      onChange={(e) => setFormBulletsText(e.target.value)}
-                      className={textareaClass}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-semibold text-gray-700">{w.formQuestionsLabel}</label>
-                      {customQuestions.length < 3 ? (
-                        <button
-                          type="button"
-                          onClick={() => setCustomQuestions((prev) => [...prev, ""])}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-gray-700 hover:text-gray-900"
-                        >
-                          <Plus className="size-3.5" />
-                          Add
-                        </button>
-                      ) : null}
-                    </div>
-                    {customQuestions.map((q, idx) => (
-                      <div key={idx} className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={q}
-                          placeholder={w.formQuestionPlaceholder}
-                          onChange={(e) =>
-                            setCustomQuestions((prev) => prev.map((item, i) => (i === idx ? e.target.value : item)))
-                          }
-                          className={fieldClass}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setCustomQuestions((prev) => prev.filter((_, i) => i !== idx))}
-                          className="grid size-10 shrink-0 place-items-center rounded-xl border border-gray-200 bg-[#ffffff] text-gray-500 hover:text-rose-600"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-gray-700">
-                      {w.formPrivacyLabel}
-                    </label>
-                    <input
-                      type="url"
-                      value={privacyPolicyUrl}
-                      onChange={(e) => setPrivacyPolicyUrl(e.target.value)}
-                      placeholder="https://www.strikeplatform.io/privacy"
-                      className={fieldClass}
-                    />
-                  </div>
-                </div>
+                <MetaAdsLeadFormBuilder
+                  value={leadFormConfig}
+                  privacyPolicyUrl={privacyPolicyUrl}
+                  onChange={setLeadFormConfig}
+                  onPrivacyPolicyUrlChange={setPrivacyPolicyUrl}
+                  pageName={connection.selectedPageName}
+                  defaultPrivacyPolicyUrl={defaultPrivacyUrl}
+                />
               ) : (
                 <div className="space-y-4 rounded-2xl border border-gray-200 bg-neutral-50/60 p-4">
                   <div>

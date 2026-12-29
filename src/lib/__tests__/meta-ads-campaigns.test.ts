@@ -8,6 +8,7 @@ import {
   formatMinorCurrency,
   fromMinorCurrencyUnits,
   isEuLocation,
+  normalizeLeadFormConfig,
   parseCampaignInsights,
   preparePublishedCampaignUpdate,
   toMinorCurrencyUnits,
@@ -77,7 +78,7 @@ test("buildLeadgenFormPayload uses Meta v21.0 PHONE enum, privacy_policy, and re
   const questions = payload.questions as Array<{ type: string; key?: string; options?: unknown[] }>;
   assert.deepEqual(
     questions.slice(0, 3).map((q) => q.type),
-    ["FULL_NAME", "EMAIL", "PHONE"],
+    ["FULL_NAME", "PHONE", "EMAIL"],
   );
   assert.equal(questions[3]?.type, "CUSTOM");
   assert.equal(questions[3]?.key, "q_1");
@@ -320,5 +321,219 @@ test("preparePublishedCampaignUpdate preserves specialAdCategory, recalculates b
         input: { destinationUrl: "ftp://bad.example.com" },
       }),
     /ссылку/,
+  );
+
+  // leadFormChanged flag: false when unchanged, true + creativesNeedUpdate when question/option/thankYou changes
+  const withForm = {
+    ...baseHousing,
+    privacyPolicyUrl: "https://www.strikeplatform.io/privacy",
+    leadFormConfig: {
+      locale: "SK_SK" as const,
+      showIntro: true,
+      headline: "Free Estimate",
+      introStyle: "LIST_STYLE" as const,
+      introBullets: ["Fixed price"],
+      customQuestions: [
+        { id: "q1", type: "multiple_choice" as const, label: "Budget?", options: ["Low", "High"] },
+      ],
+      contactFields: ["FULL_NAME" as const, "PHONE" as const],
+      thankYouTitle: "Thanks!",
+      thankYouBody: "We call soon",
+      thankYouButtonType: "VIEW_WEBSITE" as const,
+      thankYouButtonText: "Visit",
+      thankYouWebsiteUrl: "https://example.sk",
+    },
+  };
+
+  const unchangedForm = preparePublishedCampaignUpdate({
+    existing: withForm,
+    input: {
+      leadFormConfig: {
+        ...withForm.leadFormConfig,
+        // Changing only internal question id should NOT trigger a new Meta form
+        customQuestions: [
+          { id: "different-id", type: "multiple_choice", label: "Budget?", options: ["Low", "High"] },
+        ],
+      },
+      privacyPolicyUrl: "https://www.strikeplatform.io/privacy",
+    },
+  });
+  assert.equal(unchangedForm.leadFormChanged, false);
+  assert.equal(unchangedForm.creativesNeedUpdate, false);
+
+  const changedOption = preparePublishedCampaignUpdate({
+    existing: withForm,
+    input: {
+      leadFormConfig: {
+        ...withForm.leadFormConfig,
+        customQuestions: [
+          { id: "q1", type: "multiple_choice", label: "Budget?", options: ["Low", "Medium", "High"] },
+        ],
+      },
+    },
+  });
+  assert.equal(changedOption.leadFormChanged, true);
+  assert.equal(changedOption.creativesNeedUpdate, true);
+
+  const changedThankYou = preparePublishedCampaignUpdate({
+    existing: withForm,
+    input: {
+      leadFormConfig: {
+        ...withForm.leadFormConfig,
+        thankYouTitle: "All set!",
+      },
+    },
+  });
+  assert.equal(changedThankYou.leadFormChanged, true);
+  assert.equal(changedThankYou.creativesNeedUpdate, true);
+});
+
+test("normalizeLeadFormConfig keeps legacy compatibility and preserves explicit empty contactFields", () => {
+  const legacy = normalizeLeadFormConfig({
+    headline: "Old Form",
+    introBullets: ["Fast", " "],
+    questions: [
+      { label: "Timeline?", options: ["Now", "Later"] },
+      { label: "Any notes?" },
+    ],
+    followUpActionUrl: "https://example.com/after",
+  });
+  assert.equal(legacy.locale, "RU_RU");
+  assert.equal(legacy.showIntro, true);
+  assert.equal(legacy.introStyle, "LIST_STYLE");
+  assert.deepEqual(legacy.introBullets, ["Fast"]);
+  assert.deepEqual(legacy.contactFields, ["FULL_NAME", "PHONE", "EMAIL"]);
+  assert.equal(legacy.customQuestions.length, 2);
+  assert.equal(legacy.customQuestions[0]?.type, "multiple_choice");
+  assert.deepEqual(legacy.customQuestions[0]?.options, ["Now", "Later"]);
+  assert.equal(legacy.customQuestions[1]?.type, "short_answer");
+  assert.equal(legacy.thankYouWebsiteUrl, "https://example.com/after");
+
+  const emptyContacts = normalizeLeadFormConfig({ contactFields: [] });
+  assert.deepEqual(emptyContacts.contactFields, []);
+});
+
+test("buildLeadgenFormPayload covers intro styles, custom questions, contact fields, thank you variants, and validation", () => {
+  // PARAGRAPH_STYLE + short_answer + multiple_choice + CITY/COMPANY_NAME + CALL_BUSINESS
+  const callPayload = buildLeadgenFormPayload({
+    name: "Full Form SK",
+    privacyPolicyUrl: "https://www.strikeplatform.io/privacy",
+    leadFormConfig: {
+      locale: "SK_SK",
+      showIntro: true,
+      headline: "Bezplatná konzultácia",
+      introStyle: "PARAGRAPH_STYLE",
+      introParagraph: "Line one\nLine two",
+      customQuestions: [
+        { id: "1", type: "multiple_choice", label: "Typ bytu?", options: ["2-izbový", "3-izbový"] },
+        { id: "2", type: "short_answer", label: "Kedy môžete?", options: [] },
+      ],
+      contactHeadline: "Kam poslať ponuku?",
+      contactFields: ["FULL_NAME", "PHONE", "CITY", "COMPANY_NAME"],
+      privacyPolicyText: "Zásady súkromia",
+      thankYouTitle: "Ďakujeme!",
+      thankYouBody: "Zavoláme vám čoskoro.",
+      thankYouButtonType: "CALL_BUSINESS",
+      thankYouButtonText: "Zavolať",
+      thankYouPhone: "+421 900 123 456",
+    },
+  });
+
+  assert.equal(callPayload.locale, "SK_SK");
+  assert.equal(callPayload.question_page_custom_headline, "Kam poslať ponuku?");
+  assert.equal(callPayload.follow_up_action_url, "https://www.strikeplatform.io/privacy");
+  assert.deepEqual(callPayload.context_card, {
+    title: "Bezplatná konzultácia",
+    style: "PARAGRAPH_STYLE",
+    content: ["Line one", "Line two"],
+  });
+  assert.deepEqual(callPayload.privacy_policy, {
+    url: "https://www.strikeplatform.io/privacy",
+    link_text: "Zásady súkromia",
+  });
+
+  const qs = callPayload.questions as Array<Record<string, unknown>>;
+  assert.deepEqual(
+    qs.slice(0, 4).map((q) => q.type),
+    ["FULL_NAME", "PHONE", "CITY", "COMPANY_NAME"],
+  );
+  assert.equal(qs[4]?.type, "CUSTOM");
+  assert.equal((qs[4]?.options as unknown[]).length, 2);
+  assert.equal(qs[5]?.type, "CUSTOM");
+  assert.equal("options" in qs[5]!, false);
+
+  assert.deepEqual(callPayload.thank_you_page, {
+    title: "Ďakujeme!",
+    body: "Zavoláme vám čoskoro.",
+    button_type: "CALL_BUSINESS",
+    button_text: "Zavolať",
+    business_phone_number: "+421900123456",
+  });
+
+  // showIntro: false omits context_card; DOWNLOAD uses website_url
+  const downloadPayload = buildLeadgenFormPayload({
+    name: "Guide Download",
+    privacyPolicyUrl: "https://www.strikeplatform.io/privacy",
+    leadFormConfig: {
+      locale: "EN_US",
+      showIntro: false,
+      headline: "Ignored headline",
+      introBullets: ["Ignored bullet"],
+      contactFields: ["EMAIL"],
+      thankYouTitle: "Ready!",
+      thankYouBody: "Grab your PDF.",
+      thankYouButtonType: "DOWNLOAD",
+      thankYouButtonText: "Download PDF",
+      thankYouWebsiteUrl: "https://example.com/guide.pdf",
+    },
+  });
+  assert.equal("context_card" in downloadPayload, false);
+  assert.equal(downloadPayload.follow_up_action_url, "https://example.com/guide.pdf");
+  assert.deepEqual(downloadPayload.thank_you_page, {
+    title: "Ready!",
+    body: "Grab your PDF.",
+    button_type: "DOWNLOAD",
+    button_text: "Download PDF",
+    website_url: "https://example.com/guide.pdf",
+  });
+
+  // Validation: < 2 options on multiple_choice throws
+  assert.throws(
+    () =>
+      buildLeadgenFormPayload({
+        name: "Bad MC",
+        privacyPolicyUrl: "https://www.strikeplatform.io/privacy",
+        leadFormConfig: {
+          customQuestions: [
+            { id: "1", type: "multiple_choice", label: "Pick one", options: ["Only one"] },
+          ],
+        },
+      }),
+    /минимум 2/,
+  );
+
+  // Validation: 0 contactFields throws
+  assert.throws(
+    () =>
+      buildLeadgenFormPayload({
+        name: "No contacts",
+        privacyPolicyUrl: "https://www.strikeplatform.io/privacy",
+        leadFormConfig: { contactFields: [] },
+      }),
+    /контактное поле/,
+  );
+
+  // Validation: CALL_BUSINESS without valid phone throws
+  assert.throws(
+    () =>
+      buildLeadgenFormPayload({
+        name: "Bad phone",
+        privacyPolicyUrl: "https://www.strikeplatform.io/privacy",
+        leadFormConfig: {
+          thankYouButtonType: "CALL_BUSINESS",
+          thankYouPhone: "abc",
+        },
+      }),
+    /телефона/,
   );
 });

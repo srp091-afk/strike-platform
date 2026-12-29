@@ -14,6 +14,7 @@ import {
   CreativeThumb,
   META_AD_CTA_OPTIONS,
 } from "@/components/leads/meta-ads/creative-thumb";
+import { MetaAdsLeadFormBuilder } from "@/components/leads/meta-ads/meta-ads-lead-form-builder";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { useI18n } from "@/lib/i18n/locale-provider";
@@ -22,9 +23,12 @@ import {
   fromMinorCurrencyUnits,
   isEuLocation,
   isZeroDecimalCurrency,
+  normalizeLeadFormConfig,
+  validateLeadFormConfig,
   type MetaAdCampaignRecord,
   type MetaAdsConnectionSummary,
   type MetaGeoLocation,
+  type NormalizedMetaLeadFormConfig,
 } from "@/lib/meta/ads-utils";
 import { cn } from "@/lib/utils";
 
@@ -91,6 +95,14 @@ export function MetaAdsCampaignEditDialog({
   const [websiteUrl, setWebsiteUrl] = useState(campaign.destinationUrl ?? "");
   const [selectedCreativeIds, setSelectedCreativeIds] = useState<string[]>(
     campaign.creativeIds ?? [],
+  );
+
+  // Lead Form (for destination_type === "lead_form")
+  const [leadFormConfig, setLeadFormConfig] = useState<NormalizedMetaLeadFormConfig>(() =>
+    normalizeLeadFormConfig(campaign.leadFormConfig),
+  );
+  const [privacyPolicyUrl, setPrivacyPolicyUrl] = useState(
+    campaign.privacyPolicyUrl ?? "https://www.strikeplatform.io/privacy",
   );
 
   const [projects, setProjects] = useState<MetaAdSourceProject[]>([]);
@@ -235,6 +247,15 @@ export function MetaAdsCampaignEditDialog({
         setSaveError(w.validationWebsite);
         return;
       }
+    } else {
+      const formErr = validateLeadFormConfig({
+        leadFormConfig,
+        privacyPolicyUrl,
+      });
+      if (formErr) {
+        setSaveError(formErr);
+        return;
+      }
     }
 
     setSaving(true);
@@ -264,6 +285,17 @@ export function MetaAdsCampaignEditDialog({
               : {}),
           },
           creativeIds: selectedCreativeIds,
+          ...(campaign.destinationType === "lead_form"
+            ? {
+                leadFormConfig: normalizeLeadFormConfig({
+                  ...leadFormConfig,
+                  followUpActionUrl:
+                    leadFormConfig.thankYouWebsiteUrl.trim() ||
+                    privacyPolicyUrl.trim(),
+                }),
+                privacyPolicyUrl: privacyPolicyUrl.trim(),
+              }
+            : {}),
         }),
       });
       const json = (await res.json().catch(() => ({}))) as {
@@ -298,7 +330,7 @@ export function MetaAdsCampaignEditDialog({
         if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
-      <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-gray-200 bg-[#ffffff] p-5 shadow-xl sm:p-6">
+      <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-gray-200 bg-[#ffffff] p-5 shadow-xl sm:p-6">
         <div className="flex items-start justify-between gap-3 border-b border-gray-200/80 pb-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -651,6 +683,26 @@ export function MetaAdsCampaignEditDialog({
               )}
             </div>
           </div>
+
+          {/* Block 4: Lead Form (for lead_form campaigns) */}
+          {campaign.destinationType === "lead_form" ? (
+            <div className="space-y-3 border-t border-gray-200/80 pt-5">
+              <h3 className="font-sans text-[14px] font-semibold text-gray-900">
+                {d.sectionLeadForm}
+              </h3>
+              <p className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs leading-5 text-amber-900">
+                {d.leadFormVersioningNote}
+              </p>
+              <MetaAdsLeadFormBuilder
+                value={leadFormConfig}
+                privacyPolicyUrl={privacyPolicyUrl}
+                onChange={setLeadFormConfig}
+                onPrivacyPolicyUrlChange={setPrivacyPolicyUrl}
+                pageName={connection.selectedPageName}
+                defaultPrivacyPolicyUrl="https://www.strikeplatform.io/privacy"
+              />
+            </div>
+          ) : null}
         </div>
 
         {saveError ? (
