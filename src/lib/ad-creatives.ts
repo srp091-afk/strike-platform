@@ -32,6 +32,8 @@ export interface AdCreativeRow {
   accent_color: string | null;
   /** Per-creative format (feed 4:5 / stories 9:16). */
   aspect_ratio: CreativeFormat;
+  /** Server-rendered PNG public URL (Satori + Resvg). */
+  rendered_image_url?: string | null;
   sort_index: number;
   created_at: string | null;
   deleted_at: string | null;
@@ -49,6 +51,7 @@ export interface NewAdCreative {
   accent_color: string | null;
   /** Per-creative format; persisted to `ad_creatives.aspect_ratio`. */
   aspect_ratio?: CreativeFormat;
+  rendered_image_url?: string | null;
   sort_index: number;
   /** Set only for legacy tombstone/backfill inserts. */
   deleted_at?: string | null;
@@ -57,6 +60,7 @@ export interface NewAdCreative {
 const EXTENDED_SELECT =
   "id, project_id, generation_id, image_url, image_urls, headline, body_text, style_id, texts, accent_color, sort_index, created_at, deleted_at";
 const FORMAT_SELECT = `${EXTENDED_SELECT}, aspect_ratio`;
+const RENDERED_SELECT = `${FORMAT_SELECT}, rendered_image_url`;
 const BASE_SELECT = "id, project_id, image_url, headline, body_text, created_at, deleted_at";
 
 export interface VisibleCreatives {
@@ -80,11 +84,21 @@ export async function listVisibleAdCreatives(
   };
   let extended: RowsResult = (await supabase
     .from("ad_creatives")
-    .select(FORMAT_SELECT)
+    .select(RENDERED_SELECT)
     .in("project_id", projectIds)
     .is("deleted_at", null)
     .order("created_at", { ascending: false })
     .order("sort_index", { ascending: true })) as unknown as RowsResult;
+
+  if (extended.error && /rendered_image_url/i.test(extended.error.message)) {
+    extended = (await supabase
+      .from("ad_creatives")
+      .select(FORMAT_SELECT)
+      .in("project_id", projectIds)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false })
+      .order("sort_index", { ascending: true })) as unknown as RowsResult;
+  }
 
   if (extended.error && /aspect_ratio/i.test(extended.error.message)) {
     extended = (await supabase
@@ -114,12 +128,17 @@ export async function listVisibleAdCreatives(
   return { rows: (base.data ?? []).map((row) => parseRow(row, false)), extended: false };
 }
 
+export type InsertedCreativeRef = {
+  id: string;
+  sort_index: number;
+};
+
 /** Insert creative rows (extended columns when available, base otherwise). */
 export async function insertAdCreatives(
   supabase: SupabaseClient,
   creatives: NewAdCreative[],
-): Promise<{ error: string | null; extended: boolean }> {
-  if (creatives.length === 0) return { error: null, extended: true };
+): Promise<{ error: string | null; extended: boolean; inserted: InsertedCreativeRef[] }> {
+  if (creatives.length === 0) return { error: null, extended: true, inserted: [] };
 
   const extendedRows = creatives.map((creative) => ({
     project_id: creative.project_id,
@@ -135,30 +154,64 @@ export async function insertAdCreatives(
     ...(creative.deleted_at ? { deleted_at: creative.deleted_at } : {}),
   }));
 
+  const mapInserted = (data: unknown): InsertedCreativeRef[] => {
+    if (!Array.isArray(data)) return [];
+    return data.flatMap((row, idx) => {
+      if (!row || typeof row !== "object") return [];
+      const rec = row as Record<string, unknown>;
+      const id = typeof rec.id === "string" ? rec.id : "";
+      if (!id) return [];
+      const sortIndex = typeof rec.sort_index === "number" ? rec.sort_index : idx;
+      return [{ id, sort_index: sortIndex }];
+    });
+  };
+
   // With per-creative format when the column exists…
-  const withFormat = await supabase.from("ad_creatives").insert(
-    extendedRows.map((row, index) => ({ ...row, aspect_ratio: creatives[index]?.aspect_ratio ?? "4:5" })),
-  );
-  if (!withFormat.error) return { error: null, extended: true };
+  const withFormat = await supabase
+    .from("ad_creatives")
+    .insert(extendedRows.map((row, index) => ({ ...row, aspect_ratio: creatives[index]?.aspect_ratio ?? "4:5" })))
+    .select("id, sort_index");
+  if (!withFormat.error) return { error: null, extended: true, inserted: mapInserted(withFormat.data) };
 
   // …otherwise (pre-migration) the plain extended insert still succeeds.
   const extended =
     withFormat.error && /aspect_ratio/i.test(withFormat.error.message)
-      ? await supabase.from("ad_creatives").insert(extendedRows)
+      ? await supabase.from("ad_creatives").insert(extendedRows).select("id, sort_index")
       : withFormat;
-  if (!extended.error) return { error: null, extended: true };
+  if (!extended.error) return { error: null, extended: true, inserted: mapInserted(extended.data) };
 
-  const base = await supabase.from("ad_creatives").insert(
-    creatives.map((creative) => ({
-      project_id: creative.project_id,
-      image_url: creative.image_url,
-      headline: creative.headline,
-      body_text: creative.body_text,
-      ...(creative.deleted_at ? { deleted_at: creative.deleted_at } : {}),
-    })),
-  );
-  if (base.error) return { error: base.error.message, extended: false };
-  return { error: null, extended: false };
+  const base = await supabase
+    .from("ad_creatives")
+    .insert(
+      creatives.map((creative) => ({
+        project_id: creative.project_id,
+        image_url: creative.image_url,
+        headline: creative.headline,
+        body_text: creative.body_text,
+        ...(creative.deleted_at ? { deleted_at: creative.deleted_at } : {}),
+      })),
+    )
+    .select("id");
+  if (base.error) return { error: base.error.message, extended: false, inserted: [] };
+  return { error: null, extended: false, inserted: mapInserted(base.data) };
+}
+
+/** Update `ad_creatives.rendered_image_url` gracefully (no throw if column missing). */
+export async function updateCreativeRenderedUrl(
+  supabase: SupabaseClient,
+  creativeId: string,
+  renderedUrl: string,
+): Promise<{ ok: boolean; columnMissing: boolean; error: string | null }> {
+  const { error } = await supabase
+    .from("ad_creatives")
+    .update({ rendered_image_url: renderedUrl })
+    .eq("id", creativeId);
+
+  if (!error) return { ok: true, columnMissing: false, error: null };
+  if (/rendered_image_url/i.test(error.message) || error.code === "42703") {
+    return { ok: false, columnMissing: true, error: null };
+  }
+  return { ok: false, columnMissing: false, error: error.message };
 }
 
 /** Image set of a creative row: `[before, after]` or `[url]`, real URLs only. */
@@ -184,6 +237,10 @@ function parseRow(raw: Record<string, unknown>, extended: boolean): AdCreativeRo
     texts: extended ? parseTexts(raw.texts) : null,
     accent_color: extended && typeof raw.accent_color === "string" ? raw.accent_color : null,
     aspect_ratio: resolveCreativeFormat(raw.aspect_ratio),
+    rendered_image_url:
+      extended && typeof raw.rendered_image_url === "string" && raw.rendered_image_url.trim()
+        ? raw.rendered_image_url.trim()
+        : null,
     sort_index: extended && typeof raw.sort_index === "number" ? raw.sort_index : 0,
     created_at: typeof raw.created_at === "string" ? raw.created_at : null,
     deleted_at: typeof raw.deleted_at === "string" ? raw.deleted_at : null,

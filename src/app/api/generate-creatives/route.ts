@@ -1,7 +1,7 @@
 import { accentColorForPrompt, DEFAULT_ACCENT_COLOR, resolveAccentHex } from "@/lib/accent-color";
 import { insertAdCreatives } from "@/lib/ad-creatives";
 import { resolveCreativeFormat } from "@/lib/creative-format";
-import { buildCreatives, parseFormattedBriefRow, publicCreativesError, resolveStyleId } from "@/lib/generate-creatives";
+import { buildCreatives, parseFormattedBriefRow, publicCreativesError, renderAndStoreCreativesBestEffort, resolveStyleId } from "@/lib/generate-creatives";
 import { parseAdStrategy } from "@/lib/ad-strategy";
 import { isRealCreativeImageUrl, plusDaysIso } from "@/lib/ad-project-media";
 import { guardModuleRoute } from "@/lib/access";
@@ -70,12 +70,23 @@ export async function POST(request: Request) {
   }
 
   const supabase = createSupabaseAdminClient();
-  const { data: project, error: projectError } = await supabase
+  let projectQuery = await supabase
     .from("ad_projects")
-    .select("id, name, formatted_brief, strategy_data, style_key, creative_language, accent_color")
+    .select("id, name, formatted_brief, strategy_data, style_key, creative_language, accent_color, font_style")
     .eq("id", projectId)
     .eq("user_id", userId)
     .maybeSingle();
+
+  if (projectQuery.error && /font_style/i.test(projectQuery.error.message)) {
+    projectQuery = (await supabase
+      .from("ad_projects")
+      .select("id, name, formatted_brief, strategy_data, style_key, creative_language, accent_color")
+      .eq("id", projectId)
+      .eq("user_id", userId)
+      .maybeSingle()) as unknown as typeof projectQuery;
+  }
+
+  const { data: project, error: projectError } = projectQuery;
 
   if (projectError) {
     console.error("[generate-creatives] load project", projectError);
@@ -293,6 +304,35 @@ export async function POST(request: Request) {
     );
     if (creativesInsert.error) {
       console.error("[generate-creatives] insert ad_creatives", creativesInsert.error);
+    } else if (creativesInsert.inserted.length > 0) {
+      try {
+        const fontStyle =
+          typeof (project as { font_style?: unknown }).font_style === "string"
+            ? (project as { font_style: string }).font_style
+            : null;
+        await renderAndStoreCreativesBestEffort({
+          supabase,
+          items: creativesInsert.inserted.flatMap((ref) => {
+            const creative = creatives[ref.sort_index];
+            if (!creative) return [];
+            return [
+              {
+                creativeId: ref.id,
+                creative,
+                imageUrls: imageSets[ref.sort_index] ?? creative.image_urls ?? [creative.image_url],
+              },
+            ];
+          }),
+          strategy,
+          fontStyle,
+          accentColor: accentHex,
+        });
+      } catch (renderErr) {
+        console.warn(
+          "[generate-creatives] server render batch skipped",
+          renderErr instanceof Error ? renderErr.message : renderErr,
+        );
+      }
     }
 
     console.log("[generate-creatives] saved generation", generation);

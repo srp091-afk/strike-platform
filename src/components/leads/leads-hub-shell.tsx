@@ -1,6 +1,6 @@
 "use client";
 
-import { Mail, Megaphone, MessageCircle, Radar, Send, type LucideIcon } from "lucide-react";
+import { Mail, Megaphone, MessageCircle, Radar, Send, Target, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
@@ -17,6 +17,7 @@ const MODULE_ICONS: Record<LeadsHubModuleId, LucideIcon> = {
   whatsapp: MessageCircle,
   telegram: Send,
   email: Mail,
+  "meta-ads": Target,
   "google-ads": Megaphone,
   "query-scanner": Radar,
 };
@@ -42,6 +43,7 @@ export function LeadsHubShell({
     whatsapp: dict.leadsHub.tabs.whatsapp,
     telegram: dict.leadsHub.tabs.telegram,
     email: dict.leadsHub.tabs.email,
+    "meta-ads": dict.leadsHub.tabs.metaAds,
     "google-ads": dict.leadsHub.tabs.googleAds,
     "query-scanner": dict.leadsHub.tabs.queryScanner,
   };

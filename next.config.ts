@@ -5,7 +5,7 @@ const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR?.trim() || ".next",
   cacheComponents: true,
   partialPrefetching: true,
-  serverExternalPackages: ["pdf-parse", "mammoth", "xlsx", "googleapis", "imapflow", "nodemailer"],
+  serverExternalPackages: ["pdf-parse", "mammoth", "xlsx", "googleapis", "imapflow", "nodemailer", "satori", "@resvg/resvg-js", "sharp"],
   experimental: {
     serverActions: {
       bodySizeLimit: "15mb",

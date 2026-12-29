@@ -2,10 +2,11 @@ export type LeadsHubModuleId =
   | "whatsapp"
   | "telegram"
   | "email"
+  | "meta-ads"
   | "google-ads"
   | "query-scanner";
 
-export type LeadsHubPreviewModuleId = Exclude<LeadsHubModuleId, "whatsapp">;
+export type LeadsHubPreviewModuleId = Exclude<LeadsHubModuleId, "whatsapp" | "meta-ads">;
 
 export type LeadsHubModuleStatus = "active" | "coming_soon";
 
@@ -20,6 +21,7 @@ export const LEADS_HUB_MODULES: readonly LeadsHubModuleConfig[] = [
   { id: "whatsapp", href: "/leads", status: "active", icon: "whatsapp" },
   { id: "telegram", href: "/leads/telegram", status: "active", icon: "telegram" },
   { id: "email", href: "/leads/email", status: "active", icon: "email" },
+  { id: "meta-ads", href: "/leads/meta-ads", status: "active", icon: "meta-ads" },
   { id: "google-ads", href: "/leads/google-ads", status: "coming_soon", icon: "google-ads" },
   { id: "query-scanner", href: "/leads/scanner", status: "coming_soon", icon: "query-scanner" },
 ] as const;

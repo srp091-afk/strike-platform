@@ -7,10 +7,10 @@ import {
   resolveActiveLeadsModule,
 } from "@/lib/leads/hub-modules";
 
-test("LEADS_HUB_MODULES defines all 5 modules in strict order", () => {
+test("LEADS_HUB_MODULES defines all 6 modules in strict order", () => {
   assert.deepEqual(
     LEADS_HUB_MODULES.map((mod) => mod.id),
-    ["whatsapp", "telegram", "email", "google-ads", "query-scanner"],
+    ["whatsapp", "telegram", "email", "meta-ads", "google-ads", "query-scanner"],
   );
   assert.deepEqual(
     LEADS_HUB_MODULES.map((mod) => ({ id: mod.id, href: mod.href, status: mod.status })),
@@ -18,6 +18,7 @@ test("LEADS_HUB_MODULES defines all 5 modules in strict order", () => {
       { id: "whatsapp", href: "/leads", status: "active" },
       { id: "telegram", href: "/leads/telegram", status: "active" },
       { id: "email", href: "/leads/email", status: "active" },
+      { id: "meta-ads", href: "/leads/meta-ads", status: "active" },
       { id: "google-ads", href: "/leads/google-ads", status: "coming_soon" },
       { id: "query-scanner", href: "/leads/scanner", status: "coming_soon" },
     ],
@@ -29,6 +30,8 @@ test("getLeadsHubModule returns exact module configuration", () => {
   assert.equal(getLeadsHubModule("whatsapp").status, "active");
   assert.equal(getLeadsHubModule("telegram").href, "/leads/telegram");
   assert.equal(getLeadsHubModule("email").href, "/leads/email");
+  assert.equal(getLeadsHubModule("meta-ads").href, "/leads/meta-ads");
+  assert.equal(getLeadsHubModule("meta-ads").status, "active");
   assert.equal(getLeadsHubModule("google-ads").href, "/leads/google-ads");
   assert.equal(getLeadsHubModule("query-scanner").href, "/leads/scanner");
 });
@@ -48,6 +51,11 @@ test("resolveActiveLeadsModule maps root, campaign detail, static and nested rou
   // Email
   assert.equal(resolveActiveLeadsModule("/leads/email"), "email");
   assert.equal(resolveActiveLeadsModule("/leads/email/sequences/new"), "email");
+
+  // Meta Ads
+  assert.equal(resolveActiveLeadsModule("/leads/meta-ads"), "meta-ads");
+  assert.equal(resolveActiveLeadsModule("/leads/meta-ads/"), "meta-ads");
+  assert.equal(resolveActiveLeadsModule("/leads/meta-ads/campaigns/new"), "meta-ads");
 
   // Google Ads
   assert.equal(resolveActiveLeadsModule("/leads/google-ads"), "google-ads");

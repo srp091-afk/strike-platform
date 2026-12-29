@@ -724,3 +724,85 @@ export function parseFormattedBriefRow(value: unknown): AdFormattedBrief | null 
 export function resolveStyleId(value: string): StudioStyleKey | null {
   return resolveStudioStyleKey(value);
 }
+
+/**
+ * Best-effort server-side Satori + Resvg PNG rendering for newly created
+ * `ad_creatives` rows. Runs with bounded concurrency (default 2) so VPS RAM
+ * stays predictable; individual failures never fail creative generation.
+ */
+export async function renderAndStoreCreativesBestEffort(input: {
+  supabase: Parameters<typeof import("@/lib/ad-creatives").updateCreativeRenderedUrl>[0];
+  items: Array<{
+    creativeId: string;
+    creative: AdCreative;
+    imageUrls: string[];
+  }>;
+  strategy: AdStrategy | null;
+  fontStyle?: string | null;
+  accentColor?: string | null;
+  concurrency?: number;
+}): Promise<Map<string, string>> {
+  const renderedById = new Map<string, string>();
+  if (input.items.length === 0) return renderedById;
+
+  const [{ renderCreativeToPngBuffer }, { uploadRenderedCreativePng }, { updateCreativeRenderedUrl }] =
+    await Promise.all([
+      import("@/lib/creatives/server-render"),
+      import("@/lib/creatives/render-storage"),
+      import("@/lib/ad-creatives"),
+    ]);
+
+  const strategyBenefits = (input.strategy?.creatives.benefits ?? []).filter((b) => b.trim().length > 0);
+  const strategyAnti = (input.strategy?.creatives.anti_benefits ?? []).filter((b) => b.trim().length > 0);
+  const concurrency = Math.max(1, Math.min(3, input.concurrency ?? 2));
+
+  let cursor = 0;
+  async function worker() {
+    while (cursor < input.items.length) {
+      const idx = cursor;
+      cursor += 1;
+      const item = input.items[idx];
+      if (!item) continue;
+      try {
+        const pngBuffer = await renderCreativeToPngBuffer({
+          styleId: item.creative.style_id,
+          format: item.creative.aspect_ratio ?? DEFAULT_CREATIVE_FORMAT,
+          accentColor: item.creative.accent_color ?? input.accentColor ?? DEFAULT_ACCENT_COLOR,
+          fontStyle: input.fontStyle ?? null,
+          texts: {
+            headline: item.creative.texts.headline,
+            subheadline: item.creative.texts.subheadline || null,
+            bullets:
+              strategyBenefits.length > 0
+                ? strategyBenefits.slice(0, 4)
+                : item.creative.texts.benefit
+                  ? [item.creative.texts.benefit]
+                  : [],
+            antiBullets: strategyAnti.slice(0, 4),
+            badge: item.creative.texts.badge || null,
+            cta: item.creative.texts.cta || null,
+            region: input.strategy?.strategy.region ?? null,
+          },
+          imageUrl: item.imageUrls[0] ?? item.creative.image_url,
+          imageUrls: item.imageUrls,
+        });
+
+        const renderedUrl = await uploadRenderedCreativePng(item.creativeId, pngBuffer);
+        renderedById.set(item.creativeId, renderedUrl);
+        const saved = await updateCreativeRenderedUrl(input.supabase, item.creativeId, renderedUrl);
+        if (!saved.ok && !saved.columnMissing) {
+          console.warn("[renderAndStoreCreativesBestEffort] DB update failed", item.creativeId, saved.error);
+        }
+      } catch (err) {
+        console.warn(
+          "[renderAndStoreCreativesBestEffort] skipped creative",
+          item.creativeId,
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, input.items.length) }, () => worker()));
+  return renderedById;
+}
