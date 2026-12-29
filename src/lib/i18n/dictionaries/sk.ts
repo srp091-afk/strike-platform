@@ -1568,6 +1568,18 @@ export const sk = {
     settingsSaved: "Nastavenia kampane boli uložené",
     lockedSaveTooltip: "Pozastavte kampaň, ak chcete zmeniť nastavenia",
     backToWhatsappCampaigns: "Všetky WhatsApp kampane",
+    exactTextHint:
+      "AI sa nevolá: správa sa odošle presne tak, ako je napísaná, s doplnením premenných. Ak pridáte viacero variantov (až 5), systém ich bude pri rozosielaní náhodne striedať, čo znižuje riziko blokácie na WhatsApp.",
+    exactTextVariantLabel: "Variant {index}",
+    exactTextRotationBadgeFew: "Náhodná rotácia · {count} varianty",
+    exactTextRotationBadgeMany: "Náhodná rotácia · {count} variantov",
+    exactTextAddVariant: "Pridať variant textu",
+    exactTextLimitReached: "Dosiahnutý limit: 5 variantov",
+    exactTextRemoveVariantAria: "Odstrániť variant {index}",
+    exactTextPlaceholder: "Dobrý deň, {nameVar}! Videl som váš web {siteVar} a rád by som ponúkol…",
+    insertVariableLabel: "Vložiť premennú:",
+    insertVariableTarget: "do Variantu {index}",
+    exactTextAtLeastOneRequired: "Vyplňte aspoň jeden variant textu správy.",
   },
   leadsMetaAds: {
     subtitle:

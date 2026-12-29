@@ -3,6 +3,7 @@ import "server-only";
 import { readBotFlags, writeBotFlag } from "@/lib/bot-state";
 import { isEvolutionInstance, sendConnectedWhatsApp } from "@/lib/evolution-api";
 import { generateOutreachMessage } from "@/lib/outreach-generate";
+import { normalizeExactTextVariants } from "@/lib/outreach/exact-text-variants";
 import { scheduleOpenBatch } from "@/lib/outreach";
 import { enqueueAt } from "@/lib/outreach-queue";
 import {
@@ -23,6 +24,19 @@ type ProcessResult = {
   followUpCampaignId?: string;
   silent?: boolean;
 };
+
+const MAX_TRACKED_VARIANT_CAMPAIGNS = 5000;
+const lastVariantIndexByCampaign = new Map<string, number>();
+
+function rememberLastVariantIndex(campaignId: string, index: number) {
+  if (lastVariantIndexByCampaign.has(campaignId)) {
+    lastVariantIndexByCampaign.delete(campaignId);
+  } else if (lastVariantIndexByCampaign.size >= MAX_TRACKED_VARIANT_CAMPAIGNS) {
+    const oldestKey = lastVariantIndexByCampaign.keys().next().value;
+    if (oldestKey !== undefined) lastVariantIndexByCampaign.delete(oldestKey);
+  }
+  lastVariantIndexByCampaign.set(campaignId, index);
+}
 
 /**
  * Обрабатывает ОДНУ строку базы: парсинг сайта -> генерация -> отправка -> запись в outreach_logs.
@@ -134,12 +148,17 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
     return { status: "skipped", detail: `кампания не активна (${campaign?.status ?? "не найдена"})` };
   }
 
-  const [sheetsRow, forceActivateRow] = await Promise.all([
+  const [sheetsRow, forceActivateRow, variantsRow] = await Promise.all([
     supabase.from("outreach_campaigns").select("google_sheets_config").eq("id", log.campaign_id).maybeSingle(),
     supabase.from("outreach_campaigns").select("force_activate_agent").eq("id", log.campaign_id).maybeSingle(),
+    supabase.from("outreach_campaigns").select("exact_text_variants").eq("id", log.campaign_id).maybeSingle(),
   ]);
   const sheetsConfig = sheetsRow.error ? null : readGoogleSheetsConfig(sheetsRow.data?.google_sheets_config);
   const forceActivateAgent = !forceActivateRow.error && forceActivateRow.data?.force_activate_agent === true;
+  const exactTextVariants = normalizeExactTextVariants(
+    variantsRow.error ? undefined : variantsRow.data?.exact_text_variants,
+    String(campaign.fixed_message ?? ""),
+  );
 
   const schedule = normalizeSchedule({
     workTimeStart: campaign.work_time_start,
@@ -197,6 +216,7 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
   const channel = campaign.channel_type as string;
   const channelLabel = OUTREACH_CHANNELS.find((item) => item.value === channel)?.label ?? channel;
 
+  const previousVariantIndex = lastVariantIndexByCampaign.get(String(campaign.id)) ?? null;
   const generated = await generateOutreachMessage({
     outreachPrompt: String(campaign.outreach_prompt ?? ""),
     agentName: String(agent.name),
@@ -205,6 +225,8 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
     contact,
     messageType: campaign.message_type === "fixed" ? "fixed" : "ai",
     fixedMessage: String(campaign.fixed_message ?? ""),
+    exactTextVariants,
+    excludeVariantIndex: previousVariantIndex,
     fallbackMessage: String(campaign.fallback_message ?? ""),
     language: String(campaign.language ?? "Русский"),
     mapping: {
@@ -249,6 +271,9 @@ async function runOutreachLog(logId: string, generation?: number): Promise<Proce
       await supabase.from("messages").delete().eq("id", prepared.placeholderMessageId);
     }
     return fail(`Ошибка отправки: ${error instanceof Error ? error.message : "неизвестная"}`);
+  }
+  if (typeof generated.selectedVariantIndex === "number") {
+    rememberLastVariantIndex(String(campaign.id), generated.selectedVariantIndex);
   }
   await finalizeOutreachConversation(supabase, {
     campaignId: String(campaign.id),

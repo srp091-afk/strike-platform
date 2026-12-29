@@ -32,6 +32,7 @@ function makeCampaign(overrides: Partial<OutreachCampaign> = {}): OutreachCampai
     social_column: null,
     message_type: "fixed",
     fixed_message: "Привет, {{Имя}}!",
+    exact_text_variants: ["Привет, {{Имя}}!"],
     fallback_message: "",
     language: "Русский",
     delay_mode: "random",
@@ -305,9 +306,14 @@ test("buildDuplicateCampaignPayload carries force_activate_agent and resets runt
   const enabledCopy = buildDuplicateCampaignPayload({
     userId: "user-1",
     name: "Повторное касание (Копия)",
-    source: makeCampaign({ force_activate_agent: true }),
+    source: makeCampaign({
+      force_activate_agent: true,
+      exact_text_variants: ["Привет, {{Имя}}!", "Добрый день, {{Имя}}!"],
+    }),
   });
   assert.equal(enabledCopy.force_activate_agent, true);
+  assert.deepEqual(enabledCopy.exact_text_variants, ["Привет, {{Имя}}!", "Добрый день, {{Имя}}!"]);
+  assert.equal(enabledCopy.fixed_message, "Привет, {{Имя}}!");
   assert.equal(enabledCopy.status, "draft");
   assert.equal(enabledCopy.queue_generation, 0);
   assert.deepEqual(enabledCopy.source_columns, []);
@@ -318,7 +324,8 @@ test("buildDuplicateCampaignPayload carries force_activate_agent and resets runt
   const disabledCopy = buildDuplicateCampaignPayload({
     userId: "user-1",
     name: "Повторное касание (Копия 2)",
-    source: makeCampaign({ force_activate_agent: false }),
+    source: makeCampaign({ force_activate_agent: false, exact_text_variants: [] }),
   });
   assert.equal(disabledCopy.force_activate_agent, false);
+  assert.deepEqual(disabledCopy.exact_text_variants, ["Привет, {{Имя}}!"]);
 });

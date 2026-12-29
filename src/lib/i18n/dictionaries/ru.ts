@@ -1566,6 +1566,18 @@ export const ru = {
     settingsSaved: "Настройки кампании сохранены",
     lockedSaveTooltip: "Поставьте кампанию на паузу, чтобы изменить настройки",
     backToWhatsappCampaigns: "Все кампании WhatsApp",
+    exactTextHint:
+      "Нейросеть не вызывается: сообщение уходит ровно так, как написано, с подстановкой переменных. Если добавить несколько вариантов (до 5), система будет случайно чередовать их при рассылке — это снижает риск блокировки в WhatsApp.",
+    exactTextVariantLabel: "Вариант {index}",
+    exactTextRotationBadgeFew: "Случайная ротация · {count} варианта",
+    exactTextRotationBadgeMany: "Случайная ротация · {count} вариантов",
+    exactTextAddVariant: "Добавить вариант текста",
+    exactTextLimitReached: "Достигнут лимит: 5 вариантов",
+    exactTextRemoveVariantAria: "Удалить вариант {index}",
+    exactTextPlaceholder: "Здравствуйте, {nameVar}! Увидел ваш сайт {siteVar} и хочу предложить…",
+    insertVariableLabel: "Вставить переменную:",
+    insertVariableTarget: "в Вариант {index}",
+    exactTextAtLeastOneRequired: "Заполните хотя бы один вариант текста сообщения.",
   },
   leadsMetaAds: {
     subtitle:

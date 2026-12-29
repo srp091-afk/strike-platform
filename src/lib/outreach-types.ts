@@ -173,6 +173,7 @@ export type OutreachCampaign = {
   social_column: string | null;
   message_type: OutreachMessageType;
   fixed_message: string;
+  exact_text_variants: string[];
   fallback_message: string;
   language: string;
   delay_mode: OutreachDelayMode;

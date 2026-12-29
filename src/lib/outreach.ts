@@ -5,6 +5,7 @@ import { after } from "next/server";
 import { effectiveActiveChannels, readActiveChannels, readTelegramType, telegramChannelLabel } from "@/lib/agent-models";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { isEvolutionInstance } from "@/lib/evolution-api";
+import { normalizeExactTextVariants } from "@/lib/outreach/exact-text-variants";
 import { cancelCampaignQueue, enqueueAt } from "@/lib/outreach-queue";
 import { buildDuplicateCampaignPayload } from "@/lib/outreach-reactivation";
 import { validateForceActivateCampaignEdit } from "@/lib/outreach-settings-dirty";
@@ -53,6 +54,10 @@ export function mapCampaign(row: Record<string, unknown>): OutreachCampaign {
     social_column: typeof row.social_column === "string" ? row.social_column : null,
     message_type: row.message_type === "fixed" ? "fixed" : "ai",
     fixed_message: typeof row.fixed_message === "string" ? row.fixed_message : "",
+    exact_text_variants: normalizeExactTextVariants(
+      row.exact_text_variants,
+      typeof row.fixed_message === "string" ? row.fixed_message : "",
+    ),
     fallback_message: typeof row.fallback_message === "string" ? row.fallback_message : "",
     language: typeof row.language === "string" && row.language.trim() ? row.language : "Русский",
     delay_mode: row.delay_mode === "fixed" ? "fixed" : "random",
@@ -268,7 +273,7 @@ export async function listCampaignCards(userId: string): Promise<OutreachCampaig
     supabase.from("outreach_campaigns").select(columns).eq("user_id", userId).order("created_at", { ascending: false }),
   );
   const campaigns = (Array.isArray(data) ? data : []).map((row) => mapCampaign(row as Record<string, unknown>));
-  const [counts, sentToday, nameRows, orderRows, sheetsRows, forceActivateRows] = await Promise.all([
+  const [counts, sentToday, nameRows, orderRows, sheetsRows, forceActivateRows, variantsRows] = await Promise.all([
     countLogs(campaigns.map((c) => c.id)),
     countSentToday(campaigns),
     supabase
@@ -281,10 +286,11 @@ export async function listCampaignCards(userId: string): Promise<OutreachCampaig
           ? supabase.from("agents").select("id, name").eq("user_id", userId)
           : res,
       ),
-    // Порядок карточек, конфиг Google Таблиц и флаг реактивации читаются отдельно: graceful fallback до прогона миграций.
+    // Порядок карточек, конфиг Google Таблиц, флаг реактивации и варианты текста читаются отдельно: graceful fallback до прогона миграций.
     supabase.from("outreach_campaigns").select("id, order_index").eq("user_id", userId),
     supabase.from("outreach_campaigns").select("id, google_sheets_config").eq("user_id", userId),
     supabase.from("outreach_campaigns").select("id, force_activate_agent").eq("user_id", userId),
+    supabase.from("outreach_campaigns").select("id, exact_text_variants").eq("user_id", userId),
   ]);
   if (nameRows.error) throw new Error(nameRows.error.message);
   const names = new Map((nameRows.data ?? []).map((agent) => [String(agent.id), String(agent.name ?? "")]));
@@ -300,6 +306,11 @@ export async function listCampaignCards(userId: string): Promise<OutreachCampaig
     forceActivateRows.error
       ? []
       : (forceActivateRows.data ?? []).map((row) => [String(row.id), row.force_activate_agent === true] as const),
+  );
+  const variantsMap = new Map<string, unknown>(
+    variantsRows.error
+      ? []
+      : (variantsRows.data ?? []).map((row) => [String(row.id), row.exact_text_variants] as const),
   );
   return campaigns
     .map((campaign) => {
@@ -319,6 +330,10 @@ export async function listCampaignCards(userId: string): Promise<OutreachCampaig
         order_index: orders.get(campaign.id) ?? 0,
         google_sheets_config: sheetsMap.get(campaign.id) ?? campaign.google_sheets_config,
         force_activate_agent: forceActivateMap.get(campaign.id) ?? campaign.force_activate_agent,
+        exact_text_variants: normalizeExactTextVariants(
+          variantsMap.get(campaign.id),
+          campaign.fixed_message,
+        ),
         sent_today: sentTodayCount,
         daily_limit: campaign.daily_limit,
         remaining_today: remainingToday,
@@ -334,12 +349,13 @@ function oneRow(data: unknown) {
 
 export async function getCampaign(userId: string, id: string): Promise<OutreachCampaign | null> {
   const supabase = createSupabaseAdminClient();
-  const [data, sheetsRow, forceActivateRow] = await Promise.all([
+  const [data, sheetsRow, forceActivateRow, variantsRow] = await Promise.all([
     campaignRows((columns) =>
       supabase.from("outreach_campaigns").select(columns).eq("id", id).eq("user_id", userId).maybeSingle(),
     ),
     supabase.from("outreach_campaigns").select("google_sheets_config").eq("id", id).eq("user_id", userId).maybeSingle(),
     supabase.from("outreach_campaigns").select("force_activate_agent").eq("id", id).eq("user_id", userId).maybeSingle(),
+    supabase.from("outreach_campaigns").select("exact_text_variants").eq("id", id).eq("user_id", userId).maybeSingle(),
   ]);
   const campaign = oneRow(data);
   if (!campaign) return null;
@@ -348,6 +364,12 @@ export async function getCampaign(userId: string, id: string): Promise<OutreachC
   }
   if (!forceActivateRow.error && forceActivateRow.data) {
     campaign.force_activate_agent = forceActivateRow.data.force_activate_agent === true;
+  }
+  if (!variantsRow.error && variantsRow.data) {
+    campaign.exact_text_variants = normalizeExactTextVariants(
+      variantsRow.data.exact_text_variants,
+      campaign.fixed_message,
+    );
   }
   return campaign;
 }
@@ -823,6 +845,12 @@ export async function duplicateCampaignRecord(userId: string, sourceId: string):
 
   let payload = { ...fullPayload };
   let inserted = await supabase.from("outreach_campaigns").insert(payload).select("*").single();
+  if (inserted.error && /exact_text_variants/.test(inserted.error.message)) {
+    const rest = { ...payload };
+    delete rest.exact_text_variants;
+    payload = rest;
+    inserted = await supabase.from("outreach_campaigns").insert(payload).select("*").single();
+  }
   if (inserted.error && /force_activate_agent/.test(inserted.error.message)) {
     const rest = { ...payload };
     delete rest.force_activate_agent;

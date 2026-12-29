@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toaster";
 import { useI18n } from "@/lib/i18n/locale-provider";
+import { normalizeExactTextVariants } from "@/lib/outreach/exact-text-variants";
 import {
   applySavedSnapshotToCampaign,
   getOutreachSettingsSnapshot,
@@ -87,6 +88,13 @@ export function OutreachWorkspace({ initial, agents }: { initial: CampaignState;
   function handleSave() {
     if (isLocked || !isDirty || isSaving) return;
     const snapshotToSave = draft;
+    if (
+      snapshotToSave.message_type === "fixed" &&
+      normalizeExactTextVariants(snapshotToSave.exact_text_variants).length === 0
+    ) {
+      toast.error(dict.leadsOutreach.exactTextAtLeastOneRequired);
+      return;
+    }
     startSaving(async () => {
       const result = await saveCampaignSettings(state.campaign.id, toCampaignSettingsPayload(snapshotToSave));
       if (result.ok) {

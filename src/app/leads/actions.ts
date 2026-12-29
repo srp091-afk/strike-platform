@@ -11,6 +11,10 @@ import {
   listAgentOptions,
   replanCampaignQueue,
 } from "@/lib/outreach";
+import {
+  MAX_EXACT_TEXT_LENGTH,
+  normalizeExactTextVariants,
+} from "@/lib/outreach/exact-text-variants";
 import { cancelCampaignQueue, outreachQueueConfigured } from "@/lib/outreach-queue";
 import { isAutomaticTimeZone, readTimeZone, readWorkTime } from "@/lib/outreach-schedule";
 import { getOpenAI } from "@/lib/openai";
@@ -158,6 +162,7 @@ export type CampaignSettingsInput = {
   social_column: string | null;
   message_type: OutreachMessageType;
   fixed_message: string;
+  exact_text_variants?: string[];
   fallback_message: string;
   language: string;
   delay_mode: OutreachDelayMode;
@@ -247,6 +252,16 @@ export async function saveCampaignSettings(id: string, input: CampaignSettingsIn
   const nameColumn = input.name_column && columns.includes(input.name_column) ? input.name_column : null;
   const socialColumn = input.social_column && columns.includes(input.social_column) ? input.social_column : null;
 
+  const rawVariants = Array.isArray(input.exact_text_variants) ? input.exact_text_variants : undefined;
+  const normalizedVariants = normalizeExactTextVariants(
+    rawVariants,
+    rawVariants === undefined ? input.fixed_message : undefined,
+  ).map((variant) => variant.slice(0, MAX_EXACT_TEXT_LENGTH));
+  if (messageType === "fixed" && normalizedVariants.length === 0) {
+    return fail("Заполните хотя бы один вариант текста сообщения.");
+  }
+  const primaryFixedMessage = normalizedVariants[0] ?? "";
+
   const payload: Record<string, unknown> = {
     name,
     agent_id: input.agent_id || null,
@@ -260,7 +275,8 @@ export async function saveCampaignSettings(id: string, input: CampaignSettingsIn
     name_column: nameColumn,
     social_column: socialColumn,
     message_type: messageType,
-    fixed_message: input.fixed_message.slice(0, 4000),
+    fixed_message: primaryFixedMessage,
+    exact_text_variants: normalizedVariants,
     fallback_message: String(input.fallback_message ?? "").slice(0, 4000),
     language: (OUTREACH_LANGUAGES as readonly string[]).includes(input.language) ? input.language : DEFAULT_OUTREACH_LANGUAGE,
     delay_mode: delayMode,
@@ -280,6 +296,16 @@ export async function saveCampaignSettings(id: string, input: CampaignSettingsIn
     .update({ ...effectivePayload, timezone_is_default: false })
     .eq("id", id)
     .eq("user_id", userId);
+  if (error && /exact_text_variants/.test(error.message)) {
+    const withoutVariants = { ...effectivePayload };
+    delete withoutVariants.exact_text_variants;
+    effectivePayload = withoutVariants;
+    ({ error } = await supabase
+      .from("outreach_campaigns")
+      .update({ ...effectivePayload, timezone_is_default: false })
+      .eq("id", id)
+      .eq("user_id", userId));
+  }
   if (error && /force_activate_agent/.test(error.message)) {
     const withoutForce = { ...effectivePayload };
     delete withoutForce.force_activate_agent;
@@ -436,7 +462,9 @@ export async function controlCampaign(id: string, action: "start" | "pause" | "s
 
   if (!campaign.agent_id || !campaign.channel_type) return fail("Выберите агента и канал во вкладке «Настройки».");
   if (campaign.message_type === "fixed") {
-    if (!campaign.fixed_message.trim()) return fail("Заполните текст сообщения во вкладке «Настройки».");
+    if (normalizeExactTextVariants(campaign.exact_text_variants, campaign.fixed_message).length === 0) {
+      return fail("Заполните текст сообщения во вкладке «Настройки».");
+    }
   } else if (!campaign.outreach_prompt.trim()) {
     return fail("Заполните инструкцию для первого сообщения.");
   }

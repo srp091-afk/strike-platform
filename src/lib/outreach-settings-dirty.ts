@@ -1,3 +1,8 @@
+import {
+  MAX_EXACT_TEXT_LENGTH,
+  getEditableExactTextVariants,
+  normalizeExactTextVariants,
+} from "@/lib/outreach/exact-text-variants";
 import type {
   OutreachCampaign,
   OutreachChannel,
@@ -22,6 +27,7 @@ export type OutreachSettingsSnapshot = {
   message_type: OutreachMessageType;
   outreach_prompt: string;
   fixed_message: string;
+  exact_text_variants: string[];
   fallback_message: string;
   language: string;
   delay_mode: OutreachDelayMode;
@@ -35,10 +41,27 @@ export type OutreachSettingsSnapshot = {
   timezone: string;
 };
 
+function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export function getOutreachSettingsSnapshot(
   campaign: OutreachCampaign,
   effectiveTimeZone?: string,
 ): OutreachSettingsSnapshot {
+  const editableVariants = getEditableExactTextVariants(
+    campaign.exact_text_variants,
+    campaign.fixed_message,
+  );
+  const normalizedVariants = normalizeExactTextVariants(
+    campaign.exact_text_variants,
+    campaign.fixed_message,
+  );
+
   return {
     name: campaign.name,
     contact_column: campaign.contact_column ?? "",
@@ -50,7 +73,8 @@ export function getOutreachSettingsSnapshot(
     force_activate_agent: campaign.force_activate_agent === true,
     message_type: campaign.message_type,
     outreach_prompt: campaign.outreach_prompt,
-    fixed_message: campaign.fixed_message,
+    fixed_message: normalizedVariants[0] ?? campaign.fixed_message,
+    exact_text_variants: editableVariants,
     fallback_message: campaign.fallback_message,
     language: campaign.language,
     delay_mode: campaign.delay_mode,
@@ -81,6 +105,7 @@ export function isOutreachSettingsDirty(
     current.message_type !== saved.message_type ||
     current.outreach_prompt !== saved.outreach_prompt ||
     current.fixed_message !== saved.fixed_message ||
+    !stringArraysEqual(current.exact_text_variants, saved.exact_text_variants) ||
     current.fallback_message !== saved.fallback_message ||
     current.language !== saved.language ||
     current.delay_mode !== saved.delay_mode ||
@@ -97,6 +122,9 @@ export function isOutreachSettingsDirty(
 
 /** Converts the snapshot into the payload for `saveCampaignSettings` (excluding Google Sheets config). */
 export function toCampaignSettingsPayload(snapshot: OutreachSettingsSnapshot) {
+  const cleanedVariants = normalizeExactTextVariants(snapshot.exact_text_variants).map((item) =>
+    item.slice(0, MAX_EXACT_TEXT_LENGTH),
+  );
   return {
     name: snapshot.name,
     agent_id: snapshot.agent_id || null,
@@ -110,7 +138,8 @@ export function toCampaignSettingsPayload(snapshot: OutreachSettingsSnapshot) {
     name_column: snapshot.name_column || null,
     social_column: snapshot.social_column || null,
     message_type: snapshot.message_type,
-    fixed_message: snapshot.fixed_message,
+    fixed_message: cleanedVariants[0] ?? "",
+    exact_text_variants: cleanedVariants,
     fallback_message: snapshot.fallback_message,
     language: snapshot.language,
     delay_mode: snapshot.delay_mode,
@@ -133,6 +162,10 @@ export function applySavedSnapshotToCampaign(
   const fixedDelay = Math.max(0, Math.min(1440, Math.round(Number(snapshot.fixed_delay_minutes) || 0)));
   const daily = Math.max(1, Math.min(5000, Math.round(Number(snapshot.daily_limit) || 1)));
 
+  const cleanedVariants = normalizeExactTextVariants(snapshot.exact_text_variants).map((item) =>
+    item.slice(0, MAX_EXACT_TEXT_LENGTH),
+  );
+
   return {
     ...campaign,
     name: snapshot.name.trim().slice(0, 120) || "Новая кампания",
@@ -145,7 +178,8 @@ export function applySavedSnapshotToCampaign(
     force_activate_agent: snapshot.force_activate_agent === true,
     message_type: snapshot.message_type,
     outreach_prompt: snapshot.outreach_prompt,
-    fixed_message: snapshot.fixed_message,
+    fixed_message: cleanedVariants[0] ?? "",
+    exact_text_variants: cleanedVariants,
     fallback_message: snapshot.fallback_message,
     language: snapshot.language,
     delay_mode: snapshot.delay_mode,

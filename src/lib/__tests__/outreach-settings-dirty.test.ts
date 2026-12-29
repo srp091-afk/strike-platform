@@ -29,6 +29,7 @@ function makeCampaign(overrides: Partial<OutreachCampaign> = {}): OutreachCampai
     social_column: "Соцсети",
     message_type: "ai",
     fixed_message: "Привет, {{Имя}}!",
+    exact_text_variants: ["Привет, {{Имя}}!"],
     fallback_message: "Здравствуйте!",
     language: "Русский",
     delay_mode: "random",
@@ -100,6 +101,7 @@ test("changing any field across blocks 1-5 marks settings dirty", () => {
     { message_type: "fixed" },
     { outreach_prompt: "Новый промпт" },
     { fixed_message: "Новый текст" },
+    { exact_text_variants: ["Вариант 1", "Вариант 2"] },
     { fallback_message: "Новый fallback" },
     { language: "Английский" },
     { delay_mode: "fixed" },
@@ -168,12 +170,19 @@ test("applySavedSnapshotToCampaign updates name and force_activate_agent synchro
     name: "  Обновлённая кампания  ",
     force_activate_agent: true,
     daily_limit: "75",
+    exact_text_variants: ["  Первый вариант  ", "", "Второй\nвариант"],
   };
   const updated = applySavedSnapshotToCampaign(campaign, nextSnapshot);
   assert.equal(updated.name, "Обновлённая кампания");
   assert.equal(updated.force_activate_agent, true);
   assert.equal(updated.daily_limit, 75);
   assert.equal(updated.timezone_is_default, false);
+  assert.deepEqual(updated.exact_text_variants, ["Первый вариант", "Второй\nвариант"]);
+  assert.equal(updated.fixed_message, "Первый вариант");
+
+  const payload = toCampaignSettingsPayload(nextSnapshot);
+  assert.deepEqual(payload.exact_text_variants, ["Первый вариант", "Второй\nвариант"]);
+  assert.equal(payload.fixed_message, "Первый вариант");
 });
 
 test("validateForceActivateCampaignEdit rejects active campaigns with 409 and allows editable statuses", () => {

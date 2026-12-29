@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Briefcase, FileSpreadsheet, Info, Loader2, MessageSquare, Sparkles, UploadCloud } from "lucide-react";
+import { AlertTriangle, Briefcase, FileSpreadsheet, Info, Loader2, MessageSquare, Plus, Shuffle, Sparkles, Trash2, UploadCloud } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
 
@@ -14,7 +14,13 @@ import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/ui/select-field";
 import { toast } from "@/components/ui/toaster";
 import { Textarea } from "@/components/ui/textarea";
+import { interpolate } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/locale-provider";
+import {
+  MAX_EXACT_TEXT_LENGTH,
+  MAX_EXACT_TEXT_VARIANTS,
+  normalizeExactTextVariants,
+} from "@/lib/outreach/exact-text-variants";
 import type { AudienceSourceTab } from "@/lib/outreach-audience-core";
 import type { OutreachSettingsSnapshot } from "@/lib/outreach-settings-dirty";
 import {
@@ -146,7 +152,9 @@ export function OutreachSettings({
   const [sheetsConfig, setSheetsConfig] = useState<GoogleSheetsSyncConfig>(
     () => campaign.google_sheets_config ?? DEFAULT_GOOGLE_SHEETS_CONFIG,
   );
-  const fixedRef = useRef<HTMLTextAreaElement>(null);
+  const variantRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
+  const selectionByVariantRef = useRef<Record<number, { start: number; end: number }>>({});
+  const [activeVariantIndex, setActiveVariantIndex] = useState(0);
 
   const {
     name,
@@ -163,7 +171,7 @@ export function OutreachSettings({
     name_column: nameColumn,
     social_column: socialColumn,
     message_type: messageType,
-    fixed_message: fixedMessage,
+    exact_text_variants: rawExactVariants,
     fallback_message: fallbackMessage,
     language,
     delay_mode: delayMode,
@@ -172,6 +180,9 @@ export function OutreachSettings({
     work_time_end: workEnd,
     timezone,
   } = draft;
+
+  const exactVariants = rawExactVariants.length > 0 ? rawExactVariants : [""];
+  const safeActiveIndex = Math.min(activeVariantIndex, exactVariants.length - 1);
 
   const selectedAgent = agents.find((agent) => agent.id === agentId) ?? null;
   const activeChannelLabel = channel ? OUTREACH_CHANNELS.find((item) => item.value === channel)?.label : null;
@@ -215,21 +226,88 @@ export function OutreachSettings({
     });
   }
 
-  function insertVariable(variable: string) {
-    const area = fixedRef.current;
-    const token = `{{${variable}}}`;
-    if (!area) {
-      return onChangeDraft((current) => ({ ...current, fixed_message: current.fixed_message + token }));
-    }
-    const start = area.selectionStart ?? fixedMessage.length;
-    const end = area.selectionEnd ?? fixedMessage.length;
-    onChangeDraft((current) => ({
-      ...current,
-      fixed_message: current.fixed_message.slice(0, start) + token + current.fixed_message.slice(end),
-    }));
+  function updateVariants(updater: (list: string[]) => string[]) {
+    onChangeDraft((current) => {
+      const currentList = current.exact_text_variants.length > 0 ? current.exact_text_variants : [""];
+      const nextRaw = updater(currentList).slice(0, MAX_EXACT_TEXT_VARIANTS);
+      const nextList = nextRaw.length > 0 ? nextRaw : [""];
+      const primary = normalizeExactTextVariants(nextList)[0] ?? nextList[0] ?? "";
+      return {
+        ...current,
+        exact_text_variants: nextList,
+        fixed_message: primary,
+      };
+    });
+  }
+
+  function handleVariantChange(index: number, value: string) {
+    updateVariants((list) => list.map((item, idx) => (idx === index ? value : item)));
+  }
+
+  function handleAddVariant() {
+    if (locked || exactVariants.length >= MAX_EXACT_TEXT_VARIANTS) return;
+    const nextIndex = exactVariants.length;
+    updateVariants((list) => [...list, ""]);
+    setActiveVariantIndex(nextIndex);
     requestAnimationFrame(() => {
-      area.focus();
-      area.setSelectionRange(start + token.length, start + token.length);
+      const area = variantRefs.current[nextIndex];
+      if (area) {
+        area.focus();
+        selectionByVariantRef.current[nextIndex] = { start: 0, end: 0 };
+      }
+    });
+  }
+
+  function handleRemoveVariant(removeIndex: number) {
+    if (locked || exactVariants.length <= 1) return;
+    const nextSelection: Record<number, { start: number; end: number }> = {};
+    for (const [key, val] of Object.entries(selectionByVariantRef.current)) {
+      const idx = Number(key);
+      if (idx < removeIndex) nextSelection[idx] = val;
+      else if (idx > removeIndex) nextSelection[idx - 1] = val;
+    }
+    selectionByVariantRef.current = nextSelection;
+    updateVariants((list) => list.filter((_, idx) => idx !== removeIndex));
+    setActiveVariantIndex((current) => {
+      if (current === removeIndex) return Math.max(0, removeIndex - 1);
+      if (current > removeIndex) return current - 1;
+      return current;
+    });
+  }
+
+  function rememberSelection(index: number, element: HTMLTextAreaElement) {
+    setActiveVariantIndex(index);
+    selectionByVariantRef.current[index] = {
+      start: element.selectionStart ?? element.value.length,
+      end: element.selectionEnd ?? element.value.length,
+    };
+  }
+
+  function insertVariable(variable: string) {
+    const targetIndex = safeActiveIndex;
+    const area = variantRefs.current[targetIndex];
+    const token = `{{${variable}}}`;
+    const currentText = exactVariants[targetIndex] ?? "";
+    const savedRange = selectionByVariantRef.current[targetIndex];
+    const rawStart = savedRange?.start ?? area?.selectionStart ?? currentText.length;
+    const rawEnd = savedRange?.end ?? area?.selectionEnd ?? currentText.length;
+    const start = Math.max(0, Math.min(rawStart, currentText.length));
+    const end = Math.max(start, Math.min(rawEnd, currentText.length));
+    const nextPos = start + token.length;
+
+    updateVariants((list) =>
+      list.map((item, idx) =>
+        idx === targetIndex ? item.slice(0, start) + token + item.slice(end) : item,
+      ),
+    );
+    selectionByVariantRef.current[targetIndex] = { start: nextPos, end: nextPos };
+
+    requestAnimationFrame(() => {
+      const nextArea = variantRefs.current[targetIndex];
+      if (nextArea) {
+        nextArea.focus();
+        nextArea.setSelectionRange(nextPos, nextPos);
+      }
     });
   }
 
@@ -505,23 +583,116 @@ export function OutreachSettings({
         ) : (
           <>
             <p className="mb-3 text-sm leading-6 text-neutral-500">
-              Нейросеть не вызывается: сообщение уходит ровно так, как написано. Переменные подставляются из колонок базы.
+              {outreachDict.exactTextHint}
             </p>
-            <Textarea
-              ref={fixedRef}
-              value={fixedMessage}
-              disabled={locked}
-              maxLength={4000}
-              onChange={(event) => onChangeDraft((current) => ({ ...current, fixed_message: event.target.value }))}
-              placeholder="Здравствуйте, {{Имя}}! Увидел ваш сайт {{Сайт}} и хочу предложить…"
-            />
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <span className="text-xs text-neutral-500">Вставить переменную:</span>
+            {exactVariants.length > 1 ? (
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <span className="inline-flex h-6 items-center gap-1.5 rounded-full border border-strike/25 bg-rose-50/80 px-2.5 text-[11.5px] font-medium leading-none text-strike">
+                  <Shuffle className="size-3 shrink-0" aria-hidden="true" />
+                  <span className="tabular-nums">
+                    {interpolate(
+                      exactVariants.length <= 4
+                        ? outreachDict.exactTextRotationBadgeFew
+                        : outreachDict.exactTextRotationBadgeMany,
+                      { count: exactVariants.length },
+                    )}
+                  </span>
+                </span>
+              </div>
+            ) : null}
+            <div className="grid gap-3">
+              {exactVariants.map((text, index) => {
+                const isActive = safeActiveIndex === index;
+                return (
+                  <div
+                    key={index}
+                    className={`rounded-xl border p-3 transition-all duration-150 ${
+                      isActive
+                        ? "border-strike/45 bg-[#ffffff] ring-2 ring-strike/10"
+                        : "border-neutral-200/90 bg-[#ffffff] hover:border-neutral-300"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`inline-flex h-6 items-center rounded-md border px-2 text-[11.5px] font-semibold leading-none tabular-nums transition-colors ${
+                          isActive
+                            ? "border-strike/25 bg-rose-50/80 text-strike"
+                            : "border-neutral-200/80 bg-neutral-100/90 text-neutral-600"
+                        }`}
+                      >
+                        {interpolate(outreachDict.exactTextVariantLabel, { index: index + 1 })}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] tabular-nums text-neutral-400">
+                          {text.length} / {MAX_EXACT_TEXT_LENGTH}
+                        </span>
+                        {exactVariants.length > 1 ? (
+                          <button
+                            type="button"
+                            disabled={locked}
+                            aria-label={interpolate(outreachDict.exactTextRemoveVariantAria, { index: index + 1 })}
+                            onClick={() => handleRemoveVariant(index)}
+                            className="inline-flex size-7 items-center justify-center rounded-lg border border-neutral-200/80 bg-[#ffffff] text-neutral-500 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <Trash2 className="size-3.5" aria-hidden="true" />
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                    <textarea
+                      ref={(el) => {
+                        variantRefs.current[index] = el;
+                      }}
+                      value={text}
+                      disabled={locked}
+                      maxLength={MAX_EXACT_TEXT_LENGTH}
+                      rows={4}
+                      placeholder={interpolate(outreachDict.exactTextPlaceholder, {
+                        nameVar: "{{Имя}}",
+                        siteVar: "{{Сайт}}",
+                      })}
+                      onFocus={(event) => rememberSelection(index, event.currentTarget)}
+                      onClick={(event) => rememberSelection(index, event.currentTarget)}
+                      onKeyUp={(event) => rememberSelection(index, event.currentTarget)}
+                      onSelect={(event) => rememberSelection(index, event.currentTarget)}
+                      onChange={(event) => {
+                        handleVariantChange(index, event.target.value);
+                        rememberSelection(index, event.currentTarget);
+                      }}
+                      className="mt-2.5 min-h-[108px] w-full resize-y rounded-lg border border-neutral-200 bg-[#ffffff] px-3 py-2.5 text-sm leading-6 text-neutral-900 outline-none transition-colors placeholder:text-neutral-400 focus:border-strike disabled:cursor-not-allowed disabled:bg-neutral-50 disabled:text-neutral-500 disabled:opacity-70"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              {exactVariants.length < MAX_EXACT_TEXT_VARIANTS ? (
+                <button
+                  type="button"
+                  disabled={locked}
+                  onClick={handleAddVariant}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-neutral-300 bg-[#ffffff] px-3.5 py-2 text-[13px] font-medium text-neutral-700 transition-colors hover:border-strike/50 hover:bg-rose-50/50 hover:text-strike disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  <span>{outreachDict.exactTextAddVariant}</span>
+                </button>
+              ) : (
+                <span className="text-xs text-neutral-500">{outreachDict.exactTextLimitReached}</span>
+              )}
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <span className="text-xs text-neutral-500">{outreachDict.insertVariableLabel}</span>
+              {exactVariants.length > 1 ? (
+                <span className="inline-flex items-center rounded-md border border-strike/20 bg-rose-50/70 px-2 py-0.5 text-[11px] font-medium tabular-nums text-strike">
+                  {interpolate(outreachDict.insertVariableTarget, { index: safeActiveIndex + 1 })}
+                </span>
+              ) : null}
               {["Имя", "Сайт", "Соцсети", ...campaign.source_columns.filter((column) => !["Имя", "Сайт", "Соцсети"].includes(column)).slice(0, 6)].map((variable) => (
                 <button
                   key={variable}
                   type="button"
                   disabled={locked}
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => insertVariable(variable)}
                   className="rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 py-1 text-xs font-medium text-neutral-700 transition-colors hover:border-rose-300 hover:bg-rose-50 disabled:opacity-50"
                 >

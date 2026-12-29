@@ -16,6 +16,8 @@ type SandboxResponse = {
   message?: string;
   contact?: Record<string, string>;
   steps?: Array<{ label: string; ok: boolean; detail?: string }>;
+  selectedVariantIndex?: number;
+  variantsCount?: number;
 };
 
 function formatTime(value: string | null) {
@@ -41,6 +43,7 @@ export function OutreachMonitor({
   const [pendingAction, setPendingAction] = useState<"start" | "pause" | "stop" | null>(null);
   const [sandboxLoading, setSandboxLoading] = useState(false);
   const [sandbox, setSandbox] = useState<SandboxResponse | null>(null);
+  const [lastSandboxVariantIndex, setLastSandboxVariantIndex] = useState<number | null>(null);
   const [syncLoading, setSyncLoading] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
@@ -62,8 +65,16 @@ export function OutreachMonitor({
     setSandboxLoading(true);
     setSandbox(null);
     try {
-      const response = await fetch(`/api/leads/${campaign.id}/sandbox`, { method: "POST" });
-      setSandbox((await response.json()) as SandboxResponse);
+      const response = await fetch(`/api/leads/${campaign.id}/sandbox`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ excludeVariantIndex: lastSandboxVariantIndex }),
+      });
+      const payload = (await response.json()) as SandboxResponse;
+      if (typeof payload.selectedVariantIndex === "number") {
+        setLastSandboxVariantIndex(payload.selectedVariantIndex);
+      }
+      setSandbox(payload);
     } catch {
       setSandbox({ error: "Не удалось связаться с сервером." });
     } finally {

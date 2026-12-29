@@ -1568,6 +1568,18 @@ export const en = {
     settingsSaved: "Campaign settings saved",
     lockedSaveTooltip: "Pause the campaign to edit settings",
     backToWhatsappCampaigns: "All WhatsApp campaigns",
+    exactTextHint:
+      "AI is not called: the message is sent exactly as written with variables substituted. If you add multiple variants (up to 5), the system will randomly rotate them while sending to reduce the risk of WhatsApp blocks.",
+    exactTextVariantLabel: "Variant {index}",
+    exactTextRotationBadgeFew: "Random rotation · {count} variants",
+    exactTextRotationBadgeMany: "Random rotation · {count} variants",
+    exactTextAddVariant: "Add text variant",
+    exactTextLimitReached: "Limit reached: 5 variants",
+    exactTextRemoveVariantAria: "Remove variant {index}",
+    exactTextPlaceholder: "Hello, {nameVar}! I saw your website {siteVar} and would like to offer…",
+    insertVariableLabel: "Insert variable:",
+    insertVariableTarget: "into Variant {index}",
+    exactTextAtLeastOneRequired: "Fill in at least one message text variant.",
   },
   leadsMetaAds: {
     subtitle:

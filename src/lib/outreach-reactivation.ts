@@ -1,4 +1,5 @@
 import { isBotPauseActive } from "@/lib/agent-models";
+import { normalizeExactTextVariants } from "@/lib/outreach/exact-text-variants";
 import type { OutreachCampaign, OutreachChannel } from "@/lib/outreach-types";
 
 export type ConversationPauseSnapshot = {
@@ -195,6 +196,8 @@ export function buildDuplicateCampaignPayload(input: {
       }
     : null;
 
+  const exactVariants = normalizeExactTextVariants(source.exact_text_variants, source.fixed_message);
+
   return {
     user_id: userId,
     name,
@@ -202,7 +205,8 @@ export function buildDuplicateCampaignPayload(input: {
     channel_type: source.channel_type,
     outreach_prompt: source.outreach_prompt,
     message_type: source.message_type,
-    fixed_message: source.fixed_message,
+    fixed_message: exactVariants[0] ?? source.fixed_message,
+    exact_text_variants: exactVariants,
     fallback_message: source.fallback_message,
     language: source.language,
     delay_mode: source.delay_mode,

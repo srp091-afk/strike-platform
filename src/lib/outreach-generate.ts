@@ -3,6 +3,10 @@ import "server-only";
 import { fetchSiteMarkdown } from "@/lib/jina-reader";
 import { normalizeAgentModel } from "@/lib/agent-models";
 import { getOpenAI } from "@/lib/openai";
+import {
+  normalizeExactTextVariants,
+  pickExactTextVariant,
+} from "@/lib/outreach/exact-text-variants";
 import { renderFixedMessage, type OutreachMapping, type OutreachMessageType } from "@/lib/outreach-types";
 
 export type OutreachStep = { label: string; ok: boolean; detail?: string };
@@ -15,6 +19,9 @@ export type GenerateInput = {
   contact: Record<string, string>;
   messageType: OutreachMessageType;
   fixedMessage: string;
+  exactTextVariants?: readonly string[];
+  excludeVariantIndex?: number | null;
+  rng?: () => number;
   /** Текст на случай недоступного сайта (AI-режим): отправляется без анализа сайта. Пусто — строка пропускается с ошибкой. */
   fallbackMessage?: string;
   /** Язык первого сообщения (AI-режим), например «Русский». */
@@ -25,7 +32,13 @@ export type GenerateInput = {
 };
 
 export type GenerateResult =
-  | { ok: true; message: string; steps: OutreachStep[] }
+  | {
+      ok: true;
+      message: string;
+      steps: OutreachStep[];
+      selectedVariantIndex?: number;
+      variantsCount?: number;
+    }
   | { ok: false; error: string; steps: OutreachStep[] };
 
 /**
@@ -37,13 +50,35 @@ export async function generateOutreachMessage(input: GenerateInput): Promise<Gen
   const steps: OutreachStep[] = [];
 
   if (input.messageType === "fixed") {
-    const message = renderFixedMessage(input.fixedMessage, input.contact, input.mapping);
+    const variants = normalizeExactTextVariants(input.exactTextVariants, input.fixedMessage);
+    const picked = pickExactTextVariant(variants, {
+      excludeIndex: input.excludeVariantIndex,
+      rng: input.rng,
+    });
+    if (!picked) {
+      steps.push({ label: "Точный текст", ok: false, detail: "текст сообщения не заполнен" });
+      return { ok: false, error: "Заполните текст сообщения", steps };
+    }
+    const message = renderFixedMessage(picked.text, input.contact, input.mapping);
     if (!message) {
       steps.push({ label: "Точный текст", ok: false, detail: "после подстановки переменных текст пуст" });
       return { ok: false, error: "Текст сообщения пуст после подстановки переменных", steps };
     }
-    steps.push({ label: "Точный текст", ok: true, detail: "нейросеть не вызывалась" });
-    return { ok: true, message, steps };
+    steps.push({
+      label: "Точный текст",
+      ok: true,
+      detail:
+        variants.length > 1
+          ? `вариант ${picked.index + 1} из ${variants.length} · нейросеть не вызывалась`
+          : "нейросеть не вызывалась",
+    });
+    return {
+      ok: true,
+      message,
+      steps,
+      selectedVariantIndex: picked.index,
+      variantsCount: variants.length,
+    };
   }
 
   const site = input.mapping.website ? (input.contact[input.mapping.website] ?? "") : "";
