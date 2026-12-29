@@ -1681,6 +1681,25 @@ export const en = {
     metricLeads: "Leads",
     metricCpl: "Cost per lead",
     dailyBudgetShort: "{amount} / day",
+    editButton: "Edit",
+    editWizardTitle: "Edit campaign draft",
+    editDialog: {
+      title: "Edit campaign",
+      immutableNotice:
+        "Changes sync directly to Meta Ads Manager. Meta does not allow changing campaign destination (lead form / website) or special ad category after publishing.",
+      sectionBasics: "1. Name & budget",
+      sectionAudience: "2. Audience & location",
+      sectionCreative: "3. Ad copy & creatives",
+      specialCategoryLockedHint:
+        "Age and gender are locked because a Meta special ad category is enabled for this campaign.",
+      noProjectCreativesNote:
+        "The linked creative project was not found or has no active banners — existing campaign ads will be kept.",
+      cancelButton: "Cancel",
+      saveButton: "Save changes to Meta",
+      savingButton: "Saving to Meta...",
+      savedToast: "Changes saved in Meta Ads Manager",
+      saveError: "Could not save campaign changes.",
+    },
     editBudgetButton: "Budget",
     saveBudgetButton: "Save",
     budgetUpdatedToast: "Daily budget updated",

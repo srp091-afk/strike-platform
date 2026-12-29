@@ -7,6 +7,7 @@ import {
   toggleMetaAdCampaignStatus,
   updateMetaAdCampaignBudget,
   updateMetaAdCampaignDraft,
+  updatePublishedMetaAdCampaign,
 } from "@/lib/meta/ads-campaign-server";
 import type {
   MetaAdCopyConfig,
@@ -15,6 +16,9 @@ import type {
   MetaTargetingConfig,
 } from "@/lib/meta/ads-utils";
 import { redactMetaError } from "@/lib/meta/capi";
+import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+
+export const maxDuration = 120;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -32,6 +36,7 @@ export async function PATCH(
     }
 
     const body = (await request.json().catch(() => ({}))) as {
+      editPublished?: boolean;
       status?: "ACTIVE" | "PAUSED";
       dailyBudgetMajor?: number;
       adProjectId?: string | null;
@@ -46,7 +51,7 @@ export async function PATCH(
       creativeIds?: string[];
     };
 
-    if (body.status === "ACTIVE" || body.status === "PAUSED") {
+    if (!body.editPublished && (body.status === "ACTIVE" || body.status === "PAUSED")) {
       const campaign = await toggleMetaAdCampaignStatus({
         userId: gate.access.userId,
         campaignId: id,
@@ -55,7 +60,8 @@ export async function PATCH(
       return Response.json({ campaign }, { headers: { "Cache-Control": "no-store" } });
     }
 
-    const isDraftUpdate =
+    const hasEditFields =
+      body.editPublished === true ||
       body.name !== undefined ||
       body.destinationType !== undefined ||
       body.adCopyConfig !== undefined ||
@@ -66,7 +72,44 @@ export async function PATCH(
       body.privacyPolicyUrl !== undefined ||
       body.pixelId !== undefined;
 
-    if (isDraftUpdate) {
+    if (hasEditFields) {
+      const supabase = createSupabaseAdminClient();
+      const { data: row, error: lookupErr } = await supabase
+        .from("meta_ad_campaigns")
+        .select("id, status, meta_campaign_id, meta_adset_id")
+        .eq("id", id)
+        .eq("user_id", gate.access.userId)
+        .maybeSingle();
+
+      if (lookupErr) throw new Error(lookupErr.message);
+      if (!row) {
+        return Response.json({ error: "Кампания не найдена." }, { status: 404 });
+      }
+
+      const isPublishedInMeta = Boolean(row.meta_campaign_id && row.meta_adset_id);
+
+      if (isPublishedInMeta) {
+        const campaign = await updatePublishedMetaAdCampaign({
+          userId: gate.access.userId,
+          campaignId: id,
+          edit: {
+            ...(body.name !== undefined ? { name: body.name } : {}),
+            ...(typeof body.dailyBudgetMajor === "number"
+              ? { dailyBudgetMajor: body.dailyBudgetMajor }
+              : {}),
+            ...(body.destinationUrl !== undefined
+              ? { destinationUrl: body.destinationUrl }
+              : {}),
+            ...(body.adCopyConfig !== undefined ? { adCopyConfig: body.adCopyConfig } : {}),
+            ...(body.targetingConfig !== undefined
+              ? { targetingConfig: body.targetingConfig }
+              : {}),
+            ...(Array.isArray(body.creativeIds) ? { creativeIds: body.creativeIds } : {}),
+          },
+        });
+        return Response.json({ campaign }, { headers: { "Cache-Control": "no-store" } });
+      }
+
       const campaign = await updateMetaAdCampaignDraft({
         userId: gate.access.userId,
         campaignId: id,

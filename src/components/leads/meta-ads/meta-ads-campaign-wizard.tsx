@@ -21,17 +21,20 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { CreativeRender } from "@/components/creatives/CreativeRender";
+import {
+  CreativeThumb,
+  META_AD_CTA_OPTIONS,
+} from "@/components/leads/meta-ads/creative-thumb";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import type {
-  MetaAdSourceCreative,
   MetaAdSourceProject,
   MetaAdSourceSite,
 } from "@/lib/meta/ads-campaign-server";
 import {
   buildMetaAdsManagerUrl,
+  fromMinorCurrencyUnits,
   isEuLocation,
   isZeroDecimalCurrency,
   type MetaAdCampaignRecord,
@@ -48,70 +51,33 @@ type SourcesResponse = {
   defaultPrivacyPolicyUrl: string;
 };
 
-const CTA_OPTIONS = [
-  { value: "LEARN_MORE", label: "Learn More / Подробнее" },
-  { value: "SIGN_UP", label: "Sign Up / Записаться" },
-  { value: "GET_QUOTE", label: "Get Quote / Узнать цену" },
-  { value: "CONTACT_US", label: "Contact Us / Связаться" },
-  { value: "BOOK_TRAVEL", label: "Book Now / Забронировать" },
-  { value: "APPLY_NOW", label: "Apply Now / Оставить заявку" },
-] as const;
-
 const fieldClass =
   "h-10 w-full rounded-xl border border-gray-200 bg-[#ffffff] px-3 text-[13.5px] text-gray-900 outline-none placeholder:text-gray-400 hover:border-gray-300 focus:border-strike";
 const textareaClass =
   "w-full rounded-xl border border-gray-200 bg-[#ffffff] px-3 py-2.5 text-[13.5px] text-gray-900 outline-none placeholder:text-gray-400 hover:border-gray-300 focus:border-strike";
 
-function CreativeThumb({ creative }: { creative: MetaAdSourceCreative }) {
-  if (creative.renderedImageUrl) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={creative.renderedImageUrl}
-        alt={creative.headline}
-        className="h-full w-full object-cover"
-      />
-    );
-  }
-  const images =
-    creative.imageUrls && creative.imageUrls.length > 0
-      ? creative.imageUrls
-      : creative.imageUrl
-        ? [creative.imageUrl]
-        : [];
-  return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden [&>*]:!rounded-none">
-      <CreativeRender
-        styleId={creative.styleId}
-        headline={creative.headline || "STRIKE"}
-        subheadline={creative.subheadline || undefined}
-        bullets={creative.bullets ?? []}
-        antiBullets={creative.antiBullets ?? []}
-        badge={creative.badge || undefined}
-        buttonText={creative.buttonText || "Learn more"}
-        images={images}
-        accentColor={creative.accentColor || "#FFE600"}
-        fontStyle={creative.fontStyle ?? undefined}
-        region={creative.region || undefined}
-        format={creative.aspectRatio}
-      />
-    </div>
-  );
-}
-
 export function MetaAdsCampaignWizard({
   connection,
   initialProjectId,
+  editingCampaign,
   onClose,
   onCompleted,
 }: {
   connection: MetaAdsConnectionSummary;
   initialProjectId?: string | null;
+  editingCampaign?: MetaAdCampaignRecord | null;
   onClose: () => void;
   onCompleted: () => void;
 }) {
   const { dict, locale } = useI18n();
   const w = dict.leadsMetaAds.wizard;
+
+  const isEditing = Boolean(editingCampaign);
+  const editSpecialCat = editingCampaign?.targetingConfig.specialAdCategory;
+  const editHasSpecial =
+    editSpecialCat === "HOUSING" ||
+    editSpecialCat === "CREDIT" ||
+    editSpecialCat === "EMPLOYMENT";
 
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [loadingSources, setLoadingSources] = useState(true);
@@ -120,46 +86,72 @@ export function MetaAdsCampaignWizard({
   const [defaultPrivacyUrl, setDefaultPrivacyUrl] = useState("https://www.strikeplatform.io/privacy");
 
   // Step 1
-  const [selectedProjectId, setSelectedProjectId] = useState("");
-  const [selectedCreativeIds, setSelectedCreativeIds] = useState<string[]>([]);
-  const [primaryText, setPrimaryText] = useState("");
-  const [adHeadline, setAdHeadline] = useState("");
-  const [adDescription, setAdDescription] = useState("");
-  const [ctaType, setCtaType] = useState("LEARN_MORE");
+  const [selectedProjectId, setSelectedProjectId] = useState(editingCampaign?.adProjectId ?? "");
+  const [selectedCreativeIds, setSelectedCreativeIds] = useState<string[]>(
+    editingCampaign?.creativeIds ?? [],
+  );
+  const [primaryText, setPrimaryText] = useState(editingCampaign?.adCopyConfig.primaryText ?? "");
+  const [adHeadline, setAdHeadline] = useState(editingCampaign?.adCopyConfig.headline ?? "");
+  const [adDescription, setAdDescription] = useState(
+    editingCampaign?.adCopyConfig.description ?? "",
+  );
+  const [ctaType, setCtaType] = useState(editingCampaign?.adCopyConfig.ctaType || "LEARN_MORE");
 
   // Step 2
-  const [destinationType, setDestinationType] = useState<MetaAdDestinationType>("lead_form");
-  const [formHeadline, setFormHeadline] = useState("");
-  const [formBulletsText, setFormBulletsText] = useState("");
-  const [customQuestions, setCustomQuestions] = useState<string[]>([]);
-  const [privacyPolicyUrl, setPrivacyPolicyUrl] = useState("");
+  const [destinationType, setDestinationType] = useState<MetaAdDestinationType>(
+    editingCampaign?.destinationType ?? "lead_form",
+  );
+  const [formHeadline, setFormHeadline] = useState(editingCampaign?.leadFormConfig.headline ?? "");
+  const [formBulletsText, setFormBulletsText] = useState(
+    (editingCampaign?.leadFormConfig.introBullets ?? []).join("\n"),
+  );
+  const [customQuestions, setCustomQuestions] = useState<string[]>(
+    (editingCampaign?.leadFormConfig.questions ?? []).map((q) => q.label),
+  );
+  const [privacyPolicyUrl, setPrivacyPolicyUrl] = useState(editingCampaign?.privacyPolicyUrl ?? "");
   const [selectedSiteId, setSelectedSiteId] = useState("");
-  const [websiteUrl, setWebsiteUrl] = useState("");
-  const [pixelId, setPixelId] = useState(connection.selectedPixelId ?? "");
+  const [websiteUrl, setWebsiteUrl] = useState(editingCampaign?.destinationUrl ?? "");
+  const [pixelId, setPixelId] = useState(
+    editingCampaign?.pixelId ?? connection.selectedPixelId ?? "",
+  );
 
   // Step 3
   const [geoQuery, setGeoQuery] = useState("");
   const [geoResults, setGeoResults] = useState<MetaGeoLocation[]>([]);
   const [geoSearching, setGeoSearching] = useState(false);
-  const [locations, setLocations] = useState<MetaGeoLocation[]>([]);
-  const [ageMin, setAgeMin] = useState(21);
-  const [ageMax, setAgeMax] = useState(55);
-  const [gender, setGender] = useState<"all" | "female" | "male">("all");
-  const [specialCategory, setSpecialCategory] = useState(false);
+  const [locations, setLocations] = useState<MetaGeoLocation[]>(
+    editingCampaign?.targetingConfig.locations ?? [],
+  );
+  const [ageMin, setAgeMin] = useState(editingCampaign?.targetingConfig.ageMin ?? 21);
+  const [ageMax, setAgeMax] = useState(editingCampaign?.targetingConfig.ageMax ?? 55);
+  const [gender, setGender] = useState<"all" | "female" | "male">(
+    editingCampaign?.targetingConfig.gender ?? "all",
+  );
+  const [specialCategory, setSpecialCategory] = useState(editHasSpecial);
   const [dsaCompany, setDsaCompany] = useState(
-    connection.defaultDsaBeneficiary || connection.defaultDsaPayor || "",
+    editingCampaign?.targetingConfig.dsaBeneficiary ||
+      editingCampaign?.targetingConfig.dsaPayor ||
+      connection.defaultDsaBeneficiary ||
+      connection.defaultDsaPayor ||
+      "",
   );
 
   // Step 4
-  const [campaignName, setCampaignName] = useState("");
+  const [campaignName, setCampaignName] = useState(editingCampaign?.name ?? "");
   const [dailyBudget, setDailyBudget] = useState(
-    isZeroDecimalCurrency(connection.selectedCurrency) ? "2000" : "15",
+    editingCampaign
+      ? String(fromMinorCurrencyUnits(editingCampaign.dailyBudgetMinor, editingCampaign.currency))
+      : isZeroDecimalCurrency(connection.selectedCurrency)
+        ? "2000"
+        : "15",
   );
 
   // Step 5
   const [publishing, setPublishing] = useState(false);
-  const [publishError, setPublishError] = useState<string | null>(null);
-  const [publishedCampaign, setPublishedCampaign] = useState<MetaAdCampaignRecord | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(editingCampaign?.lastError ?? null);
+  const [publishedCampaign, setPublishedCampaign] = useState<MetaAdCampaignRecord | null>(
+    editingCampaign ?? null,
+  );
   const [activating, setActivating] = useState(false);
 
   const selectedProject = useMemo(
@@ -201,6 +193,24 @@ export function MetaAdsCampaignWizard({
         setProjects(loadedProjects);
         setSites(loadedSites);
         setDefaultPrivacyUrl(privacy);
+
+        if (editingCampaign) {
+          if (!editingCampaign.privacyPolicyUrl) {
+            setPrivacyPolicyUrl(privacy);
+          }
+          if (!editingCampaign.adProjectId) {
+            const matchedProject = loadedProjects.find((p) =>
+              p.creatives.some((c) => editingCampaign.creativeIds.includes(c.id)),
+            );
+            if (matchedProject) setSelectedProjectId(matchedProject.id);
+          }
+          if (editingCampaign.destinationType === "website" && editingCampaign.destinationUrl) {
+            const matchedSite = loadedSites.find((s) => s.url === editingCampaign.destinationUrl);
+            if (matchedSite) setSelectedSiteId(matchedSite.id);
+          }
+          return;
+        }
+
         setPrivacyPolicyUrl(privacy);
 
         const targetProject =
@@ -487,7 +497,7 @@ export function MetaAdsCampaignWizard({
             <Sparkles className="size-4" aria-hidden="true" />
           </span>
           <h2 className="font-sans text-[18px] font-semibold tracking-[-0.01em] text-gray-900">
-            {w.title}
+            {isEditing ? dict.leadsMetaAds.editWizardTitle : w.title}
           </h2>
         </div>
         <button
@@ -644,7 +654,7 @@ export function MetaAdsCampaignWizard({
                     onChange={(e) => setCtaType(e.target.value)}
                     className={fieldClass}
                   >
-                    {CTA_OPTIONS.map((opt) => (
+                    {META_AD_CTA_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
                         {opt.label}
                       </option>

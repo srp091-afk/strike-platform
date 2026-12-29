@@ -829,3 +829,197 @@ export function mapMetaAdCampaignRow(row: Record<string, unknown>): MetaAdCampai
   };
 }
 
+export type PublishedCampaignEditInput = {
+  name?: string;
+  dailyBudgetMajor?: number;
+  destinationUrl?: string | null;
+  adCopyConfig?: Partial<MetaAdCopyConfig>;
+  targetingConfig?: MetaTargetingConfig;
+  creativeIds?: string[];
+};
+
+export type PreparedPublishedCampaignUpdate = {
+  name: string;
+  dailyBudgetMinor: number;
+  destinationUrl: string | null;
+  adCopyConfig: MetaAdCopyConfig;
+  targetingConfig: MetaTargetingConfig;
+  targetingSpec: Record<string, unknown>;
+  creativeIds: string[];
+  isEu: boolean;
+  dsaBeneficiary: string;
+  dsaPayor: string;
+  nameChanged: boolean;
+  budgetChanged: boolean;
+  targetingChanged: boolean;
+  adSetNeedsUpdate: boolean;
+  creativesNeedUpdate: boolean;
+};
+
+/**
+ * Validates and builds the update plan for an already-published Meta Ads campaign.
+ * Strictly preserves specialAdCategory and destinationType (immutable in Meta after creation).
+ */
+export function preparePublishedCampaignUpdate(params: {
+  existing: Pick<
+    MetaAdCampaignRecord,
+    | "name"
+    | "currency"
+    | "dailyBudgetMinor"
+    | "destinationType"
+    | "destinationUrl"
+    | "adCopyConfig"
+    | "targetingConfig"
+    | "creativeIds"
+  >;
+  input: PublishedCampaignEditInput;
+  fallbackDsa?: { beneficiary?: string | null; payor?: string | null };
+}): PreparedPublishedCampaignUpdate {
+  const { existing, input, fallbackDsa } = params;
+
+  const rawName = input.name !== undefined ? input.name : existing.name;
+  const name = rawName.trim().slice(0, 120);
+  if (!name) {
+    throw new Error("Укажите название кампании.");
+  }
+
+  let dailyBudgetMinor = existing.dailyBudgetMinor;
+  if (input.dailyBudgetMajor !== undefined) {
+    if (!Number.isFinite(input.dailyBudgetMajor) || input.dailyBudgetMajor <= 0) {
+      throw new Error("Укажите дневной бюджет больше нуля.");
+    }
+    dailyBudgetMinor = toMinorCurrencyUnits(input.dailyBudgetMajor, existing.currency);
+  }
+
+  const preservedCategory: MetaSpecialAdCategory =
+    existing.targetingConfig.specialAdCategory ?? "NONE";
+  const baseTargeting = input.targetingConfig ?? existing.targetingConfig;
+  const locations = Array.isArray(baseTargeting.locations) ? baseTargeting.locations : [];
+  if (locations.length === 0) {
+    throw new Error("Добавьте хотя бы одну локацию показа.");
+  }
+
+  const isEu = isEuLocation(locations);
+  const dsaBeneficiary =
+    baseTargeting.dsaBeneficiary?.trim() ||
+    existing.targetingConfig.dsaBeneficiary?.trim() ||
+    fallbackDsa?.beneficiary?.trim() ||
+    "";
+  const dsaPayor =
+    baseTargeting.dsaPayor?.trim() ||
+    existing.targetingConfig.dsaPayor?.trim() ||
+    fallbackDsa?.payor?.trim() ||
+    dsaBeneficiary;
+
+  if (isEu && (!dsaBeneficiary || !dsaPayor)) {
+    throw new Error("Для показа рекламы в странах ЕС укажите название компании (EU DSA).");
+  }
+
+  const targetingConfig: MetaTargetingConfig = {
+    ...baseTargeting,
+    locations,
+    specialAdCategory: preservedCategory,
+    ...(isEu
+      ? { dsaBeneficiary, dsaPayor }
+      : { dsaBeneficiary: undefined, dsaPayor: undefined }),
+  };
+  const targetingSpec = buildMetaTargetingSpec(targetingConfig);
+
+  const mergedCopy: MetaAdCopyConfig = {
+    primaryText: (
+      input.adCopyConfig?.primaryText !== undefined
+        ? input.adCopyConfig.primaryText
+        : existing.adCopyConfig.primaryText ?? ""
+    ).trim(),
+    headline: (
+      input.adCopyConfig?.headline !== undefined
+        ? input.adCopyConfig.headline
+        : existing.adCopyConfig.headline ?? ""
+    ).trim(),
+    description: (
+      input.adCopyConfig?.description !== undefined
+        ? input.adCopyConfig.description
+        : existing.adCopyConfig.description ?? ""
+    ).trim(),
+    ctaType:
+      (
+        input.adCopyConfig?.ctaType !== undefined
+          ? input.adCopyConfig.ctaType
+          : existing.adCopyConfig.ctaType ?? "LEARN_MORE"
+      ).trim() || "LEARN_MORE",
+  };
+  if (!mergedCopy.primaryText || !mergedCopy.headline) {
+    throw new Error("Заполните текст поста и заголовок объявления.");
+  }
+
+  let destinationUrl: string | null = null;
+  if (existing.destinationType === "website") {
+    const rawUrl =
+      input.destinationUrl !== undefined
+        ? (input.destinationUrl ?? "")
+        : (existing.destinationUrl ?? "");
+    const trimmedUrl = rawUrl.trim();
+    try {
+      const parsed = new URL(trimmedUrl);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new Error("Invalid protocol");
+      }
+    } catch {
+      throw new Error("Укажите корректную ссылку на сайт (https://...).");
+    }
+    destinationUrl = trimmedUrl;
+  }
+
+  const creativeIds =
+    input.creativeIds !== undefined
+      ? [...new Set(input.creativeIds.map((id) => id.trim()).filter(Boolean))].slice(0, 5)
+      : [...existing.creativeIds];
+  if (creativeIds.length === 0) {
+    throw new Error("Выберите хотя бы 1 креатив.");
+  }
+
+  const nameChanged = name !== existing.name;
+  const budgetChanged = dailyBudgetMinor !== existing.dailyBudgetMinor;
+
+  const prevTargetingSpec = buildMetaTargetingSpec(existing.targetingConfig);
+  const prevDsaBeneficiary = existing.targetingConfig.dsaBeneficiary?.trim() || "";
+  const prevDsaPayor = existing.targetingConfig.dsaPayor?.trim() || "";
+  const targetingChanged =
+    JSON.stringify(targetingSpec) !== JSON.stringify(prevTargetingSpec) ||
+    (isEu && (dsaBeneficiary !== prevDsaBeneficiary || dsaPayor !== prevDsaPayor));
+
+  const adSetNeedsUpdate = nameChanged || budgetChanged || targetingChanged;
+
+  const copyChanged =
+    mergedCopy.primaryText !== (existing.adCopyConfig.primaryText ?? "").trim() ||
+    mergedCopy.headline !== (existing.adCopyConfig.headline ?? "").trim() ||
+    (mergedCopy.description ?? "") !== (existing.adCopyConfig.description ?? "").trim() ||
+    mergedCopy.ctaType !== ((existing.adCopyConfig.ctaType ?? "LEARN_MORE").trim() || "LEARN_MORE");
+  const urlChanged =
+    existing.destinationType === "website" &&
+    destinationUrl !== (existing.destinationUrl ?? "").trim();
+  const creativesListChanged =
+    creativeIds.length !== existing.creativeIds.length ||
+    creativeIds.some((id, idx) => id !== existing.creativeIds[idx]);
+  const creativesNeedUpdate = copyChanged || urlChanged || creativesListChanged;
+
+  return {
+    name,
+    dailyBudgetMinor,
+    destinationUrl,
+    adCopyConfig: mergedCopy,
+    targetingConfig,
+    targetingSpec,
+    creativeIds,
+    isEu,
+    dsaBeneficiary,
+    dsaPayor,
+    nameChanged,
+    budgetChanged,
+    targetingChanged,
+    adSetNeedsUpdate,
+    creativesNeedUpdate,
+  };
+}
+
+

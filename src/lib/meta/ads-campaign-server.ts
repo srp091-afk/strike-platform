@@ -11,7 +11,10 @@ import {
   createMetaCampaign,
   createMetaLeadForm,
   fetchMetaCampaignsSnapshot,
+  updateMetaAdCreativeRef,
+  updateMetaAdSet,
   updateMetaAdSetBudget,
+  updateMetaCampaignName,
   updateMetaEntityStatus,
   uploadMetaAdImageFromUrl,
 } from "@/lib/meta/ads-client";
@@ -24,12 +27,14 @@ import {
   isMissingMetaAdsTableError,
   mapMetaAdCampaignRow,
   normalizeAdAccountId,
+  preparePublishedCampaignUpdate,
   toMinorCurrencyUnits,
   type MetaAdCampaignRecord,
   type MetaAdCopyConfig,
   type MetaAdDestinationType,
   type MetaLeadFormConfig,
   type MetaTargetingConfig,
+  type PublishedCampaignEditInput,
 } from "@/lib/meta/ads-utils";
 import { redactMetaError } from "@/lib/meta/capi";
 import { sanitizeMetaPixelId } from "@/lib/sites/custom-code";
@@ -793,6 +798,191 @@ export async function updateMetaAdCampaignDraft(input: {
       targeting_config: input.targetingConfig,
       daily_budget_minor: dailyBudgetMinor,
       creative_ids: uniqueCreativeIds,
+      last_error: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", existing.id)
+    .eq("user_id", input.userId)
+    .select("*")
+    .single();
+
+  if (updErr) throw new Error(updErr.message);
+  return mapMetaAdCampaignRow(updated as Record<string, unknown>);
+}
+
+export async function updatePublishedMetaAdCampaign(input: {
+  userId: string;
+  campaignId: string;
+  edit: PublishedCampaignEditInput;
+}): Promise<MetaAdCampaignRecord> {
+  const supabase = createSupabaseAdminClient();
+  const { data: rawExisting, error: loadErr } = await supabase
+    .from("meta_ad_campaigns")
+    .select("*")
+    .eq("id", input.campaignId)
+    .eq("user_id", input.userId)
+    .maybeSingle();
+
+  if (loadErr) throw new Error(loadErr.message);
+  if (!rawExisting) throw new Error("Кампания не найдена.");
+
+  const existing = mapMetaAdCampaignRow(rawExisting as Record<string, unknown>);
+  if (!existing.metaCampaignId || !existing.metaAdsetId) {
+    throw new Error("Кампания ещё не опубликована в Meta.");
+  }
+
+  const conn = await loadConnectionForPublish(input.userId);
+  const adAccountId = normalizeAdAccountId(
+    typeof conn.selected_ad_account_id === "string" ? conn.selected_ad_account_id : "",
+  );
+  const pageId = typeof conn.selected_page_id === "string" ? conn.selected_page_id.trim() : "";
+  const igUserId =
+    typeof conn.selected_ig_account_id === "string" ? conn.selected_ig_account_id.trim() || null : null;
+
+  if (!adAccountId) throw new Error("Выберите рекламный кабинет в настройках Meta Ads.");
+  if (!pageId) throw new Error("Выберите Страницу Facebook в настройках Meta Ads.");
+
+  const fallbackDsa = {
+    beneficiary: typeof conn.default_dsa_beneficiary === "string" ? conn.default_dsa_beneficiary : "",
+    payor: typeof conn.default_dsa_payor === "string" ? conn.default_dsa_payor : "",
+  };
+
+  const plan = preparePublishedCampaignUpdate({
+    existing,
+    input: input.edit,
+    fallbackDsa,
+  });
+
+  // Verify ownership of creatives when the list changed
+  const creativesListChanged =
+    plan.creativeIds.length !== existing.creativeIds.length ||
+    plan.creativeIds.some((id, idx) => id !== existing.creativeIds[idx]);
+  if (creativesListChanged) {
+    const { data: creativeRows, error: crErr } = await supabase
+      .from("ad_creatives")
+      .select("id, project_id")
+      .in("id", plan.creativeIds)
+      .is("deleted_at", null);
+    if (crErr) throw new Error(crErr.message);
+
+    const foundRows = (creativeRows ?? []) as Array<{ id: string; project_id: string }>;
+    if (foundRows.length !== plan.creativeIds.length) {
+      throw new Error("Часть выбранных креативов не найдена.");
+    }
+    const projectIdsToCheck = [...new Set(foundRows.map((r) => r.project_id))];
+    const { data: ownedProjects } = await supabase
+      .from("ad_projects")
+      .select("id")
+      .in("id", projectIdsToCheck)
+      .eq("user_id", input.userId);
+    const ownedSet = new Set((ownedProjects ?? []).map((p) => String(p.id)));
+    if (foundRows.some((r) => !ownedSet.has(r.project_id))) {
+      throw new Error("Нет доступа к выбранным креативам.");
+    }
+  }
+
+  const userAccessToken = decryptSecret(String(conn.access_token_encrypted));
+  const nextImageHashes: Record<string, string> = { ...existing.metaImageHashes };
+  const nextAdIds: string[] = [...existing.metaAdIds];
+
+  try {
+    if (plan.nameChanged) {
+      await updateMetaCampaignName(userAccessToken, existing.metaCampaignId, plan.name);
+    }
+
+    if (plan.adSetNeedsUpdate) {
+      await updateMetaAdSet(userAccessToken, existing.metaAdsetId, {
+        ...(plan.nameChanged ? { name: `${plan.name} — AdSet` } : {}),
+        ...(plan.budgetChanged ? { dailyBudgetMinor: plan.dailyBudgetMinor } : {}),
+        ...(plan.targetingChanged ? { targeting: plan.targetingSpec } : {}),
+        ...(plan.targetingChanged && plan.isEu
+          ? { dsaBeneficiary: plan.dsaBeneficiary, dsaPayor: plan.dsaPayor }
+          : {}),
+      });
+    }
+
+    if (plan.creativesNeedUpdate) {
+      const utmUrl =
+        existing.destinationType === "website" && plan.destinationUrl
+          ? buildUtmDestinationUrl(plan.destinationUrl, plan.name)
+          : null;
+      const targetAdStatus: "ACTIVE" | "PAUSED" =
+        existing.status === "active" ? "ACTIVE" : "PAUSED";
+      const updatedActiveAdIds: string[] = [];
+
+      for (let i = 0; i < plan.creativeIds.length; i += 1) {
+        const creativeId = plan.creativeIds[i]!;
+        let imageHash = nextImageHashes[creativeId];
+
+        if (!imageHash) {
+          const rendered = await ensureCreativeRenderedUrl({ creativeId, userId: input.userId });
+          const uploaded = await uploadMetaAdImageFromUrl(
+            userAccessToken,
+            adAccountId,
+            rendered.renderedUrl,
+            `${creativeId}.png`,
+          );
+          imageHash = uploaded.hash;
+          nextImageHashes[creativeId] = imageHash;
+        }
+
+        const adCreative = await createMetaAdCreative(userAccessToken, adAccountId, {
+          name: `${plan.name} — Creative ${i + 1}`,
+          pageId,
+          instagramUserId: igUserId,
+          imageHash,
+          primaryText: plan.adCopyConfig.primaryText,
+          headline: plan.adCopyConfig.headline,
+          description: plan.adCopyConfig.description || null,
+          ctaType: plan.adCopyConfig.ctaType || "LEARN_MORE",
+          destinationType: existing.destinationType,
+          leadFormId: existing.metaFormId,
+          destinationUrl: utmUrl,
+        });
+
+        const existingAdId = existing.metaAdIds[i];
+        if (existingAdId) {
+          await updateMetaAdCreativeRef(userAccessToken, existingAdId, adCreative.id);
+          updatedActiveAdIds.push(existingAdId);
+        } else {
+          const ad = await createMetaAd(userAccessToken, adAccountId, {
+            name: `${plan.name} — Ad ${i + 1}`,
+            adSetId: existing.metaAdsetId,
+            creativeId: adCreative.id,
+            status: targetAdStatus,
+          });
+          updatedActiveAdIds.push(ad.id);
+        }
+      }
+
+      // Pause surplus ads removed from the selected creative list
+      const surplusAdIds = existing.metaAdIds.slice(plan.creativeIds.length);
+      for (const surplusId of surplusAdIds) {
+        try {
+          await updateMetaEntityStatus(userAccessToken, surplusId, "PAUSED");
+        } catch (err) {
+          console.warn("[meta-ads] pause surplus ad skipped", surplusId, redactMetaError(err, userAccessToken));
+        }
+      }
+
+      nextAdIds.length = 0;
+      nextAdIds.push(...updatedActiveAdIds);
+    }
+  } catch (err) {
+    throw new Error(redactMetaError(err, userAccessToken));
+  }
+
+  const { data: updated, error: updErr } = await supabase
+    .from("meta_ad_campaigns")
+    .update({
+      name: plan.name,
+      daily_budget_minor: plan.dailyBudgetMinor,
+      destination_url: existing.destinationType === "website" ? plan.destinationUrl : null,
+      ad_copy_config: plan.adCopyConfig,
+      targeting_config: plan.targetingConfig,
+      creative_ids: plan.creativeIds,
+      meta_image_hashes: nextImageHashes,
+      meta_ad_ids: nextAdIds,
       last_error: null,
       updated_at: new Date().toISOString(),
     })

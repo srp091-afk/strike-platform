@@ -9,6 +9,7 @@ import {
   fromMinorCurrencyUnits,
   isEuLocation,
   parseCampaignInsights,
+  preparePublishedCampaignUpdate,
   toMinorCurrencyUnits,
 } from "@/lib/meta/ads-utils";
 
@@ -194,4 +195,130 @@ test("parseCampaignInsights calculates spend, leads, and cpl accurately", () => 
   );
   assert.equal(zeroLeads.leads, 0);
   assert.equal(zeroLeads.cpl, null);
+});
+
+test("preparePublishedCampaignUpdate preserves specialAdCategory, recalculates budget, and computes change flags", () => {
+  const baseHousing = {
+    name: "Bratislava Flats",
+    currency: "EUR",
+    dailyBudgetMinor: 1500,
+    destinationType: "lead_form" as const,
+    destinationUrl: null,
+    adCopyConfig: {
+      primaryText: "New flats in center",
+      headline: "Book viewing",
+      description: "2-3 room units",
+      ctaType: "LEARN_MORE",
+    },
+    targetingConfig: {
+      locations: [{ key: "234", name: "Bratislava", type: "city" as const, country_code: "SK", radius: 25 }],
+      ageMin: 18,
+      ageMax: 65,
+      gender: "all" as const,
+      specialAdCategory: "HOUSING" as const,
+      dsaBeneficiary: "Acme s.r.o.",
+      dsaPayor: "Acme s.r.o.",
+    },
+    creativeIds: ["cr-1", "cr-2"],
+  };
+
+  // Attempting to switch off HOUSING or narrow age/gender is ignored; HOUSING stays locked
+  const updated = preparePublishedCampaignUpdate({
+    existing: baseHousing,
+    input: {
+      name: "Bratislava Flats v2",
+      dailyBudgetMajor: 25.5,
+      destinationUrl: "https://ignored-on-lead-form.example.com",
+      targetingConfig: {
+        locations: [{ key: "234", name: "Bratislava", type: "city", country_code: "SK", radius: 17 }],
+        ageMin: 25,
+        ageMax: 45,
+        gender: "female",
+        specialAdCategory: "NONE",
+        dsaBeneficiary: "Acme s.r.o.",
+        dsaPayor: "Acme s.r.o.",
+      },
+      creativeIds: ["cr-1", "cr-2", "cr-2"],
+    },
+  });
+
+  assert.equal(updated.name, "Bratislava Flats v2");
+  assert.equal(updated.dailyBudgetMinor, 2550);
+  assert.equal(updated.destinationUrl, null);
+  assert.equal(updated.targetingConfig.specialAdCategory, "HOUSING");
+  assert.equal(updated.targetingSpec.age_min, 18);
+  assert.equal(updated.targetingSpec.age_max, 65);
+  assert.equal("genders" in updated.targetingSpec, false);
+  assert.deepEqual(updated.targetingSpec.targeting_automation, { advantage_audience: 0 });
+  assert.deepEqual((updated.targetingSpec.geo_locations as { cities: unknown[] }).cities, [
+    { key: "234", radius: 25, distance_unit: "kilometer" },
+  ]);
+  assert.deepEqual(updated.creativeIds, ["cr-1", "cr-2"]);
+  assert.equal(updated.nameChanged, true);
+  assert.equal(updated.budgetChanged, true);
+  assert.equal(updated.targetingChanged, false);
+  assert.equal(updated.adSetNeedsUpdate, true);
+  assert.equal(updated.creativesNeedUpdate, false);
+
+  // Zero-decimal currency (JPY) budget recalculation
+  const jpyPlan = preparePublishedCampaignUpdate({
+    existing: {
+      ...baseHousing,
+      currency: "JPY",
+      dailyBudgetMinor: 2000,
+      destinationType: "website",
+      destinationUrl: "https://example.jp/offer",
+      targetingConfig: {
+        locations: [{ key: "JP", name: "Japan", type: "country" }],
+        ageMin: 18,
+        ageMax: 65,
+        gender: "all",
+        specialAdCategory: "NONE",
+      },
+    },
+    input: {
+      dailyBudgetMajor: 3500,
+      destinationUrl: "https://example.jp/new-offer",
+    },
+  });
+  assert.equal(jpyPlan.dailyBudgetMinor, 3500);
+  assert.equal(jpyPlan.destinationUrl, "https://example.jp/new-offer");
+  assert.equal(jpyPlan.isEu, false);
+  assert.equal(jpyPlan.budgetChanged, true);
+  assert.equal(jpyPlan.creativesNeedUpdate, true);
+
+  // Missing EU DSA throws
+  assert.throws(
+    () =>
+      preparePublishedCampaignUpdate({
+        existing: {
+          ...baseHousing,
+          targetingConfig: {
+            locations: [{ key: "SK", name: "Slovakia", type: "country" }],
+            specialAdCategory: "NONE",
+          },
+        },
+        input: {
+          targetingConfig: {
+            locations: [{ key: "DE", name: "Germany", type: "country" }],
+            specialAdCategory: "NONE",
+          },
+        },
+      }),
+    /EU DSA/,
+  );
+
+  // Website with invalid URL throws
+  assert.throws(
+    () =>
+      preparePublishedCampaignUpdate({
+        existing: {
+          ...baseHousing,
+          destinationType: "website",
+          destinationUrl: "https://example.com",
+        },
+        input: { destinationUrl: "ftp://bad.example.com" },
+      }),
+    /ссылку/,
+  );
 });

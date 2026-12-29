@@ -7,6 +7,7 @@ import {
   Globe,
   Loader2,
   Pause,
+  Pencil,
   Play,
   RefreshCw,
   Trash2,
@@ -36,10 +37,12 @@ export function MetaAdsCampaignsList({
   connection,
   isReady,
   onNewCampaign,
+  onEditCampaign,
 }: {
   connection: MetaAdsConnectionSummary;
   isReady: boolean;
   onNewCampaign: () => void;
+  onEditCampaign: (campaign: MetaAdCampaignRecord) => void;
 }) {
   const { dict, locale } = useI18n();
   const intlLocale = locale === "sk" ? "sk-SK" : locale === "en" ? "en-US" : "ru-RU";
@@ -280,6 +283,18 @@ export function MetaAdsCampaignsList({
                   </div>
 
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy || camp.status === "publishing"}
+                      onClick={() => onEditCampaign(camp)}
+                      className="h-8 rounded-lg border-gray-200 bg-[#ffffff] px-2.5 text-xs font-medium text-gray-700 hover:bg-neutral-50"
+                    >
+                      <Pencil className="mr-1 size-3.5" />
+                      {dict.leadsMetaAds.editButton}
+                    </Button>
+
                     {editingBudgetId === camp.id ? (
                       <div className="flex items-center gap-1.5">
                         <input

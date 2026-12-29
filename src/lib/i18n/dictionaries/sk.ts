@@ -1681,6 +1681,25 @@ export const sk = {
     metricLeads: "Leady",
     metricCpl: "Cena za lead",
     dailyBudgetShort: "{amount} / deň",
+    editButton: "Upraviť",
+    editWizardTitle: "Úprava konceptu kampane",
+    editDialog: {
+      title: "Upraviť kampaň",
+      immutableNotice:
+        "Zmeny sa okamžite aktualizujú v Meta Ads Manager. Typ kampane (lead formulár / web) a špeciálnu kategóriu Meta po publikovaní neumožňuje meniť.",
+      sectionBasics: "1. Názov a rozpočet",
+      sectionAudience: "2. Publikum a lokalita",
+      sectionCreative: "3. Texty a kreatívy",
+      specialCategoryLockedHint:
+        "Vek a pohlavie sú uzamknuté, pretože táto kampaň používa špeciálnu kategóriu Meta.",
+      noProjectCreativesNote:
+        "Prepojený projekt sa nenašiel alebo nemá aktívne bannery — aktuálne reklamy kampane zostanú zachované.",
+      cancelButton: "Zrušiť",
+      saveButton: "Uložiť zmeny v Meta",
+      savingButton: "Ukladáme do Meta...",
+      savedToast: "Zmeny boli uložené v Meta Ads Manager",
+      saveError: "Nepodarilo sa uložiť zmeny kampane.",
+    },
     editBudgetButton: "Rozpočet",
     saveBudgetButton: "Uložiť",
     budgetUpdatedToast: "Denný rozpočet bol aktualizovaný",

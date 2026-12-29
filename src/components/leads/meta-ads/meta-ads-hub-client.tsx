@@ -10,16 +10,20 @@ import {
   Target,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import useSWR from "swr";
+import useSWR, { mutate as swrMutate } from "swr";
 
 import { LeadsHubShell } from "@/components/leads/leads-hub-shell";
+import { MetaAdsCampaignEditDialog } from "@/components/leads/meta-ads/meta-ads-campaign-edit-dialog";
 import { MetaAdsCampaignWizard } from "@/components/leads/meta-ads/meta-ads-campaign-wizard";
 import { MetaAdsCampaignsList } from "@/components/leads/meta-ads/meta-ads-campaigns-list";
 import { MetaAdsSetupCard } from "@/components/leads/meta-ads/meta-ads-setup-card";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { useI18n } from "@/lib/i18n/locale-provider";
-import type { MetaAdsConnectionSummary } from "@/lib/meta/ads-utils";
+import type {
+  MetaAdCampaignRecord,
+  MetaAdsConnectionSummary,
+} from "@/lib/meta/ads-utils";
 import { jsonFetcher, useClientReady } from "@/lib/swr";
 
 type ConnectionApiResponse = {
@@ -35,6 +39,8 @@ export function MetaAdsHubClient() {
   const [setupExpanded, setSetupExpanded] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [initialProjectId, setInitialProjectId] = useState<string | null>(null);
+  const [editingDraftCampaign, setEditingDraftCampaign] = useState<MetaAdCampaignRecord | null>(null);
+  const [editingPublishedCampaign, setEditingPublishedCampaign] = useState<MetaAdCampaignRecord | null>(null);
 
   const { data, isLoading, mutate } = useSWR<ConnectionApiResponse>(
     "/api/leads/meta-ads/connection",
@@ -175,31 +181,61 @@ export function MetaAdsHubClient() {
                 onDisconnected={() => {
                   setSetupExpanded(false);
                   setWizardOpen(false);
+                  setEditingDraftCampaign(null);
+                  setEditingPublishedCampaign(null);
                   void mutate();
                 }}
               />
             )}
 
-            {wizardOpen && isSetupReady ? (
+            {wizardOpen && (isSetupReady || editingDraftCampaign) ? (
               <MetaAdsCampaignWizard
                 connection={connection}
                 initialProjectId={initialProjectId}
+                editingCampaign={editingDraftCampaign}
                 onClose={() => {
                   setWizardOpen(false);
                   setInitialProjectId(null);
+                  setEditingDraftCampaign(null);
                 }}
                 onCompleted={() => {
                   setWizardOpen(false);
                   setInitialProjectId(null);
+                  setEditingDraftCampaign(null);
+                  void swrMutate("/api/leads/meta-ads/campaigns");
                 }}
               />
             ) : (
               <MetaAdsCampaignsList
                 connection={connection}
                 isReady={isSetupReady}
-                onNewCampaign={() => setWizardOpen(true)}
+                onNewCampaign={() => {
+                  setEditingDraftCampaign(null);
+                  setWizardOpen(true);
+                }}
+                onEditCampaign={(camp) => {
+                  if (camp.metaCampaignId && camp.metaAdsetId) {
+                    setEditingPublishedCampaign(camp);
+                  } else {
+                    setEditingDraftCampaign(camp);
+                    setInitialProjectId(null);
+                    setWizardOpen(true);
+                  }
+                }}
               />
             )}
+
+            {editingPublishedCampaign ? (
+              <MetaAdsCampaignEditDialog
+                campaign={editingPublishedCampaign}
+                connection={connection}
+                onClose={() => setEditingPublishedCampaign(null)}
+                onSaved={() => {
+                  setEditingPublishedCampaign(null);
+                  void swrMutate("/api/leads/meta-ads/campaigns");
+                }}
+              />
+            ) : null}
           </>
         ) : (
           <section className="rounded-2xl border border-gray-200 bg-[#ffffff] p-6 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-8">

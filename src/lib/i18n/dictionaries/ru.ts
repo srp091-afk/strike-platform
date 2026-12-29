@@ -1679,6 +1679,25 @@ export const ru = {
     metricLeads: "Лиды",
     metricCpl: "Цена лида",
     dailyBudgetShort: "{amount} / день",
+    editButton: "Редактировать",
+    editWizardTitle: "Редактирование черновика кампании",
+    editDialog: {
+      title: "Редактировать кампанию",
+      immutableNotice:
+        "Изменения сразу обновятся в Meta Ads Manager. Тип кампании (лид-форма / сайт) и спецкатегорию Meta не разрешает менять после публикации.",
+      sectionBasics: "1. Название и бюджет",
+      sectionAudience: "2. Кому и где показывать",
+      sectionCreative: "3. Тексты и креативы",
+      specialCategoryLockedHint:
+        "Возраст и пол заблокированы: для этой кампании включена спецкатегория Meta.",
+      noProjectCreativesNote:
+        "Связанный проект не найден или не содержит активных креативов — текущие баннеры кампании сохранятся.",
+      cancelButton: "Отмена",
+      saveButton: "Сохранить изменения в Meta",
+      savingButton: "Сохраняем в Meta...",
+      savedToast: "Изменения сохранены в Meta Ads Manager",
+      saveError: "Не удалось сохранить изменения кампании.",
+    },
     editBudgetButton: "Бюджет",
     saveBudgetButton: "Сохранить",
     budgetUpdatedToast: "Дневной бюджет обновлён",

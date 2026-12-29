@@ -616,6 +616,7 @@ export async function createMetaAd(
     name: string;
     adSetId: string;
     creativeId: string;
+    status?: "PAUSED" | "ACTIVE";
   },
 ): Promise<{ id: string }> {
   const normalizedId = normalizeAdAccountId(adAccountId);
@@ -626,11 +627,73 @@ export async function createMetaAd(
       name: params.name.trim().slice(0, 120),
       adset_id: params.adSetId,
       creative: { creative_id: params.creativeId },
-      status: "PAUSED",
+      status: params.status ?? "PAUSED",
     },
   });
   if (!res.id) throw new Error("Meta did not return an ad ID.");
   return { id: res.id };
+}
+
+export async function updateMetaCampaignName(
+  userAccessToken: string,
+  metaCampaignId: string,
+  name: string,
+): Promise<void> {
+  await graphFetchJson<{ success?: boolean }>(`/${encodeURIComponent(metaCampaignId.trim())}`, {
+    accessToken: userAccessToken,
+    method: "POST",
+    body: new URLSearchParams({ name: name.trim().slice(0, 120) }),
+  });
+}
+
+export async function updateMetaAdSet(
+  userAccessToken: string,
+  metaAdSetId: string,
+  params: {
+    name?: string;
+    dailyBudgetMinor?: number;
+    targeting?: Record<string, unknown>;
+    dsaBeneficiary?: string;
+    dsaPayor?: string;
+  },
+): Promise<void> {
+  const jsonBody: Record<string, unknown> = {};
+  if (typeof params.name === "string" && params.name.trim()) {
+    jsonBody.name = params.name.trim().slice(0, 120);
+  }
+  if (typeof params.dailyBudgetMinor === "number" && Number.isFinite(params.dailyBudgetMinor)) {
+    jsonBody.daily_budget = String(Math.max(100, Math.round(params.dailyBudgetMinor)));
+  }
+  if (params.targeting) {
+    jsonBody.targeting = params.targeting;
+  }
+  if (params.dsaBeneficiary?.trim()) {
+    jsonBody.dsa_beneficiary = params.dsaBeneficiary.trim();
+  }
+  if (params.dsaPayor?.trim()) {
+    jsonBody.dsa_payor = params.dsaPayor.trim();
+  }
+  if (Object.keys(jsonBody).length === 0) return;
+
+  await graphFetchJson<{ success?: boolean }>(`/${encodeURIComponent(metaAdSetId.trim())}`, {
+    accessToken: userAccessToken,
+    method: "POST",
+    jsonBody,
+  });
+}
+
+export async function updateMetaAdCreativeRef(
+  userAccessToken: string,
+  metaAdId: string,
+  metaCreativeId: string,
+): Promise<void> {
+  await graphFetchJson<{ success?: boolean }>(`/${encodeURIComponent(metaAdId.trim())}`, {
+    accessToken: userAccessToken,
+    method: "POST",
+    body: new URLSearchParams({
+      creative: JSON.stringify({ creative_id: metaCreativeId.trim() }),
+    }),
+  });
 }
 
 export async function updateMetaEntityStatus(
