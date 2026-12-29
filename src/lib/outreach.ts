@@ -6,6 +6,10 @@ import { effectiveActiveChannels, readActiveChannels, readTelegramType } from "@
 import { getEffectiveUserId } from "@/lib/account-context";
 import { isEvolutionInstance } from "@/lib/evolution-api";
 import {
+  countLogsByCampaign,
+  type CampaignLogRawCounts,
+} from "@/lib/outreach/campaign-stats";
+import {
   filterOutreachContacts,
   type OutreachContactStatusFilter,
 } from "@/lib/outreach/contact-search";
@@ -207,57 +211,42 @@ export async function listAgentOptions(userIdInput?: string): Promise<OutreachAg
   });
 }
 
+async function countSingleCampaignLogsExact(
+  supabase: ReturnType<typeof createSupabaseAdminClient>,
+  campaignId: string,
+): Promise<CampaignLogRawCounts> {
+  const [totalRes, sentRes, failedRes] = await Promise.all([
+    supabase.from("outreach_logs").select("id", { count: "exact", head: true }).eq("campaign_id", campaignId),
+    supabase
+      .from("outreach_logs")
+      .select("id", { count: "exact", head: true })
+      .eq("campaign_id", campaignId)
+      .eq("strike_status", "success"),
+    supabase
+      .from("outreach_logs")
+      .select("id", { count: "exact", head: true })
+      .eq("campaign_id", campaignId)
+      .eq("strike_status", "error"),
+  ]);
+  if (totalRes.error) throw new Error(totalRes.error.message);
+  if (sentRes.error) throw new Error(sentRes.error.message);
+  if (failedRes.error) throw new Error(failedRes.error.message);
+  return {
+    total: totalRes.count ?? 0,
+    sent: sentRes.count ?? 0,
+    failed: failedRes.count ?? 0,
+  };
+}
+
+/**
+ * Counts logs per campaign using exact server-side HEAD queries (`count: "exact", head: true`)
+ * with bounded concurrency. Never fetches log rows, so PostgREST's 1,000-row limit cannot truncate results.
+ */
 export async function countLogs(campaignIds: string[]): Promise<Map<string, OutreachCounts>> {
-  const counts = new Map<string, OutreachCounts>(
-    campaignIds.map((id) => [
-      id,
-      { total: 0, sent: 0, failed: 0, sent_today: 0, daily_limit: 0, remaining_today: null },
-    ]),
-  );
-  if (campaignIds.length === 0) return counts;
   const supabase = createSupabaseAdminClient();
-
-  if (campaignIds.length === 1) {
-    const campaignId = campaignIds[0];
-    const [totalRes, sentRes, failedRes] = await Promise.all([
-      supabase.from("outreach_logs").select("id", { count: "exact", head: true }).eq("campaign_id", campaignId),
-      supabase
-        .from("outreach_logs")
-        .select("id", { count: "exact", head: true })
-        .eq("campaign_id", campaignId)
-        .eq("strike_status", "success"),
-      supabase
-        .from("outreach_logs")
-        .select("id", { count: "exact", head: true })
-        .eq("campaign_id", campaignId)
-        .eq("strike_status", "error"),
-    ]);
-    if (totalRes.error) throw new Error(totalRes.error.message);
-    if (sentRes.error) throw new Error(sentRes.error.message);
-    if (failedRes.error) throw new Error(failedRes.error.message);
-    const entry = counts.get(campaignId);
-    if (entry) {
-      entry.total = totalRes.count ?? 0;
-      entry.sent = sentRes.count ?? 0;
-      entry.failed = failedRes.count ?? 0;
-    }
-    return counts;
-  }
-
-  const { data, error } = await supabase
-    .from("outreach_logs")
-    .select("campaign_id, strike_status")
-    .in("campaign_id", campaignIds)
-    .range(0, 49_999);
-  if (error) throw new Error(error.message);
-  for (const row of data ?? []) {
-    const entry = counts.get(String(row.campaign_id));
-    if (!entry) continue;
-    entry.total += 1;
-    if (row.strike_status === "success") entry.sent += 1;
-    if (row.strike_status === "error") entry.failed += 1;
-  }
-  return counts;
+  return countLogsByCampaign(campaignIds, (campaignId) =>
+    countSingleCampaignLogsExact(supabase, campaignId),
+  );
 }
 
 async function campaignRows(load: (columns: string) => PromiseLike<{ data: unknown; error: { message: string } | null }>) {
