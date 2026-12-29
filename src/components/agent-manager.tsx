@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, Check, Copy, Database, GripVertical, Info, Link2, Loader2, Maximize, MessageSquareHeart, MessageSquareText, Mic, Pause, Play, Share2, Shield, ShieldAlert, Sparkles, TextQuote, Timer, Trash, Trash2 } from "lucide-react";
+import { Bell, Bot, Check, Copy, Database, FileText, GripVertical, Info, Link2, Loader2, Maximize, MessageSquare, MessageSquareHeart, MessageSquareText, Mic, Pause, Phone, Play, Plug, Share2, Shield, ShieldAlert, SlidersHorizontal, Sparkles, TextQuote, Timer, Trash, Trash2 } from "lucide-react";
 import {
   DndContext,
   KeyboardSensor,
@@ -123,6 +123,7 @@ import { activeAccountHeader } from "@/lib/active-account";
 import { CALENDAR_TIMEZONES } from "@/lib/calendar-timezones";
 import { lockBodyScroll } from "@/lib/scroll-lock";
 import type { IntegrationProvider } from "@/lib/integration-catalog";
+import { cn } from "@/lib/utils";
 import { PROMPT_VARIABLES } from "@/lib/utils/prompt-parser";
 
 type GreenDefaults = {
@@ -609,13 +610,60 @@ export function AgentManager({
         <p className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{loadError}</p>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-sans text-[18px] font-semibold tracking-[-0.01em] leading-snug text-neutral-900">Список агентов</h2>
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-end sm:justify-between sm:border-b sm:border-gray-200">
+        <div
+          role="tablist"
+          aria-label="Фильтр по типу агента"
+          className="flex items-end gap-6 overflow-x-auto border-b border-gray-200 scrollbar-none sm:gap-7 sm:border-b-0"
+        >
+          {(
+            [
+              { value: "all", label: "Все", count: agents.length, Icon: Bot },
+              { value: "text", label: "Текстовые", count: textAgentsCount, Icon: MessageSquare },
+              { value: "voice", label: "Голосовые", count: voiceAgentsCount, Icon: Phone },
+            ] as const
+          ).map(({ value, label, count, Icon }) => {
+            const active = typeFilter === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTypeFilter(value)}
+                className={cn(
+                  "relative -mb-px inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 pb-3 text-[14.5px] tracking-[-0.01em] outline-none transition-colors focus-visible:text-gray-900",
+                  active
+                    ? "border-gray-900 font-semibold text-gray-900"
+                    : "border-transparent font-medium text-gray-500 hover:text-gray-900",
+                )}
+              >
+                <Icon
+                  className={cn(
+                    "size-4 shrink-0 transition-colors",
+                    active ? "text-strike" : "text-gray-400",
+                  )}
+                  strokeWidth={1.85}
+                  aria-hidden="true"
+                />
+                <span>{label}</span>
+                <span
+                  className={cn(
+                    "inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold leading-none tabular-nums transition-colors",
+                    active ? "bg-gray-200/80 text-gray-900" : "bg-gray-100 text-gray-600",
+                  )}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:pb-2">
           <Button
             type="button"
             variant="outline"
-            className="h-9 rounded-xl border-neutral-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
+            className="h-9 rounded-xl border-gray-200 bg-[#ffffff] px-3.5 font-sans text-[13px] font-medium tracking-normal text-gray-700 hover:border-gray-300 hover:bg-neutral-50 hover:text-gray-900"
             onClick={() => setTemplatesOpen(true)}
           >
             <Sparkles className="size-4" />
@@ -625,7 +673,7 @@ export function AgentManager({
             type="button"
             onClick={openCreate}
             disabled={limitReached}
-            className="h-9 rounded-xl bg-strike px-4 font-sans text-[13px] font-semibold tracking-normal text-[#ffffff] hover:brightness-110 hover:shadow-none"
+            className="h-9 rounded-xl border border-strike bg-strike px-4 font-sans text-[13px] font-semibold tracking-normal text-[#ffffff] hover:border-[#b5022d] hover:bg-[#b5022d]"
           >
             + Создать агента
           </Button>
@@ -650,41 +698,6 @@ export function AgentManager({
         </p>
       ) : (
         <>
-          <div className="mt-4 flex flex-wrap items-center gap-2" role="tablist" aria-label="Фильтр по типу агента">
-            {(
-              [
-                { value: "all", label: "Все", count: agents.length },
-                { value: "text", label: "Текстовые", count: textAgentsCount },
-                { value: "voice", label: "Голосовые", count: voiceAgentsCount },
-              ] as const
-            ).map((item) => {
-              const active = typeFilter === item.value;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setTypeFilter(item.value)}
-                  className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors ${
-                    active
-                      ? "border-strike bg-strike text-[#ffffff] shadow-xs"
-                      : "border-neutral-200/90 bg-[#ffffff] text-neutral-600 hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900"
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
-                      active ? "bg-[#ffffff]/20 text-[#ffffff]" : "bg-neutral-100 text-neutral-600"
-                    }`}
-                  >
-                    {item.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
           {filteredAgents.length === 0 ? (
             <p className="mt-6 rounded-2xl border border-dashed border-neutral-200 bg-[#ffffff] px-6 py-12 text-center text-sm text-neutral-500">
               {typeFilter === "voice"
@@ -877,12 +890,12 @@ function SimulatorDialog({
 }
 
 const AGENT_TABS = [
-  { value: "main", label: "Основные" },
-  { value: "prompt", label: "Инструкции" },
-  { value: "knowledge", label: "База знаний" },
-  { value: "channels", label: "Каналы связи" },
-  { value: "behavior", label: "Поведение" },
-  { value: "integrations", label: "Интеграции" },
+  { value: "main", label: "Основные", Icon: SlidersHorizontal },
+  { value: "prompt", label: "Инструкции", Icon: FileText },
+  { value: "knowledge", label: "База знаний", Icon: Database },
+  { value: "channels", label: "Каналы связи", Icon: MessageSquare },
+  { value: "behavior", label: "Поведение", Icon: Sparkles },
+  { value: "integrations", label: "Интеграции", Icon: Plug },
 ] as const;
 
 const tabCardClass = "grid content-start gap-4 rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-sm";
@@ -3033,14 +3046,15 @@ function AgentDialog({
               {persistedId ? <input type="hidden" name="id" value={persistedId} /> : null}
               {/* Неактивные вкладки остаются в DOM (forceMount + hidden): иначе их поля не попали бы в FormData при сохранении. */}
               <Tabs defaultValue={openChannelsTab ? "channels" : "main"} className="gap-0">
-                <TabsList className="mb-6 h-auto w-full flex-nowrap justify-start gap-1 overflow-x-auto rounded-2xl border border-zinc-800 bg-zinc-900 p-1.5 shadow-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  {AGENT_TABS.map((tab) => (
-                    <TabsTrigger
-                      key={tab.value}
-                      value={tab.value}
-                      className="h-10 min-w-0 flex-1 whitespace-nowrap rounded-xl px-2 text-sm data-[state=inactive]:hover:bg-zinc-950 data-[state=inactive]:hover:text-white"
-                    >
-                      {tab.label}
+                <TabsList variant="underline" className="mb-6">
+                  {AGENT_TABS.map(({ value, label, Icon }) => (
+                    <TabsTrigger key={value} value={value} variant="underline">
+                      <Icon
+                        className="size-4 shrink-0 text-gray-400 transition-colors group-hover:text-gray-600 group-data-[state=active]:text-strike"
+                        strokeWidth={1.85}
+                        aria-hidden="true"
+                      />
+                      <span>{label}</span>
                     </TabsTrigger>
                   ))}
                 </TabsList>

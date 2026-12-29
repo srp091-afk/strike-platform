@@ -161,7 +161,7 @@ export function AgentTemplatesDialog({
             <div
               role="tablist"
               aria-label="Тип шаблонов"
-              className="inline-flex items-center rounded-xl border border-zinc-800 bg-black p-1"
+              className="inline-flex items-center gap-1 rounded-xl border border-gray-200 bg-neutral-100/80 p-1"
             >
               {(
                 [
@@ -178,17 +178,17 @@ export function AgentTemplatesDialog({
                     aria-selected={active}
                     disabled={busy}
                     onClick={() => setActiveTab(id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium transition-all ${
                       active
-                        ? "bg-strike text-[#ffffff] shadow-xs"
-                        : "text-zinc-400 hover:text-white"
+                        ? "bg-[#ffffff] text-gray-900 shadow-[0_1px_2px_rgba(16,24,40,0.06)]"
+                        : "text-gray-600 hover:text-gray-900"
                     }`}
                   >
                     <Icon className="size-3.5" />
                     <span>{label}</span>
                     <span
-                      className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
-                        active ? "bg-[#ffffff]/20 text-[#ffffff]" : "bg-zinc-800 text-zinc-300"
+                      className={`inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-[10.5px] font-semibold tabular-nums ${
+                        active ? "bg-neutral-200/70 text-gray-700" : "bg-neutral-200/60 text-gray-600"
                       }`}
                     >
                       {count}

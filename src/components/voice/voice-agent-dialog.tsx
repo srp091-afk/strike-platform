@@ -8,12 +8,17 @@ import {
   Car,
   Check,
   Clock,
+  Database,
+  FileText,
+  Globe,
   GraduationCap,
   HelpCircle,
+  History,
   Loader2,
   Maximize,
   Mic,
   Play,
+  Plug,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -127,13 +132,13 @@ const INITIAL_AMBIENCE_PREVIEW_PROGRESS: AmbiencePreviewProgress = {
 };
 
 const VOICE_TABS = [
-  { value: "main", label: "Основные" },
-  { value: "speech", label: "Голос и речь" },
-  { value: "prompt", label: "Инструкции" },
-  { value: "knowledge", label: "База знаний" },
-  { value: "widget", label: "Виджет и установка" },
-  { value: "integrations", label: "Интеграции" },
-  { value: "sessions", label: "Сессии" },
+  { value: "main", label: "Основные", Icon: SlidersHorizontal },
+  { value: "speech", label: "Голос и речь", Icon: Mic },
+  { value: "prompt", label: "Инструкции", Icon: FileText },
+  { value: "knowledge", label: "База знаний", Icon: Database },
+  { value: "widget", label: "Виджет и установка", Icon: Globe },
+  { value: "integrations", label: "Интеграции", Icon: Plug },
+  { value: "sessions", label: "Сессии", Icon: History },
 ] as const;
 
 const DURATION_PRESETS = [
@@ -1259,14 +1264,15 @@ export function VoiceAgentDialog({
               }}
               className="min-w-0 gap-0"
             >
-                  <TabsList className="mb-6 flex h-auto min-w-0 w-full flex-wrap items-center justify-start gap-1.5 rounded-2xl border border-zinc-800 bg-zinc-900 p-1.5 shadow-sm">
-                    {VOICE_TABS.map((tab) => (
-                      <TabsTrigger
-                        key={tab.value}
-                        value={tab.value}
-                        className="h-auto flex-none shrink-0 whitespace-nowrap rounded-full px-3.5 py-2 text-sm font-medium data-[state=inactive]:hover:bg-zinc-950 data-[state=inactive]:hover:text-white"
-                      >
-                        <span>{tab.label}</span>
+                  <TabsList variant="underline" className="mb-6">
+                    {VOICE_TABS.map(({ value, label, Icon }) => (
+                      <TabsTrigger key={value} value={value} variant="underline">
+                        <Icon
+                          className="size-4 shrink-0 text-gray-400 transition-colors group-hover:text-gray-600 group-data-[state=active]:text-strike"
+                          strokeWidth={1.85}
+                          aria-hidden="true"
+                        />
+                        <span>{label}</span>
                       </TabsTrigger>
                     ))}
                   </TabsList>
