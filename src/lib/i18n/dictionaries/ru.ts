@@ -1599,6 +1599,11 @@ export const ru = {
     monitorAlreadyProcessedToast: "Контакт уже отправляется или обработан — удалить нельзя",
     monitorDeleteErrorToast: "Не удалось удалить контакт",
     monitorProcessingBadge: "Отправляется",
+    noWhatsAppChannelPrefix: "У этого агента не подключён канал WhatsApp. Подключите WhatsApp в разделе ",
+    noWhatsAppChannelLink: "«Агенты» → «Каналы связи»",
+    legacyNonWhatsAppChannelNotice:
+      "В этом черновике ранее был выбран не-WhatsApp канал. Выберите канал WhatsApp ниже перед сохранением.",
+    onlyWhatsAppChannelAllowed: "В WhatsApp-рассылках доступен только канал WhatsApp.",
   },
   leadsMetaAds: {
     subtitle:

@@ -1601,6 +1601,11 @@ export const sk = {
     monitorAlreadyProcessedToast: "Kontakt sa už odosiela alebo je spracovaný — nedá sa odstrániť",
     monitorDeleteErrorToast: "Nepodarilo sa odstrániť kontakt",
     monitorProcessingBadge: "Odosiela sa",
+    noWhatsAppChannelPrefix: "Tento agent nemá pripojený kanál WhatsApp. Pripojte WhatsApp v sekcii ",
+    noWhatsAppChannelLink: "„Agenti“ → „Komunikačné kanály“",
+    legacyNonWhatsAppChannelNotice:
+      "V tomto koncepte bol predtým uložený iný než WhatsApp kanál. Pred uložením vyberte nižšie kanál WhatsApp.",
+    onlyWhatsAppChannelAllowed: "V WhatsApp kampaniach je povolený iba kanál WhatsApp.",
   },
   leadsMetaAds: {
     subtitle:

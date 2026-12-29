@@ -240,6 +240,27 @@ export function readOutreachChannel(value: unknown): OutreachChannel | null {
   return value === "whatsapp" || value === "telegram" || value === "instagram" ? value : null;
 }
 
+/**
+ * Returns true strictly for WhatsApp outreach channels (the canonical `"whatsapp"` channel type
+ * shared by both Evolution API and Green API integrations). Returns false for Instagram, Telegram,
+ * Email, widget, messenger, viber, sms, empty values, and any other channel.
+ */
+export function isWhatsAppOutreachChannel(channel: unknown): boolean {
+  let raw: unknown = channel;
+  if (channel && typeof channel === "object" && !Array.isArray(channel)) {
+    const obj = channel as Record<string, unknown>;
+    raw = obj.value ?? obj.channel_type ?? obj.type ?? obj.provider;
+  }
+  if (typeof raw !== "string") return false;
+  return raw.trim().toLowerCase() === "whatsapp";
+}
+
+export function filterWhatsAppOutreachChannels<T extends OutreachChannel | { value: OutreachChannel }>(
+  channels: readonly T[],
+): T[] {
+  return channels.filter((item) => isWhatsAppOutreachChannel(item));
+}
+
 export function readOutreachStatus(value: unknown): OutreachStatus {
   return value === "active" || value === "paused" || value === "completed" ? value : "draft";
 }

@@ -28,6 +28,8 @@ import {
   OUTREACH_CHANNELS,
   OUTREACH_LANGUAGES,
   OUTREACH_MAX_ROWS,
+  filterWhatsAppOutreachChannels,
+  isWhatsAppOutreachChannel,
   type GoogleSheetsSyncConfig,
   type OutreachAgentOption,
   type OutreachCampaign,
@@ -185,32 +187,44 @@ export function OutreachSettings({
   const safeActiveIndex = Math.min(activeVariantIndex, exactVariants.length - 1);
 
   const selectedAgent = agents.find((agent) => agent.id === agentId) ?? null;
-  const activeChannelLabel = channel ? OUTREACH_CHANNELS.find((item) => item.value === channel)?.label : null;
-  const activeAccount = channel && selectedAgent ? selectedAgent.accounts[channel] : null;
+  const whatsappChannels = selectedAgent ? filterWhatsAppOutreachChannels(selectedAgent.channels) : [];
+  const whatsappInbound = selectedAgent ? filterWhatsAppOutreachChannels(selectedAgent.inbound) : [];
+  const whatsappChannelOptions = filterWhatsAppOutreachChannels(OUTREACH_CHANNELS).filter((item) =>
+    whatsappChannels.includes(item.value),
+  );
+  const effectiveChannel = channel && isWhatsAppOutreachChannel(channel) ? channel : null;
+  const hasLegacyNonWhatsAppChannel = Boolean(channel && !isWhatsAppOutreachChannel(channel));
+  const activeChannelLabel = effectiveChannel
+    ? OUTREACH_CHANNELS.find((item) => item.value === effectiveChannel)?.label
+    : null;
+  const activeAccount = effectiveChannel && selectedAgent ? selectedAgent.accounts[effectiveChannel] : null;
   const suggestedSenderLabel = activeChannelLabel
     ? activeAccount
       ? `${activeChannelLabel} (${activeAccount})`
       : activeChannelLabel
     : null;
-  const noChannels = Boolean(selectedAgent) && selectedAgent!.channels.length === 0;
+  const noChannels = Boolean(selectedAgent) && whatsappChannels.length === 0;
   const inboundOff = Boolean(
     selectedAgent &&
       !noChannels &&
-      (channel
-        ? selectedAgent.channels.includes(channel) && !selectedAgent.inbound.includes(channel)
-        : selectedAgent.channels.every((item) => !selectedAgent.inbound.includes(item))),
+      (effectiveChannel
+        ? whatsappChannels.includes(effectiveChannel) && !whatsappInbound.includes(effectiveChannel)
+        : whatsappChannels.every((item) => !whatsappInbound.includes(item))),
   );
 
   function chooseAgent(id: string) {
     const next = agents.find((agent) => agent.id === id);
-    // Канал сбрасывается, если у нового агента он не активен: 1 кампания = строго 1 канал.
+    const nextWaChannels = next ? filterWhatsAppOutreachChannels(next.channels) : [];
+    // В WhatsApp-рассылках автоматически выбирается только первый доступный WhatsApp-канал агента.
     onChangeDraft((current) => ({
       ...current,
       agent_id: id,
       channel_type:
-        next && current.channel_type && next.channels.includes(current.channel_type)
+        current.channel_type &&
+        isWhatsAppOutreachChannel(current.channel_type) &&
+        nextWaChannels.includes(current.channel_type)
           ? current.channel_type
-          : (next?.channels[0] ?? null),
+          : (nextWaChannels[0] ?? null),
     }));
   }
 
@@ -412,24 +426,31 @@ export function OutreachSettings({
               />
             </div>
 
+            {hasLegacyNonWhatsAppChannel ? (
+              <div role="alert" className="flex gap-3 rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-sm leading-6 text-amber-900">
+                <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600" aria-hidden="true" />
+                <p>{outreachDict.legacyNonWhatsAppChannelNotice}</p>
+              </div>
+            ) : null}
+
             {selectedAgent ? (
               noChannels ? (
-                <div role="alert" className="flex gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-900">
-                  <AlertTriangle className="mt-0.5 size-5 shrink-0 text-rose-600" />
+                <div role="alert" className="flex gap-3 rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-sm leading-6 text-amber-900">
+                  <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600" aria-hidden="true" />
                   <p>
-                    У этого агента нет подключённых каналов. Перейдите в раздел{" "}
+                    {outreachDict.noWhatsAppChannelPrefix}
                     <Link href={`/agents/${selectedAgent.id}`} className="font-semibold underline">
-                      «Агенты»
+                      {outreachDict.noWhatsAppChannelLink}
                     </Link>
-                    {" "}и подключите канал (например, WhatsApp), чтобы использовать его в кампании.
+                    .
                   </p>
                 </div>
               ) : (
                 <div>
                   <FieldLabel>Канал отправки</FieldLabel>
                   <div role="radiogroup" aria-label="Канал отправки" className="flex flex-wrap gap-2">
-                    {OUTREACH_CHANNELS.filter((item) => selectedAgent.channels.includes(item.value)).map((item) => {
-                      const selected = channel === item.value;
+                    {whatsappChannelOptions.map((item) => {
+                      const selected = effectiveChannel === item.value;
                       return (
                         <button
                           key={item.value}

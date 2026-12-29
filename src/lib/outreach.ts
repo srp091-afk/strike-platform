@@ -2,7 +2,7 @@ import "server-only";
 
 import { after } from "next/server";
 
-import { effectiveActiveChannels, readActiveChannels, readTelegramType, telegramChannelLabel } from "@/lib/agent-models";
+import { effectiveActiveChannels, readActiveChannels, readTelegramType } from "@/lib/agent-models";
 import { getEffectiveUserId } from "@/lib/account-context";
 import { isEvolutionInstance } from "@/lib/evolution-api";
 import {
@@ -17,6 +17,7 @@ import { nextWindowStart, normalizeSchedule, planSendDelays, queueNeedsReplan, z
 import {
   OUTREACH_MAX_ROWS,
   computeRemainingToday,
+  isWhatsAppOutreachChannel,
   readGoogleSheetsConfig,
   readOutreachChannel,
   readOutreachStatus,
@@ -189,18 +190,18 @@ export async function listAgentOptions(userIdInput?: string): Promise<OutreachAg
     };
 
     const inboundFlags = effectiveActiveChannels(normalized);
-    // Виджет сам не умеет начинать диалог, поэтому для рассылки он не предлагается.
-    // WhatsApp для исходящих достаточно подключённой сессии: автоответ на входящие — отдельный тумблер.
-    const channels = (["whatsapp", "telegram", "instagram"] as const).filter((channel) =>
-      channel === "whatsapp" ? whatsappOutboundReady(normalized) : inboundFlags[channel],
+    // В WhatsApp-рассылках разрешены и отображаются только каналы WhatsApp (Evolution API / Green API).
+    // Для исходящих достаточно подключённой сессии: автоответ на входящие — отдельный тумблер.
+    const channels = (["whatsapp", "telegram", "instagram"] as const).filter(
+      (channel) =>
+        isWhatsAppOutreachChannel(channel) &&
+        (channel === "whatsapp" ? whatsappOutboundReady(normalized) : inboundFlags[channel]),
     );
     const accounts: OutreachAgentOption["accounts"] = {};
     if (channels.includes("whatsapp") && normalized.waPhoneNumber?.trim()) {
       const phone = normalized.waPhoneNumber.trim();
       accounts.whatsapp = /^\d+$/.test(phone) ? `+${phone}` : phone;
     }
-    const telegram = telegramChannelLabel(normalized);
-    if (channels.includes("telegram") && telegram) accounts.telegram = telegram;
     const inbound = channels.filter((channel) => inboundFlags[channel]);
     return { id: String(record.id), name: String(record.name ?? ""), channels, accounts, inbound };
   });

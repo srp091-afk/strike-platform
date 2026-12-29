@@ -22,12 +22,13 @@ import {
   toCampaignSettingsPayload,
   type OutreachSettingsSnapshot,
 } from "@/lib/outreach-settings-dirty";
-import type {
-  OutreachAgentOption,
-  OutreachCampaign,
-  OutreachCounts,
-  OutreachLog,
-  OutreachStatus,
+import {
+  isWhatsAppOutreachChannel,
+  type OutreachAgentOption,
+  type OutreachCampaign,
+  type OutreachCounts,
+  type OutreachLog,
+  type OutreachStatus,
 } from "@/lib/outreach-types";
 import { jsonFetcher } from "@/lib/swr";
 
@@ -149,6 +150,10 @@ export function OutreachWorkspace({ initial, agents }: { initial: CampaignState;
   function handleSave() {
     if (isLocked || !isDirty || isSaving) return;
     const snapshotToSave = draft;
+    if (snapshotToSave.channel_type && !isWhatsAppOutreachChannel(snapshotToSave.channel_type)) {
+      toast.error(dict.leadsOutreach.onlyWhatsAppChannelAllowed);
+      return;
+    }
     if (
       snapshotToSave.message_type === "fixed" &&
       normalizeExactTextVariants(snapshotToSave.exact_text_variants).length === 0

@@ -1601,6 +1601,11 @@ export const en = {
     monitorAlreadyProcessedToast: "Contact is already being sent or processed — cannot delete",
     monitorDeleteErrorToast: "Failed to delete contact",
     monitorProcessingBadge: "Sending",
+    noWhatsAppChannelPrefix: "This agent does not have a WhatsApp channel connected. Connect WhatsApp in ",
+    noWhatsAppChannelLink: "“Agents” → “Channels”",
+    legacyNonWhatsAppChannelNotice:
+      "A non-WhatsApp channel was previously saved in this draft. Select a WhatsApp channel below before saving.",
+    onlyWhatsAppChannelAllowed: "Only WhatsApp channels are allowed in WhatsApp outreach campaigns.",
   },
   leadsMetaAds: {
     subtitle:

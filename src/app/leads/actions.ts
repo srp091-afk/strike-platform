@@ -22,6 +22,7 @@ import {
   DEFAULT_OUTREACH_LANGUAGE,
   OUTREACH_LANGUAGES,
   OUTREACH_MAX_ROWS,
+  isWhatsAppOutreachChannel,
   readGoogleSheetsConfig,
   readOutreachChannel,
   type GoogleSheetsSyncConfig,
@@ -234,12 +235,16 @@ export async function saveCampaignSettings(id: string, input: CampaignSettingsIn
   const timezone = readTimeZone(input.timezone);
   if (input.timezone.trim() && timezone !== input.timezone.trim()) return fail("Неизвестный часовой пояс.");
 
+  const rawChannel = typeof input.channel_type === "string" ? input.channel_type.trim() : "";
+  if (rawChannel && !isWhatsAppOutreachChannel(rawChannel)) {
+    return fail("В WhatsApp-рассылках доступен только канал WhatsApp.");
+  }
   const channel = readOutreachChannel(input.channel_type);
   if (input.agent_id) {
     const agent = (await listAgentOptions()).find((item) => item.id === input.agent_id);
     if (!agent) return fail("Агент не найден.");
     if (channel && !agent.channels.includes(channel)) {
-      return fail("Этот канал не подключён у выбранного агента.");
+      return fail("У выбранного агента не подключён канал WhatsApp.");
     }
   }
 
@@ -461,6 +466,9 @@ export async function controlCampaign(id: string, action: "start" | "pause" | "s
   }
 
   if (!campaign.agent_id || !campaign.channel_type) return fail("Выберите агента и канал во вкладке «Настройки».");
+  if (!isWhatsAppOutreachChannel(campaign.channel_type)) {
+    return fail("В WhatsApp-рассылках доступен только канал WhatsApp. Выберите канал WhatsApp во вкладке «Настройки».");
+  }
   if (campaign.message_type === "fixed") {
     if (normalizeExactTextVariants(campaign.exact_text_variants, campaign.fixed_message).length === 0) {
       return fail("Заполните текст сообщения во вкладке «Настройки».");
@@ -470,7 +478,7 @@ export async function controlCampaign(id: string, action: "start" | "pause" | "s
   }
   if (!campaign.contact_column) return fail("Загрузите базу и укажите колонку с номером.");
   const agent = (await listAgentOptions()).find((item) => item.id === campaign.agent_id);
-  if (!agent?.channels.includes(campaign.channel_type)) return fail("Выбранный канал не подключён у агента.");
+  if (!agent?.channels.includes(campaign.channel_type)) return fail("У выбранного агента не подключён канал WhatsApp.");
   if (!outreachQueueConfigured()) {
     return fail("Очередь фоновых задач не настроена: добавьте QSTASH_TOKEN, OUTREACH_WORKER_SECRET и OUTREACH_WORKER_URL.");
   }
