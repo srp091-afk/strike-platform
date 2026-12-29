@@ -307,6 +307,15 @@ export function CampaignDashboard({
             Обновить креативы
           </Button>
           <Button
+            asChild
+            variant="outline"
+            className="border-white/20 bg-transparent text-white hover:bg-white/5 hover:text-white"
+          >
+            <Link href={`/leads/meta-ads?projectId=${encodeURIComponent(projectId)}`}>
+              Запустить в Meta Ads →
+            </Link>
+          </Button>
+          <Button
             type="button"
             variant="outline"
             className="border-white/20 bg-transparent text-white hover:bg-white/5 hover:text-white"

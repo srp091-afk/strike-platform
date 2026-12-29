@@ -1,11 +1,22 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, Sparkles, Target } from "lucide-react";
-import { useEffect } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
+  Settings2,
+  ShieldAlert,
+  Sparkles,
+  Target,
+} from "lucide-react";
+import { useEffect, useState } from "react";
 import useSWR from "swr";
 
 import { LeadsHubShell } from "@/components/leads/leads-hub-shell";
+import { MetaAdsCampaignWizard } from "@/components/leads/meta-ads/meta-ads-campaign-wizard";
+import { MetaAdsCampaignsList } from "@/components/leads/meta-ads/meta-ads-campaigns-list";
 import { MetaAdsSetupCard } from "@/components/leads/meta-ads/meta-ads-setup-card";
+import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { useI18n } from "@/lib/i18n/locale-provider";
 import type { MetaAdsConnectionSummary } from "@/lib/meta/ads-utils";
@@ -21,6 +32,10 @@ export function MetaAdsHubClient() {
   const { dict } = useI18n();
   const ready = useClientReady();
 
+  const [setupExpanded, setSetupExpanded] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [initialProjectId, setInitialProjectId] = useState<string | null>(null);
+
   const { data, isLoading, mutate } = useSWR<ConnectionApiResponse>(
     "/api/leads/meta-ads/connection",
     jsonFetcher,
@@ -32,7 +47,15 @@ export function MetaAdsHubClient() {
     const params = new URLSearchParams(window.location.search);
     const connectedFlag = params.get("connected");
     const errorCode = params.get("error");
-    if (!connectedFlag && !errorCode) return;
+    const projectIdParam = params.get("projectId");
+    const hasHashArtifact = window.location.hash === "#_=_";
+
+    if (projectIdParam) {
+      queueMicrotask(() => {
+        setInitialProjectId(projectIdParam);
+        setWizardOpen(true);
+      });
+    }
 
     if (connectedFlag === "1") {
       toast.success(dict.leadsMetaAds.connectedToast);
@@ -53,15 +76,27 @@ export function MetaAdsHubClient() {
       toast.error(msg);
     }
 
-    const url = new URL(window.location.href);
-    url.searchParams.delete("connected");
-    url.searchParams.delete("error");
-    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    if (connectedFlag || errorCode || projectIdParam || hasHashArtifact) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("connected");
+      url.searchParams.delete("error");
+      url.searchParams.delete("projectId");
+      if (url.hash === "#_=_") url.hash = "";
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    }
   }, [dict.leadsMetaAds, mutate]);
 
   const migrationRequired = Boolean(data?.migrationRequired);
   const oauthConfigured = data?.oauthConfigured ?? true;
   const connection = data?.connection;
+
+  const isSetupReady = Boolean(
+    connection?.connected &&
+      connection.selectedAdAccountId &&
+      connection.adAccountReadiness === "ready" &&
+      connection.selectedPageId &&
+      connection.leadgenTosAccepted,
+  );
 
   return (
     <LeadsHubShell activeModule="meta-ads" subtitle={dict.leadsMetaAds.subtitle}>
@@ -92,22 +127,80 @@ export function MetaAdsHubClient() {
             {dict.leadsMetaAds.loadingAssets}
           </div>
         ) : connection?.connected ? (
-          <MetaAdsSetupCard
-            connection={connection}
-            oauthConfigured={oauthConfigured}
-            onChanged={(updated) => {
-              void mutate(
-                (prev) =>
-                  prev
-                    ? { ...prev, connection: updated }
-                    : { migrationRequired: false, oauthConfigured, connection: updated },
-                { revalidate: false },
-              );
-            }}
-            onDisconnected={() => {
-              void mutate();
-            }}
-          />
+          <>
+            {isSetupReady && !setupExpanded ? (
+              <section className="flex flex-col gap-3 rounded-2xl border border-gray-200 bg-[#ffffff] px-5 py-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px]">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
+                    <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+                    {dict.leadsMetaAds.readySummaryLabel}
+                  </span>
+                  <span className="text-gray-300">·</span>
+                  <span className="font-medium text-gray-900">
+                    {connection.selectedAdAccountName} ({connection.selectedCurrency})
+                  </span>
+                  <span className="text-gray-300">·</span>
+                  <span className="text-gray-700">{connection.selectedPageName}</span>
+                  {connection.selectedIgUsername ? (
+                    <>
+                      <span className="text-gray-300">·</span>
+                      <span className="text-gray-600">@{connection.selectedIgUsername}</span>
+                    </>
+                  ) : null}
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setSetupExpanded(true)}
+                  className="h-8 shrink-0 rounded-xl border-gray-200 bg-[#ffffff] px-3 text-xs font-medium text-gray-700 hover:bg-neutral-50"
+                >
+                  <Settings2 className="mr-1.5 size-3.5" aria-hidden="true" />
+                  {dict.leadsMetaAds.editSetupButton}
+                </Button>
+              </section>
+            ) : (
+              <MetaAdsSetupCard
+                connection={connection}
+                oauthConfigured={oauthConfigured}
+                onCollapse={isSetupReady ? () => setSetupExpanded(false) : undefined}
+                onChanged={(updated) => {
+                  void mutate(
+                    (prev) =>
+                      prev
+                        ? { ...prev, connection: updated }
+                        : { migrationRequired: false, oauthConfigured, connection: updated },
+                    { revalidate: false },
+                  );
+                }}
+                onDisconnected={() => {
+                  setSetupExpanded(false);
+                  setWizardOpen(false);
+                  void mutate();
+                }}
+              />
+            )}
+
+            {wizardOpen && isSetupReady ? (
+              <MetaAdsCampaignWizard
+                connection={connection}
+                initialProjectId={initialProjectId}
+                onClose={() => {
+                  setWizardOpen(false);
+                  setInitialProjectId(null);
+                }}
+                onCompleted={() => {
+                  setWizardOpen(false);
+                  setInitialProjectId(null);
+                }}
+              />
+            ) : (
+              <MetaAdsCampaignsList
+                connection={connection}
+                isReady={isSetupReady}
+                onNewCampaign={() => setWizardOpen(true)}
+              />
+            )}
+          </>
         ) : (
           <section className="rounded-2xl border border-gray-200 bg-[#ffffff] p-6 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-8">
             <div className="flex items-start gap-3.5">

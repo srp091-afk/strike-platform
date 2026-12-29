@@ -4,14 +4,13 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  ChevronUp,
   Circle,
   Loader2,
   RefreshCw,
   ShieldAlert,
-  Sparkles,
   Unlink,
 } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -42,11 +41,13 @@ export function MetaAdsSetupCard({
   oauthConfigured,
   onChanged,
   onDisconnected,
+  onCollapse,
 }: {
   connection: MetaAdsConnectionSummary;
   oauthConfigured: boolean;
   onChanged: (updated: MetaAdsConnectionSummary) => void;
   onDisconnected: () => void;
+  onCollapse?: () => void;
 }) {
   const { dict, locale } = useI18n();
 
@@ -309,6 +310,17 @@ export function MetaAdsSetupCard({
             )}
             {dict.leadsMetaAds.disconnectButton}
           </Button>
+          {onCollapse ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onCollapse}
+              className="h-9 rounded-xl border-gray-200 bg-[#ffffff] px-3 text-xs font-medium text-gray-700 hover:bg-neutral-50"
+            >
+              <ChevronUp className="mr-1 size-3.5" />
+              {dict.leadsMetaAds.collapseSetupButton}
+            </Button>
+          ) : null}
         </div>
       </section>
 
@@ -545,51 +557,26 @@ export function MetaAdsSetupCard({
         )}
       </section>
 
-      {/* Readiness checklist + Campaigns card */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <section className="rounded-2xl border border-gray-200 bg-[#ffffff] p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-          <h3 className="font-sans text-[15px] font-semibold text-gray-900">
-            {dict.leadsMetaAds.checklistTitle}
-          </h3>
-          <ul className="mt-4 space-y-2.5">
-            {checklist.map((item) => (
-              <li key={item.label} className="flex items-center gap-2.5 text-[13.5px]">
-                {item.ok ? (
-                  <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
-                ) : (
-                  <Circle className="size-4 shrink-0 text-gray-300" aria-hidden="true" />
-                )}
-                <span className={item.ok ? "font-medium text-gray-900" : "text-gray-500"}>
-                  {item.label}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <section className="flex flex-col justify-between rounded-2xl border border-gray-200 bg-[#ffffff] p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-          <div>
-            <div className="flex items-center gap-2">
-              <Sparkles className="size-4 text-gray-500" aria-hidden="true" />
-              <h3 className="font-sans text-[15px] font-semibold text-gray-900">
-                {dict.leadsMetaAds.campaignsTitle}
-              </h3>
-            </div>
-            <p className="mt-2 text-[13px] leading-5 text-gray-500">
-              {dict.leadsMetaAds.campaignsDesc}
-            </p>
-          </div>
-          <div className="mt-4">
-            <Link
-              href="/ads"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-gray-200 bg-[#ffffff] px-3.5 text-[13px] font-medium text-gray-900 transition-colors hover:border-gray-300 hover:bg-neutral-50"
-            >
-              <span>{dict.leadsMetaAds.goToAdsCta}</span>
-              <ArrowUpRight className="size-3.5 text-gray-500" aria-hidden="true" />
-            </Link>
-          </div>
-        </section>
-      </div>
+      {/* Readiness checklist */}
+      <section className="rounded-2xl border border-gray-200 bg-[#ffffff] p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+        <h3 className="font-sans text-[15px] font-semibold text-gray-900">
+          {dict.leadsMetaAds.checklistTitle}
+        </h3>
+        <ul className="mt-4 grid gap-2.5 sm:grid-cols-2">
+          {checklist.map((item) => (
+            <li key={item.label} className="flex items-center gap-2.5 text-[13.5px]">
+              {item.ok ? (
+                <CheckCircle2 className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+              ) : (
+                <Circle className="size-4 shrink-0 text-gray-300" aria-hidden="true" />
+              )}
+              <span className={item.ok ? "font-medium text-gray-900" : "text-gray-500"}>
+                {item.label}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
     </div>
   );
 }

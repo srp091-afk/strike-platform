@@ -1,14 +1,22 @@
 import "server-only";
 
+import { isIP } from "node:net";
+
 import {
   evaluateAdAccountReadiness,
+  isEuLocation,
   normalizeAdAccountId,
+  parseCampaignInsights,
   type MetaAdAccountItem,
+  type MetaCampaignMetrics,
+  type MetaGeoLocation,
+  type MetaSpecialAdCategory,
 } from "@/lib/meta/ads-utils";
 import { redactMetaError } from "@/lib/meta/capi";
 
 export const META_ADS_GRAPH_BASE = "https://graph.facebook.com/v21.0";
-const REQUEST_TIMEOUT_MS = 10_000;
+const REQUEST_TIMEOUT_MS = 15_000;
+const MAX_UPLOAD_IMAGE_BYTES = 15 * 1024 * 1024;
 
 export type MetaAdsAppConfig = {
   appId: string;
@@ -64,6 +72,7 @@ async function graphFetchJson<T>(
     accessToken?: string;
     method?: "GET" | "POST";
     body?: URLSearchParams;
+    jsonBody?: Record<string, unknown>;
   } = {},
 ): Promise<T> {
   const url = pathOrUrl.startsWith("https://") ? pathOrUrl : `${META_ADS_GRAPH_BASE}${pathOrUrl}`;
@@ -73,8 +82,13 @@ async function graphFetchJson<T>(
   if (options.accessToken) {
     headers.Authorization = `Bearer ${options.accessToken}`;
   }
-  if (options.body) {
+  let body: BodyInit | undefined;
+  if (options.jsonBody !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(options.jsonBody);
+  } else if (options.body) {
     headers["Content-Type"] = "application/x-www-form-urlencoded";
+    body = options.body;
   }
 
   let response: Response;
@@ -82,7 +96,7 @@ async function graphFetchJson<T>(
     response = await fetch(url, {
       method: options.method ?? "GET",
       headers,
-      body: options.body,
+      body,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       cache: "no-store",
     });
@@ -91,17 +105,21 @@ async function graphFetchJson<T>(
   }
 
   const rawText = await response.text().catch(() => "");
-  let parsed: (T & { error?: { message?: string; code?: number; type?: string } }) | null = null;
+  let parsed: (T & { error?: { message?: string; error_user_msg?: string; code?: number; type?: string } }) | null = null;
   if (rawText) {
     try {
-      parsed = JSON.parse(rawText) as T & { error?: { message?: string; code?: number; type?: string } };
+      parsed = JSON.parse(rawText) as T & {
+        error?: { message?: string; error_user_msg?: string; code?: number; type?: string };
+      };
     } catch {
       parsed = null;
     }
   }
 
   if (!response.ok || !parsed || parsed.error) {
-    const errMsg = parsed?.error?.message ?? `Meta Graph API HTTP ${response.status}`;
+    const userMsg = parsed?.error?.error_user_msg;
+    const baseMsg = parsed?.error?.message ?? `Meta Graph API HTTP ${response.status}`;
+    const errMsg = userMsg && userMsg !== baseMsg ? `${userMsg} (${baseMsg})` : baseMsg;
     throw new Error(redactMetaError(errMsg, options.accessToken));
   }
 
@@ -289,4 +307,389 @@ export async function fetchAdAccountPixels(
     console.warn("[meta-ads] fetchAdAccountPixels failed", redactMetaError(err, userAccessToken));
     return [];
   }
+}
+
+// ---------------------------------------------------------------------------
+// Stage 1B: Geo search, Lead Forms, Ad Images, Campaigns, AdSets, Ads, Metrics
+// ---------------------------------------------------------------------------
+
+function isBlockedImageHost(rawHost: string): boolean {
+  let host = rawHost.trim().toLowerCase();
+  if (!host) return true;
+  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true;
+  const ipVer = isIP(host);
+  if (ipVer === 4) {
+    const [a, b] = host.split(".").map((n) => Number.parseInt(n, 10));
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b !== undefined && b >= 64 && b <= 127) return true;
+  } else if (ipVer === 6) {
+    if (host === "::1" || host === "::" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function searchMetaGeoLocations(
+  userAccessToken: string,
+  query: string,
+): Promise<MetaGeoLocation[]> {
+  const q = query.trim();
+  if (q.length < 2) return [];
+  const params = new URLSearchParams({
+    type: "adgeolocation",
+    location_types: JSON.stringify(["country", "region", "city"]),
+    q,
+    limit: "15",
+  });
+  const res = await graphFetchJson<{
+    data?: Array<{
+      key?: string;
+      name?: string;
+      type?: string;
+      country_code?: string;
+      country_name?: string;
+      region?: string;
+    }>;
+  }>(`/search?${params.toString()}`, { accessToken: userAccessToken });
+
+  const out: MetaGeoLocation[] = [];
+  for (const raw of res.data ?? []) {
+    const key = typeof raw.key === "string" ? raw.key.trim() : "";
+    const name = typeof raw.name === "string" ? raw.name.trim() : "";
+    const type = raw.type === "country" || raw.type === "region" || raw.type === "city" ? raw.type : null;
+    if (!key || !name || !type) continue;
+    out.push({
+      key,
+      name,
+      type,
+      ...(typeof raw.country_code === "string" ? { country_code: raw.country_code.trim().toUpperCase() } : {}),
+      ...(typeof raw.country_name === "string" ? { country_name: raw.country_name.trim() } : {}),
+      ...(typeof raw.region === "string" ? { region: raw.region.trim() } : {}),
+      ...(type === "city" ? { radius: 25 } : {}),
+    });
+  }
+  return out;
+}
+
+export async function createMetaLeadForm(
+  pageAccessToken: string,
+  pageId: string,
+  payload: Record<string, unknown>,
+): Promise<{ id: string }> {
+  const res = await graphFetchJson<{ id?: string }>(`/${encodeURIComponent(pageId.trim())}/leadgen_forms`, {
+    accessToken: pageAccessToken,
+    method: "POST",
+    jsonBody: payload,
+  });
+  if (!res.id) throw new Error("Meta did not return a lead form ID.");
+  return { id: res.id };
+}
+
+export async function uploadMetaAdImageFromUrl(
+  userAccessToken: string,
+  adAccountId: string,
+  imageUrl: string,
+  filename: string,
+): Promise<{ hash: string; url: string | null }> {
+  const normalizedId = normalizeAdAccountId(adAccountId);
+  if (!normalizedId) throw new Error("Invalid ad account ID.");
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(imageUrl.trim());
+  } catch {
+    throw new Error("Invalid rendered image URL.");
+  }
+  if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+    throw new Error("Unsupported image URL protocol.");
+  }
+  if (isBlockedImageHost(parsedUrl.hostname)) {
+    throw new Error("Image URL host is not allowed.");
+  }
+
+  const downloadRes = await fetch(parsedUrl.toString(), {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    headers: { Accept: "image/*" },
+  });
+  if (!downloadRes.ok) {
+    throw new Error(`Failed to download creative PNG: HTTP ${downloadRes.status}`);
+  }
+  const contentLen = Number.parseInt(downloadRes.headers.get("content-length") ?? "0", 10);
+  if (Number.isFinite(contentLen) && contentLen > MAX_UPLOAD_IMAGE_BYTES) {
+    throw new Error("Creative image exceeds 15 MB limit.");
+  }
+  const buffer = Buffer.from(await downloadRes.arrayBuffer());
+  if (buffer.length === 0 || buffer.length > MAX_UPLOAD_IMAGE_BYTES) {
+    throw new Error("Creative image buffer is empty or too large.");
+  }
+
+  const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 64) || "creative.png";
+  const body = new URLSearchParams({
+    bytes: buffer.toString("base64"),
+    name: safeName,
+  });
+  const res = await graphFetchJson<{
+    images?: Record<string, { hash?: string; url?: string }>;
+  }>(`/act_${normalizedId}/adimages`, {
+    accessToken: userAccessToken,
+    method: "POST",
+    body,
+  });
+
+  const first = Object.values(res.images ?? {})[0];
+  if (!first?.hash) {
+    throw new Error("Meta did not return an image hash.");
+  }
+  return { hash: first.hash, url: typeof first.url === "string" ? first.url : null };
+}
+
+export async function createMetaCampaign(
+  userAccessToken: string,
+  adAccountId: string,
+  params: {
+    name: string;
+    specialAdCategory?: MetaSpecialAdCategory;
+  },
+): Promise<{ id: string }> {
+  const normalizedId = normalizeAdAccountId(adAccountId);
+  const specialCategories =
+    params.specialAdCategory && params.specialAdCategory !== "NONE"
+      ? [params.specialAdCategory]
+      : [];
+
+  const res = await graphFetchJson<{ id?: string }>(`/act_${normalizedId}/campaigns`, {
+    accessToken: userAccessToken,
+    method: "POST",
+    jsonBody: {
+      name: params.name.trim().slice(0, 120),
+      objective: "OUTCOME_LEADS",
+      status: "PAUSED",
+      special_ad_categories: specialCategories,
+      is_adset_budget_sharing_enabled: false,
+    },
+  });
+  if (!res.id) throw new Error("Meta did not return a campaign ID.");
+  return { id: res.id };
+}
+
+export async function createMetaAdSet(
+  userAccessToken: string,
+  adAccountId: string,
+  params: {
+    campaignId: string;
+    name: string;
+    dailyBudgetMinor: number;
+    targeting: Record<string, unknown>;
+    locations: readonly MetaGeoLocation[];
+    destinationType: "lead_form" | "website";
+    pageId: string;
+    pixelId?: string | null;
+    dsaBeneficiary?: string | null;
+    dsaPayor?: string | null;
+  },
+): Promise<{ id: string }> {
+  const normalizedId = normalizeAdAccountId(adAccountId);
+  const payload: Record<string, unknown> = {
+    name: params.name.trim().slice(0, 120),
+    campaign_id: params.campaignId,
+    status: "PAUSED",
+    billing_event: "IMPRESSIONS",
+    bid_strategy: "LOWEST_COST_WITHOUT_CAP",
+    daily_budget: String(Math.max(100, Math.round(params.dailyBudgetMinor))),
+    targeting: params.targeting,
+  };
+
+  if (params.destinationType === "lead_form") {
+    payload.optimization_goal = "LEAD_GENERATION";
+    payload.destination_type = "ON_AD";
+    payload.promoted_object = { page_id: params.pageId };
+  } else if (params.pixelId?.trim()) {
+    payload.optimization_goal = "OFFSITE_CONVERSIONS";
+    payload.destination_type = "WEBSITE";
+    payload.promoted_object = {
+      pixel_id: params.pixelId.trim(),
+      custom_event_type: "LEAD",
+    };
+  } else {
+    payload.optimization_goal = "LANDING_PAGE_VIEWS";
+    payload.destination_type = "WEBSITE";
+  }
+
+  if (isEuLocation(params.locations)) {
+    const beneficiary = (params.dsaBeneficiary ?? "").trim();
+    const payor = (params.dsaPayor ?? beneficiary).trim();
+    if (beneficiary) payload.dsa_beneficiary = beneficiary;
+    if (payor) payload.dsa_payor = payor;
+  }
+
+  const res = await graphFetchJson<{ id?: string }>(`/act_${normalizedId}/adsets`, {
+    accessToken: userAccessToken,
+    method: "POST",
+    jsonBody: payload,
+  });
+  if (!res.id) throw new Error("Meta did not return an ad set ID.");
+  return { id: res.id };
+}
+
+export async function createMetaAdCreative(
+  userAccessToken: string,
+  adAccountId: string,
+  params: {
+    name: string;
+    pageId: string;
+    instagramUserId?: string | null;
+    imageHash: string;
+    primaryText: string;
+    headline: string;
+    description?: string | null;
+    ctaType: string;
+    destinationType: "lead_form" | "website";
+    leadFormId?: string | null;
+    destinationUrl?: string | null;
+  },
+): Promise<{ id: string }> {
+  const normalizedId = normalizeAdAccountId(adAccountId);
+  const linkData: Record<string, unknown> = {
+    image_hash: params.imageHash,
+    message: params.primaryText.trim(),
+    name: params.headline.trim(),
+    ...(params.description?.trim() ? { description: params.description.trim() } : {}),
+  };
+
+  if (params.destinationType === "lead_form") {
+    linkData.link = "https://fb.me/";
+    linkData.call_to_action = {
+      type: params.ctaType || "LEARN_MORE",
+      value: { lead_gen_form_id: params.leadFormId },
+    };
+  } else {
+    const url = (params.destinationUrl ?? "").trim();
+    linkData.link = url;
+    linkData.call_to_action = {
+      type: params.ctaType || "LEARN_MORE",
+      value: { link: url },
+    };
+  }
+
+  const buildBody = (withIg: boolean) => ({
+    name: params.name.trim().slice(0, 120),
+    object_story_spec: {
+      page_id: params.pageId,
+      ...(withIg && params.instagramUserId?.trim()
+        ? { instagram_user_id: params.instagramUserId.trim() }
+        : {}),
+      link_data: linkData,
+    },
+  });
+
+  try {
+    const res = await graphFetchJson<{ id?: string }>(`/act_${normalizedId}/adcreatives`, {
+      accessToken: userAccessToken,
+      method: "POST",
+      jsonBody: buildBody(Boolean(params.instagramUserId?.trim())),
+    });
+    if (!res.id) throw new Error("Meta did not return an ad creative ID.");
+    return { id: res.id };
+  } catch (err) {
+    if (params.instagramUserId?.trim() && /instagram/i.test(err instanceof Error ? err.message : String(err))) {
+      const retry = await graphFetchJson<{ id?: string }>(`/act_${normalizedId}/adcreatives`, {
+        accessToken: userAccessToken,
+        method: "POST",
+        jsonBody: buildBody(false),
+      });
+      if (!retry.id) throw new Error("Meta did not return an ad creative ID.");
+      return { id: retry.id };
+    }
+    throw err;
+  }
+}
+
+export async function createMetaAd(
+  userAccessToken: string,
+  adAccountId: string,
+  params: {
+    name: string;
+    adSetId: string;
+    creativeId: string;
+  },
+): Promise<{ id: string }> {
+  const normalizedId = normalizeAdAccountId(adAccountId);
+  const res = await graphFetchJson<{ id?: string }>(`/act_${normalizedId}/ads`, {
+    accessToken: userAccessToken,
+    method: "POST",
+    jsonBody: {
+      name: params.name.trim().slice(0, 120),
+      adset_id: params.adSetId,
+      creative: { creative_id: params.creativeId },
+      status: "PAUSED",
+    },
+  });
+  if (!res.id) throw new Error("Meta did not return an ad ID.");
+  return { id: res.id };
+}
+
+export async function updateMetaEntityStatus(
+  userAccessToken: string,
+  entityId: string,
+  status: "ACTIVE" | "PAUSED",
+): Promise<void> {
+  await graphFetchJson<{ success?: boolean }>(`/${encodeURIComponent(entityId.trim())}`, {
+    accessToken: userAccessToken,
+    method: "POST",
+    body: new URLSearchParams({ status }),
+  });
+}
+
+export async function updateMetaAdSetBudget(
+  userAccessToken: string,
+  adSetId: string,
+  dailyBudgetMinor: number,
+): Promise<void> {
+  await graphFetchJson<{ success?: boolean }>(`/${encodeURIComponent(adSetId.trim())}`, {
+    accessToken: userAccessToken,
+    method: "POST",
+    body: new URLSearchParams({ daily_budget: String(Math.max(100, Math.round(dailyBudgetMinor))) }),
+  });
+}
+
+export async function fetchMetaCampaignsSnapshot(
+  userAccessToken: string,
+  metaCampaignIds: readonly string[],
+): Promise<Map<string, { effectiveStatus: string | null; status: string | null; metrics: MetaCampaignMetrics }>> {
+  const out = new Map<string, { effectiveStatus: string | null; status: string | null; metrics: MetaCampaignMetrics }>();
+  const uniqueIds = [...new Set(metaCampaignIds.map((id) => id.trim()).filter(Boolean))];
+  if (uniqueIds.length === 0) return out;
+
+  const fields = "status,effective_status,insights.date_preset(last_30d){spend,impressions,clicks,actions}";
+  let cursor = 0;
+  async function worker() {
+    while (cursor < uniqueIds.length) {
+      const idx = cursor;
+      cursor += 1;
+      const cid = uniqueIds[idx]!;
+      try {
+        const res = await graphFetchJson<{
+          status?: string;
+          effective_status?: string;
+          insights?: unknown;
+        }>(`/${encodeURIComponent(cid)}?${new URLSearchParams({ fields })}`, {
+          accessToken: userAccessToken,
+        });
+        out.set(cid, {
+          status: typeof res.status === "string" ? res.status : null,
+          effectiveStatus: typeof res.effective_status === "string" ? res.effective_status : null,
+          metrics: parseCampaignInsights(res.insights),
+        });
+      } catch (err) {
+        console.warn("[meta-ads] snapshot failed for", cid, redactMetaError(err, userAccessToken));
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, uniqueIds.length) }, () => worker()));
+  return out;
 }

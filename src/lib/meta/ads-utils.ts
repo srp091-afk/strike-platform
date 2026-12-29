@@ -359,3 +359,461 @@ export function isMissingRenderedImageColumnError(
   if (code === "42703" && /rendered_image_url/i.test(message)) return true;
   return /\brendered_image_url\b/i.test(message) && /(does not exist|schema cache|could not find|42703)/i.test(message);
 }
+
+// ---------------------------------------------------------------------------
+// Stage 1B: Campaigns, targeting, currency, UTM, lead forms & insights helpers
+// ---------------------------------------------------------------------------
+
+export type MetaAdDestinationType = "lead_form" | "website";
+export type MetaAdCampaignStatus = "draft" | "publishing" | "paused_ready" | "active" | "error";
+export type MetaSpecialAdCategory = "NONE" | "HOUSING" | "CREDIT" | "EMPLOYMENT";
+
+export type MetaGeoLocation = {
+  key: string;
+  name: string;
+  type: "country" | "region" | "city";
+  country_code?: string;
+  country_name?: string;
+  region?: string;
+  radius?: number;
+};
+
+export type MetaLeadFormQuestionConfig = {
+  label: string;
+  options?: string[];
+};
+
+export type MetaLeadFormConfig = {
+  headline?: string;
+  introBullets?: string[];
+  questions?: MetaLeadFormQuestionConfig[];
+  thankYouTitle?: string;
+  thankYouBody?: string;
+  thankYouButtonText?: string;
+  followUpActionUrl?: string;
+};
+
+export type MetaAdCopyConfig = {
+  primaryText: string;
+  headline: string;
+  description?: string;
+  ctaType: string;
+};
+
+export type MetaTargetingConfig = {
+  locations: MetaGeoLocation[];
+  ageMin?: number;
+  ageMax?: number;
+  gender?: "all" | "male" | "female";
+  specialAdCategory?: MetaSpecialAdCategory;
+  dsaBeneficiary?: string;
+  dsaPayor?: string;
+};
+
+export type MetaCampaignMetrics = {
+  spend: number;
+  leads: number;
+  cpl: number | null;
+  impressions: number;
+  clicks: number;
+  syncedAt: string | null;
+};
+
+export type MetaAdCampaignRecord = {
+  id: string;
+  adProjectId: string | null;
+  name: string;
+  destinationType: MetaAdDestinationType;
+  destinationUrl: string | null;
+  pixelId: string | null;
+  privacyPolicyUrl: string | null;
+  leadFormConfig: MetaLeadFormConfig;
+  adCopyConfig: MetaAdCopyConfig;
+  targetingConfig: MetaTargetingConfig;
+  dailyBudgetMinor: number;
+  currency: string;
+  creativeIds: string[];
+  status: MetaAdCampaignStatus;
+  lastError: string | null;
+  metaCampaignId: string | null;
+  metaAdsetId: string | null;
+  metaFormId: string | null;
+  metaImageHashes: Record<string, string>;
+  metaAdIds: string[];
+  metaEffectiveStatus: string | null;
+  metricsCache: MetaCampaignMetrics;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export const EU_COUNTRY_CODES = new Set<string>([
+  "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR",
+  "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK",
+  "SI", "ES", "SE",
+]);
+
+export const ZERO_DECIMAL_CURRENCIES = new Set<string>([
+  "BIF", "CLP", "DJF", "GNF", "HUF", "ISK", "JPY", "KMF", "KRW", "PYG",
+  "RWF", "TWD", "UGX", "VND", "VUV", "XAF", "XOF", "XPF",
+]);
+
+export function isEuLocation(locations: readonly MetaGeoLocation[]): boolean {
+  for (const loc of locations) {
+    const code = (loc.type === "country" ? loc.key : loc.country_code ?? "")
+      .trim()
+      .toUpperCase();
+    if (code && EU_COUNTRY_CODES.has(code)) return true;
+  }
+  return false;
+}
+
+export function isZeroDecimalCurrency(currency: string | null | undefined): boolean {
+  const code = (currency ?? "").trim().toUpperCase();
+  return ZERO_DECIMAL_CURRENCIES.has(code);
+}
+
+export function toMinorCurrencyUnits(amountMajor: number, currency: string): number {
+  const safe = Number.isFinite(amountMajor) && amountMajor > 0 ? amountMajor : 0;
+  return isZeroDecimalCurrency(currency) ? Math.round(safe) : Math.round(safe * 100);
+}
+
+export function fromMinorCurrencyUnits(amountMinor: number, currency: string): number {
+  const safe = Number.isFinite(amountMinor) ? amountMinor : 0;
+  return isZeroDecimalCurrency(currency) ? Math.round(safe) : Math.round(safe) / 100;
+}
+
+export function formatMinorCurrency(
+  amountMinor: number,
+  currency: string,
+  locale = "en-US",
+): string {
+  const code = (currency || "EUR").trim().toUpperCase();
+  const value = fromMinorCurrencyUnits(amountMinor, code);
+  const zero = isZeroDecimalCurrency(code);
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: code,
+      minimumFractionDigits: zero ? 0 : value % 1 === 0 ? 0 : 2,
+      maximumFractionDigits: zero ? 0 : 2,
+    }).format(value);
+  } catch {
+    return `${zero ? Math.round(value) : value.toFixed(2)} ${code}`;
+  }
+}
+
+export function buildUtmDestinationUrl(baseUrl: string, campaignName: string): string {
+  const trimmed = baseUrl.trim();
+  const slug = campaignName
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\p{L}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64) || "strike-meta";
+
+  try {
+    const parsed = new URL(trimmed);
+    parsed.searchParams.set("utm_source", "meta");
+    parsed.searchParams.set("utm_medium", "paid");
+    parsed.searchParams.set("utm_campaign", slug);
+    return parsed.toString();
+  } catch {
+    return trimmed;
+  }
+}
+
+export function buildLeadgenFormPayload(input: {
+  name: string;
+  privacyPolicyUrl: string;
+  followUpActionUrl?: string | null;
+  leadFormConfig?: MetaLeadFormConfig | null;
+}): Record<string, unknown> {
+  const cfg = input.leadFormConfig ?? {};
+  const privacyUrl = input.privacyPolicyUrl.trim();
+  const followUpUrl = (
+    input.followUpActionUrl?.trim() ||
+    cfg.followUpActionUrl?.trim() ||
+    privacyUrl
+  );
+
+  // Meta Graph API v21.0 requires PHONE (NOT PHONE_NUMBER) for leadgen_forms questions.
+  const questions: Array<Record<string, unknown>> = [
+    { type: "FULL_NAME" },
+    { type: "EMAIL" },
+    { type: "PHONE" },
+  ];
+
+  const customQuestions = (cfg.questions ?? []).slice(0, 3);
+  customQuestions.forEach((q, idx) => {
+    const label = (q.label ?? "").trim();
+    if (!label) return;
+    const validOptions = (q.options ?? [])
+      .map((opt) => opt.trim())
+      .filter(Boolean)
+      .slice(0, 6);
+    if (validOptions.length >= 2) {
+      questions.push({
+        type: "CUSTOM",
+        key: `q_${idx + 1}`,
+        label: label.slice(0, 200),
+        options: validOptions.map((value, optIdx) => ({
+          value: value.slice(0, 100),
+          key: `opt_${idx + 1}_${optIdx + 1}`,
+        })),
+      });
+    } else {
+      questions.push({
+        type: "CUSTOM",
+        key: `q_${idx + 1}`,
+        label: label.slice(0, 200),
+      });
+    }
+  });
+
+  const payload: Record<string, unknown> = {
+    name: input.name.trim().slice(0, 120) || "STRIKE Lead Form",
+    questions,
+    privacy_policy: {
+      url: privacyUrl,
+      link_text: "Privacy Policy",
+    },
+    follow_up_action_url: followUpUrl,
+  };
+
+  const headline = (cfg.headline ?? "").trim();
+  const bullets = (cfg.introBullets ?? []).map((b) => b.trim()).filter(Boolean).slice(0, 4);
+  if (headline || bullets.length > 0) {
+    payload.context_card = {
+      title: (headline || input.name).slice(0, 60),
+      style: bullets.length > 0 ? "LIST_STYLE" : "PARAGRAPH_STYLE",
+      ...(bullets.length > 0 ? { content: bullets } : { content: [headline.slice(0, 120)] }),
+    };
+  }
+
+  const tyTitle = (cfg.thankYouTitle ?? "").trim();
+  const tyBody = (cfg.thankYouBody ?? "").trim();
+  if (tyTitle || tyBody) {
+    payload.thank_you_page = {
+      title: (tyTitle || "Thank you!").slice(0, 60),
+      body: (tyBody || "We will contact you shortly.").slice(0, 300),
+      button_text: (cfg.thankYouButtonText ?? "").trim().slice(0, 40) || "Visit website",
+      button_type: "VIEW_WEBSITE",
+      website_url: followUpUrl,
+    };
+  }
+
+  return payload;
+}
+
+export function buildMetaTargetingSpec(
+  targetingConfig: MetaTargetingConfig,
+): Record<string, unknown> {
+  const category = targetingConfig.specialAdCategory ?? "NONE";
+  const hasSpecialCategory = category === "HOUSING" || category === "CREDIT" || category === "EMPLOYMENT";
+
+  const countries: string[] = [];
+  const regions: Array<{ key: string }> = [];
+  const cities: Array<{ key: string; radius: number; distance_unit: "kilometer" }> = [];
+
+  for (const loc of targetingConfig.locations ?? []) {
+    const key = loc.key?.trim();
+    if (!key) continue;
+    if (loc.type === "country") {
+      countries.push(key.toUpperCase());
+    } else if (loc.type === "region") {
+      regions.push({ key });
+    } else if (loc.type === "city") {
+      const requestedRadius = typeof loc.radius === "number" && Number.isFinite(loc.radius) ? loc.radius : 25;
+      const radius = hasSpecialCategory
+        ? Math.max(25, Math.min(80, Math.round(requestedRadius)))
+        : Math.max(17, Math.min(80, Math.round(requestedRadius)));
+      cities.push({ key, radius, distance_unit: "kilometer" });
+    }
+  }
+
+  const geoLocations: Record<string, unknown> = {};
+  if (countries.length > 0) geoLocations.countries = [...new Set(countries)];
+  if (regions.length > 0) geoLocations.regions = regions;
+  if (cities.length > 0) geoLocations.cities = cities;
+  if (Object.keys(geoLocations).length === 0) {
+    geoLocations.countries = ["SK"];
+  }
+
+  if (hasSpecialCategory) {
+    return {
+      geo_locations: geoLocations,
+      age_min: 18,
+      age_max: 65,
+    };
+  }
+
+  const rawMin = typeof targetingConfig.ageMin === "number" && Number.isFinite(targetingConfig.ageMin)
+    ? targetingConfig.ageMin
+    : 18;
+  const rawMax = typeof targetingConfig.ageMax === "number" && Number.isFinite(targetingConfig.ageMax)
+    ? targetingConfig.ageMax
+    : 65;
+  const ageMin = Math.max(18, Math.min(65, Math.round(rawMin)));
+  const ageMax = Math.max(ageMin, Math.min(65, Math.round(rawMax)));
+
+  const spec: Record<string, unknown> = {
+    geo_locations: geoLocations,
+    age_min: ageMin,
+    age_max: ageMax,
+    targeting_automation: { advantage_audience: 1 },
+  };
+
+  if (targetingConfig.gender === "male") {
+    spec.genders = [1];
+  } else if (targetingConfig.gender === "female") {
+    spec.genders = [2];
+  }
+
+  return spec;
+}
+
+const LEAD_ACTION_PRIORITY = [
+  "lead",
+  "onsite_conversion.lead_grouped",
+  "offsite_conversion.fb_pixel_lead",
+] as const;
+
+export function parseCampaignInsights(
+  rawInsights: unknown,
+  nowIso: string | null = new Date().toISOString(),
+): MetaCampaignMetrics {
+  const obj = rawInsights && typeof rawInsights === "object"
+    ? (rawInsights as Record<string, unknown>)
+    : null;
+  const row = obj && Array.isArray(obj.data)
+    ? (obj.data[0] as Record<string, unknown> | undefined)
+    : obj ?? undefined;
+
+  if (!row) {
+    return { spend: 0, leads: 0, cpl: null, impressions: 0, clicks: 0, syncedAt: nowIso };
+  }
+
+  const toNum = (v: unknown): number => {
+    const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : 0;
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  };
+
+  const spend = Math.round(toNum(row.spend) * 100) / 100;
+  const impressions = Math.round(toNum(row.impressions));
+  const clicks = Math.round(toNum(row.clicks));
+
+  let leads = 0;
+  if (Array.isArray(row.actions)) {
+    const actionMap = new Map<string, number>();
+    for (const entry of row.actions) {
+      if (!entry || typeof entry !== "object") continue;
+      const rec = entry as { action_type?: unknown; value?: unknown };
+      if (typeof rec.action_type === "string") {
+        actionMap.set(rec.action_type, Math.round(toNum(rec.value)));
+      }
+    }
+    for (const key of LEAD_ACTION_PRIORITY) {
+      const val = actionMap.get(key);
+      if (typeof val === "number" && val > 0) {
+        leads = val;
+        break;
+      }
+    }
+  }
+
+  const cpl = leads > 0 ? Math.round((spend / leads) * 100) / 100 : null;
+  return { spend, leads, cpl, impressions, clicks, syncedAt: nowIso };
+}
+
+export function isMissingMetaAdCampaignsTableError(
+  error: { code?: string | null; message?: string | null } | string | null | undefined,
+): boolean {
+  if (!error) return false;
+  const code = typeof error === "object" ? (error.code ?? "") : "";
+  const message = typeof error === "object" ? (error.message ?? "") : error;
+  if (code === "42P01" || code === "PGRST205") return true;
+  return /\bmeta_ad_campaigns\b/i.test(message) && /(does not exist|schema cache|could not find|42P01)/i.test(message);
+}
+
+export function buildMetaAdsManagerUrl(
+  adAccountId: string | null | undefined,
+  metaCampaignId?: string | null,
+): string {
+  const id = normalizeAdAccountId(adAccountId);
+  if (!id) return "https://adsmanager.facebook.com/adsmanager/manage/campaigns";
+  const base = `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${id}`;
+  return metaCampaignId ? `${base}&selected_campaign_ids=${encodeURIComponent(metaCampaignId)}` : base;
+}
+
+export function mapMetaAdCampaignRow(row: Record<string, unknown>): MetaAdCampaignRecord {
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const rawMetrics = row.metrics_cache && typeof row.metrics_cache === "object"
+    ? (row.metrics_cache as Record<string, unknown>)
+    : {};
+  const toNum = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+  const destinationRaw = str(row.destination_type);
+  const destinationType: MetaAdDestinationType = destinationRaw === "website" ? "website" : "lead_form";
+
+  const statusRaw = str(row.status);
+  const status: MetaAdCampaignStatus =
+    statusRaw === "publishing" || statusRaw === "paused_ready" || statusRaw === "active" || statusRaw === "error"
+      ? statusRaw
+      : "draft";
+
+  const rawHashes = row.meta_image_hashes && typeof row.meta_image_hashes === "object"
+    ? (row.meta_image_hashes as Record<string, unknown>)
+    : {};
+  const metaImageHashes: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawHashes)) {
+    if (typeof v === "string" && v.trim()) metaImageHashes[k] = v.trim();
+  }
+
+  return {
+    id: String(row.id ?? ""),
+    adProjectId: str(row.ad_project_id),
+    name: str(row.name) ?? "Meta Ads Campaign",
+    destinationType,
+    destinationUrl: str(row.destination_url),
+    pixelId: str(row.pixel_id),
+    privacyPolicyUrl: str(row.privacy_policy_url),
+    leadFormConfig:
+      row.lead_form_config && typeof row.lead_form_config === "object"
+        ? (row.lead_form_config as MetaLeadFormConfig)
+        : {},
+    adCopyConfig:
+      row.ad_copy_config && typeof row.ad_copy_config === "object"
+        ? (row.ad_copy_config as MetaAdCopyConfig)
+        : { primaryText: "", headline: "", ctaType: "LEARN_MORE" },
+    targetingConfig:
+      row.targeting_config && typeof row.targeting_config === "object"
+        ? (row.targeting_config as MetaTargetingConfig)
+        : { locations: [] },
+    dailyBudgetMinor: typeof row.daily_budget_minor === "number" ? row.daily_budget_minor : 0,
+    currency: str(row.currency) ?? "EUR",
+    creativeIds: Array.isArray(row.creative_ids)
+      ? row.creative_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+      : [],
+    status,
+    lastError: str(row.last_error),
+    metaCampaignId: str(row.meta_campaign_id),
+    metaAdsetId: str(row.meta_adset_id),
+    metaFormId: str(row.meta_form_id),
+    metaImageHashes,
+    metaAdIds: Array.isArray(row.meta_ad_ids)
+      ? row.meta_ad_ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+      : [],
+    metaEffectiveStatus: str(row.meta_effective_status),
+    metricsCache: {
+      spend: toNum(rawMetrics.spend),
+      leads: Math.round(toNum(rawMetrics.leads)),
+      cpl: typeof rawMetrics.cpl === "number" && Number.isFinite(rawMetrics.cpl) ? rawMetrics.cpl : null,
+      impressions: Math.round(toNum(rawMetrics.impressions)),
+      clicks: Math.round(toNum(rawMetrics.clicks)),
+      syncedAt: str(rawMetrics.syncedAt ?? rawMetrics.synced_at),
+    },
+    createdAt: str(row.created_at) ?? new Date().toISOString(),
+    updatedAt: str(row.updated_at) ?? new Date().toISOString(),
+  };
+}
+

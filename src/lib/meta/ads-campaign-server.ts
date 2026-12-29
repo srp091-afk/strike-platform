@@ -1,0 +1,755 @@
+import "server-only";
+
+import { creativeRowImages, listVisibleAdCreatives, type AdCreativeRow } from "@/lib/ad-creatives";
+import { parseAdStrategy } from "@/lib/ad-strategy";
+import { ensureCreativeRenderedUrl } from "@/lib/creatives/render-storage";
+import { decryptSecret } from "@/lib/crypto-secrets";
+import {
+  createMetaAd,
+  createMetaAdCreative,
+  createMetaAdSet,
+  createMetaCampaign,
+  createMetaLeadForm,
+  fetchMetaCampaignsSnapshot,
+  updateMetaAdSetBudget,
+  updateMetaEntityStatus,
+  uploadMetaAdImageFromUrl,
+} from "@/lib/meta/ads-client";
+import {
+  buildLeadgenFormPayload,
+  buildMetaTargetingSpec,
+  buildUtmDestinationUrl,
+  isEuLocation,
+  isMissingMetaAdCampaignsTableError,
+  isMissingMetaAdsTableError,
+  mapMetaAdCampaignRow,
+  normalizeAdAccountId,
+  toMinorCurrencyUnits,
+  type MetaAdCampaignRecord,
+  type MetaAdCopyConfig,
+  type MetaAdDestinationType,
+  type MetaLeadFormConfig,
+  type MetaTargetingConfig,
+} from "@/lib/meta/ads-utils";
+import { redactMetaError } from "@/lib/meta/capi";
+import { sanitizeMetaPixelId } from "@/lib/sites/custom-code";
+import { getPublicSiteUrl } from "@/lib/sites/public-url";
+import { parseAnalytics } from "@/lib/sites/quiz-schema";
+import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+
+export type MetaAdSourceCreative = {
+  id: string;
+  imageUrl: string;
+  renderedImageUrl: string | null;
+  aspectRatio: "4:5" | "9:16";
+  styleId: string | null;
+  headline: string;
+};
+
+export type MetaAdSourceProject = {
+  id: string;
+  name: string;
+  creatives: MetaAdSourceCreative[];
+  facebookSetup: {
+    primaryTexts: string[];
+    headlines: string[];
+    descriptions: string[];
+  };
+  leadForm: {
+    headline: string;
+    welcomeBullets: string[];
+    questions: Array<{ question: string; options: string[] }>;
+    thankYouHeadline: string;
+    thankYouDescription: string;
+    callToAction: string;
+  };
+  region: string;
+};
+
+export type MetaAdSourceSite = {
+  id: string;
+  name: string;
+  url: string;
+  pixelId: string | null;
+  isPublished: boolean;
+};
+
+export async function listMetaAdCampaignSources(
+  userId: string,
+  appOrigin: string,
+): Promise<{
+  projects: MetaAdSourceProject[];
+  sites: MetaAdSourceSite[];
+  defaultPrivacyPolicyUrl: string;
+}> {
+  const supabase = createSupabaseAdminClient();
+  const [projectsRes, sitesRes] = await Promise.all([
+    supabase
+      .from("ad_projects")
+      .select("id, name, strategy_data, created_at")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })
+      .limit(50),
+    supabase
+      .from("landings")
+      .select("id, title, slug, subdomain, custom_domain, domain_status, status, analytics_config, created_at")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })
+      .limit(50),
+  ]);
+
+  const projectRows = (projectsRes.data ?? []) as Array<Record<string, unknown>>;
+  const projectIds = projectRows.map((row) => String(row.id));
+
+  const activeGenIdsByProject = new Map<string, string>();
+  if (projectIds.length > 0) {
+    const gensRes = await supabase
+      .from("ad_generations")
+      .select("id, project_id, is_active")
+      .in("project_id", projectIds)
+      .eq("is_active", true);
+    for (const row of gensRes.data ?? []) {
+      const pid = String(row.project_id ?? "");
+      if (pid && !activeGenIdsByProject.has(pid)) {
+        activeGenIdsByProject.set(pid, String(row.id));
+      }
+    }
+  }
+
+  const visibleCreatives = projectIds.length > 0
+    ? await listVisibleAdCreatives(supabase, projectIds)
+    : { rows: [] as AdCreativeRow[], extended: true };
+
+  const creativesByProject = new Map<string, AdCreativeRow[]>();
+  for (const row of visibleCreatives.rows) {
+    const list = creativesByProject.get(row.project_id) ?? [];
+    list.push(row);
+    creativesByProject.set(row.project_id, list);
+  }
+
+  const projects: MetaAdSourceProject[] = projectRows.map((row) => {
+    const pid = String(row.id);
+    const activeGenId = activeGenIdsByProject.get(pid);
+    const allCreatives = creativesByProject.get(pid) ?? [];
+    const activeOnly = activeGenId
+      ? allCreatives.filter((c) => c.generation_id === activeGenId)
+      : allCreatives;
+    const chosen = (activeOnly.length > 0 ? activeOnly : allCreatives)
+      .sort((a, b) => a.sort_index - b.sort_index)
+      .slice(0, 10);
+
+    const strategy = parseAdStrategy(row.strategy_data);
+
+    return {
+      id: pid,
+      name: typeof row.name === "string" && row.name.trim() ? row.name.trim() : "Без названия",
+      creatives: chosen.map((c) => ({
+        id: c.id,
+        imageUrl: creativeRowImages(c)[0] ?? c.image_url,
+        renderedImageUrl: c.rendered_image_url ?? null,
+        aspectRatio: c.aspect_ratio === "9:16" ? "9:16" : "4:5",
+        styleId: c.style_id,
+        headline: c.texts?.headline?.trim() || c.headline?.trim() || "",
+      })),
+      facebookSetup: {
+        primaryTexts: strategy?.facebook_setup.primary_texts ?? [],
+        headlines: strategy?.facebook_setup.headlines ?? [],
+        descriptions: strategy?.facebook_setup.descriptions ?? [],
+      },
+      leadForm: {
+        headline: strategy?.lead_form.headline ?? "",
+        welcomeBullets: strategy?.lead_form.welcome_screen_bullets ?? [],
+        questions: strategy?.lead_form.questions ?? [],
+        thankYouHeadline: strategy?.lead_form.thank_you_screen.headline ?? "",
+        thankYouDescription: strategy?.lead_form.thank_you_screen.description ?? "",
+        callToAction: strategy?.lead_form.call_to_action ?? "",
+      },
+      region: strategy?.strategy.region ?? "",
+    };
+  });
+
+  const sites: MetaAdSourceSite[] = ((sitesRes.data ?? []) as Array<Record<string, unknown>>).map((row) => {
+    const customDomain = typeof row.custom_domain === "string" ? row.custom_domain.trim() : "";
+    const domainStatus = typeof row.domain_status === "string" ? row.domain_status.trim().toLowerCase() : "";
+    const subdomain = typeof row.subdomain === "string" ? row.subdomain.trim() : "";
+    const slug = typeof row.slug === "string" ? row.slug.trim() : "";
+    const url =
+      customDomain && (domainStatus === "verified" || domainStatus === "active")
+        ? `https://${customDomain}`
+        : getPublicSiteUrl(subdomain || slug);
+    const analytics = parseAnalytics(row.analytics_config);
+    const pixelId = sanitizeMetaPixelId(analytics.metaPixelId) || null;
+    return {
+      id: String(row.id),
+      name: typeof row.title === "string" && row.title.trim() ? row.title.trim() : slug || "Site",
+      url,
+      pixelId,
+      isPublished: row.status === "published",
+    };
+  });
+
+  const cleanOrigin = appOrigin.replace(/\/$/, "");
+  return {
+    projects,
+    sites,
+    defaultPrivacyPolicyUrl: `${cleanOrigin}/privacy`,
+  };
+}
+
+export async function listMetaAdCampaigns(input: {
+  userId: string;
+  sync?: boolean;
+}): Promise<{ migrationRequired: boolean; campaigns: MetaAdCampaignRecord[] }> {
+  const supabase = createSupabaseAdminClient();
+  if (input.sync) {
+    try {
+      await syncMetaAdCampaignsMetrics({ userId: input.userId });
+    } catch (err) {
+      console.warn("[meta-ads] metrics sync skipped", redactMetaError(err));
+    }
+  }
+
+  const { data, error } = await supabase
+    .from("meta_ad_campaigns")
+    .select("*")
+    .eq("user_id", input.userId)
+    .order("created_at", { ascending: false })
+    .limit(100);
+
+  if (error) {
+    if (isMissingMetaAdCampaignsTableError(error)) {
+      return { migrationRequired: true, campaigns: [] };
+    }
+    throw new Error(error.message);
+  }
+
+  return {
+    migrationRequired: false,
+    campaigns: ((data ?? []) as Array<Record<string, unknown>>).map(mapMetaAdCampaignRow),
+  };
+}
+
+export async function createMetaAdCampaignDraft(input: {
+  userId: string;
+  adProjectId?: string | null;
+  name: string;
+  destinationType: MetaAdDestinationType;
+  destinationUrl?: string | null;
+  pixelId?: string | null;
+  privacyPolicyUrl?: string | null;
+  leadFormConfig?: MetaLeadFormConfig;
+  adCopyConfig: MetaAdCopyConfig;
+  targetingConfig: MetaTargetingConfig;
+  dailyBudgetMajor: number;
+  creativeIds: string[];
+}): Promise<{ migrationRequired: boolean; campaign?: MetaAdCampaignRecord; error?: string }> {
+  const supabase = createSupabaseAdminClient();
+  const cleanName = input.name.trim().slice(0, 120);
+  if (!cleanName) return { migrationRequired: false, error: "Укажите название кампании." };
+
+  const uniqueCreativeIds = [...new Set(input.creativeIds.map((id) => id.trim()).filter(Boolean))].slice(0, 5);
+  if (uniqueCreativeIds.length === 0) {
+    return { migrationRequired: false, error: "Выберите хотя бы 1 креатив." };
+  }
+
+  if (!Number.isFinite(input.dailyBudgetMajor) || input.dailyBudgetMajor <= 0) {
+    return { migrationRequired: false, error: "Укажите дневной бюджет больше нуля." };
+  }
+
+  if (input.destinationType === "website") {
+    const dest = (input.destinationUrl ?? "").trim();
+    try {
+      const parsed = new URL(dest);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return { migrationRequired: false, error: "Некорректная ссылка на сайт." };
+      }
+    } catch {
+      return { migrationRequired: false, error: "Укажите корректную ссылку на сайт (https://...)." };
+    }
+  } else {
+    const pp = (input.privacyPolicyUrl ?? "").trim();
+    try {
+      const parsed = new URL(pp);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        return { migrationRequired: false, error: "Некорректная ссылка на политику конфиденциальности." };
+      }
+    } catch {
+      return { migrationRequired: false, error: "Укажите корректную ссылку на политику конфиденциальности." };
+    }
+  }
+
+  // Verify ownership of project and creatives
+  if (input.adProjectId) {
+    const { data: project, error: projErr } = await supabase
+      .from("ad_projects")
+      .select("id")
+      .eq("id", input.adProjectId)
+      .eq("user_id", input.userId)
+      .maybeSingle();
+    if (projErr) return { migrationRequired: false, error: projErr.message };
+    if (!project) return { migrationRequired: false, error: "Проект креативов не найден." };
+  }
+
+  const { data: creativeRows, error: crErr } = await supabase
+    .from("ad_creatives")
+    .select("id, project_id")
+    .in("id", uniqueCreativeIds)
+    .is("deleted_at", null);
+  if (crErr) return { migrationRequired: false, error: crErr.message };
+
+  const foundRows = (creativeRows ?? []) as Array<{ id: string; project_id: string }>;
+  if (foundRows.length !== uniqueCreativeIds.length) {
+    return { migrationRequired: false, error: "Часть выбранных креативов не найдена." };
+  }
+  const projectIdsToCheck = [...new Set(foundRows.map((r) => r.project_id))];
+  const { data: ownedProjects } = await supabase
+    .from("ad_projects")
+    .select("id")
+    .in("id", projectIdsToCheck)
+    .eq("user_id", input.userId);
+  const ownedSet = new Set((ownedProjects ?? []).map((p) => String(p.id)));
+  if (foundRows.some((r) => !ownedSet.has(r.project_id))) {
+    return { migrationRequired: false, error: "Нет доступа к выбранным креативам." };
+  }
+
+  // Load cabinet currency (fallback EUR)
+  let currency = "EUR";
+  const connRes = await supabase
+    .from("meta_ads_connections")
+    .select("selected_currency")
+    .eq("user_id", input.userId)
+    .maybeSingle();
+  if (!connRes.error && typeof connRes.data?.selected_currency === "string" && connRes.data.selected_currency.trim()) {
+    currency = connRes.data.selected_currency.trim().toUpperCase();
+  }
+
+  const dailyBudgetMinor = toMinorCurrencyUnits(input.dailyBudgetMajor, currency);
+  const cleanPixel = sanitizeMetaPixelId(input.pixelId) || null;
+  const nowIso = new Date().toISOString();
+
+  const { data, error } = await supabase
+    .from("meta_ad_campaigns")
+    .insert({
+      user_id: input.userId,
+      ad_project_id: input.adProjectId || null,
+      name: cleanName,
+      destination_type: input.destinationType,
+      destination_url: input.destinationType === "website" ? (input.destinationUrl ?? "").trim() : null,
+      pixel_id: input.destinationType === "website" ? cleanPixel : null,
+      privacy_policy_url: input.destinationType === "lead_form" ? (input.privacyPolicyUrl ?? "").trim() : null,
+      lead_form_config: input.leadFormConfig ?? {},
+      ad_copy_config: {
+        primaryText: (input.adCopyConfig.primaryText ?? "").trim(),
+        headline: (input.adCopyConfig.headline ?? "").trim(),
+        description: (input.adCopyConfig.description ?? "").trim(),
+        ctaType: (input.adCopyConfig.ctaType ?? "LEARN_MORE").trim() || "LEARN_MORE",
+      },
+      targeting_config: input.targetingConfig,
+      daily_budget_minor: dailyBudgetMinor,
+      currency,
+      creative_ids: uniqueCreativeIds,
+      status: "draft",
+      created_at: nowIso,
+      updated_at: nowIso,
+    })
+    .select("*")
+    .single();
+
+  if (error) {
+    if (isMissingMetaAdCampaignsTableError(error)) {
+      return { migrationRequired: true };
+    }
+    throw new Error(error.message);
+  }
+
+  return { migrationRequired: false, campaign: mapMetaAdCampaignRow(data as Record<string, unknown>) };
+}
+
+async function loadConnectionForPublish(userId: string) {
+  const supabase = createSupabaseAdminClient();
+  const { data, error } = await supabase
+    .from("meta_ads_connections")
+    .select("*")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (error) {
+    if (isMissingMetaAdsTableError(error)) {
+      throw new Error("Примените миграцию 20261246_meta_ads_foundation_and_renders.sql.");
+    }
+    throw new Error(error.message);
+  }
+  if (!data || typeof data.access_token_encrypted !== "string" || !data.access_token_encrypted.trim()) {
+    throw new Error("Сначала подключите аккаунт Meta.");
+  }
+  return data as Record<string, unknown>;
+}
+
+/**
+ * Strictly idempotent step-by-step publishing state machine.
+ * Always creates Meta entities in PAUSED status and persists every returned ID
+ * immediately so retries continue from the failed step without duplicates.
+ */
+export async function publishMetaAdCampaign(input: {
+  userId: string;
+  campaignId: string;
+}): Promise<MetaAdCampaignRecord> {
+  const supabase = createSupabaseAdminClient();
+
+  const { data: rawCampaign, error: campErr } = await supabase
+    .from("meta_ad_campaigns")
+    .select("*")
+    .eq("id", input.campaignId)
+    .eq("user_id", input.userId)
+    .maybeSingle();
+
+  if (campErr) {
+    if (isMissingMetaAdCampaignsTableError(campErr)) {
+      throw new Error("Примените миграцию 20261247_meta_ads_campaigns.sql.");
+    }
+    throw new Error(campErr.message);
+  }
+  if (!rawCampaign) throw new Error("Кампания не найдена.");
+
+  const campaign = mapMetaAdCampaignRow(rawCampaign as Record<string, unknown>);
+  const conn = await loadConnectionForPublish(input.userId);
+
+  const adAccountId = normalizeAdAccountId(
+    typeof conn.selected_ad_account_id === "string" ? conn.selected_ad_account_id : "",
+  );
+  const pageId = typeof conn.selected_page_id === "string" ? conn.selected_page_id.trim() : "";
+  const hasPayment = conn.has_payment_method === true;
+  const leadgenTosAccepted = conn.leadgen_tos_accepted === true;
+  const igUserId =
+    typeof conn.selected_ig_account_id === "string" ? conn.selected_ig_account_id.trim() || null : null;
+
+  if (!adAccountId) throw new Error("Выберите рекламный кабинет в настройках Meta Ads.");
+  if (!hasPayment) throw new Error("В рекламном кабинете Meta не привязана карта для оплаты.");
+  if (!pageId) throw new Error("Выберите Страницу Facebook в настройках Meta Ads.");
+
+  const userAccessToken = decryptSecret(String(conn.access_token_encrypted));
+  let pageAccessToken: string | null = null;
+  if (typeof conn.selected_page_token_encrypted === "string" && conn.selected_page_token_encrypted.trim()) {
+    pageAccessToken = decryptSecret(conn.selected_page_token_encrypted);
+  }
+
+  if (campaign.destinationType === "lead_form") {
+    if (!leadgenTosAccepted) {
+      throw new Error("Сначала примите правила лид-форм Meta для выбранной Страницы Facebook.");
+    }
+    if (!pageAccessToken) {
+      throw new Error("Нет токена Страницы Facebook. Пересохраните страницу в настройках Meta Ads.");
+    }
+  }
+
+  const dsaBeneficiary = (
+    campaign.targetingConfig.dsaBeneficiary?.trim() ||
+    (typeof conn.default_dsa_beneficiary === "string" ? conn.default_dsa_beneficiary.trim() : "")
+  );
+  const dsaPayor = (
+    campaign.targetingConfig.dsaPayor?.trim() ||
+    (typeof conn.default_dsa_payor === "string" ? conn.default_dsa_payor.trim() : "") ||
+    dsaBeneficiary
+  );
+
+  if (isEuLocation(campaign.targetingConfig.locations) && (!dsaBeneficiary || !dsaPayor)) {
+    throw new Error("Для показа рекламы в странах ЕС укажите название компании (EU DSA).");
+  }
+
+  const saveProgress = async (patch: Record<string, unknown>) => {
+    await supabase
+      .from("meta_ad_campaigns")
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .eq("id", campaign.id)
+      .eq("user_id", input.userId);
+  };
+
+  await saveProgress({ status: "publishing", last_error: null });
+
+  let metaFormId = campaign.metaFormId;
+  let metaCampaignId = campaign.metaCampaignId;
+  let metaAdsetId = campaign.metaAdsetId;
+  const metaImageHashes: Record<string, string> = { ...campaign.metaImageHashes };
+  const metaAdIds: string[] = [...campaign.metaAdIds];
+
+  try {
+    // Step 1: Lead Gen Form (for lead_form destination)
+    if (campaign.destinationType === "lead_form" && !metaFormId) {
+      const privacyUrl = campaign.privacyPolicyUrl || "https://www.strikeplatform.io/privacy";
+      const formPayload = buildLeadgenFormPayload({
+        name: `${campaign.name} — Form`,
+        privacyPolicyUrl: privacyUrl,
+        followUpActionUrl: campaign.leadFormConfig.followUpActionUrl || privacyUrl,
+        leadFormConfig: campaign.leadFormConfig,
+      });
+      const createdForm = await createMetaLeadForm(pageAccessToken!, pageId, formPayload);
+      metaFormId = createdForm.id;
+      await saveProgress({ meta_form_id: metaFormId });
+    }
+
+    // Step 2: Campaign (PAUSED)
+    if (!metaCampaignId) {
+      const createdCampaign = await createMetaCampaign(userAccessToken, adAccountId, {
+        name: campaign.name,
+        specialAdCategory: campaign.targetingConfig.specialAdCategory,
+      });
+      metaCampaignId = createdCampaign.id;
+      await saveProgress({ meta_campaign_id: metaCampaignId });
+    }
+
+    // Step 3: AdSet (PAUSED)
+    if (!metaAdsetId) {
+      const targeting = buildMetaTargetingSpec(campaign.targetingConfig);
+      const createdAdSet = await createMetaAdSet(userAccessToken, adAccountId, {
+        campaignId: metaCampaignId,
+        name: `${campaign.name} — AdSet`,
+        dailyBudgetMinor: campaign.dailyBudgetMinor,
+        targeting,
+        locations: campaign.targetingConfig.locations,
+        destinationType: campaign.destinationType,
+        pageId,
+        pixelId: campaign.pixelId,
+        dsaBeneficiary,
+        dsaPayor,
+      });
+      metaAdsetId = createdAdSet.id;
+      await saveProgress({ meta_adset_id: metaAdsetId });
+    }
+
+    // Step 4: Render server PNGs, upload images, create AdCreatives & Ads (PAUSED)
+    const utmUrl =
+      campaign.destinationType === "website" && campaign.destinationUrl
+        ? buildUtmDestinationUrl(campaign.destinationUrl, campaign.name)
+        : null;
+
+    for (let i = 0; i < campaign.creativeIds.length; i += 1) {
+      const creativeId = campaign.creativeIds[i]!;
+      let imageHash = metaImageHashes[creativeId];
+
+      if (!imageHash) {
+        const rendered = await ensureCreativeRenderedUrl({ creativeId, userId: input.userId });
+        const uploaded = await uploadMetaAdImageFromUrl(
+          userAccessToken,
+          adAccountId,
+          rendered.renderedUrl,
+          `${creativeId}.png`,
+        );
+        imageHash = uploaded.hash;
+        metaImageHashes[creativeId] = imageHash;
+        await saveProgress({ meta_image_hashes: metaImageHashes });
+      }
+
+      if (!metaAdIds[i]) {
+        const adCreative = await createMetaAdCreative(userAccessToken, adAccountId, {
+          name: `${campaign.name} — Creative ${i + 1}`,
+          pageId,
+          instagramUserId: igUserId,
+          imageHash,
+          primaryText: campaign.adCopyConfig.primaryText || campaign.name,
+          headline: campaign.adCopyConfig.headline || campaign.name,
+          description: campaign.adCopyConfig.description || null,
+          ctaType: campaign.adCopyConfig.ctaType || "LEARN_MORE",
+          destinationType: campaign.destinationType,
+          leadFormId: metaFormId,
+          destinationUrl: utmUrl,
+        });
+
+        const ad = await createMetaAd(userAccessToken, adAccountId, {
+          name: `${campaign.name} — Ad ${i + 1}`,
+          adSetId: metaAdsetId,
+          creativeId: adCreative.id,
+        });
+        metaAdIds[i] = ad.id;
+        await saveProgress({ meta_ad_ids: metaAdIds });
+      }
+    }
+
+    const { data: finalRow } = await supabase
+      .from("meta_ad_campaigns")
+      .update({
+        status: "paused_ready",
+        meta_effective_status: "PAUSED",
+        last_error: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", campaign.id)
+      .eq("user_id", input.userId)
+      .select("*")
+      .single();
+
+    return mapMetaAdCampaignRow(finalRow as Record<string, unknown>);
+  } catch (err) {
+    const safeError = redactMetaError(err, userAccessToken);
+    await saveProgress({ status: "error", last_error: safeError });
+    throw new Error(safeError);
+  }
+}
+
+export async function toggleMetaAdCampaignStatus(input: {
+  userId: string;
+  campaignId: string;
+  nextStatus: "ACTIVE" | "PAUSED";
+}): Promise<MetaAdCampaignRecord> {
+  const supabase = createSupabaseAdminClient();
+  const { data: rawCampaign, error } = await supabase
+    .from("meta_ad_campaigns")
+    .select("*")
+    .eq("id", input.campaignId)
+    .eq("user_id", input.userId)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+  if (!rawCampaign) throw new Error("Кампания не найдена.");
+
+  const campaign = mapMetaAdCampaignRow(rawCampaign as Record<string, unknown>);
+  if (!campaign.metaCampaignId) {
+    throw new Error("Кампания ещё не опубликована в Meta.");
+  }
+
+  const conn = await loadConnectionForPublish(input.userId);
+  const userAccessToken = decryptSecret(String(conn.access_token_encrypted));
+
+  if (input.nextStatus === "ACTIVE") {
+    await updateMetaEntityStatus(userAccessToken, campaign.metaCampaignId, "ACTIVE");
+    if (campaign.metaAdsetId) {
+      await updateMetaEntityStatus(userAccessToken, campaign.metaAdsetId, "ACTIVE");
+    }
+    for (const adId of campaign.metaAdIds) {
+      await updateMetaEntityStatus(userAccessToken, adId, "ACTIVE");
+    }
+  } else {
+    await updateMetaEntityStatus(userAccessToken, campaign.metaCampaignId, "PAUSED");
+  }
+
+  const { data: updated, error: updErr } = await supabase
+    .from("meta_ad_campaigns")
+    .update({
+      status: input.nextStatus === "ACTIVE" ? "active" : "paused_ready",
+      meta_effective_status: input.nextStatus,
+      last_error: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", campaign.id)
+    .eq("user_id", input.userId)
+    .select("*")
+    .single();
+
+  if (updErr) throw new Error(updErr.message);
+  return mapMetaAdCampaignRow(updated as Record<string, unknown>);
+}
+
+export async function updateMetaAdCampaignBudget(input: {
+  userId: string;
+  campaignId: string;
+  dailyBudgetMajor: number;
+}): Promise<MetaAdCampaignRecord> {
+  if (!Number.isFinite(input.dailyBudgetMajor) || input.dailyBudgetMajor <= 0) {
+    throw new Error("Укажите дневной бюджет больше нуля.");
+  }
+
+  const supabase = createSupabaseAdminClient();
+  const { data: rawCampaign, error } = await supabase
+    .from("meta_ad_campaigns")
+    .select("*")
+    .eq("id", input.campaignId)
+    .eq("user_id", input.userId)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+  if (!rawCampaign) throw new Error("Кампания не найдена.");
+
+  const campaign = mapMetaAdCampaignRow(rawCampaign as Record<string, unknown>);
+  const nextMinor = toMinorCurrencyUnits(input.dailyBudgetMajor, campaign.currency);
+
+  if (campaign.metaAdsetId) {
+    const conn = await loadConnectionForPublish(input.userId);
+    const userAccessToken = decryptSecret(String(conn.access_token_encrypted));
+    await updateMetaAdSetBudget(userAccessToken, campaign.metaAdsetId, nextMinor);
+  }
+
+  const { data: updated, error: updErr } = await supabase
+    .from("meta_ad_campaigns")
+    .update({
+      daily_budget_minor: nextMinor,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", campaign.id)
+    .eq("user_id", input.userId)
+    .select("*")
+    .single();
+
+  if (updErr) throw new Error(updErr.message);
+  return mapMetaAdCampaignRow(updated as Record<string, unknown>);
+}
+
+export async function deleteMetaAdCampaign(input: {
+  userId: string;
+  campaignId: string;
+}): Promise<void> {
+  const supabase = createSupabaseAdminClient();
+  const { data: rawCampaign, error } = await supabase
+    .from("meta_ad_campaigns")
+    .select("id, meta_campaign_id")
+    .eq("id", input.campaignId)
+    .eq("user_id", input.userId)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+  if (!rawCampaign) throw new Error("Кампания не найдена.");
+
+  const metaCampaignId =
+    typeof rawCampaign.meta_campaign_id === "string" ? rawCampaign.meta_campaign_id.trim() : "";
+  if (metaCampaignId) {
+    try {
+      const conn = await loadConnectionForPublish(input.userId);
+      const userAccessToken = decryptSecret(String(conn.access_token_encrypted));
+      await updateMetaEntityStatus(userAccessToken, metaCampaignId, "PAUSED");
+    } catch (err) {
+      console.warn("[meta-ads] pause on delete skipped", redactMetaError(err));
+    }
+  }
+
+  const { error: delErr } = await supabase
+    .from("meta_ad_campaigns")
+    .delete()
+    .eq("id", input.campaignId)
+    .eq("user_id", input.userId);
+  if (delErr) throw new Error(delErr.message);
+}
+
+export async function syncMetaAdCampaignsMetrics(input: { userId: string }): Promise<void> {
+  const supabase = createSupabaseAdminClient();
+  const { data: rows, error } = await supabase
+    .from("meta_ad_campaigns")
+    .select("id, meta_campaign_id, status")
+    .eq("user_id", input.userId)
+    .not("meta_campaign_id", "is", null);
+
+  if (error || !rows || rows.length === 0) return;
+
+  const conn = await loadConnectionForPublish(input.userId);
+  const userAccessToken = decryptSecret(String(conn.access_token_encrypted));
+
+  const metaIds = rows
+    .map((r) => (typeof r.meta_campaign_id === "string" ? r.meta_campaign_id : ""))
+    .filter(Boolean);
+  const snapshots = await fetchMetaCampaignsSnapshot(userAccessToken, metaIds);
+
+  for (const row of rows) {
+    const metaId = typeof row.meta_campaign_id === "string" ? row.meta_campaign_id : "";
+    const snap = snapshots.get(metaId);
+    if (!snap) continue;
+    const nextStatus =
+      snap.status === "ACTIVE" ? "active" : snap.status === "PAUSED" ? "paused_ready" : row.status;
+    await supabase
+      .from("meta_ad_campaigns")
+      .update({
+        status: nextStatus,
+        meta_effective_status: snap.effectiveStatus,
+        metrics_cache: snap.metrics,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", row.id)
+      .eq("user_id", input.userId);
+  }
+}
