@@ -40,10 +40,26 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 export type MetaAdSourceCreative = {
   id: string;
   imageUrl: string;
+  imageUrls: string[];
   renderedImageUrl: string | null;
   aspectRatio: "4:5" | "9:16";
   styleId: string | null;
+  accentColor: string;
+  fontStyle: string | null;
   headline: string;
+  subheadline: string;
+  bullets: string[];
+  antiBullets: string[];
+  badge: string;
+  buttonText: string;
+  region: string;
+  texts: {
+    headline: string;
+    subheadline: string;
+    benefit: string;
+    cta: string;
+    badge?: string;
+  } | null;
 };
 
 export type MetaAdSourceProject = {
@@ -83,13 +99,26 @@ export async function listMetaAdCampaignSources(
   defaultPrivacyPolicyUrl: string;
 }> {
   const supabase = createSupabaseAdminClient();
-  const [projectsRes, sitesRes] = await Promise.all([
-    supabase
+  const loadProjects = async () => {
+    const full = await supabase
       .from("ad_projects")
-      .select("id, name, strategy_data, created_at")
+      .select("id, name, strategy_data, accent_color, font_style, created_at")
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
-      .limit(50),
+      .limit(50);
+    if (!full.error) return full;
+    if (/accent_color|font_style/i.test(full.error.message)) {
+      return supabase
+        .from("ad_projects")
+        .select("id, name, strategy_data, created_at")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false })
+        .limit(50);
+    }
+    return full;
+  };
+  const [projectsRes, sitesRes] = await Promise.all([
+    loadProjects(),
     supabase
       .from("landings")
       .select("id, title, slug, subdomain, custom_domain, domain_status, status, analytics_config, created_at")
@@ -139,18 +168,37 @@ export async function listMetaAdCampaignSources(
       .slice(0, 10);
 
     const strategy = parseAdStrategy(row.strategy_data);
+    const strategyBenefits = (strategy?.creatives.benefits ?? []).filter((b) => b.trim().length > 0);
+    const strategyAntiBenefits = (strategy?.creatives.anti_benefits ?? []).filter((b) => b.trim().length > 0);
+    const projectAccent = typeof row.accent_color === "string" && row.accent_color.trim() ? row.accent_color.trim() : "#FFE600";
+    const projectFontStyle = typeof row.font_style === "string" && row.font_style.trim() ? row.font_style.trim() : null;
+    const projectRegion = strategy?.strategy.region ?? "";
 
     return {
       id: pid,
       name: typeof row.name === "string" && row.name.trim() ? row.name.trim() : "Без названия",
-      creatives: chosen.map((c) => ({
-        id: c.id,
-        imageUrl: creativeRowImages(c)[0] ?? c.image_url,
-        renderedImageUrl: c.rendered_image_url ?? null,
-        aspectRatio: c.aspect_ratio === "9:16" ? "9:16" : "4:5",
-        styleId: c.style_id,
-        headline: c.texts?.headline?.trim() || c.headline?.trim() || "",
-      })),
+      creatives: chosen.map((c) => {
+        const imgs = creativeRowImages(c);
+        const benefitFallback = c.texts?.benefit?.trim() ? [c.texts.benefit.trim()] : [];
+        return {
+          id: c.id,
+          imageUrl: imgs[0] ?? c.image_url,
+          imageUrls: imgs.length > 0 ? imgs : [c.image_url].filter(Boolean),
+          renderedImageUrl: c.rendered_image_url ?? null,
+          aspectRatio: c.aspect_ratio === "9:16" ? "9:16" : "4:5",
+          styleId: c.style_id,
+          accentColor: c.accent_color?.trim() || projectAccent,
+          fontStyle: projectFontStyle,
+          headline: c.texts?.headline?.trim() || c.headline?.trim() || "",
+          subheadline: c.texts?.subheadline?.trim() || c.body_text?.trim() || "",
+          bullets: strategyBenefits.length > 0 ? strategyBenefits.slice(0, 4) : benefitFallback,
+          antiBullets: strategyAntiBenefits.slice(0, 4),
+          badge: c.texts?.badge?.trim() || "",
+          buttonText: c.texts?.cta?.trim() || "Узнать подробнее",
+          region: projectRegion,
+          texts: c.texts,
+        };
+      }),
       facebookSetup: {
         primaryTexts: strategy?.facebook_setup.primary_texts ?? [],
         headlines: strategy?.facebook_setup.headlines ?? [],
@@ -630,6 +678,125 @@ export async function toggleMetaAdCampaignStatus(input: {
       updated_at: new Date().toISOString(),
     })
     .eq("id", campaign.id)
+    .eq("user_id", input.userId)
+    .select("*")
+    .single();
+
+  if (updErr) throw new Error(updErr.message);
+  return mapMetaAdCampaignRow(updated as Record<string, unknown>);
+}
+
+export async function updateMetaAdCampaignDraft(input: {
+  userId: string;
+  campaignId: string;
+  adProjectId?: string | null;
+  name: string;
+  destinationType: MetaAdDestinationType;
+  destinationUrl?: string | null;
+  pixelId?: string | null;
+  privacyPolicyUrl?: string | null;
+  leadFormConfig?: MetaLeadFormConfig;
+  adCopyConfig: MetaAdCopyConfig;
+  targetingConfig: MetaTargetingConfig;
+  dailyBudgetMajor: number;
+  creativeIds: string[];
+}): Promise<MetaAdCampaignRecord> {
+  const supabase = createSupabaseAdminClient();
+  const { data: rawExisting, error: loadErr } = await supabase
+    .from("meta_ad_campaigns")
+    .select("*")
+    .eq("id", input.campaignId)
+    .eq("user_id", input.userId)
+    .maybeSingle();
+
+  if (loadErr) throw new Error(loadErr.message);
+  if (!rawExisting) throw new Error("Кампания не найдена.");
+
+  const existing = mapMetaAdCampaignRow(rawExisting as Record<string, unknown>);
+  if ((existing.status !== "draft" && existing.status !== "error") || existing.metaAdsetId) {
+    throw new Error("Нельзя перезаписать параметры после создания группы объявлений в Meta.");
+  }
+
+  const cleanName = input.name.trim().slice(0, 120);
+  if (!cleanName) throw new Error("Укажите название кампании.");
+
+  const uniqueCreativeIds = [...new Set(input.creativeIds.map((id) => id.trim()).filter(Boolean))].slice(0, 5);
+  if (uniqueCreativeIds.length === 0) throw new Error("Выберите хотя бы 1 креатив.");
+
+  if (!Number.isFinite(input.dailyBudgetMajor) || input.dailyBudgetMajor <= 0) {
+    throw new Error("Укажите дневной бюджет больше нуля.");
+  }
+
+  if (input.destinationType === "website") {
+    const dest = (input.destinationUrl ?? "").trim();
+    try {
+      const parsed = new URL(dest);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new Error("Некорректная ссылка на сайт.");
+      }
+    } catch {
+      throw new Error("Укажите корректную ссылку на сайт (https://...).");
+    }
+  } else {
+    const pp = (input.privacyPolicyUrl ?? "").trim();
+    try {
+      const parsed = new URL(pp);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new Error("Некорректная ссылка на политику конфиденциальности.");
+      }
+    } catch {
+      throw new Error("Укажите корректную ссылку на политику конфиденциальности.");
+    }
+  }
+
+  const { data: creativeRows, error: crErr } = await supabase
+    .from("ad_creatives")
+    .select("id, project_id")
+    .in("id", uniqueCreativeIds)
+    .is("deleted_at", null);
+  if (crErr) throw new Error(crErr.message);
+
+  const foundRows = (creativeRows ?? []) as Array<{ id: string; project_id: string }>;
+  if (foundRows.length !== uniqueCreativeIds.length) {
+    throw new Error("Часть выбранных креативов не найдена.");
+  }
+  const projectIdsToCheck = [...new Set(foundRows.map((r) => r.project_id))];
+  const { data: ownedProjects } = await supabase
+    .from("ad_projects")
+    .select("id")
+    .in("id", projectIdsToCheck)
+    .eq("user_id", input.userId);
+  const ownedSet = new Set((ownedProjects ?? []).map((p) => String(p.id)));
+  if (foundRows.some((r) => !ownedSet.has(r.project_id))) {
+    throw new Error("Нет доступа к выбранным креативам.");
+  }
+
+  const dailyBudgetMinor = toMinorCurrencyUnits(input.dailyBudgetMajor, existing.currency);
+  const cleanPixel = sanitizeMetaPixelId(input.pixelId) || null;
+
+  const { data: updated, error: updErr } = await supabase
+    .from("meta_ad_campaigns")
+    .update({
+      ad_project_id: input.adProjectId !== undefined ? input.adProjectId || null : existing.adProjectId,
+      name: cleanName,
+      destination_type: input.destinationType,
+      destination_url: input.destinationType === "website" ? (input.destinationUrl ?? "").trim() : null,
+      pixel_id: input.destinationType === "website" ? cleanPixel : null,
+      privacy_policy_url: input.destinationType === "lead_form" ? (input.privacyPolicyUrl ?? "").trim() : null,
+      lead_form_config: input.leadFormConfig ?? {},
+      ad_copy_config: {
+        primaryText: (input.adCopyConfig.primaryText ?? "").trim(),
+        headline: (input.adCopyConfig.headline ?? "").trim(),
+        description: (input.adCopyConfig.description ?? "").trim(),
+        ctaType: (input.adCopyConfig.ctaType ?? "LEARN_MORE").trim() || "LEARN_MORE",
+      },
+      targeting_config: input.targetingConfig,
+      daily_budget_minor: dailyBudgetMinor,
+      creative_ids: uniqueCreativeIds,
+      last_error: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", existing.id)
     .eq("user_id", input.userId)
     .select("*")
     .single();

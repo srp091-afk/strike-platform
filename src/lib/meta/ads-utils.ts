@@ -644,6 +644,7 @@ export function buildMetaTargetingSpec(
       geo_locations: geoLocations,
       age_min: 18,
       age_max: 65,
+      targeting_automation: { advantage_audience: 0 },
     };
   }
 
@@ -655,17 +656,28 @@ export function buildMetaTargetingSpec(
     : 65;
   const ageMin = Math.max(18, Math.min(65, Math.round(rawMin)));
   const ageMax = Math.max(ageMin, Math.min(65, Math.round(rawMax)));
+  const gender = targetingConfig.gender ?? "all";
+  const isBroad = ageMin <= 25 && ageMax >= 65 && gender === "all";
+
+  if (isBroad) {
+    return {
+      geo_locations: geoLocations,
+      age_min: ageMin,
+      age_max: 65,
+      targeting_automation: { advantage_audience: 1 },
+    };
+  }
 
   const spec: Record<string, unknown> = {
     geo_locations: geoLocations,
     age_min: ageMin,
     age_max: ageMax,
-    targeting_automation: { advantage_audience: 1 },
+    targeting_automation: { advantage_audience: 0 },
   };
 
-  if (targetingConfig.gender === "male") {
+  if (gender === "male") {
     spec.genders = [1];
-  } else if (targetingConfig.gender === "female") {
+  } else if (gender === "female") {
     spec.genders = [2];
   }
 

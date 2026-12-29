@@ -21,10 +21,15 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { CreativeRender } from "@/components/creatives/CreativeRender";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toaster";
 import { useI18n } from "@/lib/i18n/locale-provider";
-import type { MetaAdSourceProject, MetaAdSourceSite } from "@/lib/meta/ads-campaign-server";
+import type {
+  MetaAdSourceCreative,
+  MetaAdSourceProject,
+  MetaAdSourceSite,
+} from "@/lib/meta/ads-campaign-server";
 import {
   buildMetaAdsManagerUrl,
   isEuLocation,
@@ -56,6 +61,43 @@ const fieldClass =
   "h-10 w-full rounded-xl border border-gray-200 bg-[#ffffff] px-3 text-[13.5px] text-gray-900 outline-none placeholder:text-gray-400 hover:border-gray-300 focus:border-strike";
 const textareaClass =
   "w-full rounded-xl border border-gray-200 bg-[#ffffff] px-3 py-2.5 text-[13.5px] text-gray-900 outline-none placeholder:text-gray-400 hover:border-gray-300 focus:border-strike";
+
+function CreativeThumb({ creative }: { creative: MetaAdSourceCreative }) {
+  if (creative.renderedImageUrl) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={creative.renderedImageUrl}
+        alt={creative.headline}
+        className="h-full w-full object-cover"
+      />
+    );
+  }
+  const images =
+    creative.imageUrls && creative.imageUrls.length > 0
+      ? creative.imageUrls
+      : creative.imageUrl
+        ? [creative.imageUrl]
+        : [];
+  return (
+    <div className="pointer-events-none absolute inset-0 overflow-hidden [&>*]:!rounded-none">
+      <CreativeRender
+        styleId={creative.styleId}
+        headline={creative.headline || "STRIKE"}
+        subheadline={creative.subheadline || undefined}
+        bullets={creative.bullets ?? []}
+        antiBullets={creative.antiBullets ?? []}
+        badge={creative.badge || undefined}
+        buttonText={creative.buttonText || "Learn more"}
+        images={images}
+        accentColor={creative.accentColor || "#FFE600"}
+        fontStyle={creative.fontStyle ?? undefined}
+        region={creative.region || undefined}
+        format={creative.aspectRatio}
+      />
+    </div>
+  );
+}
 
 export function MetaAdsCampaignWizard({
   connection,
@@ -277,64 +319,69 @@ export function MetaAdsCampaignWizard({
     setStep((prev) => (prev < 5 ? ((prev + 1) as 1 | 2 | 3 | 4 | 5) : prev));
   }
 
+  function buildCampaignPayload() {
+    const budgetNum = Number(dailyBudget.replace(",", "."));
+    const specialAdCategory: MetaSpecialAdCategory = specialCategory ? "HOUSING" : "NONE";
+    return {
+      adProjectId: selectedProjectId || null,
+      name: campaignName.trim() || selectedProject?.name || "Meta Ads Campaign",
+      destinationType,
+      destinationUrl: destinationType === "website" ? websiteUrl.trim() : null,
+      pixelId: destinationType === "website" ? pixelId.trim() || null : null,
+      privacyPolicyUrl: destinationType === "lead_form" ? privacyPolicyUrl.trim() : null,
+      leadFormConfig:
+        destinationType === "lead_form"
+          ? {
+              headline: formHeadline.trim(),
+              introBullets: formBulletsText
+                .split("\n")
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .slice(0, 4),
+              questions: customQuestions
+                .map((q) => q.trim())
+                .filter(Boolean)
+                .slice(0, 3)
+                .map((label) => ({ label })),
+              thankYouTitle: selectedProject?.leadForm.thankYouHeadline || undefined,
+              thankYouBody: selectedProject?.leadForm.thankYouDescription || undefined,
+              followUpActionUrl: websiteUrl.trim() || privacyPolicyUrl.trim() || defaultPrivacyUrl,
+            }
+          : {},
+      adCopyConfig: {
+        primaryText: primaryText.trim(),
+        headline: adHeadline.trim(),
+        description: adDescription.trim(),
+        ctaType,
+      },
+      targetingConfig: {
+        locations,
+        ageMin,
+        ageMax,
+        gender,
+        specialAdCategory,
+        dsaBeneficiary: needsEuDsa ? dsaCompany.trim() : undefined,
+        dsaPayor: needsEuDsa ? dsaCompany.trim() : undefined,
+      },
+      dailyBudgetMajor: budgetNum,
+      creativeIds: selectedCreativeIds,
+    };
+  }
+
   async function handlePublish() {
     if (publishing) return;
     setPublishError(null);
     setPublishing(true);
 
     try {
-      const budgetNum = Number(dailyBudget.replace(",", "."));
-      const specialAdCategory: MetaSpecialAdCategory = specialCategory ? "HOUSING" : "NONE";
-
+      const payload = buildCampaignPayload();
       let campaignId = publishedCampaign?.id ?? "";
+
       if (!campaignId) {
         const draftRes = await fetch("/api/leads/meta-ads/campaigns", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            adProjectId: selectedProjectId || null,
-            name: campaignName.trim() || selectedProject?.name || "Meta Ads Campaign",
-            destinationType,
-            destinationUrl: destinationType === "website" ? websiteUrl.trim() : null,
-            pixelId: destinationType === "website" ? pixelId.trim() || null : null,
-            privacyPolicyUrl: destinationType === "lead_form" ? privacyPolicyUrl.trim() : null,
-            leadFormConfig:
-              destinationType === "lead_form"
-                ? {
-                    headline: formHeadline.trim(),
-                    introBullets: formBulletsText
-                      .split("\n")
-                      .map((line) => line.trim())
-                      .filter(Boolean)
-                      .slice(0, 4),
-                    questions: customQuestions
-                      .map((q) => q.trim())
-                      .filter(Boolean)
-                      .slice(0, 3)
-                      .map((label) => ({ label })),
-                    thankYouTitle: selectedProject?.leadForm.thankYouHeadline || undefined,
-                    thankYouBody: selectedProject?.leadForm.thankYouDescription || undefined,
-                    followUpActionUrl: websiteUrl.trim() || privacyPolicyUrl.trim() || defaultPrivacyUrl,
-                  }
-                : {},
-            adCopyConfig: {
-              primaryText: primaryText.trim(),
-              headline: adHeadline.trim(),
-              description: adDescription.trim(),
-              ctaType,
-            },
-            targetingConfig: {
-              locations,
-              ageMin,
-              ageMax,
-              gender,
-              specialAdCategory,
-              dsaBeneficiary: needsEuDsa ? dsaCompany.trim() : undefined,
-              dsaPayor: needsEuDsa ? dsaCompany.trim() : undefined,
-            },
-            dailyBudgetMajor: budgetNum,
-            creativeIds: selectedCreativeIds,
-          }),
+          body: JSON.stringify(payload),
         });
         const draftJson = (await draftRes.json().catch(() => ({}))) as {
           campaign?: MetaAdCampaignRecord;
@@ -346,6 +393,24 @@ export function MetaAdsCampaignWizard({
         }
         campaignId = draftJson.campaign.id;
         setPublishedCampaign(draftJson.campaign);
+      } else if (
+        (publishedCampaign?.status === "draft" || publishedCampaign?.status === "error") &&
+        !publishedCampaign.metaAdsetId
+      ) {
+        const patchRes = await fetch(`/api/leads/meta-ads/campaigns/${encodeURIComponent(campaignId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const patchJson = (await patchRes.json().catch(() => ({}))) as {
+          campaign?: MetaAdCampaignRecord;
+          error?: string;
+        };
+        if (!patchRes.ok || !patchJson.campaign) {
+          setPublishError(patchJson.error ?? w.publishedErrorTitle);
+          return;
+        }
+        setPublishedCampaign(patchJson.campaign);
       }
 
       const pubRes = await fetch(`/api/leads/meta-ads/campaigns/${encodeURIComponent(campaignId)}/publish`, {
@@ -356,6 +421,7 @@ export function MetaAdsCampaignWizard({
         error?: string;
       };
       if (!pubRes.ok || !pubJson.campaign) {
+        setPublishedCampaign((prev) => (prev ? { ...prev, status: "error" } : prev));
         setPublishError(pubJson.error ?? w.publishedErrorTitle);
         return;
       }
@@ -511,7 +577,6 @@ export function MetaAdsCampaignWizard({
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
                     {selectedProject.creatives.map((cr) => {
                       const picked = selectedCreativeIds.includes(cr.id);
-                      const src = cr.renderedImageUrl || cr.imageUrl;
                       return (
                         <button
                           key={cr.id}
@@ -525,16 +590,13 @@ export function MetaAdsCampaignWizard({
                           )}
                         >
                           <div className="relative aspect-[4/5] w-full overflow-hidden rounded-lg bg-neutral-100">
-                            {src ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img src={src} alt={cr.headline} className="h-full w-full object-cover" />
-                            ) : null}
-                            <span className="absolute top-1.5 left-1.5 rounded-md bg-[#000000]/70 px-1.5 py-0.5 text-[10px] font-semibold text-[#ffffff]">
+                            <CreativeThumb creative={cr} />
+                            <span className="absolute top-1.5 left-1.5 z-10 rounded-md bg-[#000000]/70 px-1.5 py-0.5 text-[10px] font-semibold text-[#ffffff]">
                               {cr.aspectRatio}
                             </span>
                             <span
                               className={cn(
-                                "absolute top-1.5 right-1.5 grid size-5 place-items-center rounded-full border",
+                                "absolute top-1.5 right-1.5 z-10 grid size-5 place-items-center rounded-full border",
                                 picked
                                   ? "border-gray-900 bg-gray-900 text-[#ffffff]"
                                   : "border-gray-300 bg-[#ffffff]/90 text-transparent",
@@ -977,6 +1039,23 @@ export function MetaAdsCampaignWizard({
 
               <div className="rounded-2xl border border-gray-200 bg-neutral-50/70 p-4">
                 <p className="text-[13px] font-semibold text-gray-900">{w.summaryTitle}</p>
+                {selectedProject ? (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {selectedProject.creatives
+                      .filter((cr) => selectedCreativeIds.includes(cr.id))
+                      .map((cr) => (
+                        <div
+                          key={cr.id}
+                          className={cn(
+                            "relative h-24 shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-neutral-100",
+                            cr.aspectRatio === "9:16" ? "aspect-[9/16]" : "aspect-[4/5]",
+                          )}
+                        >
+                          <CreativeThumb creative={cr} />
+                        </div>
+                      ))}
+                  </div>
+                ) : null}
                 <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
                   <div>
                     <dt className="text-gray-500">{w.summaryProject}</dt>

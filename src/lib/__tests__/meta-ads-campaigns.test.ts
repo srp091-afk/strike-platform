@@ -91,22 +91,59 @@ test("buildLeadgenFormPayload uses Meta v21.0 PHONE enum, privacy_policy, and re
   assert.ok(payload.thank_you_page);
 });
 
-test("buildMetaTargetingSpec supports Advantage+ regular targeting and normalizes Special Ad Category rules", () => {
-  const regular = buildMetaTargetingSpec({
-    locations: [{ key: "234", name: "Bratislava", type: "city", country_code: "SK", radius: 20 }],
-    ageMin: 25,
-    ageMax: 45,
-    gender: "female",
+test("buildMetaTargetingSpec handles broad Advantage+, narrowed age/gender, and Special Ad Category", () => {
+  // Broad audience (18–65, all genders) keeps Advantage+ enabled
+  const broad = buildMetaTargetingSpec({
+    locations: [{ key: "SK", name: "Slovakia", type: "country" }],
+    ageMin: 18,
+    ageMax: 65,
+    gender: "all",
     specialAdCategory: "NONE",
   });
-  assert.equal(regular.age_min, 25);
-  assert.equal(regular.age_max, 45);
-  assert.deepEqual(regular.genders, [2]);
-  assert.deepEqual(regular.targeting_automation, { advantage_audience: 1 });
-  assert.deepEqual((regular.geo_locations as { cities: unknown[] }).cities, [
+  assert.equal(broad.age_min, 18);
+  assert.equal(broad.age_max, 65);
+  assert.equal("genders" in broad, false);
+  assert.deepEqual(broad.targeting_automation, { advantage_audience: 1 });
+
+  // Narrowed age (21–55) disables Advantage+ so Meta v21.0 accepts age_max < 65
+  const narrowed = buildMetaTargetingSpec({
+    locations: [{ key: "234", name: "Bratislava", type: "city", country_code: "SK", radius: 20 }],
+    ageMin: 21,
+    ageMax: 55,
+    gender: "all",
+    specialAdCategory: "NONE",
+  });
+  assert.equal(narrowed.age_min, 21);
+  assert.equal(narrowed.age_max, 55);
+  assert.deepEqual(narrowed.targeting_automation, { advantage_audience: 0 });
+  assert.deepEqual((narrowed.geo_locations as { cities: unknown[] }).cities, [
     { key: "234", radius: 20, distance_unit: "kilometer" },
   ]);
 
+  // Narrowed age_min > 25 (30–65) disables Advantage+
+  const narrowedMin = buildMetaTargetingSpec({
+    locations: [{ key: "SK", name: "Slovakia", type: "country" }],
+    ageMin: 30,
+    ageMax: 65,
+    gender: "all",
+    specialAdCategory: "NONE",
+  });
+  assert.equal(narrowedMin.age_min, 30);
+  assert.equal(narrowedMin.age_max, 65);
+  assert.deepEqual(narrowedMin.targeting_automation, { advantage_audience: 0 });
+
+  // Narrowed gender disables Advantage+ and passes exact genders array
+  const narrowedGender = buildMetaTargetingSpec({
+    locations: [{ key: "SK", name: "Slovakia", type: "country" }],
+    ageMin: 18,
+    ageMax: 65,
+    gender: "female",
+    specialAdCategory: "NONE",
+  });
+  assert.deepEqual(narrowedGender.genders, [2]);
+  assert.deepEqual(narrowedGender.targeting_automation, { advantage_audience: 0 });
+
+  // Special category HOUSING enforces 18–65, no genders, radius >= 25 km, advantage_audience: 0
   const housing = buildMetaTargetingSpec({
     locations: [{ key: "234", name: "Bratislava", type: "city", country_code: "SK", radius: 17 }],
     ageMin: 25,
@@ -117,6 +154,7 @@ test("buildMetaTargetingSpec supports Advantage+ regular targeting and normalize
   assert.equal(housing.age_min, 18);
   assert.equal(housing.age_max, 65);
   assert.equal("genders" in housing, false);
+  assert.deepEqual(housing.targeting_automation, { advantage_audience: 0 });
   assert.deepEqual((housing.geo_locations as { cities: unknown[] }).cities, [
     { key: "234", radius: 25, distance_unit: "kilometer" },
   ]);
