@@ -11,6 +11,7 @@ import {
   evolutionInstanceName,
   evolutionWebhookUrl,
   getConnectionState,
+  getConnectionStatusWithPairing,
   getInstancePhone,
   deleteEvolutionInstance,
   getPairingCode,
@@ -19,6 +20,12 @@ import {
   logoutAndDeleteInstance,
   readEvolutionQr,
 } from "@/lib/evolution-api";
+import {
+  PAIRING_CODE_TTL_SECONDS,
+  evaluatePairingPollState,
+  formatPairingCode,
+  normalizeWhatsAppPhone,
+} from "@/lib/evolution-pairing";
 import {
   ensureGreenIncomingWebhook,
   getGreenAuthorizationCode,
@@ -91,23 +98,47 @@ export async function requestWhatsAppLinkCode(instanceId: string, apiToken: stri
   if (evolutionConfigured()) return requestEvolutionLinkCode(agentId, phoneNumber);
 
   const credentials = readGreenPair(instanceId, apiToken);
-  const digits = phoneNumber.replace(/\D/g, "");
+  const normalized = normalizeWhatsAppPhone(phoneNumber);
   if (!credentials) {
-    return { ok: false as const, code: null, error: "Укажите Instance ID и API Token." };
-  }
-  if (!/^\d{8,15}$/.test(digits)) {
     return {
       ok: false as const,
       code: null,
-      error: "Введите номер в международном формате, например 79991234567.",
+      normalizedPhone: null,
+      ttlSeconds: PAIRING_CODE_TTL_SECONDS,
+      alreadyAuthorized: false,
+      error: "Укажите Instance ID и API Token.",
+    };
+  }
+  if (!normalized.ok) {
+    return {
+      ok: false as const,
+      code: null,
+      normalizedPhone: null,
+      ttlSeconds: PAIRING_CODE_TTL_SECONDS,
+      alreadyAuthorized: false,
+      error: "Введите номер в международном формате, например +421952629905.",
     };
   }
 
   try {
-    const code = await getGreenAuthorizationCode(credentials, digits);
-    return { ok: true as const, code, error: null };
+    const code = await getGreenAuthorizationCode(credentials, normalized.digits);
+    return {
+      ok: true as const,
+      code,
+      normalizedPhone: normalized.digits,
+      ttlSeconds: PAIRING_CODE_TTL_SECONDS,
+      alreadyAuthorized: false,
+      error: null,
+    };
   } catch {
-    return { ok: false as const, code: null, error: "Не удалось получить код связывания." };
+    return {
+      ok: false as const,
+      code: null,
+      normalizedPhone: null,
+      ttlSeconds: PAIRING_CODE_TTL_SECONDS,
+      alreadyAuthorized: false,
+      error: "Не удалось получить код связывания.",
+    };
   }
 }
 
@@ -116,21 +147,50 @@ export async function confirmWhatsAppAuthorization(input: {
   apiToken: string;
   agentId: string;
   phoneNumber: string;
+  startedAtMs?: number;
+  sawConnecting?: boolean;
+  mode?: "qr" | "phone";
 }) {
-  if (evolutionConfigured()) return confirmEvolutionAuthorization(input.agentId, input.phoneNumber);
+  if (evolutionConfigured()) {
+    return confirmEvolutionAuthorization(input.agentId, input.phoneNumber, {
+      startedAtMs: input.startedAtMs,
+      sawConnecting: input.sawConnecting,
+    });
+  }
 
   const credentials = readGreenPair(input.instanceId, input.apiToken);
   if (!credentials) {
-    return { ok: false as const, authorized: false, error: "Укажите Instance ID и API Token." };
+    return {
+      ok: false as const,
+      authorized: false,
+      state: "close" as const,
+      expired: false,
+      pairingCode: null,
+      error: "Укажите Instance ID и API Token.",
+    };
   }
   if (!UUID_PATTERN.test(input.agentId)) {
-    return { ok: false as const, authorized: false, error: "Сначала сохраните агента." };
+    return {
+      ok: false as const,
+      authorized: false,
+      state: "close" as const,
+      expired: false,
+      pairingCode: null,
+      error: "Сначала сохраните агента.",
+    };
   }
 
   try {
     const state = await getGreenState(credentials);
     if (state !== "authorized") {
-      return { ok: true as const, authorized: false, error: null };
+      return {
+        ok: true as const,
+        authorized: false,
+        state: "connecting" as const,
+        expired: false,
+        pairingCode: null,
+        error: null,
+      };
     }
 
     let phone = "";
@@ -141,7 +201,14 @@ export async function confirmWhatsAppAuthorization(input: {
     }
     if (!phone) phone = input.phoneNumber.replace(/\D/g, "");
     if (!phone) {
-      return { ok: false as const, authorized: true, error: "Не удалось определить номер телефона." };
+      return {
+        ok: false as const,
+        authorized: true,
+        state: "open" as const,
+        expired: false,
+        pairingCode: null,
+        error: "Не удалось определить номер телефона.",
+      };
     }
 
     const saved = await attachWhatsApp(input.agentId, {
@@ -149,9 +216,23 @@ export async function confirmWhatsAppAuthorization(input: {
       instanceId: credentials.idInstance,
       apiToken: credentials.apiToken,
     });
-    return { ok: saved.ok, authorized: saved.ok, error: saved.error };
+    return {
+      ok: saved.ok,
+      authorized: saved.ok,
+      state: saved.ok ? ("open" as const) : ("close" as const),
+      expired: false,
+      pairingCode: null,
+      error: saved.error,
+    };
   } catch {
-    return { ok: false as const, authorized: false, error: "Не удалось проверить статус WhatsApp." };
+    return {
+      ok: false as const,
+      authorized: false,
+      state: "close" as const,
+      expired: false,
+      pairingCode: null,
+      error: "Не удалось проверить статус WhatsApp.",
+    };
   }
 }
 
@@ -418,12 +499,6 @@ export async function disconnectTelegram(agentId: string) {
   }
 }
 
-function formatPairingCode(code: string) {
-  const clean = code.replace(/[^a-z0-9]/gi, "");
-  if (clean.length === 8) return `${clean.slice(0, 4)}-${clean.slice(4)}`;
-  return code.trim();
-}
-
 async function prepareEvolutionInstance(agentId: string, qrcode = true) {
   if (!UUID_PATTERN.test(agentId)) return { ok: false as const, error: "Сначала сохраните агента.", instanceName: "", state: "" };
   if (!(await agentInWorkspace(agentId))) return { ok: false as const, error: "Агент не найден.", instanceName: "", state: "" };
@@ -494,37 +569,124 @@ async function requestEvolutionQr(agentId: string) {
 }
 
 async function requestEvolutionLinkCode(agentId: string, phoneNumber: string) {
-  const digits = phoneNumber.replace(/\D/g, "");
-  if (!/^\d{8,15}$/.test(digits)) {
-    return { ok: false as const, code: null, error: "Введите номер в международном формате, например 79991234567." };
+  const normalized = normalizeWhatsAppPhone(phoneNumber);
+  if (!normalized.ok) {
+    return {
+      ok: false as const,
+      code: null,
+      normalizedPhone: null,
+      ttlSeconds: PAIRING_CODE_TTL_SECONDS,
+      alreadyAuthorized: false,
+      error: "Введите номер в международном формате, например +421952629905.",
+    };
   }
   const prepared = await prepareEvolutionInstance(agentId, false);
-  if (!prepared.ok) return { ok: false as const, code: null, alreadyAuthorized: false, error: prepared.error };
-  if (prepared.state === "open") return { ok: true as const, code: null, alreadyAuthorized: true, error: null };
+  if (!prepared.ok) {
+    return {
+      ok: false as const,
+      code: null,
+      normalizedPhone: null,
+      ttlSeconds: PAIRING_CODE_TTL_SECONDS,
+      alreadyAuthorized: false,
+      error: prepared.error,
+    };
+  }
+  if (prepared.state === "open") {
+    return {
+      ok: true as const,
+      code: null,
+      normalizedPhone: normalized.digits,
+      ttlSeconds: PAIRING_CODE_TTL_SECONDS,
+      alreadyAuthorized: true,
+      error: null,
+    };
+  }
   try {
-    const code = formatPairingCode(await getPairingCode(prepared.instanceName, digits));
-    return { ok: true as const, code, alreadyAuthorized: false, error: null };
+    const code = formatPairingCode(await getPairingCode(prepared.instanceName, normalized.digits));
+    return {
+      ok: true as const,
+      code,
+      normalizedPhone: normalized.digits,
+      ttlSeconds: PAIRING_CODE_TTL_SECONDS,
+      alreadyAuthorized: false,
+      error: null,
+    };
   } catch (error) {
     console.error("[evolution] pairing", error instanceof Error ? error.message : error);
     if (error instanceof Error && error.name === "EvolutionAlreadyOpen") {
-      return { ok: true as const, code: null, alreadyAuthorized: true, error: null };
+      return {
+        ok: true as const,
+        code: null,
+        normalizedPhone: normalized.digits,
+        ttlSeconds: PAIRING_CODE_TTL_SECONDS,
+        alreadyAuthorized: true,
+        error: null,
+      };
     }
-    return { ok: false as const, code: null, alreadyAuthorized: false, error: "Не удалось получить код связывания." };
+    return {
+      ok: false as const,
+      code: null,
+      normalizedPhone: null,
+      ttlSeconds: PAIRING_CODE_TTL_SECONDS,
+      alreadyAuthorized: false,
+      error: "Не удалось получить код связывания.",
+    };
   }
 }
 
-async function confirmEvolutionAuthorization(agentId: string, phoneNumber: string) {
+async function confirmEvolutionAuthorization(
+  agentId: string,
+  phoneNumber: string,
+  options?: { startedAtMs?: number; sawConnecting?: boolean },
+) {
   if (!UUID_PATTERN.test(agentId)) {
-    return { ok: false as const, authorized: false, error: "Сначала сохраните агента.", instanceId: "", apiToken: "", phone: "" };
+    return {
+      ok: false as const,
+      authorized: false,
+      state: "close" as const,
+      expired: false,
+      pairingCode: null,
+      error: "Сначала сохраните агента.",
+      instanceId: "",
+      apiToken: "",
+      phone: "",
+    };
   }
   if (!(await agentInWorkspace(agentId))) {
-    return { ok: false as const, authorized: false, error: "Агент не найден.", instanceId: "", apiToken: "", phone: "" };
+    return {
+      ok: false as const,
+      authorized: false,
+      state: "close" as const,
+      expired: false,
+      pairingCode: null,
+      error: "Агент не найден.",
+      instanceId: "",
+      apiToken: "",
+      phone: "",
+    };
   }
   const instanceName = evolutionInstanceName(agentId);
   try {
-    const state = await getConnectionState(instanceName);
-    if (state !== "open") {
-      return { ok: true as const, authorized: false, error: null, instanceId: "", apiToken: "", phone: "" };
+    const status = await getConnectionStatusWithPairing(instanceName);
+    if (status.state !== "open") {
+      const elapsedMs = options?.startedAtMs ? Math.max(0, Date.now() - options.startedAtMs) : 0;
+      const evaluated = evaluatePairingPollState({
+        state: status.state,
+        pairingCode: status.pairingCode,
+        elapsedMs,
+        sawConnecting: options?.sawConnecting,
+      });
+      return {
+        ok: true as const,
+        authorized: false,
+        state: status.state,
+        expired: evaluated.phase === "expired",
+        pairingCode: evaluated.pairingCode,
+        error: null,
+        instanceId: "",
+        apiToken: "",
+        phone: "",
+      };
     }
 
     let phone = "";
@@ -545,11 +707,26 @@ async function confirmEvolutionAuthorization(agentId: string, phoneNumber: strin
         ...(phone ? { wa_phone_number: phone.slice(0, 40) } : {}),
       })
       .eq("id", agentId);
-    if (error) return { ok: false as const, authorized: true, error: error.message, instanceId: "", apiToken: "", phone: "" };
+    if (error) {
+      return {
+        ok: false as const,
+        authorized: true,
+        state: "open" as const,
+        expired: false,
+        pairingCode: null,
+        error: error.message,
+        instanceId: "",
+        apiToken: "",
+        phone: "",
+      };
+    }
     revalidatePath("/agents");
     return {
       ok: true as const,
       authorized: true,
+      state: "open" as const,
+      expired: false,
+      pairingCode: null,
       error: null,
       instanceId: instanceName,
       apiToken: EVOLUTION_TOKEN,
@@ -557,7 +734,17 @@ async function confirmEvolutionAuthorization(agentId: string, phoneNumber: strin
     };
   } catch (error) {
     console.error("[evolution] state", error instanceof Error ? error.message : error);
-    return { ok: false as const, authorized: false, error: "Не удалось проверить статус WhatsApp.", instanceId: "", apiToken: "", phone: "" };
+    return {
+      ok: false as const,
+      authorized: false,
+      state: "connecting" as const,
+      expired: false,
+      pairingCode: null,
+      error: "Не удалось проверить статус WhatsApp.",
+      instanceId: "",
+      apiToken: "",
+      phone: "",
+    };
   }
 }
 

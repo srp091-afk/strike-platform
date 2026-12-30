@@ -1,6 +1,14 @@
 import "server-only";
 
 import { parseEvolutionMediaResponse } from "@/lib/chat-media";
+import {
+  PAIRING_CONNECT_RETRY_ATTEMPTS,
+  PAIRING_CONNECT_RETRY_DELAY_MS,
+  fetchPairingCodeWithRetry,
+  normalizeEvolutionState,
+  normalizeWhatsAppPhone,
+  type EvolutionConnectionState,
+} from "@/lib/evolution-pairing";
 import { sendGreenMessage } from "@/lib/green-api";
 
 /** Маркер в wa_api_token: ключ сервера Evolution в браузер и в БД не кладём. */
@@ -108,6 +116,18 @@ export function readEvolutionPairingCode(payload: unknown) {
   return (stringValue(root.pairingCode) || stringValue(root.pairing_code) || stringValue(qrcode.pairingCode)).replace(/\s/g, "");
 }
 
+export function readEvolutionQrCount(payload: unknown): number | null {
+  const root = asRecord(payload);
+  const qrcode = asRecord(root.qrcode);
+  const raw = root.count ?? qrcode.count;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
 export function readEvolutionState(payload: unknown) {
   const root = asRecord(payload);
   const instance = asRecord(root.instance);
@@ -131,6 +151,52 @@ export async function getQrCode(instanceName: string) {
   };
 }
 
+/**
+ * Безопасный снимок состояния для инстанса, уже находящегося в `state === "connecting"`.
+ * ВАЖНО: вызывать только после проверки getConnectionState() === "connecting",
+ * т.к. Evolution API для `state === "close"` запускает connectToWhatsapp(null).
+ */
+export async function getConnectingSnapshot(instanceName: string): Promise<{
+  base64: string;
+  pairingCode: string;
+  state: EvolutionConnectionState;
+  count: number | null;
+}> {
+  const { response, payload } = await evolutionFetch(`/instance/connect/${encodeURIComponent(instanceName)}`);
+  if (!response.ok) throw new Error(errorText(payload) || `Evolution API connect ${response.status}`);
+  const rawState = readEvolutionState(payload);
+  const base64 = readEvolutionQr(payload);
+  const pairingCode = readEvolutionPairingCode(payload);
+  const count = readEvolutionQrCount(payload);
+  return {
+    base64,
+    pairingCode,
+    state: rawState ? normalizeEvolutionState(rawState) : "connecting",
+    count,
+  };
+}
+
+export async function getConnectionStatusWithPairing(instanceName: string): Promise<{
+  state: EvolutionConnectionState;
+  pairingCode: string | null;
+  count: number | null;
+}> {
+  const state = await getConnectionState(instanceName);
+  if (state !== "connecting") {
+    return { state, pairingCode: null, count: null };
+  }
+  try {
+    const snapshot = await getConnectingSnapshot(instanceName);
+    return {
+      state: snapshot.state === "open" ? "open" : "connecting",
+      pairingCode: snapshot.pairingCode || null,
+      count: snapshot.count,
+    };
+  } catch {
+    return { state: "connecting", pairingCode: null, count: null };
+  }
+}
+
 async function connectForPairing(instanceName: string, digits: string) {
   const { response, payload } = await evolutionFetch(
     `/instance/connect/${encodeURIComponent(instanceName)}?number=${encodeURIComponent(digits)}`,
@@ -152,23 +218,30 @@ export async function deleteEvolutionInstance(instanceName: string) {
 }
 
 export async function getPairingCode(instanceName: string, phoneNumber: string) {
-  const digits = phoneNumber.replace(/\D/g, "");
-  const state = await getConnectionState(instanceName).catch(() => "close");
+  const normalized = normalizeWhatsAppPhone(phoneNumber);
+  if (!normalized.ok) {
+    throw new Error("Введите номер в международном формате E.164 (10–15 цифр), например 421952629905.");
+  }
+  const state = await getConnectionState(instanceName).catch((): EvolutionConnectionState => "close");
   if (state === "open") {
     const error = new Error("WhatsApp уже подключён.");
     error.name = "EvolutionAlreadyOpen";
     throw error;
   }
-  const code = await connectForPairing(instanceName, digits);
-  if (!code) throw new Error("Не удалось получить код связывания.");
-  return code;
+  return fetchPairingCodeWithRetry({
+    initialConnect: () => connectForPairing(instanceName, normalized.digits),
+    getState: () => getConnectionState(instanceName).catch((): EvolutionConnectionState => "close"),
+    pollConnecting: () => getConnectingSnapshot(instanceName),
+    maxRetries: PAIRING_CONNECT_RETRY_ATTEMPTS,
+    retryDelayMs: PAIRING_CONNECT_RETRY_DELAY_MS,
+  });
 }
 
-export async function getConnectionState(instanceName: string) {
+export async function getConnectionState(instanceName: string): Promise<EvolutionConnectionState> {
   const { response, payload } = await evolutionFetch(`/instance/connectionState/${encodeURIComponent(instanceName)}`);
   if (response.status === 404) return "close";
   if (!response.ok) throw new Error(errorText(payload) || `Evolution API state ${response.status}`);
-  return readEvolutionState(payload) || "close";
+  return normalizeEvolutionState(readEvolutionState(payload));
 }
 
 /** Скачивает входящее/исходящее медиа с convertToMp4: false. Пробует key, затем распакованное сообщение (для associatedChildMessage и т.п.), затем полное событие. */

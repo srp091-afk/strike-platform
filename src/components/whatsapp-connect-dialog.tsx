@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Check, Clock, Copy, Loader2, RefreshCw, Settings2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 import {
@@ -10,6 +10,8 @@ import {
   requestWhatsAppQr,
 } from "@/app/agents/channels";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PAIRING_CODE_TTL_SECONDS, normalizeWhatsAppPhone } from "@/lib/evolution-pairing";
+import { useI18n } from "@/lib/i18n/locale-provider";
 
 type GreenDefaults = {
   instanceId: string;
@@ -17,7 +19,7 @@ type GreenDefaults = {
 };
 
 const fieldClass =
-  "w-full rounded-xl border border-zinc-800 bg-black px-4 py-3 text-sm text-white outline-none transition-colors placeholder:text-zinc-600 focus:border-white";
+  "w-full rounded-xl border border-neutral-200 bg-[#ffffff] px-4 py-3 text-sm text-neutral-900 outline-none transition-colors placeholder:text-neutral-400 focus:border-neutral-900";
 
 export function WhatsAppConnectDialog({
   agentId,
@@ -39,25 +41,45 @@ export function WhatsAppConnectDialog({
   onClose: () => void;
 }) {
   const router = useRouter();
+  const { dict, t } = useI18n();
+  const copy = dict.whatsappConnect;
+
   const [instanceId, setInstanceId] = useState(defaults.instanceId);
   const [apiToken, setApiToken] = useState(defaults.apiToken);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [phoneNumber, setPhoneNumber] = useState(initialPhone);
   const [qrImage, setQrImage] = useState<string | null>(null);
   const [linkCode, setLinkCode] = useState<string | null>(null);
+  const [codeTtlSeconds, setCodeTtlSeconds] = useState(PAIRING_CODE_TTL_SECONDS);
+  const [secondsLeft, setSecondsLeft] = useState(PAIRING_CODE_TTL_SECONDS);
+  const [copied, setCopied] = useState(false);
+  const [rotatedNotice, setRotatedNotice] = useState(false);
+  const [expired, setExpired] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [alreadyAuthorized, setAlreadyAuthorized] = useState(false);
   const [watching, setWatching] = useState(false);
   const [qrPending, setQrPending] = useState(false);
   const [codePending, setCodePending] = useState(false);
   const [activeTab, setActiveTab] = useState<"qr" | "phone">(initialTab);
+
   const requestId = useRef(0);
+  const sessionStartedAtRef = useRef(0);
+  const sawConnectingRef = useRef(false);
+  const linkCodeRef = useRef<string | null>(null);
+  const activeTabRef = useRef<"qr" | "phone">(activeTab);
+  const rotatedTimerRef = useRef<number | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
   const onApplyRef = useRef(onApply);
-  onApplyRef.current = onApply;
   const onPhoneRef = useRef(onPhone);
-  onPhoneRef.current = onPhone;
+
+  useEffect(() => {
+    linkCodeRef.current = linkCode;
+    activeTabRef.current = activeTab;
+    onCloseRef.current = onClose;
+    onApplyRef.current = onApply;
+    onPhoneRef.current = onPhone;
+  });
 
   useEffect(() => {
     const previous = document.body.style.overflow;
@@ -69,8 +91,18 @@ export function WhatsAppConnectDialog({
     return () => {
       document.body.style.overflow = previous;
       window.removeEventListener("keydown", onKey);
+      if (rotatedTimerRef.current !== null) window.clearTimeout(rotatedTimerRef.current);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!watching || !linkCode || activeTab !== "phone" || expired) return;
+    const timer = window.setInterval(() => {
+      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [watching, linkCode, activeTab, expired]);
 
   useEffect(() => {
     if (!watching) return;
@@ -82,6 +114,9 @@ export function WhatsAppConnectDialog({
         apiToken,
         agentId,
         phoneNumber,
+        startedAtMs: sessionStartedAtRef.current,
+        sawConnecting: sawConnectingRef.current,
+        mode: activeTabRef.current,
       });
       if (cancelled) return;
       if (result.error) {
@@ -98,6 +133,38 @@ export function WhatsAppConnectDialog({
         setWatching(false);
         onCloseRef.current();
         router.refresh();
+        return;
+      }
+      if ("state" in result && result.state === "connecting") {
+        sawConnectingRef.current = true;
+      }
+      if ("expired" in result && result.expired) {
+        setWatching(false);
+        setExpired(true);
+        setLinkCode(null);
+        setRotatedNotice(false);
+        return;
+      }
+      if (
+        activeTabRef.current === "phone" &&
+        "pairingCode" in result &&
+        typeof result.pairingCode === "string" &&
+        result.pairingCode
+      ) {
+        const nextCode = result.pairingCode;
+        if (nextCode !== linkCodeRef.current) {
+          const wasShowingCode = Boolean(linkCodeRef.current);
+          setLinkCode(nextCode);
+          setSecondsLeft(codeTtlSeconds);
+          setCopied(false);
+          if (wasShowingCode) {
+            setRotatedNotice(true);
+            if (rotatedTimerRef.current !== null) window.clearTimeout(rotatedTimerRef.current);
+            rotatedTimerRef.current = window.setTimeout(() => {
+              setRotatedNotice(false);
+            }, 6000);
+          }
+        }
       }
     }
 
@@ -107,13 +174,19 @@ export function WhatsAppConnectDialog({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [watching, instanceId, apiToken, agentId, phoneNumber, router]);
+  }, [watching, instanceId, apiToken, agentId, phoneNumber, codeTtlSeconds, router]);
 
   function resetFlow() {
     requestId.current += 1;
+    sessionStartedAtRef.current = 0;
+    sawConnectingRef.current = false;
     setWatching(false);
     setQrImage(null);
     setLinkCode(null);
+    setSecondsLeft(PAIRING_CODE_TTL_SECONDS);
+    setCopied(false);
+    setRotatedNotice(false);
+    setExpired(false);
     setMessage(null);
     setAlreadyAuthorized(false);
     setQrPending(false);
@@ -124,7 +197,7 @@ export function WhatsAppConnectDialog({
     if (evolution) return null;
     if (!/^\d{4,}$/.test(instanceId.trim()) || apiToken.trim().length < 8) {
       setSettingsOpen(true);
-      return "Укажите Instance ID и API Token в настройках инстанса.";
+      return copy.greenCredentialsError;
     }
     return null;
   }
@@ -138,6 +211,9 @@ export function WhatsAppConnectDialog({
       return;
     }
     const id = ++requestId.current;
+    sessionStartedAtRef.current = Date.now();
+    sawConnectingRef.current = false;
+    setExpired(false);
     setMessage(null);
     setAlreadyAuthorized(false);
     setQrImage(null);
@@ -152,7 +228,7 @@ export function WhatsAppConnectDialog({
         return;
       }
       if (!result.ok || !result.image) {
-        setMessage(result.error ?? "Не удалось получить QR-код.");
+        setMessage(result.error ?? copy.qrError);
         return;
       }
       setQrImage(result.image);
@@ -161,11 +237,13 @@ export function WhatsAppConnectDialog({
       if (id !== requestId.current) return;
       setQrPending(false);
       setWatching(false);
-      setMessage("Не удалось получить QR-код.");
+      setMessage(copy.qrError);
     }
   }
 
-  showQrRef.current = showQr;
+  useEffect(() => {
+    showQrRef.current = showQr;
+  });
 
   useEffect(() => {
     if (activeTab !== "qr") return;
@@ -188,36 +266,73 @@ export function WhatsAppConnectDialog({
       setMessage(invalid);
       return;
     }
-    const digits = phoneNumber.replace(/\D/g, "");
-    if (!/^\d{8,15}$/.test(digits)) {
-      setMessage("Введите номер в международном формате, например 79991234567.");
+    const normalized = normalizeWhatsAppPhone(phoneNumber);
+    if (!normalized.ok) {
+      setMessage(copy.phoneInvalidError);
       return;
     }
     const id = ++requestId.current;
+    sessionStartedAtRef.current = Date.now();
+    sawConnectingRef.current = false;
+    setExpired(false);
+    setRotatedNotice(false);
+    setCopied(false);
     setMessage(null);
+    setAlreadyAuthorized(false);
     setLinkCode(null);
     setCodePending(true);
-    const result = await requestWhatsAppLinkCode(instanceId, apiToken, digits, agentId);
-    if (id !== requestId.current) return;
-    setCodePending(false);
-    if ("alreadyAuthorized" in result && result.alreadyAuthorized) {
-      setAlreadyAuthorized(true);
-      setWatching(evolution);
-      return;
+    try {
+      const result = await requestWhatsAppLinkCode(instanceId, apiToken, normalized.digits, agentId);
+      if (id !== requestId.current) return;
+      setCodePending(false);
+      if ("alreadyAuthorized" in result && result.alreadyAuthorized) {
+        setAlreadyAuthorized(true);
+        setWatching(evolution);
+        return;
+      }
+      if (!result.ok || !result.code) {
+        setMessage(result.error ?? copy.codeError);
+        return;
+      }
+      const nextTtl =
+        "ttlSeconds" in result && typeof result.ttlSeconds === "number" && result.ttlSeconds > 0
+          ? result.ttlSeconds
+          : PAIRING_CODE_TTL_SECONDS;
+      setPhoneNumber(result.normalizedPhone || normalized.digits);
+      setCodeTtlSeconds(nextTtl);
+      setSecondsLeft(nextTtl);
+      setLinkCode(result.code);
+      setWatching(true);
+    } catch {
+      if (id !== requestId.current) return;
+      setCodePending(false);
+      setWatching(false);
+      setMessage(copy.codeError);
     }
-    if (!result.ok || !result.code) {
-      setMessage(result.error ?? "Не удалось получить код связывания.");
-      return;
+  }
+
+  async function copyPairingCode() {
+    if (!linkCode) return;
+    try {
+      await navigator.clipboard.writeText(linkCode);
+      setCopied(true);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard API can be unavailable in restricted contexts.
     }
-    setPhoneNumber(digits);
-    setLinkCode(result.code);
-    setWatching(true);
+  }
+
+  function switchToTab(next: "qr" | "phone") {
+    if (next === activeTab) return;
+    resetFlow();
+    setActiveTab(next);
   }
 
   return (
     <div
       data-channel-dialog=""
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-[#000000]/60 p-4"
       onKeyDown={(event) => {
         if (event.key === "Enter") event.preventDefault();
       }}
@@ -229,93 +344,198 @@ export function WhatsAppConnectDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="whatsapp-account-title"
-        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950 p-6"
+        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-neutral-200 bg-[#ffffff] p-6 text-neutral-900 shadow-2xl"
       >
-        <p className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">WhatsApp Business</p>
-        <h2 id="whatsapp-account-title" className="mt-1 text-2xl font-semibold">
-          Подключить номер
+        <p className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">{copy.eyebrow}</p>
+        <h2 id="whatsapp-account-title" className="mt-1 text-2xl font-semibold text-neutral-900">
+          {copy.title}
         </h2>
+
         <div className="mt-5 grid gap-4">
           <Tabs
             value={activeTab}
-            onValueChange={(value) => {
-              const next = value === "phone" ? "phone" : "qr";
-              if (next === activeTab) return;
-              resetFlow();
-              setActiveTab(next);
-            }}
+            onValueChange={(value) => switchToTab(value === "phone" ? "phone" : "qr")}
           >
-            <TabsList className="grid h-auto grid-cols-2">
-              <TabsTrigger value="qr">QR-код</TabsTrigger>
-              <TabsTrigger value="phone">Код на телефон</TabsTrigger>
+            <TabsList className="grid h-auto grid-cols-2 rounded-xl border border-neutral-200 bg-neutral-100 p-1">
+              <TabsTrigger
+                value="qr"
+                className="flex h-9 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-neutral-600 data-[state=active]:bg-[#ffffff] data-[state=active]:text-neutral-900 data-[state=active]:shadow-xs sm:text-sm"
+              >
+                <span>{copy.qrTab}</span>
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emerald-700">
+                  {copy.qrRecommendedBadge}
+                </span>
+              </TabsTrigger>
+              <TabsTrigger
+                value="phone"
+                className="flex h-9 items-center justify-center rounded-lg px-2 text-xs font-medium text-neutral-600 data-[state=active]:bg-[#ffffff] data-[state=active]:text-neutral-900 data-[state=active]:shadow-xs sm:text-sm"
+              >
+                {copy.phoneTab}
+              </TabsTrigger>
             </TabsList>
-            <TabsContent value="qr" className="grid gap-4">
+
+            <TabsContent value="qr" className="grid gap-4 pt-1">
               <div className="flex min-h-56 items-center justify-center">
                 {qrPending ? (
-                  <Loader2 className="size-8 animate-spin text-zinc-400" aria-label="Загрузка QR-кода" />
+                  <Loader2 className="size-8 animate-spin text-neutral-400" aria-label={copy.qrLoadingAria} />
                 ) : qrImage ? (
-                  <img src={qrImage} alt="QR-код WhatsApp" className="h-56 w-56 rounded-xl bg-white" />
+                  <div className="rounded-xl border border-neutral-200 bg-[#ffffff] p-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={qrImage} alt={copy.qrAlt} className="h-52 w-52 rounded-lg bg-[#ffffff]" />
+                  </div>
                 ) : null}
               </div>
-              {qrImage || (!qrPending && !alreadyAuthorized && message) ? (
+              {qrImage || (!qrPending && !alreadyAuthorized && (message || expired)) ? (
                 <button
                   type="button"
-                  className="rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-zinc-800 disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-[#ffffff] px-4 py-2.5 text-sm font-medium text-neutral-900 transition-colors hover:bg-neutral-50 disabled:opacity-50"
                   disabled={qrPending}
                   onClick={() => void showQr()}
                 >
-                  Обновить QR
+                  <RefreshCw className="size-4" />
+                  {copy.qrRefresh}
                 </button>
               ) : null}
-              <p className="text-sm leading-6 text-zinc-400">
-                Откройте WhatsApp ➔ Связанные устройства ➔ Привязать устройство и сканируйте код
-              </p>
+              <p className="text-sm leading-6 text-neutral-500">{copy.qrInstruction}</p>
             </TabsContent>
-            <TabsContent value="phone" className="grid gap-4">
-              <label className="grid gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">Номер телефона</span>
+
+            <TabsContent value="phone" className="grid gap-4 pt-1">
+              <label className="grid gap-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">
+                  {copy.phoneLabel}
+                </span>
                 <input
                   className={fieldClass}
                   value={phoneNumber}
-                  inputMode="numeric"
-                  autoComplete="off"
-                  placeholder="79991234567"
-                  onChange={(event) => setPhoneNumber(event.target.value)}
+                  inputMode="tel"
+                  autoComplete="tel"
+                  placeholder={copy.phonePlaceholder}
+                  onChange={(event) => {
+                    setPhoneNumber(event.target.value);
+                    if (expired) setExpired(false);
+                  }}
                 />
+                <span className="text-xs text-neutral-500">{copy.phoneHint}</span>
               </label>
+
               <button
                 type="button"
-                className="rounded-xl bg-strike px-4 py-3 text-sm font-semibold text-white transition-shadow duration-200 hover:shadow-[0_0_15px_rgba(207,2,52,0.45)] disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-strike px-4 py-3 text-sm font-semibold text-[#ffffff] transition-opacity hover:opacity-95 disabled:opacity-50"
                 disabled={codePending}
                 onClick={() => void showCode()}
               >
-                {codePending ? "Загрузка" : "Получить код"}
+                {codePending ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin" />
+                    {copy.gettingCode}
+                  </>
+                ) : (
+                  copy.getCode
+                )}
               </button>
-              {linkCode ? <p className="text-center text-3xl font-semibold tracking-[0.2em] text-white">{linkCode}</p> : null}
-              <p className="text-sm leading-6 text-zinc-400">
-                Введите код, который сейчас на экране: WhatsApp → Связанные устройства → Связать по номеру телефона. Код живёт около 45 секунд и сам сменяется — старый телефон не примет.
-              </p>
+
+              {expired ? (
+                <div className="grid gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                  <div>
+                    <p className="text-sm font-semibold text-neutral-900">{copy.expiredTitle}</p>
+                    <p className="mt-1 text-xs leading-5 text-neutral-600">{copy.expiredDescription}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="rounded-xl bg-strike px-3.5 py-2 text-xs font-semibold text-[#ffffff] transition-opacity hover:opacity-95"
+                      onClick={() => void showCode()}
+                    >
+                      {copy.getNewCode}
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded-xl border border-neutral-200 bg-[#ffffff] px-3.5 py-2 text-xs font-medium text-neutral-900 transition-colors hover:bg-neutral-50"
+                      onClick={() => switchToTab("qr")}
+                    >
+                      {copy.switchToQr}
+                    </button>
+                  </div>
+                </div>
+              ) : linkCode ? (
+                <div className="grid gap-3 rounded-xl border border-neutral-200 bg-neutral-50 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">
+                      {copy.codeLabel}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-neutral-600">
+                      <Clock className="size-3.5" />
+                      {secondsLeft > 0
+                        ? t("whatsappConnect.codeExpiresIn", { seconds: secondsLeft })
+                        : copy.codeRefreshing}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="font-mono text-2xl font-bold tracking-[0.18em] text-neutral-900 sm:text-3xl">
+                      {linkCode}
+                    </p>
+                    <button
+                      type="button"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-neutral-200 bg-[#ffffff] px-3 py-2 text-xs font-medium text-neutral-900 transition-colors hover:bg-neutral-100"
+                      onClick={() => void copyPairingCode()}
+                    >
+                      {copied ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+                      {copied ? copy.codeCopied : copy.copyCode}
+                    </button>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-200">
+                    <div
+                      className="h-full rounded-full bg-neutral-900 transition-all duration-1000 ease-linear"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, (secondsLeft / Math.max(1, codeTtlSeconds)) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                  {rotatedNotice ? (
+                    <p className="text-xs font-medium text-emerald-700">{copy.codeRotatedNotice}</p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="rounded-xl border border-neutral-200 bg-[#ffffff] p-3.5">
+                <p className="text-xs font-semibold text-neutral-900">{copy.phoneStepsTitle}</p>
+                <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs leading-5 text-neutral-600">
+                  <li>{copy.phoneStep1}</li>
+                  <li>{copy.phoneStep2}</li>
+                  <li>{copy.phoneStep3}</li>
+                </ol>
+              </div>
             </TabsContent>
           </Tabs>
 
-          {watching ? <p className="text-sm text-zinc-400">Проверяем подключение…</p> : null}
-          {alreadyAuthorized ? <p className="text-sm font-medium text-zinc-200">Уже авторизован</p> : null}
-          {message ? <p className="text-sm text-red-300">{message}</p> : null}
+          {watching ? (
+            <p className="inline-flex items-center gap-2 text-sm text-neutral-500">
+              <Loader2 className="size-4 animate-spin" />
+              {copy.checkingConnection}
+            </p>
+          ) : null}
+          {alreadyAuthorized ? (
+            <p className="text-sm font-medium text-emerald-700">{copy.alreadyAuthorized}</p>
+          ) : null}
+          {message ? <p className="text-sm text-red-600">{message}</p> : null}
 
           {evolution ? null : (
-          <button
-            type="button"
-            className="text-left text-sm font-medium text-zinc-400 transition-colors hover:text-white"
-            aria-expanded={settingsOpen}
-            onClick={() => setSettingsOpen((open) => !open)}
-          >
-            ⚙️ Настройки инстанса Green API
-          </button>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 text-left text-sm font-medium text-neutral-500 transition-colors hover:text-neutral-900"
+              aria-expanded={settingsOpen}
+              onClick={() => setSettingsOpen((open) => !open)}
+            >
+              <Settings2 className="size-4" />
+              {copy.greenSettingsToggle}
+            </button>
           )}
           {!evolution && settingsOpen ? (
             <div className="grid gap-4">
               <label className="grid gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">Instance ID</span>
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">
+                  {copy.greenInstanceId}
+                </span>
                 <input
                   className={fieldClass}
                   value={instanceId}
@@ -328,7 +548,9 @@ export function WhatsAppConnectDialog({
                 />
               </label>
               <label className="grid gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-widest text-zinc-400">API Token</span>
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">
+                  {copy.greenApiToken}
+                </span>
                 <input
                   className={fieldClass}
                   type="password"
@@ -346,19 +568,19 @@ export function WhatsAppConnectDialog({
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              className="rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-zinc-800"
+              className="rounded-xl border border-neutral-200 bg-[#ffffff] px-4 py-2.5 text-sm font-medium text-neutral-900 transition-colors hover:bg-neutral-50"
               onClick={onClose}
             >
-              Закрыть
+              {copy.close}
             </button>
             {evolution ? null : (
-            <button
-              type="button"
-              className="rounded-xl bg-strike px-4 py-2.5 text-sm font-semibold text-white transition-shadow hover:shadow-[0_0_15px_rgba(207,2,52,0.45)]"
-              onClick={applyKeys}
-            >
-              Применить ключи
-            </button>
+              <button
+                type="button"
+                className="rounded-xl bg-strike px-4 py-2.5 text-sm font-semibold text-[#ffffff] transition-opacity hover:opacity-95"
+                onClick={applyKeys}
+              >
+                {copy.applyKeys}
+              </button>
             )}
           </div>
         </div>
