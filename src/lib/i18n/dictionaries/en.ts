@@ -84,7 +84,13 @@ export const en = {
       title: "Notifications",
       aria: "Notifications",
       ariaCount: "Notifications: {count}",
-      empty: "Nothing here yet. Low balance alerts, subscription updates, and channel issues appear here when enabled in settings.",
+      empty: "No notifications yet.",
+      emptyUnread: "No new notifications",
+      filterAll: "All",
+      filterUnread: "Unread",
+      markAllRead: "Mark all read",
+      clearRead: "Clear read",
+      dismissAria: "Dismiss notification",
     },
     footer: {
       privacy: "Privacy Policy",
@@ -278,6 +284,8 @@ export const en = {
     projects: {
       newProject: "New project",
       newProjectSubmit: "Create project",
+      columnEmpty: "Drop a project here",
+      searchPlaceholder: "Search by project, contact, phone, address...",
       emptyTitle: "Launch Delivery / Projects",
       emptySubtitle: "Create a dedicated pipeline to deliver won deals: stages, deadlines, checklists, and payment schedules on the same contacts and chats.",
       migrationTitle: "Database migration required for Projects",

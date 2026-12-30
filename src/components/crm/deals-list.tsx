@@ -147,7 +147,7 @@ function DealIdentityCell({
 
   return (
     <td className="max-w-[360px] px-4 py-3 align-top">
-      <p className="truncate font-medium text-neutral-950">
+      <p className="truncate font-sans font-medium tracking-[-0.01em] text-neutral-900">
         <span>{deal.title}</span>
       </p>
       {deal.isLockedByPlan ? (

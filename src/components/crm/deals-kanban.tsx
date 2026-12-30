@@ -210,10 +210,13 @@ export function DealsKanban({
               totalAmount={stat.totalAmount}
               currency={dominantCurrency}
               onQuickCreate={() => onQuickCreateInStage(stage.id)}
+              quickCreateTitle={isProjectBoard ? t("crm.projects.newProject") : t("crm.deals.addDealToStage")}
             >
               {visibleCards.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-neutral-200/80 px-3 py-6 text-center text-[12px] text-neutral-400">
-                  <span>{t("crm.deals.columnEmpty")}</span>
+                <div className="rounded-xl border border-dashed border-neutral-200/80 px-3 py-6 text-center font-sans text-[12px] text-neutral-400">
+                  <span>
+                    {isProjectBoard ? t("crm.projects.columnEmpty") : t("crm.deals.columnEmpty")}
+                  </span>
                 </div>
               ) : (
                 visibleCards.map((deal) => (
@@ -289,6 +292,7 @@ function KanbanColumn({
   totalAmount,
   currency,
   onQuickCreate,
+  quickCreateTitle,
   children,
 }: {
   stage: CrmStage;
@@ -296,9 +300,10 @@ function KanbanColumn({
   totalAmount: number;
   currency: string;
   onQuickCreate: () => void;
+  quickCreateTitle: string;
   children: ReactNode;
 }) {
-  const { locale, t } = useI18n();
+  const { locale } = useI18n();
   const { setNodeRef, isOver } = useDroppable({ id: `stage:${stage.id}` });
 
   return (
@@ -315,20 +320,20 @@ function KanbanColumn({
       <header className="sticky top-0 z-10 flex shrink-0 items-start justify-between gap-2 border-b border-neutral-200/50 bg-neutral-50/95 px-3 py-2.5 backdrop-blur-sm">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <h3 className="truncate text-[13px] font-semibold text-neutral-900">
+            <h3 className="truncate font-sans text-[13px] font-semibold tracking-[-0.01em] text-neutral-900">
               <span>{localizeDefaultCrmLabel(stage.name, locale)}</span>
             </h3>
-            <span className="rounded-full bg-neutral-200/70 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-neutral-700">
+            <span className="rounded-full bg-neutral-200/70 px-1.5 py-0.5 font-sans text-[11px] font-medium tabular-nums text-neutral-700">
               {count}
             </span>
           </div>
-          <p className="mt-0.5 text-[11.5px] font-medium tabular-nums text-neutral-500">
+          <p className="mt-0.5 font-sans text-xs font-medium tabular-nums text-neutral-400">
             <span>{formatMoney(totalAmount, currency)}</span>
           </p>
         </div>
         <button
           type="button"
-          title={t("crm.deals.addDealToStage")}
+          title={quickCreateTitle}
           className="grid h-6 w-6 shrink-0 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-200/70 hover:text-neutral-900"
           onClick={onQuickCreate}
         >
@@ -406,7 +411,7 @@ function DealCardBody({
   return (
     <>
       <div className="flex items-start justify-between gap-2">
-        <p className="line-clamp-2 text-[13.5px] font-medium leading-snug text-neutral-950">
+        <p className="line-clamp-2 font-sans text-[13.5px] font-medium leading-snug tracking-[-0.01em] text-neutral-900">
           <span>{deal.title}</span>
         </p>
         <span

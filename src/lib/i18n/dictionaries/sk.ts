@@ -84,7 +84,13 @@ export const sk = {
       title: "Upozornenia",
       aria: "Upozornenia",
       ariaCount: "Upozornenia: {count}",
-      empty: "Zatiaľ prázdne. Upozornenia na nízky zostatok, predplatné a chyby kanálov sa zobrazia tu, ak sú zapnuté v nastaveniach.",
+      empty: "Zatiaľ žiadne upozornenia.",
+      emptyUnread: "Žiadne nové upozornenia",
+      filterAll: "Všetky",
+      filterUnread: "Nové",
+      markAllRead: "Prečítať všetko",
+      clearRead: "Vyčistiť prečítané",
+      dismissAria: "Skryť upozornenie",
     },
     footer: {
       privacy: "Zásady ochrany osobných údajov",
@@ -278,6 +284,8 @@ export const sk = {
     projects: {
       newProject: "Nový projekt",
       newProjectSubmit: "Vytvoriť projekt",
+      columnEmpty: "Presuňte projekt sem",
+      searchPlaceholder: "Hľadať podľa projektu, kontaktu, telefónu, adresy...",
       emptyTitle: "Spustite sekciu Realizácia / Projekty",
       emptySubtitle: "Vytvorte samostatnú pipeline pre realizáciu vyhratých obchodov: etapy, termíny, checklisty a splátkový kalendár na jednej databáze kontaktov a správ.",
       migrationTitle: "Pre Projekty je potrebná migrácia databázy",

@@ -1,21 +1,20 @@
-export type CabinetNotice = {
-  id: string;
-  tone: "warning" | "info";
-  title: string;
-  detail: string;
-  href: string;
-};
+import {
+  noticeDismissKey,
+  noticeReadKey,
+  toCompactTimestampToken,
+  type CabinetNotice,
+  type NoticeCategory,
+} from "@/lib/notifications/feed";
 
-/** Ключ прочтения включает кабинет, чтобы чтение в одном аккаунте не гасило то же событие в другом. */
-export function noticeReadKey(cabinetUserId: string, noticeId: string) {
-  return `${cabinetUserId}:${noticeId}`.slice(0, 200);
-}
+export { noticeDismissKey, noticeReadKey, type CabinetNotice, type NoticeCategory };
 
 export type ChannelAlert = {
   agentId: string;
   agentName: string;
   provider: "whatsapp" | "instagram" | "widget";
   state: "error" | "disconnected";
+  updatedAt?: string | null;
+  channelId?: string | null;
 };
 
 const LOW_BALANCE_SC = 100;
@@ -36,6 +35,8 @@ export function collectCabinetNotices(input: {
   subscriptionStatus: string | null;
   subscriptionEndsAt: string | null;
   recentSubscriptionAt: string | null;
+  balanceUpdatedAt?: string | null;
+  subscriptionUpdatedAt?: string | null;
   channels: ChannelAlert[];
   now?: Date;
 }): CabinetNotice[] {
@@ -47,9 +48,11 @@ export function collectCabinetNotices(input: {
     notices.push({
       id: "low-balance",
       tone: "warning",
+      category: "billing",
       title: "Низкий баланс",
       detail: `На счёте ${Math.floor(input.credits)} SC. Пополните баланс, пока агенты ещё отвечают.`,
       href: "/billing",
+      createdAt: validIsoOrFallback(input.balanceUpdatedAt, now),
     });
   }
 
@@ -59,16 +62,22 @@ export function collectCabinetNotices(input: {
   }
 
   if (input.channelAlerts) {
-    const channels = input.channels.slice(0, 5).map((channel) => channelNotice(channel));
+    const channels = input.channels.slice(0, 5).map((channel) => channelNotice(channel, now));
     notices.push(...channels);
     const rest = input.channels.length - channels.length;
     if (rest > 0) {
+      const latestChannelTs = latestValidIso(
+        input.channels.map((ch) => ch.updatedAt),
+        now,
+      );
       notices.push({
         id: "channels-more",
         tone: "warning",
+        category: "channel",
         title: "Ещё каналы",
         detail: `Ещё ${rest} требуют внимания.`,
         href: "/agents",
+        createdAt: latestChannelTs,
       });
     }
   }
@@ -81,6 +90,7 @@ function subscriptionNotice(
     subscriptionStatus: string | null;
     subscriptionEndsAt: string | null;
     recentSubscriptionAt: string | null;
+    subscriptionUpdatedAt?: string | null;
   },
   zone: string,
   now: Date,
@@ -90,14 +100,20 @@ function subscriptionNotice(
   const days = input.subscriptionEndsAt ? daysUntil(input.subscriptionEndsAt, zone, now) : null;
   const endingSoon = days != null && days >= 0 && days <= SUBSCRIPTION_WINDOW_DAYS;
   const expired = days != null && days < 0;
+  const createdAt = validIsoOrFallback(
+    input.recentSubscriptionAt ?? input.subscriptionUpdatedAt ?? input.subscriptionEndsAt,
+    now,
+  );
 
   if (status === "past_due") {
     return {
       id: "subscription-past-due",
       tone: "warning",
+      category: "billing",
       title: "Оплата не прошла",
       detail: ends ? `Платёж не прошёл. Оплаченный период до ${ends}.` : "Платёж по подписке не прошёл.",
       href: "/billing",
+      createdAt,
     };
   }
 
@@ -105,9 +121,11 @@ function subscriptionNotice(
     return {
       id: "subscription-canceled",
       tone: "warning",
+      category: "billing",
       title: "Подписка отменена",
       detail: ends ? `Доступ по текущему периоду до ${ends}.` : "Автопродление выключено.",
       href: "/billing",
+      createdAt,
     };
   }
 
@@ -115,9 +133,11 @@ function subscriptionNotice(
     return {
       id: "subscription-ending",
       tone: "warning",
+      category: "billing",
       title: expired ? "Подписка закончилась" : "Подписка скоро закончится",
       detail: ends ? `Дата в вашем часовом поясе: ${ends}.` : "Проверьте дату в биллинге.",
       href: "/billing",
+      createdAt,
     };
   }
 
@@ -126,25 +146,53 @@ function subscriptionNotice(
     return {
       id: "subscription-active",
       tone: "info",
+      category: "billing",
       title: "Подписка активна",
       detail: paid ? `Оплата прошла ${paid}. Продление или активация уже в кабинете.` : "Подписка активирована или продлена.",
       href: "/billing",
+      createdAt: validIsoOrFallback(input.recentSubscriptionAt, now),
     };
   }
 
   return null;
 }
 
-function channelNotice(channel: ChannelAlert): CabinetNotice {
+function channelNotice(channel: ChannelAlert, now: Date): CabinetNotice {
   const label = PROVIDER_LABEL[channel.provider];
   const broken = channel.state === "error";
+  const tsToken = toCompactTimestampToken(channel.updatedAt);
+  const idBase =
+    channel.provider === "whatsapp" && channel.state === "disconnected"
+      ? `wa_disconnected-${channel.channelId || channel.agentId}`
+      : `channel-${channel.provider}-${channel.channelId || channel.agentId}`;
+
   return {
-    id: `channel-${channel.provider}-${channel.agentId}`,
+    id: `${idBase}-${tsToken}`.slice(0, 130),
     tone: "warning",
+    category: "channel",
     title: broken ? `${label}: ошибка` : `${label} отключён`,
     detail: `Агент «${channel.agentName}». Откройте канал и подключите его снова.`,
     href: `/agents/${channel.agentId}`,
+    createdAt: validIsoOrFallback(channel.updatedAt, now),
   };
+}
+
+function validIsoOrFallback(iso: string | null | undefined, fallback: Date): string {
+  if (iso) {
+    const ms = Date.parse(iso);
+    if (Number.isFinite(ms)) return new Date(ms).toISOString();
+  }
+  return fallback.toISOString();
+}
+
+function latestValidIso(isos: Array<string | null | undefined>, fallback: Date): string {
+  let maxMs = Number.NEGATIVE_INFINITY;
+  for (const iso of isos) {
+    if (!iso) continue;
+    const ms = Date.parse(iso);
+    if (Number.isFinite(ms) && ms > maxMs) maxMs = ms;
+  }
+  return Number.isFinite(maxMs) ? new Date(maxMs).toISOString() : fallback.toISOString();
 }
 
 function formatWhen(iso: string | null, zone: string) {

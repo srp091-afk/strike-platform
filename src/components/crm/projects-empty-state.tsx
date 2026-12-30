@@ -61,7 +61,7 @@ export function ProjectsEmptyState({
             <FolderKanban className="h-6 w-6" strokeWidth={1.7} aria-hidden="true" />
           </div>
           <div>
-            <h2 className="text-[20px] font-semibold tracking-tight text-neutral-950">
+            <h2 className="font-sans text-[20px] font-semibold tracking-[-0.02em] text-neutral-950">
               <span>{t("crm.projects.emptyTitle")}</span>
             </h2>
             <p className="mt-1 text-[13.5px] leading-relaxed text-neutral-500">

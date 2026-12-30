@@ -1087,7 +1087,7 @@ export function DealDrawer({
               onKeyDown={(event) => {
                 if (event.key === "Enter") (event.target as HTMLInputElement).blur();
               }}
-              className="studio-plain -mx-1.5 mt-1 w-full rounded-lg border border-transparent px-1.5 py-0.5 text-[19px] font-semibold tracking-tight text-neutral-950 outline-none transition-colors hover:bg-neutral-100/70 focus:border-neutral-300 focus:bg-[#ffffff] focus:ring-2 focus:ring-neutral-900/5"
+              className="studio-plain -mx-1.5 mt-1 w-full rounded-lg border border-transparent px-1.5 py-0.5 font-sans text-[19px] font-semibold tracking-[-0.02em] text-neutral-950 outline-none transition-colors hover:bg-neutral-100/70 focus:border-neutral-300 focus:bg-[#ffffff] focus:ring-2 focus:ring-neutral-900/5"
             />
           </div>
 
@@ -1316,7 +1316,7 @@ export function DealDrawer({
                     onKeyDown={(event) => {
                       if (event.key === "Enter") (event.target as HTMLInputElement).blur();
                     }}
-                    className="studio-plain min-w-0 flex-1 border-0 bg-transparent text-[24px] font-semibold leading-none tracking-tight tabular-nums text-neutral-950 outline-none placeholder:text-neutral-300"
+                    className="studio-plain min-w-0 flex-1 border-0 bg-transparent font-sans text-[24px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-neutral-950 outline-none placeholder:text-neutral-300"
                   />
                   <select
                     aria-label={t("crm.newDealModal.currencyLabel")}

@@ -2,6 +2,7 @@
 
 import {
   ArrowUpDown,
+  ChevronDown,
   Columns3,
   Inbox,
   Layers,
@@ -987,7 +988,7 @@ export function DealsView({
           <KpiCell
             label={t("crm.projects.kpiPaid")}
             value={formatMoney(projectsKpi.paidAmount, dominantCurrency)}
-            accent
+            accent={projectsKpi.paidAmount > 0}
           />
           <KpiCell
             label={t("crm.projects.kpiRemaining")}
@@ -1033,7 +1034,7 @@ export function DealsView({
             label={t("crm.kpi.won")}
             value={String(kpi.wonCount)}
             sub={formatMoney(kpi.wonAmount, dominantCurrency)}
-            accent
+            accent={kpi.wonCount > 0}
             active={statusFilter === "won"}
             onClick={() => {
               setStatusFilter("won");
@@ -1055,13 +1056,14 @@ export function DealsView({
           />
           <select
             aria-label={t("crm.filters.pipelineLabel")}
+            title={activePipeline ? localizeDefaultCrmLabel(activePipeline.name, locale) : undefined}
             value={activePipeline?.id ?? ""}
             onChange={(e) => {
               setStageFilterIds([]);
               setPage(1);
               onSelectPipeline(e.target.value);
             }}
-            className="h-10 max-w-[200px] cursor-pointer rounded-xl border border-neutral-200/90 bg-[#ffffff] pl-9 pr-3 text-[13.5px] font-medium text-neutral-950 outline-none transition-colors hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
+            className="h-10 w-auto min-w-[220px] max-w-[340px] cursor-pointer appearance-none rounded-xl border border-neutral-200/90 bg-[#ffffff] pl-9 pr-9 font-sans text-[13.5px] font-medium text-neutral-950 outline-none transition-colors hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
           >
             {pipelines.map((p) => (
               <option key={p.id} value={p.id}>
@@ -1069,6 +1071,11 @@ export function DealsView({
               </option>
             ))}
           </select>
+          <ChevronDown
+            className="pointer-events-none absolute right-3 h-4 w-4 text-neutral-400"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
         </div>
 
         <label className="relative min-w-[220px] flex-1">
@@ -1080,8 +1087,12 @@ export function DealsView({
           <input
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder={t("crm.filters.searchDealsPlaceholder")}
-            className="h-10 w-full rounded-xl border border-neutral-200/90 bg-[#ffffff] pl-9 pr-8 text-[13.5px] text-neutral-950 outline-none transition-colors placeholder:text-neutral-400 hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
+            placeholder={
+              isProjectsMode
+                ? t("crm.projects.searchPlaceholder")
+                : t("crm.filters.searchDealsPlaceholder")
+            }
+            className="h-10 w-full rounded-xl border border-neutral-200/90 bg-[#ffffff] pl-9 pr-8 font-sans text-[13.5px] text-neutral-950 outline-none transition-colors placeholder:text-neutral-400 hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
           />
           {searchInput ? (
             <button
@@ -1805,16 +1816,16 @@ function KpiCell({
 }) {
   const content = (
     <>
-      <p className="text-[12px] text-neutral-500">
+      <p className="font-sans text-[11.5px] font-medium tracking-[0.005em] text-neutral-500">
         <span>{label}</span>
       </p>
-      <div className="mt-1 flex items-baseline gap-1.5">
+      <div className="mt-1.5 flex items-baseline gap-1.5">
         <span
-          className={`text-[22px] font-semibold tracking-tight tabular-nums ${
+          className={`font-sans text-[24px] font-semibold leading-none tracking-[-0.03em] tabular-nums ${
             danger
               ? "text-[#cf0234]"
               : accent
-                ? "text-emerald-600"
+                ? "text-emerald-700"
                 : "text-neutral-950"
           }`}
         >
@@ -1890,7 +1901,7 @@ function LostReasonModal({
       <div className="studio-ink relative w-full max-w-[420px] rounded-2xl border border-neutral-200 bg-[#ffffff] p-5 text-neutral-950 shadow-2xl">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h3 className="text-[16px] font-semibold text-neutral-950">
+            <h3 className="font-sans text-[16px] font-semibold tracking-[-0.015em] text-neutral-950">
               <span>{t("crm.deals.lostModalTitle")}</span>
             </h3>
             <p className="mt-0.5 truncate text-[12px] text-neutral-500">

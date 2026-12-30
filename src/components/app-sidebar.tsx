@@ -192,6 +192,7 @@ function SidebarBody({
   notices,
   noticeCabinetId,
   readNoticeKeys,
+  dismissedNoticeKeys = [],
   taskCount,
   crmCount,
   isPlatformAdmin = false,
@@ -213,6 +214,7 @@ function SidebarBody({
   notices: CabinetNotice[];
   noticeCabinetId: string;
   readNoticeKeys: readonly string[];
+  dismissedNoticeKeys?: readonly string[];
   taskCount: number;
   crmCount: number;
   isPlatformAdmin?: boolean;
@@ -249,7 +251,13 @@ function SidebarBody({
         )}
         <div className={cn("flex items-center", collapsed && "flex-col gap-1")}>
           {noticeCabinetId || notices.length > 0 ? (
-            <NoticeBell notices={notices} cabinetId={noticeCabinetId} readKeys={readNoticeKeys} compact={collapsed} />
+            <NoticeBell
+              notices={notices}
+              cabinetId={noticeCabinetId}
+              readKeys={readNoticeKeys}
+              dismissedKeys={dismissedNoticeKeys}
+              compact={collapsed}
+            />
           ) : null}
           {onToggle ? (
             <button
@@ -346,6 +354,7 @@ export function AppSidebar({
   notices = [],
   noticeCabinetId = "",
   readNoticeKeys = [],
+  dismissedNoticeKeys = [],
   taskCount = 0,
   crmUserId = "",
   crmCreatedAt = [],
@@ -363,6 +372,7 @@ export function AppSidebar({
   notices?: CabinetNotice[];
   noticeCabinetId?: string;
   readNoticeKeys?: readonly string[];
+  dismissedNoticeKeys?: readonly string[];
   taskCount?: number;
   crmUserId?: string;
   crmCreatedAt?: readonly string[];
@@ -379,17 +389,28 @@ export function AppSidebar({
     refreshInterval: crmOpen ? 10000 : 0,
     revalidateOnFocus: true,
   });
-  const liveNoticeFeed = useSWR<{ notices: CabinetNotice[]; readKeys: string[]; cabinetId?: string }>(
+  const liveNoticeFeed = useSWR<{
+    notices: CabinetNotice[];
+    readKeys: string[];
+    dismissedKeys?: string[];
+    cabinetId?: string;
+  }>(
     noticeCabinetId ? "/api/notices" : null,
     jsonFetcher,
     {
-      fallbackData: { notices, readKeys: [...readNoticeKeys], cabinetId: noticeCabinetId },
+      fallbackData: {
+        notices,
+        readKeys: [...readNoticeKeys],
+        dismissedKeys: [...dismissedNoticeKeys],
+        cabinetId: noticeCabinetId,
+      },
       refreshInterval: noticeCabinetId ? 15000 : 0,
       revalidateOnFocus: true,
     },
   );
   const effectiveNotices = liveNoticeFeed.data?.notices ?? notices;
   const effectiveReadKeys = liveNoticeFeed.data?.readKeys ?? readNoticeKeys;
+  const effectiveDismissedKeys = liveNoticeFeed.data?.dismissedKeys ?? dismissedNoticeKeys;
   const effectiveNoticeCabinetId = liveNoticeFeed.data?.cabinetId || noticeCabinetId;
   const onCrm = pathname === "/crm" || pathname.startsWith("/crm/");
   const crmCount = !crmOpen || onCrm || seenAt === null ? 0 : countUnseenCrmLeads(times.data?.createdAt ?? crmCreatedAt, seenAt);
@@ -450,6 +471,7 @@ export function AppSidebar({
           notices={effectiveNotices}
           noticeCabinetId={effectiveNoticeCabinetId}
           readNoticeKeys={effectiveReadKeys}
+          dismissedNoticeKeys={effectiveDismissedKeys}
           taskCount={taskCount}
           crmCount={crmCount}
           isPlatformAdmin={isPlatformAdmin}
@@ -477,6 +499,7 @@ export function AppSidebar({
             notices={effectiveNotices}
             cabinetId={effectiveNoticeCabinetId}
             readKeys={effectiveReadKeys}
+            dismissedKeys={effectiveDismissedKeys}
             className="ml-auto"
           />
         ) : null}
@@ -501,9 +524,10 @@ export function AppSidebar({
               canSeeCreditsBalance={canSeeCreditsBalance}
               lockedHrefs={lockedHrefs}
               wallet={wallet}
-              notices={notices}
-              noticeCabinetId={noticeCabinetId}
-              readNoticeKeys={readNoticeKeys}
+              notices={effectiveNotices}
+              noticeCabinetId={effectiveNoticeCabinetId}
+              readNoticeKeys={effectiveReadKeys}
+              dismissedNoticeKeys={effectiveDismissedKeys}
               taskCount={taskCount}
               crmCount={crmCount}
               isPlatformAdmin={isPlatformAdmin}

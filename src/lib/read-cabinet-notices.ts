@@ -3,6 +3,7 @@ import "server-only";
 import { readActiveChannels } from "@/lib/agent-models";
 import type { NotificationSettings } from "@/lib/auth-user";
 import { collectCabinetNotices, type CabinetNotice, type ChannelAlert } from "@/lib/cabinet-notices";
+import { buildNotificationFeed, NOTICE_WINDOW_DAYS } from "@/lib/notifications/feed";
 import { readTimeZone } from "@/lib/outreach-schedule";
 import { isMissingSiteTransfersTableError } from "@/lib/sites/transfer-site";
 import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
@@ -15,21 +16,23 @@ const DEFAULTS: NotificationSettings = {
 };
 
 const RECENT_MS = 5 * 24 * 60 * 60 * 1000;
+const WINDOW_MS = NOTICE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 
-export async function readCabinetNotices(userId: string) {
+export async function readCabinetNotices(userId: string): Promise<CabinetNotice[]> {
   if (!userId) return [];
   try {
     const admin = createSupabaseAdminClient();
-    const [prefs, credits, subscription, recent, channels, crmNotices, transferNotices] = await Promise.all([
-      readPrefs(admin, userId),
-      readCredits(admin, userId),
-      readSubscription(admin, userId),
-      readRecentSubscription(admin, userId),
-      readChannelAlerts(admin, userId),
-      readCrmAutomationNotices(admin, userId),
-      readSiteTransferNotices(admin, userId),
-    ]);
-    return [
+    const [prefs, credits, subscription, recent, channels, crmNotices, transferNotices] =
+      await Promise.all([
+        readPrefs(admin, userId),
+        readCredits(admin, userId),
+        readSubscription(admin, userId),
+        readRecentSubscription(admin, userId),
+        readChannelAlerts(admin, userId),
+        readCrmAutomationNotices(admin, userId),
+        readSiteTransferNotices(admin, userId),
+      ]);
+    const raw: CabinetNotice[] = [
       ...transferNotices,
       ...crmNotices,
       ...collectCabinetNotices({
@@ -44,6 +47,7 @@ export async function readCabinetNotices(userId: string) {
         channels,
       }),
     ];
+    return buildNotificationFeed(raw);
   } catch (error) {
     console.error("[notices]", error instanceof Error ? error.message : error);
     return [];
@@ -51,7 +55,11 @@ export async function readCabinetNotices(userId: string) {
 }
 
 async function readPrefs(admin: ReturnType<typeof createSupabaseAdminClient>, userId: string) {
-  const row = await admin.from("profiles").select("notification_settings, timezone").eq("id", userId).maybeSingle();
+  const row = await admin
+    .from("profiles")
+    .select("notification_settings, timezone")
+    .eq("id", userId)
+    .maybeSingle();
   if (row.error) {
     if (!/notification_settings|timezone/.test(row.error.message)) {
       console.error("[notices] prefs", row.error.message);
@@ -65,7 +73,10 @@ async function readPrefs(admin: ReturnType<typeof createSupabaseAdminClient>, us
 }
 
 function readNotifications(value: unknown): NotificationSettings {
-  const record = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  const record =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
   return {
     lowBalance: record.low_balance !== false,
     subscription: record.subscription !== false,
@@ -87,19 +98,30 @@ async function readSubscription(admin: ReturnType<typeof createSupabaseAdminClie
     .eq("id", userId)
     .maybeSingle();
   if (row.error) {
-    const statusOnly = await admin.from("profiles").select("subscription_status").eq("id", userId).maybeSingle();
+    const statusOnly = await admin
+      .from("profiles")
+      .select("subscription_status")
+      .eq("id", userId)
+      .maybeSingle();
     return {
-      status: typeof statusOnly.data?.subscription_status === "string" ? statusOnly.data.subscription_status : null,
+      status:
+        typeof statusOnly.data?.subscription_status === "string"
+          ? statusOnly.data.subscription_status
+          : null,
       endsAt: null,
     };
   }
   return {
     status: typeof row.data?.subscription_status === "string" ? row.data.subscription_status : null,
-    endsAt: typeof row.data?.subscription_ends_at === "string" ? row.data.subscription_ends_at : null,
+    endsAt:
+      typeof row.data?.subscription_ends_at === "string" ? row.data.subscription_ends_at : null,
   };
 }
 
-async function readRecentSubscription(admin: ReturnType<typeof createSupabaseAdminClient>, userId: string) {
+async function readRecentSubscription(
+  admin: ReturnType<typeof createSupabaseAdminClient>,
+  userId: string,
+) {
   const since = new Date(Date.now() - RECENT_MS).toISOString();
   const row = await admin
     .from("billing_transactions")
@@ -114,88 +136,193 @@ async function readRecentSubscription(admin: ReturnType<typeof createSupabaseAdm
   return row.data.created_at;
 }
 
-async function readChannelAlerts(admin: ReturnType<typeof createSupabaseAdminClient>, userId: string) {
-  let full = await admin
-    .from("agents")
-    .select("id, name, is_active, active_channels, wa_instance_id, wa_phone_number, wa_is_active, instagram_account_id, instagram_access_token")
-    .eq("user_id", userId)
-    .is("system_role", null);
-  if (full.error && isMissingSystemRoleColumnError(full.error.message)) {
-    full = await admin
-      .from("agents")
-      .select("id, name, is_active, active_channels, wa_instance_id, wa_phone_number, wa_is_active, instagram_account_id, instagram_access_token")
-      .eq("user_id", userId);
+function pickLatestIso(...values: unknown[]): string | null {
+  let maxMs = Number.NEGATIVE_INFINITY;
+  for (const val of values) {
+    if (typeof val !== "string" || !val.trim()) continue;
+    const ms = Date.parse(val);
+    if (Number.isFinite(ms) && ms > maxMs) maxMs = ms;
   }
-  const rows = full.error ? await readAgentsWithoutInstagram(admin, userId, full.error.message) : (full.data ?? []);
+  return Number.isFinite(maxMs) ? new Date(maxMs).toISOString() : null;
+}
+
+async function selectAgentsForNotices(
+  admin: ReturnType<typeof createSupabaseAdminClient>,
+  userId: string,
+  withInstagram: boolean,
+  withUpdatedAt: boolean,
+) {
+  const cols = [
+    "id",
+    "name",
+    "is_active",
+    "active_channels",
+    "wa_instance_id",
+    "wa_phone_number",
+    "wa_is_active",
+    "created_at",
+    ...(withUpdatedAt ? ["updated_at"] : []),
+    ...(withInstagram ? ["instagram_account_id", "instagram_access_token"] : []),
+  ].join(", ");
+
+  let res = await admin.from("agents").select(cols).eq("user_id", userId).is("system_role", null);
+  if (res.error && isMissingSystemRoleColumnError(res.error.message)) {
+    res = await admin.from("agents").select(cols).eq("user_id", userId);
+  }
+  return res;
+}
+
+async function readChannelAlerts(
+  admin: ReturnType<typeof createSupabaseAdminClient>,
+  userId: string,
+): Promise<ChannelAlert[]> {
+  let res = await selectAgentsForNotices(admin, userId, true, true);
+  if (res.error && /updated_at/.test(res.error.message)) {
+    res = await selectAgentsForNotices(admin, userId, true, false);
+  }
+  if (res.error && /instagram_/.test(res.error.message)) {
+    res = await selectAgentsForNotices(admin, userId, false, true);
+    if (res.error && /updated_at/.test(res.error.message)) {
+      res = await selectAgentsForNotices(admin, userId, false, false);
+    }
+  }
+  if (res.error) {
+    console.error("[notices] agents", res.error.message);
+  }
+
+  const rows = (res.error ? [] : (res.data ?? [])) as unknown as Array<Record<string, unknown>>;
+  const integrations = await readIntegrationsForNotices(admin, userId);
+
+  const integrationByAgentProvider = new Map<string, Record<string, unknown>>();
+  for (const row of integrations) {
+    const provider = typeof row.provider === "string" ? row.provider : "";
+    const agentId = typeof row.agent_id === "string" ? row.agent_id : "";
+    if (!agentId || !provider) continue;
+    const key = `${agentId}:${provider}`;
+    const prev = integrationByAgentProvider.get(key);
+    const prevTs = pickLatestIso(prev?.updated_at, prev?.created_at);
+    const curTs = pickLatestIso(row.updated_at, row.created_at);
+    if (!prev || (curTs && (!prevTs || Date.parse(curTs) >= Date.parse(prevTs)))) {
+      integrationByAgentProvider.set(key, row);
+    }
+  }
+
   const problems: ChannelAlert[] = [];
-  for (const row of rows) {
-    const record = row as Record<string, unknown>;
+  for (const record of rows) {
     const agentId = typeof record.id === "string" ? record.id : "";
     if (!agentId) continue;
-    const name = typeof record.name === "string" && record.name.trim() ? record.name.trim() : "Агент";
+    const name =
+      typeof record.name === "string" && record.name.trim() ? record.name.trim() : "Агент";
     const channels = readActiveChannels(record.active_channels);
     const instance = typeof record.wa_instance_id === "string" ? record.wa_instance_id.trim() : "";
     const phone = typeof record.wa_phone_number === "string" ? record.wa_phone_number.trim() : "";
+    const agentTs = pickLatestIso(record.updated_at, record.created_at);
+
     if (instance && phone && record.wa_is_active !== true) {
-      problems.push({ agentId, agentName: name, provider: "whatsapp", state: "disconnected" });
+      const waInt = integrationByAgentProvider.get(`${agentId}:whatsapp`);
+      const channelId = typeof waInt?.id === "string" ? waInt.id : instance;
+      const updatedAt = pickLatestIso(waInt?.updated_at, agentTs, waInt?.created_at);
+      problems.push({
+        agentId,
+        agentName: name,
+        provider: "whatsapp",
+        state: "disconnected",
+        channelId,
+        updatedAt,
+      });
     }
+
     const hasInstagram = "instagram_account_id" in record;
-    const instagramId = typeof record.instagram_account_id === "string" ? record.instagram_account_id.trim() : "";
-    const instagramToken = typeof record.instagram_access_token === "string" ? record.instagram_access_token.trim() : "";
+    const instagramId =
+      typeof record.instagram_account_id === "string" ? record.instagram_account_id.trim() : "";
+    const instagramToken =
+      typeof record.instagram_access_token === "string"
+        ? record.instagram_access_token.trim()
+        : "";
     if (hasInstagram && channels.instagram && (!instagramId || !instagramToken)) {
-      problems.push({ agentId, agentName: name, provider: "instagram", state: "error" });
+      const igInt = integrationByAgentProvider.get(`${agentId}:instagram`);
+      const updatedAt = pickLatestIso(igInt?.updated_at, agentTs, igInt?.created_at);
+      problems.push({
+        agentId,
+        agentName: name,
+        provider: "instagram",
+        state: "error",
+        channelId: typeof igInt?.id === "string" ? igInt.id : null,
+        updatedAt,
+      });
     }
+
     if (channels.widget && record.is_active !== true) {
-      problems.push({ agentId, agentName: name, provider: "widget", state: "disconnected" });
+      const wInt = integrationByAgentProvider.get(`${agentId}:widget`);
+      const updatedAt = pickLatestIso(wInt?.updated_at, agentTs, wInt?.created_at);
+      problems.push({
+        agentId,
+        agentName: name,
+        provider: "widget",
+        state: "disconnected",
+        channelId: typeof wInt?.id === "string" ? wInt.id : null,
+        updatedAt,
+      });
     }
   }
 
-  const integrations = await admin
-    .from("integrations")
-    .select("agent_id, provider, status")
-    .eq("user_id", userId)
-    .in("provider", ["whatsapp", "instagram", "widget"])
-    .in("status", ["error", "disconnected"]);
-  if (integrations.error || !integrations.data) return problems;
-
-  for (const row of integrations.data) {
+  for (const row of integrations) {
     const provider = row.provider;
     if (provider !== "whatsapp" && provider !== "instagram" && provider !== "widget") continue;
     const agentId = typeof row.agent_id === "string" ? row.agent_id : "";
-    if (!agentId || problems.some((item) => item.agentId === agentId && item.provider === provider)) continue;
+    if (
+      !agentId ||
+      problems.some((item) => item.agentId === agentId && item.provider === provider)
+    ) {
+      continue;
+    }
     if (row.status !== "error") continue;
-    const agent = rows.find((item) => String((item as { id?: unknown }).id) === agentId) as { name?: unknown } | undefined;
-    const name = typeof agent?.name === "string" && agent.name.trim() ? agent.name.trim() : "Агент";
-    problems.push({ agentId, agentName: name, provider, state: "error" });
+    const agent = rows.find((item) => String(item.id) === agentId);
+    const name =
+      typeof agent?.name === "string" && agent.name.trim() ? agent.name.trim() : "Агент";
+    const updatedAt = pickLatestIso(
+      row.updated_at,
+      agent?.updated_at,
+      row.created_at,
+      agent?.created_at,
+    );
+    problems.push({
+      agentId,
+      agentName: name,
+      provider,
+      state: "error",
+      channelId: typeof row.id === "string" ? row.id : null,
+      updatedAt,
+    });
   }
+
   return problems;
 }
 
-async function readAgentsWithoutInstagram(
+async function readIntegrationsForNotices(
   admin: ReturnType<typeof createSupabaseAdminClient>,
   userId: string,
-  message: string,
-) {
-  if (!/instagram_/.test(message)) {
-    console.error("[notices] agents", message);
-    return [];
-  }
-  let basic = await admin
-    .from("agents")
-    .select("id, name, is_active, active_channels, wa_instance_id, wa_phone_number, wa_is_active")
+): Promise<Array<Record<string, unknown>>> {
+  const full = await admin
+    .from("integrations")
+    .select("id, agent_id, provider, status, updated_at, created_at")
     .eq("user_id", userId)
-    .is("system_role", null);
-  if (basic.error && isMissingSystemRoleColumnError(basic.error.message)) {
-    basic = await admin
-      .from("agents")
-      .select("id, name, is_active, active_channels, wa_instance_id, wa_phone_number, wa_is_active")
-      .eq("user_id", userId);
+    .in("provider", ["whatsapp", "instagram", "widget"])
+    .in("status", ["error", "disconnected"]);
+
+  if (full.error && /updated_at/.test(full.error.message)) {
+    const basic = await admin
+      .from("integrations")
+      .select("id, agent_id, provider, status, created_at")
+      .eq("user_id", userId)
+      .in("provider", ["whatsapp", "instagram", "widget"])
+      .in("status", ["error", "disconnected"]);
+    if (basic.error || !basic.data) return [];
+    return basic.data as unknown as Array<Record<string, unknown>>;
   }
-  if (basic.error) {
-    console.error("[notices] agents", basic.error.message);
-    return [];
-  }
-  return basic.data ?? [];
+
+  if (full.error || !full.data) return [];
+  return full.data as unknown as Array<Record<string, unknown>>;
 }
 
 async function readCrmAutomationNotices(
@@ -203,30 +330,74 @@ async function readCrmAutomationNotices(
   userId: string,
 ): Promise<CabinetNotice[]> {
   try {
-    const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const since = new Date(Date.now() - WINDOW_MS).toISOString();
     const res = await admin
       .from("crm_activities")
-      .select("id, body, metadata, created_at")
+      .select("id, deal_id, body, metadata, created_at")
       .eq("user_id", userId)
       .eq("type", "automation_notice")
       .gte("created_at", since)
       .order("created_at", { ascending: false })
-      .limit(5);
+      .limit(40);
     if (res.error || !res.data) return [];
+
     return res.data.map((row) => {
       const record = row as Record<string, unknown>;
+      const id = String(record.id);
+      const dealId = typeof record.deal_id === "string" ? record.deal_id : "";
       const meta =
         record.metadata && typeof record.metadata === "object" && !Array.isArray(record.metadata)
           ? (record.metadata as Record<string, unknown>)
           : {};
+      const kind = typeof meta.kind === "string" ? meta.kind : "";
       const stageName = typeof meta.stageName === "string" ? meta.stageName : "";
       const body = typeof record.body === "string" ? record.body.trim() : "";
+      const createdAt =
+        typeof record.created_at === "string" && record.created_at
+          ? record.created_at
+          : new Date().toISOString();
+
+      if (kind === "handoff_to_project") {
+        const projectId = typeof meta.projectId === "string" ? meta.projectId : "";
+        return {
+          id: projectId ? `crm-handoff-${projectId}` : `crm-activity-${id}`,
+          tone: "info" as const,
+          category: "crm" as const,
+          title: "Передано в реализацию",
+          detail: body || "Сделка передана в воронку проектов.",
+          href: projectId
+            ? `/crm?tab=projects&deal=${encodeURIComponent(projectId)}`
+            : "/crm?tab=projects",
+          createdAt,
+          dedupGroupKey: projectId ? `handoff:${projectId}` : null,
+          dedupPriority: 2,
+        };
+      }
+
+      if (kind === "created_from_deal") {
+        return {
+          id: `crm-activity-${id}`,
+          tone: "info" as const,
+          category: "crm" as const,
+          title: "Создан проект",
+          detail: body || "Создан новый проект из выигранной сделки.",
+          href: dealId
+            ? `/crm?tab=projects&deal=${encodeURIComponent(dealId)}`
+            : "/crm?tab=projects",
+          createdAt,
+          dedupGroupKey: dealId ? `handoff:${dealId}` : null,
+          dedupPriority: 1,
+        };
+      }
+
       return {
-        id: `crm-auto-${String(record.id)}`,
-        tone: "info",
+        id: `crm-activity-${id}`,
+        tone: "info" as const,
+        category: "crm" as const,
         title: stageName ? `CRM: ${stageName}` : "Автоматизация CRM",
         detail: body || "Сработал триггер этапа воронки.",
-        href: "/crm",
+        href: dealId ? `/crm?deal=${encodeURIComponent(dealId)}` : "/crm",
+        createdAt,
       };
     });
   } catch {
@@ -239,7 +410,7 @@ async function readSiteTransferNotices(
   userId: string,
 ): Promise<CabinetNotice[]> {
   try {
-    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    const since = new Date(Date.now() - WINDOW_MS).toISOString();
     const res = await admin
       .from("site_transfers")
       .select("id, cloned_site_id, from_name, from_email, site_title, site_type, created_at")
@@ -267,14 +438,23 @@ async function readSiteTransferNotices(
           : "Без названия";
       const clonedSiteId = typeof record.cloned_site_id === "string" ? record.cloned_site_id : "";
       const siteType = typeof record.site_type === "string" ? record.site_type : "quiz";
-      const href = siteType === "quiz" ? `/funnels/${clonedSiteId}` : `/funnels/builder?id=${clonedSiteId}`;
+      const href =
+        siteType === "quiz"
+          ? `/funnels/${clonedSiteId}`
+          : `/funnels/builder?id=${clonedSiteId}`;
+      const createdAt =
+        typeof record.created_at === "string" && record.created_at
+          ? record.created_at
+          : new Date().toISOString();
 
       return {
         id: `site-transfer-${String(record.id)}`,
         tone: "info",
+        category: "site",
         title: "Получена копия сайта",
         detail: `${sender} передал вам копию сайта «${siteTitle}»`,
         href,
+        createdAt,
       };
     });
   } catch {

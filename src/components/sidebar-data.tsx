@@ -6,8 +6,8 @@ import { canUseModule, readAccess } from "@/lib/access";
 import { getAccountProfile } from "@/lib/auth-user";
 import { ASSISTANT_PRO_HREF, canUseAssistantPro } from "@/lib/assistant-pro";
 import { lockedModuleHrefs } from "@/lib/config/pricing";
-import { noticeReadKey } from "@/lib/cabinet-notices";
-import { readNotificationReads } from "@/lib/notification-reads";
+import { readNotificationStates } from "@/lib/notification-reads";
+import { buildNotificationFeed } from "@/lib/notifications/feed";
 import { readCabinetNotices } from "@/lib/read-cabinet-notices";
 import { listNewCrmCreatedAt } from "@/lib/crm/leads";
 import { countPendingApprovals } from "@/lib/proactive/load";
@@ -53,18 +53,24 @@ export async function SidebarData() {
   ]);
 
   const supportNotices = adminStatus?.isAdmin
-    ? await readPlatformAdminSupportNotices(15)
+    ? await readPlatformAdminSupportNotices(20)
     : [];
 
-  const notices = [...supportNotices, ...cabinetNotices];
+  const mergedFeed = buildNotificationFeed([...supportNotices, ...cabinetNotices]);
   const noticeCabinetId = allowCabinetNotices || adminStatus?.isAdmin ? walletUserId : "";
-  const readKeys =
-    account?.id && notices.length > 0
-      ? await readNotificationReads(
+  const { readKeys, dismissedKeys } =
+    account?.id && noticeCabinetId && mergedFeed.length > 0
+      ? await readNotificationStates(
           account.id,
-          notices.map((notice) => noticeReadKey(noticeCabinetId, notice.id)),
+          noticeCabinetId,
+          mergedFeed.map((notice) => notice.id),
         )
-      : [];
+      : { readKeys: [], dismissedKeys: [] };
+
+  const notices = buildNotificationFeed(mergedFeed, {
+    cabinetId: noticeCabinetId,
+    dismissedKeys: new Set(dismissedKeys),
+  });
 
   const taskCount =
     assistantOpen && walletUserId ? await countPendingApprovals(walletUserId) : 0;
@@ -94,6 +100,7 @@ export async function SidebarData() {
       notices={notices}
       noticeCabinetId={noticeCabinetId}
       readNoticeKeys={readKeys}
+      dismissedNoticeKeys={dismissedKeys}
       taskCount={taskCount}
       crmUserId={walletUserId}
       crmCreatedAt={crmCreatedAt}

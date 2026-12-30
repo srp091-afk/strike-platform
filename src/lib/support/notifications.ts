@@ -275,12 +275,14 @@ export async function recordSupportCabinetNotice(input: SupportCabinetNoticeEven
 }
 
 /** Читает последние уведомления поддержки для колокольчика администратора платформы. */
-export async function readPlatformAdminSupportNotices(limit = 15): Promise<CabinetNotice[]> {
+export async function readPlatformAdminSupportNotices(limit = 20): Promise<CabinetNotice[]> {
   try {
     const admin = createSupabaseAdminClient();
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
     const { data, error } = await admin
       .from("platform_admin_notifications")
-      .select("notice_id, tone, title, detail, href")
+      .select("notice_id, tone, title, detail, href, created_at")
+      .gte("created_at", since)
       .order("created_at", { ascending: false })
       .limit(limit);
 
@@ -294,9 +296,14 @@ export async function readPlatformAdminSupportNotices(limit = 15): Promise<Cabin
     return (data ?? []).map((row) => ({
       id: String(row.notice_id),
       tone: row.tone === "warning" ? "warning" : "info",
+      category: "support",
       title: String(row.title ?? ""),
       detail: String(row.detail ?? ""),
       href: String(row.href ?? "/admin/support?tab=tickets"),
+      createdAt:
+        typeof row.created_at === "string" && row.created_at
+          ? row.created_at
+          : new Date().toISOString(),
     }));
   } catch {
     return [];

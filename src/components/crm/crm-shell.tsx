@@ -5,11 +5,15 @@ import {
   BarChart3,
   ChevronDown,
   Download,
+  FolderKanban,
+  Handshake,
   HelpCircle,
+  ListTodo,
   Loader2,
   Plus,
   Settings2,
   Upload,
+  Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -277,12 +281,48 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
       try {
         const res = await crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${dealId}`);
         setLinkedOpenDeal(res.deal);
+        const targetPipe = pipelines.find((p) => p.id === res.deal.pipelineId);
+        if (targetPipe?.kind === "projects") {
+          setTab("projects");
+          setActiveProjectPipelineId(targetPipe.id);
+        } else if (targetPipe) {
+          setActiveSalesPipelineId(targetPipe.id);
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : t("crm.errors.openDeal"));
       }
     },
-    [t],
+    [pipelines, t],
   );
+
+  // Поддержка deep-link из уведомлений (?tab=projects&deal=<id> или ?deal=<id>).
+  const deepLinkHandledRef = useRef(false);
+  useEffect(() => {
+    if (loadingPipelines || deepLinkHandledRef.current || pipelines.length === 0) return;
+    deepLinkHandledRef.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const rawTab = params.get("tab");
+    const rawDeal = params.get("deal");
+    const shouldClean = Boolean(rawDeal);
+    const timer = window.setTimeout(() => {
+      if (rawTab === "projects" || rawTab === "deals" || rawTab === "tasks" || rawTab === "contacts") {
+        setTab(rawTab);
+      }
+      if (rawDeal && /^[0-9a-f-]{36}$/i.test(rawDeal)) {
+        void openDealById(rawDeal);
+      }
+      if (shouldClean) {
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("deal");
+          window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+        } catch {
+          // Ignore URL errors.
+        }
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadingPipelines, pipelines.length, openDealById]);
 
   async function handleExportCsv() {
     setCsvMenuOpen(false);
@@ -326,37 +366,50 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
       {/* Верхняя навигация CRM */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-200/80 pb-4">
         <div className="flex flex-wrap items-center gap-6">
-          <h1 className="text-[28px] font-semibold tracking-tight text-neutral-950">
+          <h1 className="font-sans text-[22px] font-semibold tracking-[-0.025em] text-neutral-950">
             <span>CRM</span>
           </h1>
 
-          <nav aria-label={t("crm.sectionsAria")} className="flex items-center gap-1 rounded-xl bg-neutral-100 p-1">
+          <nav
+            aria-label={t("crm.sectionsAria")}
+            className="inline-flex items-center gap-0.5 rounded-xl bg-neutral-100/80 p-1 ring-1 ring-inset ring-neutral-200/70"
+          >
             {(
               [
-                ["deals", t("crm.tabs.deals")],
-                ["projects", t("crm.tabs.projects")],
-                ["tasks", t("crm.tabs.tasks")],
-                ["contacts", t("crm.tabs.contacts")],
+                ["deals", t("crm.tabs.deals"), Handshake],
+                ["projects", t("crm.tabs.projects"), FolderKanban],
+                ["tasks", t("crm.tabs.tasks"), ListTodo],
+                ["contacts", t("crm.tabs.contacts"), Users],
               ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[9px] px-3.5 py-1.5 text-[13px] transition-colors ${
-                  tab === id
-                    ? "bg-[#ffffff] font-medium text-neutral-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
-                    : "text-neutral-500 hover:text-neutral-900"
-                }`}
-              >
-                <span>{label}</span>
-                {id === "tasks" && overdueTasksCount > 0 ? (
-                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-strike px-1 text-[10px] font-semibold tabular-nums text-[#ffffff]">
-                    {overdueTasksCount > 99 ? "99+" : overdueTasksCount}
-                  </span>
-                ) : null}
-              </button>
-            ))}
+            ).map(([id, label, Icon]) => {
+              const active = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setTab(id)}
+                  className={`group inline-flex cursor-pointer items-center gap-2 rounded-[9px] px-3 py-1.5 font-sans text-[13px] font-medium tracking-[-0.01em] transition-all ${
+                    active
+                      ? "bg-[#ffffff] text-neutral-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-neutral-950/[0.05]"
+                      : "text-neutral-500 hover:text-neutral-800"
+                  }`}
+                >
+                  <Icon
+                    className={`h-[15px] w-[15px] shrink-0 transition-colors ${
+                      active ? "text-neutral-900" : "text-neutral-400 group-hover:text-neutral-600"
+                    }`}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span>{label}</span>
+                  {id === "tasks" && overdueTasksCount > 0 ? (
+                    <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-strike px-1 font-sans text-[10px] font-semibold tabular-nums text-[#ffffff]">
+                      {overdueTasksCount > 99 ? "99+" : overdueTasksCount}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
           </nav>
         </div>
 
