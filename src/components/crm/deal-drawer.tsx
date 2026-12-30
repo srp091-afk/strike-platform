@@ -1308,10 +1308,37 @@ export function DealDrawer({
                         : 0;
                       const nextAmount = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
                       if (nextAmount === deal.amount) return;
-                      void onSaveDeal(deal.id, { amount: nextAmount }, (item) => ({
-                        ...item,
-                        amount: nextAmount,
-                      }));
+                      void onSaveDeal(deal.id, { amount: nextAmount }, (item) => {
+                        if (!item.paymentSummary) {
+                          return { ...item, amount: nextAmount };
+                        }
+                        const paidTotal = item.paymentSummary.paidTotal;
+                        const remainingAmount = Math.max(
+                          0,
+                          Math.round((nextAmount - paidTotal) * 100) / 100,
+                        );
+                        const paidPct =
+                          nextAmount > 0
+                            ? Math.min(100, Math.round((paidTotal / nextAmount) * 100))
+                            : paidTotal > 0
+                              ? 100
+                              : 0;
+                        const unallocatedAmount = Math.max(
+                          0,
+                          Math.round((nextAmount - item.paymentSummary.plannedTotal) * 100) / 100,
+                        );
+                        return {
+                          ...item,
+                          amount: nextAmount,
+                          paymentSummary: {
+                            ...item.paymentSummary,
+                            contractAmount: nextAmount,
+                            remainingAmount,
+                            paidPct,
+                            unallocatedAmount,
+                          },
+                        };
+                      });
                     }}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") (event.target as HTMLInputElement).blur();

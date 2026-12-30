@@ -1006,6 +1006,8 @@ export const ru = {
       lostReasonsTitle: "Причины отказа",
       addReasonPlaceholder: "Добавить причину отказа…",
       savePipeline: "Сохранить воронку",
+      colorPickerAria: "Цвет этапа",
+      colorCustomAria: "Выбрать произвольный оттенок",
       saveChanges: "Сохранить изменения",
       dealFields: "Поля сделок",
       contactFields: "Поля контактов",

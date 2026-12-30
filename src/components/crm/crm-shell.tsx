@@ -3,11 +3,11 @@
 import {
   AlertTriangle,
   BarChart3,
+  Briefcase,
   ChevronDown,
   Download,
-  FolderKanban,
-  Handshake,
   HelpCircle,
+  Layers,
   ListTodo,
   Loader2,
   Plus,
@@ -376,8 +376,8 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           >
             {(
               [
-                ["deals", t("crm.tabs.deals"), Handshake],
-                ["projects", t("crm.tabs.projects"), FolderKanban],
+                ["deals", t("crm.tabs.deals"), Briefcase],
+                ["projects", t("crm.tabs.projects"), Layers],
                 ["tasks", t("crm.tabs.tasks"), ListTodo],
                 ["contacts", t("crm.tabs.contacts"), Users],
               ] as const

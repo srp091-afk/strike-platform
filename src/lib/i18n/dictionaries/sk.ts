@@ -1008,6 +1008,8 @@ export const sk = {
       lostReasonsTitle: "Dôvody neúspechu",
       addReasonPlaceholder: "Pridať dôvod neúspechu…",
       savePipeline: "Uložiť lievik",
+      colorPickerAria: "Farba fázy",
+      colorCustomAria: "Vybrať vlastnú farbu",
       saveChanges: "Uložiť zmeny",
       dealFields: "Polia obchodov",
       contactFields: "Polia kontaktov",

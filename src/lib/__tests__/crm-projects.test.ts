@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { normalizeStageHexColor } from "../crm/color";
 import {
+  applyProjectDealDeltaToKpi,
   buildHandoffProjectData,
   computeChecklistProgress,
   computePaymentSummary,
   computeProjectDeadlineState,
+  computeProjectsBoardSummary,
   filterPipelinesByKind,
   getProjectPipelinePreset,
   isProjectPipeline,
@@ -209,5 +212,99 @@ describe("crm projects domain helpers", () => {
       assert.ok(preset.stages.some((s) => s.stageType === "lost"));
       assert.equal(preset.defaultChecklist.length, 6);
     }
+  });
+
+  it("normalizes and validates stage HEX colors", () => {
+    assert.equal(normalizeStageHexColor("#2563eb"), "#2563EB");
+    assert.equal(normalizeStageHexColor("2563EB"), "#2563EB");
+    assert.equal(normalizeStageHexColor("  #f0a  "), "#FF00AA");
+    assert.equal(normalizeStageHexColor("09c"), "#0099CC");
+    assert.equal(normalizeStageHexColor(""), null);
+    assert.equal(normalizeStageHexColor("#12345"), null);
+    assert.equal(normalizeStageHexColor("zzzzzz"), null);
+    assert.equal(normalizeStageHexColor("blue"), null);
+    assert.equal(normalizeStageHexColor(null), null);
+  });
+
+  it("computes and updates project KPI summary live via delta helper", () => {
+    const activeIds = new Set(["s-active-1", "s-active-2"]);
+    const baseDeal = {
+      id: "p1",
+      stageId: "s-active-1",
+      amount: 1000,
+      closedAt: null,
+      projectDueDate: "2026-12-20",
+      paymentSummary: computePaymentSummary(1000, [], "2026-12-30"),
+    } as unknown as CrmDeal;
+
+    const deal2 = {
+      id: "p2",
+      stageId: "s-active-2",
+      amount: 500,
+      closedAt: null,
+      projectDueDate: "2027-01-15",
+      paymentSummary: computePaymentSummary(
+        500,
+        [{ amount: 200, status: "paid", dueDate: null }],
+        "2026-12-30",
+      ),
+    } as unknown as CrmDeal;
+
+    let kpi = computeProjectsBoardSummary([baseDeal, deal2], activeIds, "2026-12-30");
+    assert.deepEqual(kpi, {
+      activeCount: 2,
+      contractAmount: 1500,
+      paidAmount: 200,
+      remainingAmount: 1300,
+      overdueCount: 1,
+    });
+
+    // Mark p1 fully paid -> paidAmount jumps to 1200, remaining drops to 300
+    const p1Paid = {
+      ...baseDeal,
+      paymentSummary: computePaymentSummary(
+        1000,
+        [{ amount: 1000, status: "paid", dueDate: null }],
+        "2026-12-30",
+      ),
+    } as unknown as CrmDeal;
+    kpi = applyProjectDealDeltaToKpi(kpi, baseDeal, p1Paid, activeIds, "2026-12-30");
+    assert.deepEqual(kpi, {
+      activeCount: 2,
+      contractAmount: 1500,
+      paidAmount: 1200,
+      remainingAmount: 300,
+      overdueCount: 1,
+    });
+
+    // Increase p2 contract amount 500 -> 800
+    const p2Bigger = {
+      ...deal2,
+      amount: 800,
+      paymentSummary: computePaymentSummary(
+        800,
+        [{ amount: 200, status: "paid", dueDate: null }],
+        "2026-12-30",
+      ),
+    } as unknown as CrmDeal;
+    kpi = applyProjectDealDeltaToKpi(kpi, deal2, p2Bigger, activeIds, "2026-12-30");
+    assert.deepEqual(kpi, {
+      activeCount: 2,
+      contractAmount: 1800,
+      paidAmount: 1200,
+      remainingAmount: 600,
+      overdueCount: 1,
+    });
+
+    // Move overdue p1 to won stage -> activeCount drops to 1, overdueCount to 0
+    const p1Won = { ...p1Paid, stageId: "s-won", closedAt: "2026-12-30T10:00:00Z" } as unknown as CrmDeal;
+    kpi = applyProjectDealDeltaToKpi(kpi, p1Paid, p1Won, activeIds, "2026-12-30");
+    assert.deepEqual(kpi, {
+      activeCount: 1,
+      contractAmount: 800,
+      paidAmount: 200,
+      remainingAmount: 600,
+      overdueCount: 0,
+    });
   });
 });

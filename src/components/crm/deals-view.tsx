@@ -29,6 +29,10 @@ import {
 import type { CrmFieldDefinition, CrmTeamMember } from "@/lib/crm/phase3-types";
 import { markCrmLeadsSeen } from "@/lib/crm/seen";
 import {
+  applyProjectDealDeltaToKpi,
+  todayIsoDate,
+} from "@/lib/crm/projects";
+import {
   CRM_SOURCES,
   type CrmContact,
   type CrmDeal,
@@ -519,6 +523,16 @@ export function DealsView({
     [activePipeline],
   );
 
+  const activeStageIdSet = useMemo(
+    () =>
+      new Set(
+        (activePipeline?.stages ?? [])
+          .filter((s) => s.stageType === "active")
+          .map((s) => s.id),
+      ),
+    [activePipeline],
+  );
+
   const displayDeals = useMemo(
     () => sortDeals(deals, sort, { stagePositionById, locale }),
     [deals, sort, stagePositionById, locale],
@@ -526,10 +540,50 @@ export function DealsView({
 
   const patchDealLocal = useCallback(
     (dealId: string, updater: (deal: CrmDeal) => CrmDeal) => {
+      const prevDeal =
+        deals.find((d) => d.id === dealId) ??
+        (openDealOverride?.id === dealId ? openDealOverride : null);
+      const nextDeal = prevDeal ? updater(prevDeal) : null;
+
       setDeals((curr) => curr.map((d) => (d.id === dealId ? updater(d) : d)));
       setOpenDealOverride((prev) => (prev?.id === dealId ? updater(prev) : prev));
+
+      if (prevDeal && nextDeal) {
+        if (isProjectsMode) {
+          const todayIso = nowMs ? todayIsoDate(new Date(nowMs)) : todayIsoDate();
+          setProjectsKpi((curr) =>
+            applyProjectDealDeltaToKpi(curr, prevDeal, nextDeal, activeStageIdSet, todayIso),
+          );
+        }
+        const amountDelta = nextDeal.amount - prevDeal.amount;
+        if (amountDelta !== 0) {
+          setStageStats((curr) => {
+            const stat = curr[prevDeal.stageId];
+            if (!stat) return curr;
+            return {
+              ...curr,
+              [prevDeal.stageId]: {
+                ...stat,
+                totalAmount: Math.max(0, Math.round((stat.totalAmount + amountDelta) * 100) / 100),
+              },
+            };
+          });
+          const stageType = activePipeline?.stages.find((s) => s.id === prevDeal.stageId)?.stageType;
+          if (stageType === "active") {
+            setKpi((curr) => ({
+              ...curr,
+              totalActiveAmount: Math.max(0, Math.round((curr.totalActiveAmount + amountDelta) * 100) / 100),
+            }));
+          } else if (stageType === "won") {
+            setKpi((curr) => ({
+              ...curr,
+              wonAmount: Math.max(0, Math.round((curr.wonAmount + amountDelta) * 100) / 100),
+            }));
+          }
+        }
+      }
     },
-    [],
+    [activePipeline, activeStageIdSet, deals, isProjectsMode, nowMs, openDealOverride],
   );
 
   const saveDeal = useCallback(
@@ -540,9 +594,59 @@ export function DealsView({
     ) => {
       const previousDeals = deals;
       const previousOverride = openDealOverride;
-      if (optimistic) {
+      const previousProjectsKpi = projectsKpi;
+      const previousStats = stageStats;
+      const previousKpi = kpi;
+      const prevDeal =
+        previousDeals.find((d) => d.id === dealId) ??
+        (previousOverride?.id === dealId ? previousOverride : null);
+      const todayIso = nowMs ? todayIsoDate(new Date(nowMs)) : todayIsoDate();
+
+      function applyAggregatesFrom(nextDeal: CrmDeal) {
+        if (!prevDeal) return;
+        if (isProjectsMode) {
+          setProjectsKpi(
+            applyProjectDealDeltaToKpi(
+              previousProjectsKpi,
+              prevDeal,
+              nextDeal,
+              activeStageIdSet,
+              todayIso,
+            ),
+          );
+        }
+        const amountDelta = nextDeal.amount - prevDeal.amount;
+        if (amountDelta !== 0) {
+          const stat = previousStats[prevDeal.stageId];
+          if (stat) {
+            setStageStats({
+              ...previousStats,
+              [prevDeal.stageId]: {
+                ...stat,
+                totalAmount: Math.max(0, Math.round((stat.totalAmount + amountDelta) * 100) / 100),
+              },
+            });
+          }
+          const stageType = activePipeline?.stages.find((s) => s.id === prevDeal.stageId)?.stageType;
+          if (stageType === "active") {
+            setKpi({
+              ...previousKpi,
+              totalActiveAmount: Math.max(0, Math.round((previousKpi.totalActiveAmount + amountDelta) * 100) / 100),
+            });
+          } else if (stageType === "won") {
+            setKpi({
+              ...previousKpi,
+              wonAmount: Math.max(0, Math.round((previousKpi.wonAmount + amountDelta) * 100) / 100),
+            });
+          }
+        }
+      }
+
+      if (optimistic && prevDeal) {
+        const optDeal = optimistic(prevDeal);
         setDeals((curr) => curr.map((d) => (d.id === dealId ? optimistic(d) : d)));
         setOpenDealOverride((prev) => (prev?.id === dealId ? optimistic(prev) : prev));
+        applyAggregatesFrom(optDeal);
       }
       try {
         const res = await crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${dealId}`, {
@@ -551,15 +655,30 @@ export function DealsView({
         });
         setDeals((curr) => curr.map((d) => (d.id === dealId ? res.deal : d)));
         setOpenDealOverride((prev) => (prev?.id === dealId ? res.deal : prev));
+        applyAggregatesFrom(res.deal);
         return res.deal;
       } catch (err) {
         setDeals(previousDeals);
         setOpenDealOverride(previousOverride);
+        setProjectsKpi(previousProjectsKpi);
+        setStageStats(previousStats);
+        setKpi(previousKpi);
         setError(err instanceof Error ? err.message : t("crm.errors.updateDeal"));
         return null;
       }
     },
-    [deals, openDealOverride, t],
+    [
+      activePipeline,
+      activeStageIdSet,
+      deals,
+      isProjectsMode,
+      kpi,
+      nowMs,
+      openDealOverride,
+      projectsKpi,
+      stageStats,
+      t,
+    ],
   );
 
   const commitStageMove = useCallback(
@@ -573,8 +692,10 @@ export function DealsView({
       const previousDeals = deals;
       const previousStats = stageStats;
       const previousKpi = kpi;
+      const previousProjectsKpi = projectsKpi;
       const previousCounts = statusCounts;
       const previousOverride = openDealOverride;
+      const todayIso = nowMs ? todayIsoDate(new Date(nowMs)) : todayIsoDate();
 
       const sourceStage = activePipeline.stages.find((s) => s.id === deal.stageId);
       const staysInCurrentFilter = matchesStatusFilter(targetStage.stageType, statusFilter);
@@ -593,6 +714,11 @@ export function DealsView({
       });
       if (openDealId === deal.id) {
         setOpenDealOverride(staysInCurrentFilter ? null : updatedDeal);
+      }
+      if (isProjectsMode) {
+        setProjectsKpi((curr) =>
+          applyProjectDealDeltaToKpi(curr, deal, updatedDeal, activeStageIdSet, todayIso),
+        );
       }
 
       setStageStats((curr) => {
@@ -675,12 +801,28 @@ export function DealsView({
         setDeals(previousDeals);
         setStageStats(previousStats);
         setKpi(previousKpi);
+        setProjectsKpi(previousProjectsKpi);
         setStatusCounts(previousCounts);
         setOpenDealOverride(previousOverride);
         setError(err instanceof Error ? err.message : t("crm.errors.moveDeal"));
       }
     },
-    [activePipeline, deals, kpi, onProjectsMutated, openDealId, openDealOverride, stageStats, statusCounts, statusFilter, t],
+    [
+      activePipeline,
+      activeStageIdSet,
+      deals,
+      isProjectsMode,
+      kpi,
+      nowMs,
+      onProjectsMutated,
+      openDealId,
+      openDealOverride,
+      projectsKpi,
+      stageStats,
+      statusCounts,
+      statusFilter,
+      t,
+    ],
   );
 
   function handleMoveDeal(deal: CrmDeal, targetStage: CrmStage) {
@@ -712,6 +854,12 @@ export function DealsView({
     setDeals((curr) => curr.filter((d) => d.id !== dealId));
 
     if (target) {
+      if (isProjectsMode) {
+        const todayIso = nowMs ? todayIsoDate(new Date(nowMs)) : todayIsoDate();
+        setProjectsKpi((curr) =>
+          applyProjectDealDeltaToKpi(curr, target, null, activeStageIdSet, todayIso),
+        );
+      }
       const targetStage = activePipeline?.stages.find((s) => s.id === target.stageId) ?? null;
       const firstActiveStageId =
         activePipeline?.stages.find((s) => s.stageType === "active")?.id ?? null;

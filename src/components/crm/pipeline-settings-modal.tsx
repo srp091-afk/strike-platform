@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Loader2, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { CrmApiError, crmFetch } from "@/components/crm/crm-api";
+import { StageColorPicker } from "@/components/crm/stage-color-picker";
 import {
   CRM_STAGE_COLOR_PRESETS,
   type CrmPipeline,
@@ -192,39 +193,40 @@ export function PipelineSettingsModal({
       <button
         type="button"
         aria-label={t("common.close")}
-        className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
+        className="absolute inset-0 bg-neutral-950/35 backdrop-blur-[1px]"
         onClick={onClose}
       />
 
-      <div className="studio-ink relative flex max-h-[90vh] w-full max-w-[760px] flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white text-zinc-950 shadow-2xl">
-        <header className="flex items-center justify-between border-b border-zinc-200/80 px-6 py-4">
+      <div className="studio-ink relative flex max-h-[90vh] w-full max-w-[760px] flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-[#ffffff] text-neutral-950 shadow-2xl [&_h2]:font-sans [&_h3]:font-sans [&_h4]:font-sans">
+        <header className="flex items-center justify-between border-b border-neutral-200/80 px-6 py-4">
           <div>
-            <h2 className="text-[18px] font-semibold tracking-tight text-zinc-950">
+            <h2 className="font-sans text-[19px] font-semibold tracking-[-0.02em] text-neutral-950">
               <span>{t("crm.settingsModal.tabPipelines")}</span>
             </h2>
-            <p className="mt-0.5 text-[12.5px] text-zinc-500">
+            <p className="mt-0.5 font-sans text-[12.5px] text-neutral-500">
               <span>{t("crm.settingsModal.pipelinesSubtitle")}</span>
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="grid h-8 w-8 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-100"
+            aria-label={t("common.close")}
+            className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
           >
             <X className="h-4 w-4" />
           </button>
         </header>
 
-        <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200/80 bg-zinc-50/70 px-6 py-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-neutral-200/80 bg-neutral-50/70 px-6 py-3">
           {pipelines.map((p) => (
             <button
               key={p.id}
               type="button"
               onClick={() => selectPipeline(p)}
-              className={`rounded-xl border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
+              className={`cursor-pointer rounded-xl border px-3 py-1.5 font-sans text-[12.5px] font-medium transition-colors ${
                 current?.id === p.id
-                  ? "border-zinc-900 bg-zinc-900 text-white"
-                  : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
+                  ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                  : "border-neutral-200 bg-[#ffffff] text-neutral-700 hover:border-neutral-300"
               }`}
             >
               <span>{localizeDefaultCrmLabel(p.name, locale)}</span>
@@ -237,7 +239,7 @@ export function PipelineSettingsModal({
                 value={newPipelineName}
                 onChange={(e) => setNewPipelineName(e.target.value)}
                 placeholder={t("crm.settingsModal.newPipelinePlaceholder")}
-                className="h-8 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12.5px] outline-none"
+                className="h-8 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 font-sans text-[12.5px] outline-none"
                 autoFocus
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void handleCreatePipeline();
@@ -246,14 +248,14 @@ export function PipelineSettingsModal({
               <button
                 type="button"
                 onClick={() => void handleCreatePipeline()}
-                className="h-8 rounded-lg bg-[#cf0234] px-3 text-[12px] font-medium text-white"
+                className="h-8 cursor-pointer rounded-lg bg-strike px-3 font-sans text-[12px] font-medium text-[#ffffff] hover:bg-[#b5022d]"
               >
                 <span>{t("common.create")}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setCreatingNew(false)}
-                className="h-8 px-2 text-[12px] text-zinc-500"
+                className="h-8 cursor-pointer px-2 font-sans text-[12px] text-neutral-500"
               >
                 <span>{t("common.cancel")}</span>
               </button>
@@ -262,7 +264,7 @@ export function PipelineSettingsModal({
             <button
               type="button"
               onClick={() => setCreatingNew(true)}
-              className="inline-flex h-8 items-center gap-1 rounded-xl border border-dashed border-zinc-300 bg-white px-3 text-[12.5px] font-medium text-zinc-600 hover:border-zinc-400 hover:text-zinc-900"
+              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-xl border border-dashed border-neutral-300 bg-[#ffffff] px-3 font-sans text-[12.5px] font-medium text-neutral-600 hover:border-neutral-400 hover:text-neutral-900"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>{t("crm.settingsModal.newPipeline")}</span>
@@ -275,13 +277,13 @@ export function PipelineSettingsModal({
             <>
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div className="min-w-[240px] flex-1">
-                  <label className="block text-[12px] font-medium text-zinc-600">
+                  <label className="block font-sans text-[12px] font-medium text-neutral-600">
                     <span>{t("crm.settingsModal.pipelineNameLabel")}</span>
                   </label>
                   <input
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    className="mt-1 h-10 w-full rounded-xl border border-zinc-200 px-3 text-[14px] font-medium text-zinc-950 outline-none"
+                    className="mt-1 h-10 w-full rounded-xl border border-neutral-200 bg-[#ffffff] px-3 font-sans text-[14px] font-medium text-neutral-950 outline-none"
                   />
                 </div>
                 {!current.isDefault ? (
@@ -289,7 +291,7 @@ export function PipelineSettingsModal({
                     type="button"
                     disabled={deleting}
                     onClick={() => void handleDeletePipeline()}
-                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-[12.5px] font-medium text-[#cf0234] hover:bg-rose-100"
+                    className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 font-sans text-[12.5px] font-medium text-[#cf0234] hover:bg-rose-100"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>{t("crm.settingsModal.deletePipeline")}</span>
@@ -299,13 +301,13 @@ export function PipelineSettingsModal({
 
               <div>
                 <div className="flex items-center justify-between">
-                  <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
+                  <h3 className="font-sans text-[11px] font-medium uppercase tracking-[0.06em] text-neutral-400">
                     <span>{t("crm.settingsModal.stagesTitle")}</span>
                   </h3>
                   <button
                     type="button"
                     onClick={addStage}
-                    className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#cf0234] hover:underline"
+                    className="inline-flex cursor-pointer items-center gap-1 font-sans text-[12.5px] font-medium text-[#cf0234] hover:underline"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>{t("crm.settingsModal.addStage")}</span>
@@ -316,18 +318,15 @@ export function PipelineSettingsModal({
                   {stages.map((stage, index) => (
                     <div
                       key={stage.key}
-                      className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/40 p-2"
+                      className="flex flex-wrap items-center gap-2 rounded-xl border border-neutral-200/80 bg-neutral-50/40 p-2"
                     >
-                      <input
-                        type="color"
+                      <StageColorPicker
                         value={stage.color}
-                        onChange={(e) => {
-                          const val = e.target.value;
+                        onChange={(val) => {
                           setStages((prev) =>
                             prev.map((item, idx) => (idx === index ? { ...item, color: val } : item)),
                           );
                         }}
-                        className="h-7 w-7 cursor-pointer rounded-md border border-zinc-200 bg-white p-0.5"
                       />
                       <input
                         value={stage.name}
@@ -337,7 +336,7 @@ export function PipelineSettingsModal({
                             prev.map((item, idx) => (idx === index ? { ...item, name: val } : item)),
                           );
                         }}
-                        className="h-8 min-w-[160px] flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
+                        className="h-9 min-w-[160px] flex-1 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 font-sans text-[13px] outline-none"
                       />
                       <select
                         value={stage.stageType}
@@ -349,7 +348,7 @@ export function PipelineSettingsModal({
                             ),
                           );
                         }}
-                        className="h-8 rounded-lg border border-zinc-200 bg-white px-2 text-[12px] outline-none"
+                        className="h-9 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 font-sans text-[12.5px] outline-none"
                       >
                         <option value="active">{t("crm.settingsModal.stageTypeActive")}</option>
                         <option value="won">{t("crm.settingsModal.stageTypeWon")}</option>
@@ -361,7 +360,7 @@ export function PipelineSettingsModal({
                           type="button"
                           disabled={index === 0}
                           onClick={() => moveStage(index, -1)}
-                          className="grid h-7 w-7 place-items-center rounded-lg border border-zinc-200 bg-white text-zinc-600 disabled:opacity-35"
+                          className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-neutral-200 bg-[#ffffff] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-35"
                         >
                           <ArrowUp className="h-3.5 w-3.5" />
                         </button>
@@ -369,7 +368,7 @@ export function PipelineSettingsModal({
                           type="button"
                           disabled={index === stages.length - 1}
                           onClick={() => moveStage(index, 1)}
-                          className="grid h-7 w-7 place-items-center rounded-lg border border-zinc-200 bg-white text-zinc-600 disabled:opacity-35"
+                          className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-neutral-200 bg-[#ffffff] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-35"
                         >
                           <ArrowDown className="h-3.5 w-3.5" />
                         </button>
@@ -379,7 +378,7 @@ export function PipelineSettingsModal({
                             setStages((prev) => prev.filter((_, idx) => idx !== index));
                             if (stage.id) setNeedsMoveTarget(true);
                           }}
-                          className="grid h-7 w-7 place-items-center rounded-lg border border-zinc-200 bg-white text-zinc-400 hover:text-[#cf0234]"
+                          className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-neutral-200 bg-[#ffffff] text-neutral-400 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -390,13 +389,13 @@ export function PipelineSettingsModal({
 
                 {needsMoveTarget && keptExistingStages.length > 0 ? (
                   <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
-                    <label className="block text-[12px] font-medium text-amber-900">
+                    <label className="block font-sans text-[12px] font-medium text-amber-900">
                       <span>{t("crm.settingsModal.moveDealsPrompt")}</span>
                     </label>
                     <select
                       value={moveDealsToStageId}
                       onChange={(e) => setMoveDealsToStageId(e.target.value)}
-                      className="mt-1.5 h-9 w-full rounded-lg border border-amber-300 bg-white px-2.5 text-[13px] outline-none"
+                      className="mt-1.5 h-9 w-full rounded-lg border border-amber-300 bg-[#ffffff] px-2.5 font-sans text-[13px] outline-none"
                     >
                       <option value="">{t("crm.settingsModal.moveDealsPlaceholder")}</option>
                       {keptExistingStages.map((s) => (
@@ -410,14 +409,14 @@ export function PipelineSettingsModal({
               </div>
 
               <div>
-                <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
+                <h3 className="font-sans text-[11px] font-medium uppercase tracking-[0.06em] text-neutral-400">
                   <span>{t("crm.settingsModal.lostReasonsTitle")}</span>
                 </h3>
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
                   {lostReasons.map((reason) => (
                     <span
                       key={reason}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-[12.5px] text-zinc-800"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 font-sans text-[12.5px] text-neutral-800"
                     >
                       <span>{localizeDefaultCrmLabel(reason, locale)}</span>
                       <button
@@ -425,7 +424,7 @@ export function PipelineSettingsModal({
                         onClick={() =>
                           setLostReasons((prev) => prev.filter((item) => item !== reason))
                         }
-                        className="text-zinc-400 hover:text-[#cf0234]"
+                        className="cursor-pointer text-neutral-400 hover:text-[#cf0234]"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -447,7 +446,7 @@ export function PipelineSettingsModal({
                         setReasonDraft("");
                       }
                     }}
-                    className="h-9 flex-1 rounded-xl border border-zinc-200 px-3 text-[13px] outline-none"
+                    className="h-9 flex-1 rounded-xl border border-neutral-200 bg-[#ffffff] px-3 font-sans text-[13px] outline-none"
                   />
                   <button
                     type="button"
@@ -458,7 +457,7 @@ export function PipelineSettingsModal({
                       }
                       setReasonDraft("");
                     }}
-                    className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50"
+                    className="h-9 cursor-pointer rounded-xl border border-neutral-200 bg-[#ffffff] px-3 font-sans text-[12.5px] font-medium text-neutral-700 hover:bg-neutral-50"
                   >
                     <span>{t("common.add")}</span>
                   </button>
@@ -467,14 +466,14 @@ export function PipelineSettingsModal({
             </>
           ) : null}
 
-          {error ? <p className="text-[12.5px] font-medium text-[#cf0234]">{error}</p> : null}
+          {error ? <p className="font-sans text-[12.5px] font-medium text-[#cf0234]">{error}</p> : null}
         </div>
 
-        <footer className="flex items-center justify-end gap-2 border-t border-zinc-200/80 px-6 py-4">
+        <footer className="flex items-center justify-end gap-2 border-t border-neutral-100 px-6 py-4">
           <button
             type="button"
             onClick={onClose}
-            className="h-9 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-700 hover:bg-zinc-50"
+            className="h-9 cursor-pointer rounded-xl border border-neutral-200 bg-[#ffffff] px-4 font-sans text-[13px] font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
           >
             <span>{t("common.close")}</span>
           </button>
@@ -482,7 +481,7 @@ export function PipelineSettingsModal({
             type="button"
             disabled={saving || !current}
             onClick={() => void handleSave()}
-            className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
+            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-strike px-4 font-sans text-[13px] font-medium text-[#ffffff] transition-colors hover:bg-[#b5022d] disabled:opacity-60"
           >
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             <span>{t("crm.settingsModal.saveChanges")}</span>

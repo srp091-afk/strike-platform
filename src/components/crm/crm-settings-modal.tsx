@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Loader2, Plus, ShieldAlert, Trash2, X } from "lucid
 import { useEffect, useState } from "react";
 
 import { CrmApiError, crmFetch } from "@/components/crm/crm-api";
+import { StageColorPicker } from "@/components/crm/stage-color-picker";
 import { IntegrationsTab } from "@/components/crm/settings/integrations-tab";
 import { TeamTab } from "@/components/crm/settings/team-tab";
 import { TriggersTab } from "@/components/crm/settings/triggers-tab";
@@ -347,49 +348,49 @@ export function CrmSettingsModal({
         onClick={onClose}
       />
 
-      <div className="studio-ink relative flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-[#ffffff] text-neutral-950 shadow-2xl">
-        <header className="flex items-center justify-between border-b border-neutral-200/80 px-6 py-4">
-          <div>
-            <h2 className="text-[18px] font-semibold tracking-tight text-neutral-950">
+      <div className="studio-ink relative flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-[#ffffff] text-neutral-950 shadow-2xl [&_h2]:font-sans [&_h3]:font-sans [&_h4]:font-sans">
+        <header className="space-y-3 border-b border-neutral-200/80 px-6 py-4">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-sans text-[19px] font-semibold tracking-[-0.02em] text-neutral-950">
               <span>{t("crm.settingsModal.title")}</span>
             </h2>
-            <div className="mt-2 flex flex-wrap gap-1 rounded-xl bg-neutral-100 p-1">
-              {(ropOnlyTeam
-                ? ([["team", t("crm.settingsModal.tabTeam")]] as const)
-                : ([
-                    ["pipelines", t("crm.settingsModal.tabPipelines")],
-                    ["fields", t("crm.settingsModal.tabFields")],
-                    ["team", t("crm.settingsModal.tabTeam")],
-                    ["integrations", t("crm.settingsModal.tabIntegrations")],
-                    ["triggers", t("crm.settingsModal.tabTriggers")],
-                  ] as const)
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => {
-                    setError("");
-                    setTab(id);
-                  }}
-                  className={`rounded-[9px] px-3 py-1 text-[12.5px] transition-colors ${
-                    tab === id
-                      ? "bg-[#ffffff] font-medium text-neutral-950 shadow-xs"
-                      : "text-neutral-500 hover:text-neutral-900"
-                  }`}
-                >
-                  <span>{label}</span>
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t("common.close")}
+              className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="grid h-8 w-8 place-items-center rounded-lg text-neutral-500 hover:bg-neutral-100"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="inline-flex flex-wrap items-center gap-0.5 rounded-xl bg-neutral-100/80 p-1 ring-1 ring-inset ring-neutral-200/70">
+            {(ropOnlyTeam
+              ? ([["team", t("crm.settingsModal.tabTeam")]] as const)
+              : ([
+                  ["pipelines", t("crm.settingsModal.tabPipelines")],
+                  ["fields", t("crm.settingsModal.tabFields")],
+                  ["team", t("crm.settingsModal.tabTeam")],
+                  ["integrations", t("crm.settingsModal.tabIntegrations")],
+                  ["triggers", t("crm.settingsModal.tabTriggers")],
+                ] as const)
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setError("");
+                  setTab(id);
+                }}
+                className={`cursor-pointer rounded-[9px] px-3 py-1.5 font-sans text-[12.5px] font-medium tracking-[-0.01em] transition-all ${
+                  tab === id
+                    ? "bg-[#ffffff] text-neutral-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-neutral-950/[0.05]"
+                    : "text-neutral-500 hover:text-neutral-800"
+                }`}
+              >
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
         </header>
 
         {!canManageSettings && !ropOnlyTeam ? (
@@ -527,14 +528,14 @@ export function CrmSettingsModal({
 
                   <div>
                     <div className="flex items-center justify-between">
-                      <h3 className="text-[12px] font-semibold uppercase tracking-wider text-neutral-400">
+                      <h3 className="font-sans text-[11px] font-medium uppercase tracking-[0.06em] text-neutral-400">
                         {t("crm.settingsModal.stagesTitle")}
                       </h3>
                       {canManageSettings ? (
                         <button
                           type="button"
                           onClick={addStage}
-                          className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#cf0234] hover:underline"
+                          className="inline-flex cursor-pointer items-center gap-1 font-sans text-[12.5px] font-medium text-[#cf0234] hover:underline"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           <span>{t("crm.settingsModal.addStage")}</span>
@@ -548,19 +549,16 @@ export function CrmSettingsModal({
                           key={stage.key}
                           className="flex flex-wrap items-center gap-2 rounded-xl border border-neutral-200/80 bg-neutral-50/40 p-2"
                         >
-                          <input
-                            type="color"
+                          <StageColorPicker
                             disabled={!canManageSettings}
                             value={stage.color}
-                            onChange={(e) => {
-                              const val = e.target.value;
+                            onChange={(val) => {
                               setStages((prev) =>
                                 prev.map((item, idx) =>
                                   idx === index ? { ...item, color: val } : item,
                                 ),
                               );
                             }}
-                            className="h-7 w-7 cursor-pointer rounded-md border border-neutral-200 bg-[#ffffff] p-0.5"
                           />
                           <input
                             value={stage.name}
@@ -573,7 +571,7 @@ export function CrmSettingsModal({
                                 ),
                               );
                             }}
-                            className="h-8 min-w-[160px] flex-1 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[13px] outline-none"
+                            className="h-9 min-w-[160px] flex-1 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 font-sans text-[13px] outline-none"
                           />
                           <select
                             value={stage.stageType}
@@ -586,7 +584,7 @@ export function CrmSettingsModal({
                                 ),
                               );
                             }}
-                            className="h-8 rounded-lg border border-neutral-200 bg-[#ffffff] px-2 text-[12px] outline-none"
+                            className="h-9 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 font-sans text-[12.5px] outline-none"
                           >
                             <option value="active">{t("crm.settingsModal.stageTypeActive")}</option>
                             <option value="won">{t("crm.settingsModal.stageTypeWon")}</option>
@@ -599,7 +597,7 @@ export function CrmSettingsModal({
                                 type="button"
                                 disabled={index === 0}
                                 onClick={() => moveStage(index, -1)}
-                                className="grid h-7 w-7 place-items-center rounded-lg border border-neutral-200 bg-[#ffffff] text-neutral-600 disabled:opacity-35"
+                                className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-neutral-200 bg-[#ffffff] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-35"
                               >
                                 <ArrowUp className="h-3.5 w-3.5" />
                               </button>
@@ -607,7 +605,7 @@ export function CrmSettingsModal({
                                 type="button"
                                 disabled={index === stages.length - 1}
                                 onClick={() => moveStage(index, 1)}
-                                className="grid h-7 w-7 place-items-center rounded-lg border border-neutral-200 bg-[#ffffff] text-neutral-600 disabled:opacity-35"
+                                className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-neutral-200 bg-[#ffffff] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-35"
                               >
                                 <ArrowDown className="h-3.5 w-3.5" />
                               </button>
@@ -617,7 +615,7 @@ export function CrmSettingsModal({
                                   setStages((prev) => prev.filter((_, idx) => idx !== index));
                                   if (stage.id) setNeedsMoveTarget(true);
                                 }}
-                                className="grid h-7 w-7 place-items-center rounded-lg border border-neutral-200 bg-[#ffffff] text-neutral-400 hover:text-[#cf0234]"
+                                className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-neutral-200 bg-[#ffffff] text-neutral-400 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -649,7 +647,7 @@ export function CrmSettingsModal({
                   </div>
 
                   <div>
-                    <h3 className="text-[12px] font-semibold uppercase tracking-wider text-neutral-400">
+                    <h3 className="font-sans text-[11px] font-medium uppercase tracking-[0.06em] text-neutral-400">
                       {t("crm.settingsModal.lostReasonsTitle")}
                     </h3>
                     <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -703,7 +701,7 @@ export function CrmSettingsModal({
                     <div className="space-y-3 rounded-2xl border border-neutral-200 bg-neutral-50/50 p-4">
                       <div className="flex items-center justify-between gap-3">
                         <div>
-                          <h3 className="text-[13px] font-semibold text-neutral-900">
+                          <h3 className="font-sans text-[14px] font-semibold tracking-[-0.01em] text-neutral-900">
                             {t("crm.projects.settingsHandoffTitle")}
                           </h3>
                           <p className="mt-0.5 text-[12px] text-neutral-500">
@@ -825,7 +823,7 @@ export function CrmSettingsModal({
                   {current.kind === "projects" && projectsMigrationReady ? (
                     <div className="space-y-3 rounded-2xl border border-neutral-200 bg-neutral-50/50 p-4">
                       <div>
-                        <h3 className="text-[13px] font-semibold text-neutral-900">
+                        <h3 className="font-sans text-[14px] font-semibold tracking-[-0.01em] text-neutral-900">
                           {t("crm.projects.settingsChecklistTitle")}
                         </h3>
                         <p className="mt-0.5 text-[12px] text-neutral-500">
@@ -1037,11 +1035,11 @@ export function CrmSettingsModal({
           {error ? <p className="mt-4 text-[12.5px] font-medium text-[#cf0234]">{error}</p> : null}
         </div>
 
-        <footer className="flex items-center justify-end gap-2 border-t border-neutral-200/80 px-6 py-4">
+        <footer className="flex items-center justify-end gap-2 border-t border-neutral-100 px-6 py-4">
           <button
             type="button"
             onClick={onClose}
-            className="h-9 rounded-xl border border-neutral-200 bg-[#ffffff] px-4 text-[13px] font-medium text-neutral-700"
+            className="h-9 cursor-pointer rounded-xl border border-neutral-200 bg-[#ffffff] px-4 font-sans text-[13px] font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
           >
             <span>{t("common.close")}</span>
           </button>
@@ -1050,7 +1048,7 @@ export function CrmSettingsModal({
               type="button"
               disabled={savingPipeline || !current}
               onClick={() => void handleSavePipeline()}
-              className="inline-flex h-9 items-center gap-2 rounded-xl bg-strike px-4 text-[13px] font-medium text-[#ffffff] hover:bg-[#b5022d] disabled:opacity-60"
+              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-strike px-4 font-sans text-[13px] font-medium text-[#ffffff] transition-colors hover:bg-[#b5022d] disabled:opacity-60"
             >
               {savingPipeline ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               <span>{t("crm.settingsModal.savePipeline")}</span>

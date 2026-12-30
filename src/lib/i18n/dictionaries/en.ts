@@ -1008,6 +1008,8 @@ export const en = {
       lostReasonsTitle: "Lost reasons",
       addReasonPlaceholder: "Add lost reason…",
       savePipeline: "Save pipeline",
+      colorPickerAria: "Stage color",
+      colorCustomAria: "Pick custom color",
       saveChanges: "Save changes",
       dealFields: "Deal fields",
       contactFields: "Contact fields",

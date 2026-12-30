@@ -6,6 +6,7 @@ import type {
   CrmPipeline,
   CrmPipelineKind,
   CrmProjectDeadlineState,
+  CrmProjectsKpi,
   CrmStageType,
 } from "@/lib/crm/types";
 
@@ -505,5 +506,92 @@ export function buildHandoffProjectData(input: {
     project_due_date: null,
     closed_at: null,
     lost_reason: null,
+  };
+}
+
+function roundMoney2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function projectDealKpiContribution(
+  deal: CrmDeal | null,
+  activeStageIds: ReadonlySet<string>,
+  todayIso: string,
+): CrmProjectsKpi {
+  if (!deal || !activeStageIds.has(deal.stageId)) {
+    return {
+      activeCount: 0,
+      contractAmount: 0,
+      paidAmount: 0,
+      remainingAmount: 0,
+      overdueCount: 0,
+    };
+  }
+  const amount = Number.isFinite(deal.amount) && deal.amount > 0 ? deal.amount : 0;
+  const paid = deal.paymentSummary?.paidTotal ?? 0;
+  const safePaid = Number.isFinite(paid) && paid > 0 ? paid : 0;
+  const remaining =
+    deal.paymentSummary && deal.paymentSummary.contractAmount === amount
+      ? Math.max(0, deal.paymentSummary.remainingAmount)
+      : Math.max(0, amount - safePaid);
+  const deadline = computeProjectDeadlineState(
+    deal.projectDueDate ?? null,
+    Boolean(deal.closedAt),
+    todayIso,
+  );
+  return {
+    activeCount: 1,
+    contractAmount: roundMoney2(amount),
+    paidAmount: roundMoney2(safePaid),
+    remainingAmount: roundMoney2(remaining),
+    overdueCount: deadline.state === "overdue" ? 1 : 0,
+  };
+}
+
+export function computeProjectsBoardSummary(
+  deals: readonly CrmDeal[],
+  activeStageIds: ReadonlySet<string>,
+  todayIso: string = todayIsoDate(),
+): CrmProjectsKpi {
+  let activeCount = 0;
+  let contractAmount = 0;
+  let paidAmount = 0;
+  let remainingAmount = 0;
+  let overdueCount = 0;
+
+  for (const deal of deals) {
+    const c = projectDealKpiContribution(deal, activeStageIds, todayIso);
+    activeCount += c.activeCount;
+    contractAmount += c.contractAmount;
+    paidAmount += c.paidAmount;
+    remainingAmount += c.remainingAmount;
+    overdueCount += c.overdueCount;
+  }
+
+  return {
+    activeCount,
+    contractAmount: roundMoney2(contractAmount),
+    paidAmount: roundMoney2(paidAmount),
+    remainingAmount: roundMoney2(remainingAmount),
+    overdueCount,
+  };
+}
+
+export function applyProjectDealDeltaToKpi(
+  kpi: CrmProjectsKpi,
+  prevDeal: CrmDeal | null,
+  nextDeal: CrmDeal | null,
+  activeStageIds: ReadonlySet<string>,
+  todayIso: string = todayIsoDate(),
+): CrmProjectsKpi {
+  const prev = projectDealKpiContribution(prevDeal, activeStageIds, todayIso);
+  const next = projectDealKpiContribution(nextDeal, activeStageIds, todayIso);
+
+  return {
+    activeCount: Math.max(0, kpi.activeCount + (next.activeCount - prev.activeCount)),
+    contractAmount: Math.max(0, roundMoney2(kpi.contractAmount + (next.contractAmount - prev.contractAmount))),
+    paidAmount: Math.max(0, roundMoney2(kpi.paidAmount + (next.paidAmount - prev.paidAmount))),
+    remainingAmount: Math.max(0, roundMoney2(kpi.remainingAmount + (next.remainingAmount - prev.remainingAmount))),
+    overdueCount: Math.max(0, kpi.overdueCount + (next.overdueCount - prev.overdueCount)),
   };
 }
