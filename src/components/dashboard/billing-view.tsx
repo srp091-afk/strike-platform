@@ -1,14 +1,14 @@
 "use client";
 
-import { Bitcoin, Check, Copy, CreditCard, Loader2, QrCode, Zap } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { ArrowDown, Bitcoin, Check, Copy, CreditCard, Loader2, QrCode, Zap } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { useRouter } from "next/navigation";
 
-import { toast } from "@/components/ui/toaster";
 import { ConsentCheckbox } from "@/components/consent-checkbox";
 import { BillingPlans } from "@/components/dashboard/billing-plans";
 import type { SitesBillingStatus } from "@/components/billing/sites-plans-showcase";
+import { toast } from "@/components/ui/toaster";
 import { formatSc, TOP_UPS, tierLabel, type ModuleId, type TopUp } from "@/lib/billing-catalog";
 import { TIER_LIMITS, normalizeAgentTier } from "@/lib/config/pricing";
 import { AGENT_REPLY_MIN_SC, CREDITS_EMPTY_MESSAGE } from "@/lib/credits-policy";
@@ -68,28 +68,15 @@ function paymentLabel(method: string) {
   return method;
 }
 
-/** Подсветка границы и фона следом за курсором (как в pricing). */
-function trackPointer(event: MouseEvent<HTMLElement>) {
-  const box = event.currentTarget.getBoundingClientRect();
-  event.currentTarget.style.setProperty("--mx", `${event.clientX - box.left}px`);
-  event.currentTarget.style.setProperty("--my", `${event.clientY - box.top}px`);
-}
-
 function Card({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
     <div
-      onMouseMove={trackPointer}
-      style={{ "--mx": "50%", "--my": "0%" } as CSSProperties}
-      className={cn("group relative h-full rounded-2xl bg-white/10 p-px", className)}
+      className={cn(
+        "h-full rounded-2xl border border-neutral-200 bg-[#ffffff] p-6 shadow-xs sm:p-7",
+        className,
+      )}
     >
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-300 group-hover:opacity-100"
-        style={{ background: "radial-gradient(320px circle at var(--mx) var(--my), rgba(207,2,52,0.35), transparent 70%)" }}
-      />
-      <div className="relative h-full overflow-hidden rounded-[15px] border border-gray-200 bg-[#fff] shadow-sm p-6 backdrop-blur-xl sm:p-7">
-        {children}
-      </div>
+      {children}
     </div>
   );
 }
@@ -124,19 +111,24 @@ export function BillingView({ data }: { data: BillingData }) {
   const agentLimit = TIER_LIMITS[agentTier].maxAgents;
   const endsOn =
     agentTier !== "trial" && data.subscriptionEndsAt ? formatSubscriptionEnd(data.subscriptionEndsAt) : "";
-  const agentTariff = data.isBundleActive
-    ? "AI-Агенты: Business"
+  const agentValue = data.isBundleActive
+    ? "Business"
     : agentTier === "trial"
-      ? "AI-Агенты: Trial"
+      ? "Trial"
       : agentTier === "agency" || !Number.isFinite(agentLimit)
-        ? `AI-Агенты: ${tierLabel(agentTier)}`
-        : `AI-Агенты: ${tierLabel(agentTier)} · до ${agentLimit} агентов`;
-  const agentTariffLabel = endsOn ? `${agentTariff} · действует до ${endsOn}` : agentTariff;
+        ? tierLabel(agentTier)
+        : `${tierLabel(agentTier)} · до ${agentLimit}`;
+  const isAgentsPaid = data.isBundleActive || agentTier !== "trial";
+
+  const sitesEffectivePlan = data.sitesStatus?.plan ?? (data.tiers.sites === "trial" ? "free" : data.tiers.sites);
+  const isSitesPaid = sitesEffectivePlan !== "free";
+  const isSitesIncludedInAgents = data.sitesStatus?.sitesTierSource === "included_in_agents";
+  const sitesValue = sitesEffectivePlan === "free" ? "Free" : tierLabel(sitesEffectivePlan);
+
   const extraTiers = data.isAdmin
     ? [
-        { label: "SMM", tier: data.tiers.smm },
-        { label: "Ads", tier: data.tiers.ads },
-        { label: "Сайты", tier: data.tiers.sites },
+        { label: "SMM", tier: data.tiers.smm, paid: data.tiers.smm !== "trial" && data.tiers.smm !== "free" },
+        { label: "Ads", tier: data.tiers.ads, paid: data.tiers.ads !== "trial" && data.tiers.ads !== "free" },
       ]
     : [];
 
@@ -205,161 +197,242 @@ export function BillingView({ data }: { data: BillingData }) {
   }
 
   return (
-    <div className="relative isolate overflow-hidden bg-black text-zinc-400">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[520px] bg-[radial-gradient(60%_50%_at_50%_0%,rgba(207,2,52,0.10),transparent_70%)]"
-      />
-
-      <div className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6">
-        <header>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-zinc-500">Биллинг</p>
-          <h1 className="mt-2 pb-1 text-3xl font-semibold tracking-tight text-white sm:text-4xl">Тариф и баланс</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-zinc-400">
-            Единая валюта платформы — STRIKE Credits (100 SC = $1). Ответ агента стоит 2 SC или 1 SC за 1000 токенов, если ответ длиннее.
+    <div className="mx-auto w-full max-w-6xl px-4 py-8 text-neutral-900 sm:px-6 sm:py-10">
+      <header>
+        <p className="font-sans text-[11px] font-medium uppercase tracking-[0.14em] text-neutral-400">
+          <span>Биллинг</span>
+        </p>
+        <h1 className="mt-1.5 font-sans text-[26px] font-semibold tracking-[-0.025em] text-neutral-950">
+          <span>Тариф и баланс</span>
+        </h1>
+        <p className="mt-1.5 max-w-2xl font-sans text-sm leading-relaxed text-neutral-500">
+          <span>Единый баланс STRIKE Credits (100 SC = $1) работает во всех модулях платформы.</span>
+        </p>
+        {data.strikeCredits < AGENT_REPLY_MIN_SC ? (
+          <p
+            className="mt-4 max-w-2xl rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 font-sans text-sm leading-6 text-rose-800"
+            role="status"
+          >
+            {CREDITS_EMPTY_MESSAGE}
           </p>
-          {data.strikeCredits < AGENT_REPLY_MIN_SC ? (
-            <p className="mt-4 max-w-2xl rounded-xl border border-red-900/70 bg-red-950/70 px-4 py-3 text-sm leading-6 text-red-200" role="status">
-              {CREDITS_EMPTY_MESSAGE}
-            </p>
-          ) : null}
-        </header>
+        ) : null}
+      </header>
 
-        <div className="mt-8 grid items-stretch gap-5 lg:grid-cols-2">
-          {/* Баланс и тарифы по модулям */}
-          <Card>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-zinc-500">Текущий баланс</p>
-            <p className="mt-3 flex items-baseline gap-2">
-              <span className="text-5xl font-semibold tracking-tight text-[#0b0b0f] tabular-nums sm:text-6xl">{formatSc(data.strikeCredits)}</span>
-              <span className="text-xl font-semibold text-strike">SC</span>
-            </p>
-            <p className="mt-1 text-sm text-gray-500">≈ {formatUsd(data.strikeCredits / 100)} · STRIKE Credits</p>
+      <div className="mt-7 grid items-stretch gap-5 lg:grid-cols-2">
+        {/* Баланс и активные тарифы */}
+        <Card className="flex flex-col">
+          <p className="font-sans text-[11px] font-medium uppercase tracking-[0.12em] text-neutral-400">
+            <span>Текущий баланс</span>
+          </p>
+          <p className="mt-2.5 flex items-baseline gap-2">
+            <span className="font-sans text-[40px] font-semibold leading-none tracking-[-0.03em] tabular-nums text-neutral-950">
+              {formatSc(data.strikeCredits)}
+            </span>
+            <span className="font-sans text-lg font-semibold text-strike">SC</span>
+          </p>
+          <p className="mt-1.5 font-sans text-xs tabular-nums text-neutral-500">
+            ≈ {formatUsd(data.strikeCredits / 100)} · STRIKE Credits
+          </p>
 
-            <div className="mt-7 border-t border-gray-100 pt-6">
-              <h3 className="text-sm font-semibold text-[#0b0b0f]">Активные тарифы</h3>
-              {data.isBundleActive ? (
-                <p className="mt-3 inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-semibold text-strike">
-                  <Check className="size-4" strokeWidth={2.5} />
-                  Бандл STRIKE Business активен
-                </p>
+          <div className="mt-6 flex-1 border-t border-neutral-100 pt-5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-sans text-[13px] font-semibold text-neutral-900">
+                <span>Активные тарифы</span>
+              </h3>
+              {endsOn ? (
+                <span className="font-sans text-[11.5px] tabular-nums text-neutral-400">
+                  {`до ${endsOn}`}
+                </span>
               ) : null}
-              <ul className="mt-3 flex flex-wrap gap-2">
-                <li className="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2 text-sm font-semibold text-[#0b0b0f]">
-                  {agentTariffLabel}
-                </li>
-                {extraTiers.map((item) => (
-                  <li
-                    key={item.label}
-                    className="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2 text-sm text-gray-500"
-                  >
-                    {item.label}: <span className="font-semibold text-[#0b0b0f]">{tierLabel(item.tier)}</span>
-                  </li>
-                ))}
-              </ul>
             </div>
 
+            {data.isBundleActive ? (
+              <p className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 font-sans text-xs font-semibold text-strike">
+                <Check className="size-3.5" strokeWidth={2.5} />
+                <span>Бандл STRIKE Business активен</span>
+              </p>
+            ) : null}
+
+            <ul className="mt-3 flex flex-wrap gap-2">
+              <li
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-sans text-[13px]",
+                  isAgentsPaid
+                    ? "border-neutral-300 bg-neutral-50 text-neutral-900"
+                    : "border-neutral-200/80 bg-[#ffffff] text-neutral-500",
+                )}
+              >
+                <span className={isAgentsPaid ? "text-neutral-500" : "text-neutral-400"}>AI-Агенты:</span>
+                <span className={cn("font-semibold", isAgentsPaid ? "text-neutral-950" : "text-neutral-600")}>
+                  {agentValue}
+                </span>
+              </li>
+
+              <li
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-sans text-[13px]",
+                  isSitesPaid
+                    ? "border-neutral-300 bg-neutral-50 text-neutral-900"
+                    : "border-neutral-200/80 bg-[#ffffff] text-neutral-500",
+                )}
+              >
+                <span className={isSitesPaid ? "text-neutral-500" : "text-neutral-400"}>Сайты:</span>
+                <span className={cn("font-semibold", isSitesPaid ? "text-neutral-950" : "text-neutral-600")}>
+                  {sitesValue}
+                </span>
+                {isSitesIncludedInAgents ? (
+                  <span className="rounded-full border border-neutral-200 bg-[#ffffff] px-1.5 py-0.5 font-sans text-[10px] font-medium leading-none text-neutral-600">
+                    включено
+                  </span>
+                ) : null}
+              </li>
+
+              {extraTiers.map((item) => (
+                <li
+                  key={item.label}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-sans text-[13px]",
+                    item.paid
+                      ? "border-neutral-300 bg-neutral-50 text-neutral-900"
+                      : "border-neutral-200/80 bg-[#ffffff] text-neutral-500",
+                  )}
+                >
+                  <span className={item.paid ? "text-neutral-500" : "text-neutral-400"}>{`${item.label}:`}</span>
+                  <span className={cn("font-semibold", item.paid ? "text-neutral-950" : "text-neutral-600")}>
+                    {tierLabel(item.tier)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="mt-6">
             {data.hasSubscription ? (
               <button
                 type="button"
                 onClick={() => void manageSubscription()}
-                className="mt-7 inline-flex w-full items-center justify-center rounded-xl border border-gray-200 bg-[#ffffff] px-4 py-3 text-sm font-semibold text-[#0b0b0f] transition-colors hover:border-rose-300 hover:bg-rose-50/50 active:scale-[0.98] sm:w-auto"
+                className="inline-flex w-full cursor-pointer items-center justify-center rounded-xl border border-neutral-200 bg-[#ffffff] px-4 py-2.5 font-sans text-sm font-medium text-neutral-900 transition-colors hover:border-neutral-300 hover:bg-neutral-50 active:scale-[0.98] sm:w-auto"
               >
                 {managing ? <Loader2 className="mr-2 size-4 animate-spin" /> : null}
-                Управлять подпиской
+                <span>Управлять подпиской</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={choosePlan}
-                className="mt-7 inline-flex w-full items-center justify-center rounded-xl border border-gray-200 bg-[#ffffff] px-4 py-3 text-sm font-semibold text-[#0b0b0f] transition-colors hover:border-rose-300 hover:bg-rose-50/50 active:scale-[0.98] sm:w-auto"
+                className="inline-flex cursor-pointer items-center gap-1 font-sans text-sm font-medium text-neutral-600 transition-colors hover:text-neutral-950"
               >
-                Выбрать тариф
+                <span>К тарифам</span>
+                <ArrowDown className="size-3.5" strokeWidth={2} aria-hidden="true" />
               </button>
             )}
-          </Card>
+          </div>
+        </Card>
 
-          {/* Пополнение баланса */}
-          <Card>
-            <div className="flex items-center gap-3">
-              <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-rose-50 text-strike">
-                <Zap className="size-5" strokeWidth={2} />
-              </span>
-              <div>
-                <h2 className="text-lg font-semibold text-white">Пополнение баланса</h2>
-                <p className="text-sm text-zinc-400">Пакеты STRIKE Credits: кредиты не сгорают.</p>
-              </div>
+        {/* Пополнение баланса */}
+        <Card className="flex flex-col">
+          <div className="flex items-center gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-rose-200/70 bg-rose-50 text-strike">
+              <Zap className="size-4" strokeWidth={2} />
+            </span>
+            <div>
+              <h2 className="font-sans text-[17px] font-semibold tracking-[-0.015em] text-neutral-950">
+                <span>Пополнение баланса</span>
+              </h2>
+              <p className="font-sans text-xs text-neutral-500">
+                <span>Пакеты STRIKE Credits — кредиты не сгорают.</span>
+              </p>
             </div>
+          </div>
 
-            <div role="radiogroup" aria-label="Пакет пополнения" className="mt-6 grid gap-3 sm:grid-cols-3">
-              {TOP_UPS.map((pack, index) => {
-                const active = index === topUpIndex;
-                return (
-                  <button
-                    key={pack.usd}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => {
-                      setTopUpIndex(index);
-                      void payByCard(pack);
-                    }}
-                    className={cn(
-                      "rounded-2xl border bg-[#ffffff] p-4 text-left transition-colors",
-                      active ? "border-strike ring-1 ring-strike" : "border-gray-200 hover:border-rose-300 hover:bg-rose-50/40",
-                    )}
-                  >
-                    <span className="block text-lg font-bold tabular-nums text-[#0b0b0f]">+ {formatSc(pack.credits)} SC</span>
-                    <span className="mt-1 block text-sm text-gray-500">${pack.usd}</span>
-                    {pack.benefit ? <span className="mt-2 block text-xs font-medium text-strike">{pack.benefit}</span> : null}
-                  </button>
-                );
-              })}
-            </div>
+          <div role="radiogroup" aria-label="Пакет пополнения" className="mt-5 grid gap-3 sm:grid-cols-3">
+            {TOP_UPS.map((pack, index) => {
+              const active = index === topUpIndex;
+              const isDiscount = Boolean(pack.benefit && pack.benefit.startsWith("−"));
+              return (
+                <button
+                  key={pack.usd}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => {
+                    setTopUpIndex(index);
+                    void payByCard(pack);
+                  }}
+                  className={cn(
+                    "flex cursor-pointer flex-col justify-between rounded-xl border bg-[#ffffff] p-4 text-left transition-colors",
+                    active
+                      ? "border-strike ring-1 ring-strike"
+                      : "border-neutral-200 hover:border-neutral-300 hover:bg-neutral-50/70",
+                  )}
+                >
+                  <div>
+                    <span className="block font-sans text-[16px] font-semibold tracking-[-0.02em] tabular-nums text-neutral-950">
+                      {`+${formatSc(pack.credits)} SC`}
+                    </span>
+                    <span className="mt-1 block font-sans text-sm font-medium tabular-nums text-neutral-500">
+                      {`$${pack.usd}`}
+                    </span>
+                  </div>
+                  {pack.benefit ? (
+                    <span
+                      className={cn(
+                        "mt-3 inline-flex w-fit items-center rounded-full px-2 py-0.5 font-sans text-[11px] font-semibold tabular-nums",
+                        isDiscount ? "bg-rose-50 text-strike" : "bg-neutral-100 text-neutral-600",
+                      )}
+                    >
+                      {pack.benefit}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
 
-            {CRYPTO_CHECKOUT_ENABLED ? (
-              <div role="radiogroup" aria-label="Метод оплаты" className="mt-5 grid gap-3 sm:grid-cols-2">
-                <MethodButton
-                  active={method === "card"}
-                  onClick={() => setMethod("card")}
-                  icon={<CreditCard className="size-5" strokeWidth={1.75} />}
-                  title="Bank Card"
-                  hint={<span className="text-xs text-gray-500">Visa · Mastercard</span>}
-                />
-                <MethodButton
-                  active={method === "crypto"}
-                  onClick={() => setMethod("crypto")}
-                  icon={<Bitcoin className="size-5" strokeWidth={1.75} />}
-                  title="Crypto (USDT / BTC)"
-                  hint={<span className="text-xs text-gray-500">TRC-20 · BTC</span>}
-                />
-              </div>
-            ) : null}
-
-            {method === "card" ? (
-              <ConsentCheckbox
-                className="mt-6"
-                checked={agreed}
-                invalid={consentMissing}
-                onChange={(value) => {
-                  setAgreed(value);
-                  if (value) setConsentMissing(false);
-                }}
+          {CRYPTO_CHECKOUT_ENABLED ? (
+            <div role="radiogroup" aria-label="Метод оплаты" className="mt-5 grid gap-3 sm:grid-cols-2">
+              <MethodButton
+                active={method === "card"}
+                onClick={() => setMethod("card")}
+                icon={<CreditCard className="size-5" strokeWidth={1.75} />}
+                title="Bank Card"
+                hint={<span className="text-xs text-neutral-500">Visa · Mastercard</span>}
               />
-            ) : null}
+              <MethodButton
+                active={method === "crypto"}
+                onClick={() => setMethod("crypto")}
+                icon={<Bitcoin className="size-5" strokeWidth={1.75} />}
+                title="Crypto (USDT / BTC)"
+                hint={<span className="text-xs text-neutral-500">TRC-20 · BTC</span>}
+              />
+            </div>
+          ) : null}
 
-            {method === "card" ? (
-              <button
-                type="button"
-                disabled={paying}
-                onClick={() => void payByCard()}
-                className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-strike px-4 py-3 text-sm font-semibold text-white shadow-[0_0_30px_-6px_rgba(207,2,52,0.7)] transition-all duration-200 hover:brightness-110 hover:shadow-[0_0_40px_-4px_rgba(207,2,52,0.8)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
-              >
-                {paying ? <Loader2 className="size-4 animate-spin" /> : null}
-                Оплатить картой · ${selected.usd}
-              </button>
-            ) : null}
-            {/* Accordion: плавное раскрытие блока с оплатой криптой. Скрыт, пока CRYPTO_CHECKOUT_ENABLED = false. */}
-            {CRYPTO_CHECKOUT_ENABLED ? (
+          {method === "card" ? (
+            <ConsentCheckbox
+              className="mt-5"
+              checked={agreed}
+              invalid={consentMissing}
+              onChange={(value) => {
+                setAgreed(value);
+                if (value) setConsentMissing(false);
+              }}
+            />
+          ) : null}
+
+          {method === "card" ? (
+            <button
+              type="button"
+              disabled={paying}
+              onClick={() => void payByCard()}
+              className="mt-4 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-strike px-4 py-2.5 font-sans text-sm font-semibold text-[#ffffff] transition-colors hover:bg-[#b5022d] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {paying ? <Loader2 className="size-4 animate-spin" /> : null}
+              <span className="tabular-nums">{`Оплатить картой · $${selected.usd}`}</span>
+            </button>
+          ) : null}
+
+          {CRYPTO_CHECKOUT_ENABLED ? (
             <div
               className={cn(
                 "grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none",
@@ -368,33 +441,33 @@ export function BillingView({ data }: { data: BillingData }) {
               aria-hidden={method !== "crypto"}
             >
               <div className="overflow-hidden">
-                <div className="rounded-xl border border-gray-800 bg-white/[0.03] p-5">
+                <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-5">
                   <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-start">
                     <div
                       aria-hidden
-                      className="grid size-32 shrink-0 place-items-center rounded-xl bg-white text-black"
+                      className="grid size-32 shrink-0 place-items-center rounded-xl border border-neutral-200 bg-[#ffffff] text-neutral-900"
                     >
                       <QrCode className="size-20" strokeWidth={1.25} />
                     </div>
                     <div className="min-w-0 flex-1 text-center sm:text-left">
-                      <p className="text-sm leading-6 text-zinc-300">
+                      <p className="font-sans text-sm leading-6 text-neutral-700">
                         Отправьте точно{" "}
-                        <span className="font-semibold text-white tabular-nums">{selected.usd} USDT</span> (сеть TRC-20)
+                        <span className="font-semibold tabular-nums text-neutral-950">{selected.usd} USDT</span> (сеть TRC-20)
                         на этот адрес
                       </p>
-                      <div className="mt-3 flex items-center gap-2 rounded-lg border border-gray-800 bg-black/60 p-1.5 pl-3">
-                        <code className="min-w-0 flex-1 truncate text-left text-xs text-zinc-300">{WALLET_ADDRESS}</code>
+                      <div className="mt-3 flex items-center gap-2 rounded-lg border border-neutral-200 bg-[#ffffff] p-1.5 pl-3">
+                        <code className="min-w-0 flex-1 truncate text-left text-xs text-neutral-700">{WALLET_ADDRESS}</code>
                         <button
                           type="button"
                           tabIndex={method === "crypto" ? 0 : -1}
                           onClick={() => void copyAddress()}
-                          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:border-white/30 hover:bg-white/10"
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-neutral-200 bg-neutral-50 px-3 py-1.5 font-sans text-xs font-semibold text-neutral-900 transition-colors hover:bg-neutral-100"
                         >
-                          {copied ? <Check className="size-3.5 text-strike-soft" strokeWidth={2.5} /> : <Copy className="size-3.5" />}
+                          {copied ? <Check className="size-3.5 text-emerald-700" strokeWidth={2.5} /> : <Copy className="size-3.5" />}
                           {copied ? "Скопировано" : "Скопировать"}
                         </button>
                       </div>
-                      <p className="mt-4 inline-flex items-center gap-2 text-sm text-amber-300" role="status">
+                      <p className="mt-4 inline-flex items-center gap-2 font-sans text-sm text-amber-700" role="status">
                         <Loader2 className="size-4 animate-spin" />
                         Ожидание оплаты...
                       </p>
@@ -403,71 +476,73 @@ export function BillingView({ data }: { data: BillingData }) {
                 </div>
               </div>
             </div>
-            ) : null}
-          </Card>
-        </div>
+          ) : null}
+        </Card>
+      </div>
 
-        <BillingPlans
-          current={{ ...data.tiers, bundle: data.isBundleActive }}
-          sitesStatus={data.sitesStatus}
-          initialModule={data.initialTab}
-        />
-        {/* История транзакций */}
-        <section className="mt-5">
-          <Card>
-            <h2 className="text-lg font-semibold text-white">История транзакций</h2>
-            <div className="mt-5 overflow-x-auto">
-              <table className="w-full min-w-[560px] text-left text-sm">
-                <thead>
-                  <tr className="border-b border-white/10 text-xs uppercase tracking-wider text-zinc-500">
-                    <th className="pb-3 font-medium">Дата</th>
-                    <th className="pb-3 font-medium">Описание</th>
-                    <th className="pb-3 font-medium">Метод</th>
-                    <th className="pb-3 text-right font-medium">Сумма</th>
-                    <th className="pb-3 text-right font-medium">Статус</th>
+      <BillingPlans
+        current={{ ...data.tiers, bundle: data.isBundleActive }}
+        sitesStatus={data.sitesStatus}
+        initialModule={data.initialTab}
+      />
+
+      {/* История транзакций */}
+      <section className="mt-8">
+        <Card>
+          <h2 className="font-sans text-[17px] font-semibold tracking-[-0.015em] text-neutral-950">
+            <span>История транзакций</span>
+          </h2>
+          <div className="mt-5 overflow-x-auto">
+            <table className="w-full min-w-[560px] text-left font-sans text-sm">
+              <thead>
+                <tr className="border-b border-neutral-200/80 text-[11px] font-medium uppercase tracking-[0.06em] text-neutral-400">
+                  <th className="pb-3 font-medium">Дата</th>
+                  <th className="pb-3 font-medium">Описание</th>
+                  <th className="pb-3 font-medium">Метод</th>
+                  <th className="pb-3 text-right font-medium">Сумма</th>
+                  <th className="pb-3 text-right font-medium">Статус</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100">
+                {data.transactions.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-10 text-center font-sans text-sm text-neutral-400">
+                      История транзакций пока пуста
+                    </td>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {data.transactions.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="py-8 text-center text-zinc-500">
-                        История транзакций пока пуста
+                ) : null}
+                {data.transactions.map((tx) => {
+                  const paid = tx.status === "paid";
+                  return (
+                    <tr key={tx.id}>
+                      <td className="py-3.5 tabular-nums text-neutral-500">{formatDate(tx.createdAt)}</td>
+                      <td className="py-3.5 font-medium text-neutral-900">{tx.description}</td>
+                      <td className="py-3.5 text-neutral-500">{paymentLabel(tx.method)}</td>
+                      <td className="py-3.5 text-right font-medium tabular-nums text-neutral-950">
+                        {tx.credits != null && tx.credits !== 0
+                          ? `${tx.credits > 0 ? "+" : "−"}${formatSc(Math.abs(tx.credits))} SC`
+                          : formatUsd(tx.amountUsd)}
+                      </td>
+                      <td className="py-3.5 text-right">
+                        <span
+                          className={cn(
+                            "inline-block rounded-full border px-2.5 py-0.5 font-sans text-[11px] font-semibold",
+                            paid
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                              : "border-amber-200 bg-amber-50 text-amber-800",
+                          )}
+                        >
+                          {paid ? "Paid" : "Pending"}
+                        </span>
                       </td>
                     </tr>
-                  ) : null}
-                  {data.transactions.map((tx) => {
-                    const paid = tx.status === "paid";
-                    return (
-                      <tr key={tx.id}>
-                        <td className="py-3.5 text-zinc-400">{formatDate(tx.createdAt)}</td>
-                        <td className="py-3.5 font-medium text-white">{tx.description}</td>
-                        <td className="py-3.5 text-zinc-400">{paymentLabel(tx.method)}</td>
-                        <td className="py-3.5 text-right tabular-nums text-white">
-                          {tx.credits != null && tx.credits !== 0
-                            ? `${tx.credits > 0 ? "+" : "−"}${formatSc(Math.abs(tx.credits))} SC`
-                            : formatUsd(tx.amountUsd)}
-                        </td>
-                        <td className="py-3.5 text-right">
-                          <span
-                            className={cn(
-                              "inline-block rounded-full border px-2.5 py-0.5 text-xs font-semibold",
-                              paid
-                                ? "border-strike/30 bg-strike/10 text-strike-soft"
-                                : "border-amber-400/30 bg-amber-400/10 text-amber-300",
-                            )}
-                          >
-                            {paid ? "Paid" : "Pending"}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-        </section>
-      </div>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      </section>
     </div>
   );
 }
@@ -492,13 +567,13 @@ function MethodButton({
       aria-checked={active}
       onClick={onClick}
       className={cn(
-        "flex flex-col items-start gap-3 rounded-xl border bg-[#ffffff] p-4 text-left transition-colors duration-200",
-        active ? "border-strike ring-1 ring-strike" : "border-gray-200 hover:border-rose-300 hover:bg-rose-50/40",
+        "flex cursor-pointer flex-col items-start gap-3 rounded-xl border bg-[#ffffff] p-4 text-left transition-colors duration-200",
+        active ? "border-strike ring-1 ring-strike" : "border-neutral-200 hover:border-neutral-300 hover:bg-neutral-50/70",
       )}
     >
-      <span className={cn("flex items-center gap-2.5 text-sm font-semibold", active ? "text-strike" : "text-[#0b0b0f]")}>
+      <span className={cn("flex items-center gap-2.5 font-sans text-sm font-semibold", active ? "text-strike" : "text-neutral-950")}>
         {icon}
-        <span className="text-[#0b0b0f]">{title}</span>
+        <span className="text-neutral-950">{title}</span>
       </span>
       {hint}
     </button>

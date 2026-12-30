@@ -153,7 +153,7 @@ export function PricingView() {
             <span className="size-1.5 rounded-full bg-strike shadow-[0_0_8px_rgba(207,2,52,0.9)]" />
             {t.badge}
           </p>
-          <h1 className="mt-6 bg-gradient-to-b from-white to-zinc-500 bg-clip-text pb-2 text-5xl leading-[1.15] font-semibold tracking-tight text-transparent sm:text-6xl">
+          <h1 className="mt-6 bg-gradient-to-b from-white to-zinc-500 bg-clip-text pb-2 font-sans text-5xl leading-[1.15] font-semibold tracking-tight text-transparent sm:text-6xl">
             {t.title}
           </h1>
           <p className="mx-auto mt-5 max-w-2xl text-base leading-7 text-zinc-400 sm:text-lg">{t.subtitle}</p>
@@ -224,7 +224,7 @@ function CreditsBanner({ t }: { t: Dict }) {
           </span>
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="text-lg font-semibold text-white">{t.credits.title}</h2>
+              <h2 className="font-sans text-lg font-semibold text-white">{t.credits.title}</h2>
               <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs text-zinc-300">{t.credits.badge}</span>
             </div>
             <p className="mt-1.5 max-w-2xl text-sm leading-6 text-zinc-400">{t.credits.text}</p>

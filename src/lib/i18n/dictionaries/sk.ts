@@ -3115,4 +3115,16 @@ export const sk = {
     saveButton: "Uložiť",
     cancelButton: "Zrušiť",
   },
+  billing: {
+    sitesIncludedBadge: "Zahrnuté",
+    sitesIncludedTitle: "Weby Starter v cene",
+    sitesIncludedDetail: "až 3 weby, neobmedzené dopyty a 3 domény",
+    sitesIncludedInAgents: "Zahrnuté v tarife AI-Agentov",
+    sitesStarterIncludedFootnote: "Už zahrnuté v akejkoľvek platenej tarife AI-Agentov",
+    bundleAgentsFeature: "AI-Agenti Pro: až 10 agentov (vrátane hlasových)",
+    bundleSitesFeature: "Weby Pro: až 10 webov, neobmedzené dopyty a 10 domén",
+    bundleSmmFeature: "SMM Creator: 3 projekty a AI video",
+    bundleAdsFeature: "Ads Pro: až 10 reklamných projektov a export do ZIP",
+    bundleCreditsFeature: "15 000 SC mesačne na spoločný zostatok",
+  },
 } satisfies AppDictionary;

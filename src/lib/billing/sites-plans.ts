@@ -5,6 +5,14 @@
 export type SitesPlanId = "free" | "starter" | "pro" | "agency";
 export type PaidSitesPlanId = Exclude<SitesPlanId, "free">;
 export type BillingInterval = "monthly" | "yearly";
+export type SitesTierSource = "purchased" | "included_in_agents";
+
+const SITES_PLAN_RANK: Record<SitesPlanId, number> = {
+  free: 0,
+  starter: 1,
+  pro: 2,
+  agency: 3,
+};
 
 export type LocalizedText = {
   ru: string;
@@ -202,9 +210,81 @@ export function isManualSitesGrantExpired(
   return endsAtMs <= now.getTime();
 }
 
+export function getIncludedSitesTierFromAgents(
+  agentsTier: string | null | undefined,
+): SitesPlanId {
+  if (typeof agentsTier !== "string") return "free";
+  const value = agentsTier.trim().toLowerCase();
+  if (value === "start" || value === "pro" || value === "agency") {
+    return "starter";
+  }
+  return "free";
+}
+
+export function resolveEffectiveSitesTier(
+  purchasedSitesTier: string | null | undefined,
+  agentsTier: string | null | undefined,
+): {
+  plan: SitesPlanId;
+  sitesTierSource: SitesTierSource;
+  purchasedPlan: SitesPlanId;
+  includedPlan: SitesPlanId;
+} {
+  const purchasedPlan = normalizeSitesPlan(purchasedSitesTier);
+  const includedPlan = getIncludedSitesTierFromAgents(agentsTier);
+  if (SITES_PLAN_RANK[includedPlan] > SITES_PLAN_RANK[purchasedPlan]) {
+    return {
+      plan: includedPlan,
+      sitesTierSource: "included_in_agents",
+      purchasedPlan,
+      includedPlan,
+    };
+  }
+  return {
+    plan: purchasedPlan,
+    sitesTierSource: "purchased",
+    purchasedPlan,
+    includedPlan,
+  };
+}
+
+export function resolveUserSitesPlanDetails(
+  ctx: {
+    tierSites?: string | null;
+    tierAgents?: string | null;
+    isBundleActive?: boolean;
+    isAdmin?: boolean;
+    paddleSubscriptionId?: string | null;
+    subscriptionEndsAt?: string | null;
+  },
+  now: Date = new Date(),
+): {
+  plan: SitesPlanId;
+  sitesTierSource: SitesTierSource;
+  purchasedPlan: SitesPlanId;
+} {
+  if (ctx.isAdmin === true) {
+    return { plan: "agency", sitesTierSource: "purchased", purchasedPlan: "agency" };
+  }
+  const direct = normalizeSitesPlan(ctx.tierSites);
+  const directPurchased =
+    direct !== "free" && isManualSitesGrantExpired(ctx, now) ? "free" : direct;
+  if (ctx.isBundleActive === true) {
+    const bundlePlan: SitesPlanId = directPurchased === "agency" ? "agency" : "pro";
+    return { plan: bundlePlan, sitesTierSource: "purchased", purchasedPlan: bundlePlan };
+  }
+  const resolved = resolveEffectiveSitesTier(directPurchased, ctx.tierAgents);
+  return {
+    plan: resolved.plan,
+    sitesTierSource: resolved.sitesTierSource,
+    purchasedPlan: resolved.purchasedPlan,
+  };
+}
+
 export function resolveUserSitesPlan(
   ctx: {
     tierSites?: string | null;
+    tierAgents?: string | null;
     isBundleActive?: boolean;
     isAdmin?: boolean;
     paddleSubscriptionId?: string | null;
@@ -212,15 +292,7 @@ export function resolveUserSitesPlan(
   },
   now: Date = new Date(),
 ): SitesPlanId {
-  if (ctx.isAdmin === true) return "agency";
-  const direct = normalizeSitesPlan(ctx.tierSites);
-  if (ctx.isBundleActive === true) {
-    return direct === "agency" ? "agency" : "pro";
-  }
-  if (direct !== "free" && isManualSitesGrantExpired(ctx, now)) {
-    return "free";
-  }
-  return direct;
+  return resolveUserSitesPlanDetails(ctx, now).plan;
 }
 
 export function canCreateSite(plan: SitesPlanId, currentTotalSites: number): boolean {

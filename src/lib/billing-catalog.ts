@@ -114,15 +114,21 @@ export const TIERS: Record<Exclude<ModuleId, "bundle">, Tier[]> = {
   }),
 };
 
+export const AGENTS_INCLUDED_SITES_BONUS = {
+  badge: { ru: "Включено", en: "Included" },
+  title: { ru: "Сайты Starter включены", en: "Websites Starter included" },
+  detail: { ru: "до 3 сайтов, безлимит заявок и 3 домена", en: "up to 3 sites, unlimited leads & 3 domains" },
+} as const;
+
 export const BUNDLE: Tier = {
   id: "bundle",
   name: "STRIKE Business",
   price: 179,
   features: [
-    { ru: "5 AI-агентов", en: "5 AI agents" },
-    { ru: "3 SMM-проекта", en: "3 SMM projects" },
-    { ru: "3 сайта", en: "3 websites" },
-    { ru: "Уровень Pro для Ads & Креативы", en: "Pro tier for Ads & Creatives" },
+    { ru: "AI-Агенты Pro: до 10 агентов (включая голосовых)", en: "AI Agents Pro: up to 10 agents (incl. voice)" },
+    { ru: "Сайты Pro: до 10 сайтов, безлимит заявок и 10 доменов", en: "Websites Pro: up to 10 sites, unlimited leads & 10 domains" },
+    { ru: "SMM Creator: 3 проекта и AI-видео", en: "SMM Creator: 3 projects & AI video" },
+    { ru: "Ads Pro: до 10 рекламных проектов и экспорт в ZIP", en: "Ads Pro: up to 10 ad projects & ZIP export" },
     { ru: "15 000 SC в месяц на общий баланс", en: "15,000 SC / month on one shared balance" },
   ],
 };
@@ -134,8 +140,8 @@ export type TopUp = { credits: number; usd: number; benefit?: string };
 /** Базовый курс 100 SC = $1. Скидочные пакеты начисляют больше, чем центы оплаты. */
 export const TOP_UPS: TopUp[] = [
   { credits: 1000, usd: 10, benefit: "100 SC = $1" },
-  { credits: 5000, usd: 45, benefit: "Выгода 10%" },
-  { credits: 15000, usd: 120, benefit: "Выгода 20%" },
+  { credits: 5000, usd: 45, benefit: "−10%" },
+  { credits: 15000, usd: 120, benefit: "−20%" },
 ];
 
 /** Сколько SC начислить за оплаченный Flex-заказ. Сумма в центах. */

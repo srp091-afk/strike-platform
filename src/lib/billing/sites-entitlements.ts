@@ -9,13 +9,18 @@ import {
   canPublishSite,
   canTransferSite,
   canUseCustomDomain,
+  getIncludedSitesTierFromAgents,
+  resolveEffectiveSitesTier,
   resolveFreeSitesLeadLimit,
-  resolveUserSitesPlan,
+  resolveUserSitesPlanDetails,
   SITES_PLANS,
   type SitesPlanId,
   type SitesPlanSpec,
+  type SitesTierSource,
 } from "@/lib/billing/sites-plans";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+
+export { getIncludedSitesTierFromAgents, resolveEffectiveSitesTier, type SitesTierSource };
 
 export type SiteLimitCode =
   | "SITE_LIMIT_REACHED"
@@ -64,6 +69,8 @@ export function siteLimitErrorResponse(error: SiteLimitError): Response {
 
 export type UserSitesEntitlement = {
   plan: SitesPlanId;
+  sitesTierSource: SitesTierSource;
+  purchasedPlan: SitesPlanId;
   spec: SitesPlanSpec;
   freeLeadLimit: number;
   isBundleActive: boolean;
@@ -82,6 +89,7 @@ export type UserSitesEntitlement = {
 
 type SitesProfileSnapshot = {
   tierSites: string | null;
+  tierAgents: string | null;
   isBundleActive: boolean;
   isAdmin: boolean;
   subscriptionEndsAt: string | null;
@@ -105,6 +113,7 @@ async function readSitesProfileSnapshot(
 ): Promise<SitesProfileSnapshot> {
   const empty: SitesProfileSnapshot = {
     tierSites: null,
+    tierAgents: null,
     isBundleActive: false,
     isAdmin: false,
     subscriptionEndsAt: null,
@@ -116,13 +125,14 @@ async function readSitesProfileSnapshot(
 
   const full = await admin
     .from("profiles")
-    .select("tier_sites, is_bundle_active, is_admin, subscription_ends_at, plan_renews_at, paddle_subscription_id, sites_free_lead_limit")
+    .select("tier_sites, tier_agents, is_bundle_active, is_admin, subscription_ends_at, plan_renews_at, paddle_subscription_id, sites_free_lead_limit")
     .eq("id", userId)
     .maybeSingle();
 
   if (!full.error && full.data) {
     return {
       tierSites: typeof full.data.tier_sites === "string" ? full.data.tier_sites : null,
+      tierAgents: typeof full.data.tier_agents === "string" ? full.data.tier_agents : null,
       isBundleActive: Boolean(full.data.is_bundle_active),
       isAdmin: Boolean(full.data.is_admin),
       subscriptionEndsAt: typeof full.data.subscription_ends_at === "string" ? full.data.subscription_ends_at : null,
@@ -135,13 +145,14 @@ async function readSitesProfileSnapshot(
   // Fallback если миграция sites_free_lead_limit ещё не применена в БД.
   const withoutLimit = await admin
     .from("profiles")
-    .select("tier_sites, is_bundle_active, is_admin, subscription_ends_at, plan_renews_at, paddle_subscription_id")
+    .select("tier_sites, tier_agents, is_bundle_active, is_admin, subscription_ends_at, plan_renews_at, paddle_subscription_id")
     .eq("id", userId)
     .maybeSingle();
 
   if (!withoutLimit.error && withoutLimit.data) {
     return {
       tierSites: typeof withoutLimit.data.tier_sites === "string" ? withoutLimit.data.tier_sites : null,
+      tierAgents: typeof withoutLimit.data.tier_agents === "string" ? withoutLimit.data.tier_agents : null,
       isBundleActive: Boolean(withoutLimit.data.is_bundle_active),
       isAdmin: Boolean(withoutLimit.data.is_admin),
       subscriptionEndsAt: typeof withoutLimit.data.subscription_ends_at === "string" ? withoutLimit.data.subscription_ends_at : null,
@@ -154,7 +165,7 @@ async function readSitesProfileSnapshot(
   // Fallback если отсутствуют paddle_subscription_id / subscription_ends_at / plan_renews_at.
   const basic = await admin
     .from("profiles")
-    .select("tier_sites, is_bundle_active, is_admin")
+    .select("tier_sites, tier_agents, is_bundle_active, is_admin")
     .eq("id", userId)
     .maybeSingle();
 
@@ -162,6 +173,7 @@ async function readSitesProfileSnapshot(
   return {
     ...empty,
     tierSites: typeof basic.data.tier_sites === "string" ? basic.data.tier_sites : null,
+    tierAgents: typeof basic.data.tier_agents === "string" ? basic.data.tier_agents : null,
     isBundleActive: Boolean(basic.data.is_bundle_active),
     isAdmin: Boolean(basic.data.is_admin),
   };
@@ -171,8 +183,9 @@ export async function readOwnerSitesQuota(userId: string): Promise<{ plan: Sites
   if (!userId) return { plan: "free", freeLeadLimit: resolveFreeSitesLeadLimit(null) };
   const admin = createSupabaseAdminClient();
   const snapshot = await readSitesProfileSnapshot(admin, userId);
-  const plan = resolveUserSitesPlan({
+  const { plan } = resolveUserSitesPlanDetails({
     tierSites: snapshot.tierSites,
+    tierAgents: snapshot.tierAgents,
     isBundleActive: snapshot.isBundleActive,
     isAdmin: snapshot.isAdmin,
     paddleSubscriptionId: snapshot.paddleSubscriptionId,
@@ -203,8 +216,9 @@ export async function readUserSitesEntitlement(userId: string): Promise<UserSite
     admin.from("site_submissions").select("id", { count: "exact", head: true }).eq("user_id", userId),
   ]);
 
-  const plan = resolveUserSitesPlan({
+  const { plan, sitesTierSource, purchasedPlan } = resolveUserSitesPlanDetails({
     tierSites: snapshot.tierSites,
+    tierAgents: snapshot.tierAgents,
     isBundleActive: snapshot.isBundleActive,
     isAdmin: snapshot.isAdmin,
     paddleSubscriptionId: snapshot.paddleSubscriptionId,
@@ -213,10 +227,15 @@ export async function readUserSitesEntitlement(userId: string): Promise<UserSite
   const spec: SitesPlanSpec =
     plan === "free" ? { ...SITES_PLANS.free, leadLimit: snapshot.freeLeadLimit } : SITES_PLANS[plan];
 
-  const renewsAt = plan === "free" ? null : (snapshot.subscriptionEndsAt ?? snapshot.planRenewsAt);
+  const renewsAt =
+    plan === "free" || sitesTierSource === "included_in_agents"
+      ? null
+      : (snapshot.subscriptionEndsAt ?? snapshot.planRenewsAt);
 
   return {
     plan,
+    sitesTierSource,
+    purchasedPlan,
     spec,
     freeLeadLimit: snapshot.freeLeadLimit,
     isBundleActive: snapshot.isBundleActive,

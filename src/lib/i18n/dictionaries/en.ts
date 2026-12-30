@@ -3115,4 +3115,16 @@ export const en = {
     saveButton: "Save",
     cancelButton: "Cancel",
   },
+  billing: {
+    sitesIncludedBadge: "Included",
+    sitesIncludedTitle: "Websites Starter included",
+    sitesIncludedDetail: "up to 3 sites, unlimited leads & 3 domains",
+    sitesIncludedInAgents: "Included in AI Agents plan",
+    sitesStarterIncludedFootnote: "Already included in any paid AI Agents plan",
+    bundleAgentsFeature: "AI Agents Pro: up to 10 agents (incl. voice)",
+    bundleSitesFeature: "Websites Pro: up to 10 sites, unlimited leads & 10 domains",
+    bundleSmmFeature: "SMM Creator: 3 projects & AI video",
+    bundleAdsFeature: "Ads Pro: up to 10 ad projects & ZIP export",
+    bundleCreditsFeature: "15,000 SC / month on one shared balance",
+  },
 } satisfies AppDictionary;

@@ -3113,6 +3113,18 @@ export const ru = {
     saveButton: "Сохранить",
     cancelButton: "Отмена",
   },
+  billing: {
+    sitesIncludedBadge: "Включено",
+    sitesIncludedTitle: "Сайты Starter включены",
+    sitesIncludedDetail: "до 3 сайтов, безлимит заявок и 3 домена",
+    sitesIncludedInAgents: "Включено в тариф AI-Агентов",
+    sitesStarterIncludedFootnote: "Уже включено в любой платный тариф AI-Агентов",
+    bundleAgentsFeature: "AI-Агенты Pro: до 10 агентов (включая голосовых)",
+    bundleSitesFeature: "Сайты Pro: до 10 сайтов, безлимит заявок и 10 доменов",
+    bundleSmmFeature: "SMM Creator: 3 проекта и AI-видео",
+    bundleAdsFeature: "Ads Pro: до 10 рекламных проектов и экспорт в ZIP",
+    bundleCreditsFeature: "15 000 SC в месяц на общий баланс",
+  },
 } as const;
 
 type DeepStringify<T> = {

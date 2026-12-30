@@ -6,9 +6,9 @@ import { useEffect, useState } from "react";
 import { ModularPlans, type CurrentPlans } from "@/components/billing/modular-plans";
 import type { SitesBillingStatus } from "@/components/billing/sites-plans-showcase";
 import { toast } from "@/components/ui/toaster";
-import { MODULE_BLURBS, type ModuleId } from "@/lib/billing-catalog";
+import type { ModuleId } from "@/lib/billing-catalog";
 import { PADDLE_PLANS } from "@/lib/paddle-catalog";
-import { loadPaddle, openPaddleCheckout } from "@/lib/paddle-client";
+import { loadPaddle, onPaddleCheckoutCompleted, openPaddleCheckout } from "@/lib/paddle-client";
 
 /** Светлая витрина модульных тарифов: те же данные и табы, что на /pricing. */
 export function BillingPlans({
@@ -22,11 +22,13 @@ export function BillingPlans({
 }) {
   const router = useRouter();
   const [pending, setPending] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<ModuleId>(initialModule);
 
   useEffect(() => {
     void loadPaddle();
-  }, []);
+    return onPaddleCheckoutCompleted(() => {
+      setTimeout(() => router.refresh(), 3000);
+    });
+  }, [router]);
 
   useEffect(() => {
     if (initialModule === "sites") {
@@ -54,17 +56,17 @@ export function BillingPlans({
   }
 
   return (
-    <section id="plans" className="mt-5 scroll-mt-24">
-      <div className="mb-6">
-        <h2 className="text-lg font-semibold text-[#0b0b0f]"><span>Тарифы</span></h2>
-        <p className="mt-1 text-sm text-gray-500"><span>{MODULE_BLURBS[activeTab].ru}</span></p>
+    <section id="plans" className="mt-8 scroll-mt-24">
+      <div className="mb-5">
+        <h2 className="font-sans text-[17px] font-semibold tracking-[-0.015em] text-neutral-950">
+          <span>Тарифы</span>
+        </h2>
       </div>
       <ModularPlans
         theme="light"
         current={current}
         sitesStatus={sitesStatus}
         initialModule={initialModule}
-        onActiveChange={setActiveTab}
         onSelect={(key) => void choose(key)}
         pendingKey={pending}
         unavailableModules={["smm", "ads", "bundle"]}

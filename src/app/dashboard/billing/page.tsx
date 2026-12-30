@@ -54,6 +54,8 @@ async function LiveBilling({
     },
     sitesStatus: {
       plan: sitesEntitlement.plan,
+      sitesTierSource: sitesEntitlement.sitesTierSource,
+      purchasedPlan: sitesEntitlement.purchasedPlan,
       isBundleActive: sitesEntitlement.isBundleActive,
       renewsAt: sitesEntitlement.renewsAt,
       totalSites: sitesEntitlement.usage.totalSites,
