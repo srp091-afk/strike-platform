@@ -8,7 +8,7 @@ import {
 import { requireCrmContext, requireCrmUser } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { createProjectPipelineFromPresetCore } from "@/lib/crm/projects-server";
-import type { CrmPipelineKind, CrmStageType } from "@/lib/crm/types";
+import type { CrmHandoffMode, CrmPipelineKind, CrmStageType } from "@/lib/crm/types";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function GET() {
@@ -69,12 +69,17 @@ export async function POST(request: Request) {
       ? body.defaultChecklist.filter((v): v is string => typeof v === "string")
       : undefined;
 
+    const handoffMode: CrmHandoffMode | undefined =
+      body?.handoffMode === "ask_if_multiple" || body?.handoffMode === "auto_default"
+        ? body.handoffMode
+        : undefined;
     const pipeline = await createPipelineCore(admin, userId, {
       name,
       kind,
       lostReasons,
       stages,
       handoffEnabled: typeof body?.handoffEnabled === "boolean" ? body.handoffEnabled : undefined,
+      handoffMode,
       handoffTargetPipelineId:
         typeof body?.handoffTargetPipelineId === "string"
           ? body.handoffTargetPipelineId

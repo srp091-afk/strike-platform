@@ -38,6 +38,10 @@ import { CustomFieldsEditor } from "@/components/crm/custom-fields-editor";
 import { DealChecklistPanel } from "@/components/crm/deal-checklist-panel";
 import { DealPaymentsPanel } from "@/components/crm/deal-payments-panel";
 import { DeleteDealModal } from "@/components/crm/delete-deal-modal";
+import {
+  HandoffDealModal,
+  type HandoffModalConfirmPayload,
+} from "@/components/crm/handoff-deal-modal";
 import { TaskCompleteModal } from "@/components/crm/task-complete-modal";
 import { useHideSupportWidget } from "@/components/support/use-hide-support-widget";
 import { toast } from "@/components/ui/toaster";
@@ -195,16 +199,33 @@ export function DealDrawer({
 }: DealDrawerProps) {
   useHideSupportWidget(true);
   const { locale, t } = useI18n();
-  const isProject = pipeline.kind === "projects";
+  const effectivePipeline = useMemo(
+    () => allPipelines.find((p) => p.id === deal.pipelineId) ?? pipeline,
+    [allPipelines, deal.pipelineId, pipeline],
+  );
+  const isProject = effectivePipeline.kind === "projects";
+  const sameKindPipelines = useMemo(
+    () =>
+      filterPipelinesByKind(
+        allPipelines.length > 0 ? allPipelines : [effectivePipeline],
+        effectivePipeline.kind,
+      ),
+    [allPipelines, effectivePipeline],
+  );
   const projectPipelines = useMemo(
-    () => filterPipelinesByKind(allPipelines.length > 0 ? allPipelines : [pipeline], "projects"),
-    [allPipelines, pipeline],
+    () =>
+      filterPipelinesByKind(
+        allPipelines.length > 0 ? allPipelines : [effectivePipeline],
+        "projects",
+      ),
+    [allPipelines, effectivePipeline],
   );
   const [drawerRightMode, setDrawerRightMode] = useState<"timeline" | "checklist" | "payments">("timeline");
-  const [handoffTargetId, setHandoffTargetId] = useState<string>(
-    () => pipeline.handoffTargetPipelineId ?? projectPipelines[0]?.id ?? "",
-  );
+  const [manualHandoffOpen, setManualHandoffOpen] = useState(false);
+  const [manualHandoffError, setManualHandoffError] = useState("");
   const [handoffBusy, setHandoffBusy] = useState(false);
+  const [switchingPipeline, setSwitchingPipeline] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
   const [startDateDraft, setStartDateDraft] = useState(deal.projectStartDate ?? "");
   const [dueDateDraft, setDueDateDraft] = useState(deal.projectDueDate ?? "");
   const cached = timelineCache.get(deal.id);
@@ -350,7 +371,7 @@ export function DealDrawer({
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
-      if (deletingDeal || deleteModalOpen) return;
+      if (deletingDeal || deleteModalOpen || manualHandoffOpen || editingTitle) return;
       if (actionsMenuOpen) {
         event.stopPropagation();
         setActionsMenuOpen(false);
@@ -360,7 +381,7 @@ export function DealDrawer({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, deletingDeal, deleteModalOpen, actionsMenuOpen]);
+  }, [onClose, deletingDeal, deleteModalOpen, manualHandoffOpen, editingTitle, actionsMenuOpen]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -420,10 +441,10 @@ export function DealDrawer({
     composerRef.current?.syncWithTimelineTab(next);
   }, []);
 
-  const activeStages = pipeline.stages.filter((s) => s.stageType === "active");
-  const wonStages = pipeline.stages.filter((s) => s.stageType === "won");
-  const lostStages = pipeline.stages.filter((s) => s.stageType === "lost");
-  const currentStage = pipeline.stages.find((s) => s.id === deal.stageId) ?? null;
+  const activeStages = effectivePipeline.stages.filter((s) => s.stageType === "active");
+  const wonStages = effectivePipeline.stages.filter((s) => s.stageType === "won");
+  const lostStages = effectivePipeline.stages.filter((s) => s.stageType === "lost");
+  const currentStage = effectivePipeline.stages.find((s) => s.id === deal.stageId) ?? null;
   const currentActiveIndex =
     currentStage?.stageType === "active"
       ? activeStages.findIndex((s) => s.id === deal.stageId)
@@ -970,44 +991,110 @@ export function DealDrawer({
     }
   }
 
-  async function handleManualHandoff() {
+  async function handleManualHandoffConfirm(payload: HandoffModalConfirmPayload) {
     if (handoffBusy || projectPipelines.length === 0) return;
     setHandoffBusy(true);
+    setManualHandoffError("");
     try {
-      const targetId = handoffTargetId || projectPipelines[0]!.id;
       const res = await crmFetch<{
         created: boolean;
         alreadyExists: boolean;
         project: CrmDeal;
+        linkedProject?: {
+          id: string;
+          title: string;
+          pipelineId: string;
+          pipelineName: string | null;
+          stageId: string;
+          stageName: string | null;
+          stageColor: string | null;
+        };
       }>(`/api/crm/deals/${deal.id}/handoff`, {
         method: "POST",
-        body: JSON.stringify({ targetPipelineId: targetId }),
+        body: JSON.stringify({
+          targetPipelineId: payload.targetPipelineId,
+          targetStageId: payload.targetStageId,
+          amount: payload.amount,
+          ownerId: payload.ownerId,
+          ownerName: payload.ownerName,
+        }),
       });
       const targetPipe = projectPipelines.find((p) => p.id === res.project.pipelineId);
       const targetStage = targetPipe?.stages.find((s) => s.id === res.project.stageId);
       onPatchDealLocal?.(deal.id, (curr) => ({
         ...curr,
-        linkedProject: {
+        amount: payload.amount,
+        ownerId: payload.ownerId,
+        ownerName: payload.ownerName ?? curr.ownerName,
+        linkedProject: res.linkedProject ?? {
           id: res.project.id,
           title: res.project.title,
           pipelineId: res.project.pipelineId,
+          pipelineName: targetPipe?.name ?? null,
           stageId: res.project.stageId,
           stageName: targetStage?.name ?? null,
           stageColor: targetStage?.color ?? null,
         },
       }));
+      setAmount(payload.amount > 0 ? String(payload.amount) : "");
+      setManualHandoffOpen(false);
       onHandoffCreated?.(res.project);
       toast.success(
         res.alreadyExists
           ? t("crm.projects.handoffAlreadyExists")
           : t("crm.projects.handoffManualToast", { title: res.project.title }),
+        {
+          action: onOpenRelatedDeal
+            ? {
+                label: t("crm.projects.openProjectLink"),
+                onClick: () => onOpenRelatedDeal(res.project.id),
+              }
+            : undefined,
+        },
       );
       bumpTimeline();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("crm.projects.errHandoff"));
+      const msg = err instanceof Error ? err.message : t("crm.projects.errHandoff");
+      setManualHandoffError(msg);
+      toast.error(msg);
     } finally {
       setHandoffBusy(false);
     }
+  }
+
+  async function handleSwitchPipeline(nextPipelineId: string) {
+    if (!nextPipelineId || nextPipelineId === deal.pipelineId || switchingPipeline) return;
+    const targetPipe = sameKindPipelines.find((p) => p.id === nextPipelineId);
+    if (!targetPipe) return;
+    const firstActive =
+      targetPipe.stages.find((s) => s.stageType === "active") ?? targetPipe.stages[0];
+    setSwitchingPipeline(true);
+    try {
+      const saved = await onSaveDeal(deal.id, {
+        pipelineId: targetPipe.id,
+        ...(firstActive ? { stageId: firstActive.id } : {}),
+      });
+      if (saved) {
+        bumpTimeline();
+        toast.success(
+          t("crm.drawer.pipelineSwitchedToast", {
+            pipeline: localizeDefaultCrmLabel(targetPipe.name, locale),
+          }),
+        );
+      }
+    } finally {
+      setSwitchingPipeline(false);
+    }
+  }
+
+  function commitTitle() {
+    setEditingTitle(false);
+    const clean = title.trim();
+    if (!clean || clean === deal.title) {
+      setTitle(deal.title);
+      return;
+    }
+    void onSaveDeal(deal.id, { title: clean }, (item) => ({ ...item, title: clean }));
   }
 
   const deadlineState = useMemo(() => {
@@ -1033,7 +1120,7 @@ export function DealDrawer({
       <aside className="studio-ink relative flex h-full w-full max-w-[1000px] flex-col overflow-hidden bg-[#ffffff] text-neutral-950 shadow-2xl">
         {/* Шапка карточки */}
         <header className="flex items-start justify-between gap-4 border-b border-neutral-200/75 px-6 py-4">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 pr-2">
             <div className="flex flex-wrap items-center gap-2">
               <span
                 className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ${src.tone}`}
@@ -1073,22 +1160,42 @@ export function DealDrawer({
               ) : null}
             </div>
 
-            <input
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              onBlur={() => {
-                const clean = title.trim();
-                if (!clean || clean === deal.title) {
-                  setTitle(deal.title);
-                  return;
-                }
-                void onSaveDeal(deal.id, { title: clean }, (item) => ({ ...item, title: clean }));
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") (event.target as HTMLInputElement).blur();
-              }}
-              className="studio-plain -mx-1.5 mt-1 w-full rounded-lg border border-transparent px-1.5 py-0.5 font-sans text-[19px] font-semibold tracking-[-0.02em] text-neutral-950 outline-none transition-colors hover:bg-neutral-100/70 focus:border-neutral-300 focus:bg-[#ffffff] focus:ring-2 focus:ring-neutral-900/5"
-            />
+            {editingTitle ? (
+              <textarea
+                rows={2}
+                autoFocus
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                onBlur={commitTitle}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    commitTitle();
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setTitle(deal.title);
+                    setEditingTitle(false);
+                  }
+                }}
+                className="studio-plain -mx-1.5 mt-1 w-full resize-none rounded-lg border border-neutral-300 bg-[#ffffff] px-1.5 py-0.5 font-sans text-[19px] font-semibold leading-[1.28] tracking-[-0.02em] text-neutral-950 outline-none ring-2 ring-neutral-900/5"
+              />
+            ) : (
+              <h2
+                title={title}
+                tabIndex={0}
+                onClick={() => setEditingTitle(true)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setEditingTitle(true);
+                  }
+                }}
+                className="-mx-1.5 mt-1 cursor-text break-words line-clamp-2 rounded-lg border border-transparent px-1.5 py-0.5 font-sans text-[19px] font-semibold leading-[1.28] tracking-[-0.02em] text-neutral-950 transition-colors hover:bg-neutral-100/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/15"
+              >
+                {title}
+              </h2>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
@@ -1267,7 +1374,7 @@ export function DealDrawer({
                     <Check className="h-3 w-3 shrink-0 text-emerald-600" strokeWidth={2.5} aria-hidden="true" />
                   ) : (
                     <span
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${isCurrent ? "ring-1 ring-white/35" : ""}`}
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${isCurrent ? "ring-1 ring-[#ffffff]/35" : ""}`}
                       style={{ backgroundColor: stage.color || "#a1a1aa" }}
                       aria-hidden="true"
                     />
@@ -1290,8 +1397,29 @@ export function DealDrawer({
         <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[348px_1fr] lg:overflow-hidden">
           {/* Левая колонка: спокойный Property List в стиле Linear / Attio */}
           <div className="scrollbar-crm flex flex-col divide-y divide-neutral-200/60 border-b border-neutral-200/70 bg-neutral-50/55 lg:overflow-y-auto lg:border-b-0 lg:border-r">
-            {/* Бюджет и ответственный */}
+            {/* Воронка, бюджет и ответственный */}
             <section className="space-y-4 px-6 py-5">
+              {sameKindPipelines.length >= 2 ? (
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-400">
+                    <span>{t("crm.drawer.pipelineLabel")}</span>
+                  </p>
+                  <select
+                    aria-label={t("crm.drawer.pipelineLabel")}
+                    disabled={switchingPipeline}
+                    value={effectivePipeline.id}
+                    onChange={(event) => void handleSwitchPipeline(event.target.value)}
+                    className="mt-1.5 h-9 w-full cursor-pointer rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 font-sans text-[13px] font-medium text-neutral-900 outline-none transition-colors hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5 disabled:opacity-60"
+                  >
+                    {sameKindPipelines.map((pipe) => (
+                      <option key={pipe.id} value={pipe.id}>
+                        {localizeDefaultCrmLabel(pipe.name, locale)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-400">
                   <span>{t("crm.drawer.budgetLabel")}</span>
@@ -1552,48 +1680,53 @@ export function DealDrawer({
                         <p className="truncate text-[12.5px] font-semibold text-neutral-950">
                           {deal.linkedProject.title}
                         </p>
-                        {deal.linkedProject.stageName ? (
-                          <p className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-neutral-500">
-                            <span
-                              className="h-1.5 w-1.5 rounded-full"
-                              style={{ backgroundColor: deal.linkedProject.stageColor || "#737373" }}
-                              aria-hidden="true"
-                            />
-                            <span className="truncate">{deal.linkedProject.stageName}</span>
-                          </p>
-                        ) : null}
+                        {(() => {
+                          const pipeNameRaw =
+                            deal.linkedProject.pipelineName ??
+                            allPipelines.find((p) => p.id === deal.linkedProject!.pipelineId)?.name ??
+                            null;
+                          const localizedPipe = pipeNameRaw
+                            ? localizeDefaultCrmLabel(pipeNameRaw, locale)
+                            : null;
+                          const localizedStage = deal.linkedProject.stageName
+                            ? localizeDefaultCrmLabel(deal.linkedProject.stageName, locale)
+                            : null;
+                          const parts = [
+                            t("crm.projects.inRealizationPrefix"),
+                            localizedPipe,
+                            localizedStage,
+                          ].filter(Boolean);
+                          return (
+                            <p className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-neutral-500">
+                              <span
+                                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: deal.linkedProject.stageColor || "#737373" }}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">{parts.join(" · ")}</span>
+                            </p>
+                          );
+                        })()}
                       </div>
                       <ArrowUpRight className="h-4 w-4 shrink-0 text-neutral-400" aria-hidden="true" />
                     </button>
                   ) : (
-                    <div className="space-y-2">
-                      {projectPipelines.length > 1 ? (
-                        <select
-                          value={handoffTargetId}
-                          onChange={(e) => setHandoffTargetId(e.target.value)}
-                          className="h-8 w-full rounded-lg border border-neutral-200 bg-[#ffffff] px-2 text-[12px] text-neutral-900 outline-none"
-                        >
-                          {projectPipelines.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {localizeDefaultCrmLabel(p.name, locale)}
-                            </option>
-                          ))}
-                        </select>
-                      ) : null}
-                      <button
-                        type="button"
-                        disabled={handoffBusy}
-                        onClick={() => void handleManualHandoff()}
-                        className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-neutral-900 px-3 text-[12.5px] font-medium text-[#ffffff] transition-colors hover:bg-neutral-800 disabled:opacity-50"
-                      >
-                        {handoffBusy ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <FolderKanban className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
-                        <span>{t("crm.projects.handoffButton")}</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      disabled={handoffBusy}
+                      onClick={() => {
+                        setManualHandoffError("");
+                        setManualHandoffOpen(true);
+                      }}
+                      className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-neutral-900 px-3 text-[12.5px] font-medium text-[#ffffff] transition-colors hover:bg-neutral-800 disabled:opacity-50"
+                    >
+                      {handoffBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <FolderKanban className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>{t("crm.projects.handoffButton")}</span>
+                    </button>
                   )}
                 </div>
               ) : null}
@@ -2208,7 +2341,7 @@ export function DealDrawer({
             {drawerRightMode === "checklist" ? (
               <DealChecklistPanel
                 dealId={deal.id}
-                pipeline={pipeline}
+                pipeline={effectivePipeline}
                 onProgressChange={(progress) => {
                   onPatchDealLocal?.(deal.id, (curr) => ({
                     ...curr,
@@ -2305,6 +2438,26 @@ export function DealDrawer({
           </div>
         </div>
       </aside>
+
+      {manualHandoffOpen && projectPipelines.length > 0 ? (
+        <HandoffDealModal
+          mode="manual"
+          deal={deal}
+          sourcePipeline={effectivePipeline}
+          projectPipelines={projectPipelines}
+          teamMembers={teamMembers}
+          defaultOwnerId={actorId ?? null}
+          submitting={handoffBusy}
+          error={manualHandoffError}
+          onCancel={() => {
+            if (!handoffBusy) {
+              setManualHandoffOpen(false);
+              setManualHandoffError("");
+            }
+          }}
+          onConfirm={handleManualHandoffConfirm}
+        />
+      ) : null}
 
       {deleteModalOpen ? (
         <DeleteDealModal

@@ -34,8 +34,10 @@ import {
   type SiteCrmConfig,
 } from "@/lib/crm/site-routing";
 import {
+  canTransferDealBetweenPipelines,
   filterPipelinesByKind,
   normalizeDefaultChecklist,
+  normalizeHandoffMode,
   normalizeIsoDateOnly,
   normalizePipelineKind,
   todayIsoDate,
@@ -59,6 +61,7 @@ import type {
   CrmDealAnswersPayload,
   CrmDealsPageResult,
   CrmDealStatusFilter,
+  CrmHandoffMode,
   CrmImportResult,
   CrmImportRow,
   CrmPipeline,
@@ -157,6 +160,7 @@ function mapPipelineRow(
     lostReasons: normalizeLostReasons(row.lost_reasons),
     kind: normalizePipelineKind(row.kind),
     handoffEnabled: row.handoff_enabled === true,
+    handoffMode: normalizeHandoffMode(row.handoff_mode),
     handoffTargetPipelineId: strOrNull(row.handoff_target_pipeline_id),
     handoffTargetStageId: strOrNull(row.handoff_target_stage_id),
     handoffCopyFiles: row.handoff_copy_files !== false,
@@ -173,6 +177,14 @@ export function isMissingPipelineProjectsColumnError(message: string | null | un
     /\b(kind|handoff_enabled|handoff_target_pipeline_id|handoff_target_stage_id|handoff_copy_files|default_checklist)\b/i.test(
       message,
     ) && /(does not exist|schema cache|Could not find|42703)/i.test(message)
+  );
+}
+
+export function isMissingPipelineHandoffModeColumnError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return (
+    /\bhandoff_mode\b/i.test(message) &&
+    /(does not exist|schema cache|Could not find|42703)/i.test(message)
   );
 }
 
@@ -380,6 +392,8 @@ export function parseOffset(raw: string | number | null | undefined): number {
 // Pipelines & Stages
 // ---------------------------------------------------------------------------
 
+const PIPELINE_SELECT_WITH_HANDOFF_MODE =
+  "id, user_id, name, is_default, position, lost_reasons, kind, handoff_enabled, handoff_target_pipeline_id, handoff_target_stage_id, handoff_copy_files, default_checklist, handoff_mode, created_at, updated_at";
 const PIPELINE_SELECT_FULL =
   "id, user_id, name, is_default, position, lost_reasons, kind, handoff_enabled, handoff_target_pipeline_id, handoff_target_stage_id, handoff_copy_files, default_checklist, created_at, updated_at";
 const PIPELINE_SELECT_LEGACY =
@@ -399,10 +413,19 @@ export async function listPipelinesWithStatusCore(
 
   let pipelinesRes = await supabase
     .from("crm_pipelines")
-    .select(PIPELINE_SELECT_FULL)
+    .select(PIPELINE_SELECT_WITH_HANDOFF_MODE)
     .eq("user_id", userId)
     .order("position", { ascending: true })
     .order("created_at", { ascending: true });
+
+  if (pipelinesRes.error && isMissingPipelineHandoffModeColumnError(pipelinesRes.error.message)) {
+    pipelinesRes = (await supabase
+      .from("crm_pipelines")
+      .select(PIPELINE_SELECT_FULL)
+      .eq("user_id", userId)
+      .order("position", { ascending: true })
+      .order("created_at", { ascending: true })) as unknown as typeof pipelinesRes;
+  }
 
   if (pipelinesRes.error && isMissingPipelineProjectsColumnError(pipelinesRes.error.message)) {
     projectsMigrationReady = false;
@@ -1550,6 +1573,7 @@ export async function createPipelineCore(
     lostReasons?: string[];
     stages?: Array<{ name: string; color?: string; stageType?: CrmStageType }>;
     handoffEnabled?: boolean;
+    handoffMode?: CrmHandoffMode;
     handoffTargetPipelineId?: string | null;
     handoffTargetStageId?: string | null;
     handoffCopyFiles?: boolean;
@@ -1635,23 +1659,35 @@ export async function createPipelineCore(
     created_at: nowIso,
     updated_at: nowIso,
   };
+  const projectsInsertPayload: Record<string, unknown> = {
+    ...baseInsert,
+    kind,
+    handoff_enabled: handoffEnabled,
+    handoff_mode: normalizeHandoffMode(input.handoffMode),
+    handoff_target_pipeline_id: handoffTargetPipelineId,
+    handoff_target_stage_id: handoffTargetStageId,
+    handoff_copy_files: input.handoffCopyFiles !== false,
+    default_checklist: defaultChecklist,
+  };
   let inserted = await supabase
     .from("crm_pipelines")
-    .insert(
-      projectsMigrationReady
-        ? {
-            ...baseInsert,
-            kind,
-            handoff_enabled: handoffEnabled,
-            handoff_target_pipeline_id: handoffTargetPipelineId,
-            handoff_target_stage_id: handoffTargetStageId,
-            handoff_copy_files: input.handoffCopyFiles !== false,
-            default_checklist: defaultChecklist,
-          }
-        : baseInsert,
-    )
-    .select(projectsMigrationReady ? PIPELINE_SELECT_FULL : PIPELINE_SELECT_LEGACY)
+    .insert(projectsMigrationReady ? projectsInsertPayload : baseInsert)
+    .select(projectsMigrationReady ? PIPELINE_SELECT_WITH_HANDOFF_MODE : PIPELINE_SELECT_LEGACY)
     .single();
+
+  if (
+    inserted.error &&
+    projectsMigrationReady &&
+    isMissingPipelineHandoffModeColumnError(inserted.error.message)
+  ) {
+    const withoutMode = { ...projectsInsertPayload };
+    delete withoutMode.handoff_mode;
+    inserted = (await supabase
+      .from("crm_pipelines")
+      .insert(withoutMode)
+      .select(PIPELINE_SELECT_FULL)
+      .single()) as unknown as typeof inserted;
+  }
 
   if (
     inserted.error &&
@@ -1707,6 +1743,7 @@ export async function updatePipelineCore(
     moveDealsToStageId?: string | null;
     stageMigrations?: Record<string, string>;
     handoffEnabled?: boolean;
+    handoffMode?: CrmHandoffMode;
     handoffTargetPipelineId?: string | null;
     handoffTargetStageId?: string | null;
     handoffCopyFiles?: boolean;
@@ -1741,6 +1778,9 @@ export async function updatePipelineCore(
   if (input.handoffCopyFiles !== undefined) {
     pipelinePatch.handoff_copy_files = input.handoffCopyFiles !== false;
     touchesProjectCols = true;
+  }
+  if (input.handoffMode !== undefined) {
+    pipelinePatch.handoff_mode = normalizeHandoffMode(input.handoffMode);
   }
   if (input.handoffTargetPipelineId !== undefined) {
     if (input.handoffTargetPipelineId === null || input.handoffTargetPipelineId === "") {
@@ -1806,11 +1846,24 @@ export async function updatePipelineCore(
     );
   }
 
-  const updateRes = await supabase
+  let updateRes = await supabase
     .from("crm_pipelines")
     .update(pipelinePatch)
     .eq("id", pipelineId)
     .eq("user_id", userId);
+  if (
+    updateRes.error &&
+    "handoff_mode" in pipelinePatch &&
+    isMissingPipelineHandoffModeColumnError(updateRes.error.message)
+  ) {
+    const fallbackPatch = { ...pipelinePatch };
+    delete fallbackPatch.handoff_mode;
+    updateRes = await supabase
+      .from("crm_pipelines")
+      .update(fallbackPatch)
+      .eq("id", pipelineId)
+      .eq("user_id", userId);
+  }
   if (updateRes.error) {
     if (isMissingPipelineProjectsColumnError(updateRes.error.message)) {
       throw new CrmValidationError(
@@ -2940,13 +2993,44 @@ export async function updateDealCore(
   let nextStage: CrmStage | null = null;
   let fromStageName: string | null = null;
   let prevStageType: CrmStageType | null = null;
+  let cachedPipelines: CrmPipeline[] | null = null;
   const targetPipelineId =
     patch.pipelineId && isCrmUuid(patch.pipelineId) ? patch.pipelineId : current.pipelineId;
+  const isPipelineSwitch = targetPipelineId !== current.pipelineId;
 
   let resolvedStageId =
     patch.stageId && isCrmUuid(patch.stageId) ? patch.stageId : null;
 
-  if (resolvedStageId || patch.status === "open") {
+  if (isPipelineSwitch) {
+    cachedPipelines = await listPipelinesWithStagesCore(supabase, userId);
+    const currentPipeline = cachedPipelines.find((p) => p.id === current.pipelineId) ?? null;
+    const targetPipeline = cachedPipelines.find((p) => p.id === targetPipelineId) ?? null;
+    if (!targetPipeline) {
+      throw new CrmValidationError("Целевая воронка не найдена.", 404);
+    }
+    const transferCheck = canTransferDealBetweenPipelines(currentPipeline, targetPipeline);
+    if (!transferCheck.allowed && transferCheck.reason === "kind_mismatch") {
+      throw new CrmValidationError(
+        "Нельзя перенести карточку между воронкой продаж и воронкой проектов.",
+        400,
+        "PIPELINE_KIND_MISMATCH",
+      );
+    }
+    if (resolvedStageId) {
+      if (!targetPipeline.stages.some((s) => s.id === resolvedStageId)) {
+        throw new CrmValidationError("Выбранный этап не принадлежит целевой воронке.", 400);
+      }
+    } else {
+      const firstStage =
+        targetPipeline.stages.find((s) => s.stageType === "active") ?? targetPipeline.stages[0];
+      if (!firstStage) {
+        throw new CrmValidationError("В целевой воронке нет этапов.", 400);
+      }
+      resolvedStageId = firstStage.id;
+    }
+  }
+
+  if (resolvedStageId || patch.status === "open" || isPipelineSwitch) {
     const prevStageRes = await supabase
       .from("crm_stages")
       .select("name, stage_type")
@@ -2984,6 +3068,19 @@ export async function updateDealCore(
     if (stageRes.error) throwDbError(stageRes.error.message);
     if (!stageRes.data) throw new CrmValidationError("Этап воронки не найден.", 404);
     nextStage = mapStageRow(stageRes.data as Record<string, unknown>);
+    if (nextStage.pipelineId !== current.pipelineId && !isPipelineSwitch) {
+      cachedPipelines = cachedPipelines ?? (await listPipelinesWithStagesCore(supabase, userId));
+      const currentPipeline = cachedPipelines.find((p) => p.id === current.pipelineId) ?? null;
+      const destPipeline = cachedPipelines.find((p) => p.id === nextStage!.pipelineId) ?? null;
+      const transferCheck = canTransferDealBetweenPipelines(currentPipeline, destPipeline);
+      if (!transferCheck.allowed && transferCheck.reason === "kind_mismatch") {
+        throw new CrmValidationError(
+          "Нельзя перенести карточку между воронкой продаж и воронкой проектов.",
+          400,
+          "PIPELINE_KIND_MISMATCH",
+        );
+      }
+    }
     row.pipeline_id = nextStage.pipelineId;
     row.stage_id = nextStage.id;
 
@@ -3033,30 +3130,42 @@ export async function updateDealCore(
   ]);
   if (!updated) return null;
 
+  const pipelineChanged = updated.pipelineId !== current.pipelineId;
   const stageChanged = Boolean(nextStage && nextStage.id !== current.stageId);
   const isReopen =
-    Boolean(
+    !pipelineChanged &&
+    (Boolean(
       nextStage &&
         nextStage.stageType === "active" &&
         (prevStageType === "won" || prevStageType === "lost"),
     ) ||
-    (patch.status === "open" &&
-      !stageChanged &&
-      (current.closedAt !== null || current.lostReason !== null));
+      (patch.status === "open" &&
+        !stageChanged &&
+        (current.closedAt !== null || current.lostReason !== null)));
   const amountChanged = patch.amount !== undefined && updated.amount !== current.amount;
   const lostReasonChanged =
     patch.lostReason !== undefined && updated.lostReason !== current.lostReason;
 
-  if (stageChanged || isReopen || amountChanged || lostReasonChanged) {
-    const body = stageChanged
-      ? isReopen
-        ? `Возвращена в работу: ${fromStageName || "Закрыта"} → ${nextStage!.name}`
-        : `Этап: ${fromStageName || "Предыдущий"} → ${nextStage!.name}`
-      : isReopen
-        ? "Сделка возвращена в работу"
-        : amountChanged
-          ? `Бюджет: ${current.amount} → ${updated.amount} ${updated.currency}`
-          : `Причина отказа: ${updated.lostReason || "снята"}`;
+  if (pipelineChanged || stageChanged || isReopen || amountChanged || lostReasonChanged) {
+    let fromPipelineName: string | null = null;
+    let toPipelineName: string | null = null;
+    if (pipelineChanged) {
+      const pipeList = cachedPipelines ?? (await listPipelinesWithStagesCore(supabase, userId));
+      fromPipelineName = pipeList.find((p) => p.id === current.pipelineId)?.name ?? null;
+      toPipelineName = pipeList.find((p) => p.id === updated.pipelineId)?.name ?? null;
+    }
+
+    const body = pipelineChanged
+      ? `Перенесена в воронку «${toPipelineName || "Воронка"}» · ${nextStage?.name || "Этап"}`
+      : stageChanged
+        ? isReopen
+          ? `Возвращена в работу: ${fromStageName || "Закрыта"} → ${nextStage!.name}`
+          : `Этап: ${fromStageName || "Предыдущий"} → ${nextStage!.name}`
+        : isReopen
+          ? "Сделка возвращена в работу"
+          : amountChanged
+            ? `Бюджет: ${current.amount} → ${updated.amount} ${updated.currency}`
+            : `Причина отказа: ${updated.lostReason || "снята"}`;
 
     await recordDealActivityCore(supabase, {
       userId,
@@ -3065,6 +3174,15 @@ export async function updateDealCore(
       type: "stage_change",
       body,
       metadata: {
+        ...(pipelineChanged
+          ? {
+              pipelineChanged: true,
+              fromPipelineId: current.pipelineId,
+              fromPipelineName,
+              toPipelineId: updated.pipelineId,
+              toPipelineName,
+            }
+          : {}),
         ...(isReopen ? { reopened: true } : {}),
         ...(stageChanged
           ? {

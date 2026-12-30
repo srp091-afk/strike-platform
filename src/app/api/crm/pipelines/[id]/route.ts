@@ -4,7 +4,7 @@ import { deletePipelineCore, updatePipelineCore } from "@/lib/crm/core";
 import { requireCrmContext } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { isCrmUuid } from "@/lib/crm/normalize";
-import type { CrmPipelineKind, CrmStageType } from "@/lib/crm/types";
+import type { CrmHandoffMode, CrmPipelineKind, CrmStageType } from "@/lib/crm/types";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -53,6 +53,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       : undefined;
 
     const admin = createSupabaseAdminClient();
+    const handoffMode: CrmHandoffMode | undefined =
+      body?.handoffMode === "ask_if_multiple" || body?.handoffMode === "auto_default"
+        ? body.handoffMode
+        : undefined;
     const pipeline = await updatePipelineCore(admin, userId, id, {
       name,
       kind,
@@ -61,6 +65,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       moveDealsToStageId,
       stageMigrations,
       handoffEnabled: typeof body?.handoffEnabled === "boolean" ? body.handoffEnabled : undefined,
+      handoffMode,
       handoffTargetPipelineId:
         body?.handoffTargetPipelineId === null
           ? null

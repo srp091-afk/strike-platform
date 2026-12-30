@@ -1,6 +1,7 @@
 import type {
   CrmChecklistProgress,
   CrmDeal,
+  CrmHandoffMode,
   CrmPaymentStatus,
   CrmPaymentSummary,
   CrmPipeline,
@@ -46,6 +47,58 @@ function round2(value: number): number {
 
 export function normalizePipelineKind(raw: unknown): CrmPipelineKind {
   return raw === "projects" ? "projects" : "sales";
+}
+
+export function normalizeHandoffMode(raw: unknown): CrmHandoffMode {
+  return raw === "auto_default" ? "auto_default" : "ask_if_multiple";
+}
+
+export type WinHandoffFlowDecision = "none" | "auto" | "prompt";
+
+export function resolveWinHandoffFlow(input: {
+  sourcePipeline:
+    | Pick<CrmPipeline, "kind" | "handoffEnabled" | "handoffMode">
+    | null
+    | undefined;
+  projectPipelines: ReadonlyArray<Pick<CrmPipeline, "id" | "kind">>;
+  alreadyHasLinkedProject: boolean;
+  isAutomatedTransition?: boolean;
+}): WinHandoffFlowDecision {
+  if (!input.sourcePipeline || normalizePipelineKind(input.sourcePipeline.kind) !== "sales") {
+    return "none";
+  }
+  const projectsCount = input.projectPipelines.filter(
+    (p) => normalizePipelineKind(p.kind) === "projects",
+  ).length;
+  if (projectsCount === 0 || input.alreadyHasLinkedProject || !input.sourcePipeline.handoffEnabled) {
+    return "none";
+  }
+  if (input.isAutomatedTransition === true) {
+    return "auto";
+  }
+  if (normalizeHandoffMode(input.sourcePipeline.handoffMode) === "auto_default") {
+    return "auto";
+  }
+  if (projectsCount === 1) {
+    return "auto";
+  }
+  return "prompt";
+}
+
+export function canTransferDealBetweenPipelines(
+  sourcePipeline: Pick<CrmPipeline, "id" | "kind"> | null | undefined,
+  targetPipeline: Pick<CrmPipeline, "id" | "kind"> | null | undefined,
+): { allowed: boolean; reason?: "missing_pipeline" | "same_pipeline" | "kind_mismatch" } {
+  if (!sourcePipeline || !targetPipeline) {
+    return { allowed: false, reason: "missing_pipeline" };
+  }
+  if (sourcePipeline.id === targetPipeline.id) {
+    return { allowed: false, reason: "same_pipeline" };
+  }
+  if (normalizePipelineKind(sourcePipeline.kind) !== normalizePipelineKind(targetPipeline.kind)) {
+    return { allowed: false, reason: "kind_mismatch" };
+  }
+  return { allowed: true };
 }
 
 export function normalizeDefaultChecklist(raw: unknown): string[] {

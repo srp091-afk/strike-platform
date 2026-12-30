@@ -5,6 +5,7 @@ import { normalizeStageHexColor } from "../crm/color";
 import {
   applyProjectDealDeltaToKpi,
   buildHandoffProjectData,
+  canTransferDealBetweenPipelines,
   computeChecklistProgress,
   computePaymentSummary,
   computeProjectDeadlineState,
@@ -12,6 +13,7 @@ import {
   filterPipelinesByKind,
   getProjectPipelinePreset,
   isProjectPipeline,
+  resolveWinHandoffFlow,
 } from "../crm/projects";
 import type { CrmDeal, CrmPipeline } from "../crm/types";
 
@@ -25,6 +27,7 @@ function makePipeline(overrides: Partial<CrmPipeline>): CrmPipeline {
     lostReasons: [],
     kind: overrides.kind ?? "sales",
     handoffEnabled: overrides.handoffEnabled ?? false,
+    handoffMode: overrides.handoffMode ?? "ask_if_multiple",
     handoffTargetPipelineId: overrides.handoffTargetPipelineId ?? null,
     handoffTargetStageId: overrides.handoffTargetStageId ?? null,
     handoffCopyFiles: overrides.handoffCopyFiles ?? true,
@@ -305,6 +308,121 @@ describe("crm projects domain helpers", () => {
       paidAmount: 200,
       remainingAmount: 600,
       overdueCount: 0,
+    });
+  });
+
+  it("resolves win handoff flow across pipeline counts, modes, and automated transitions", () => {
+    const salesAsk = makePipeline({
+      id: "sales-1",
+      kind: "sales",
+      handoffEnabled: true,
+      handoffMode: "ask_if_multiple",
+    });
+    const salesAuto = makePipeline({
+      id: "sales-2",
+      kind: "sales",
+      handoffEnabled: true,
+      handoffMode: "auto_default",
+    });
+    const salesOff = makePipeline({
+      id: "sales-3",
+      kind: "sales",
+      handoffEnabled: false,
+      handoffMode: "ask_if_multiple",
+    });
+    const proj1 = makePipeline({ id: "proj-1", kind: "projects" });
+    const proj2 = makePipeline({ id: "proj-2", kind: "projects" });
+
+    assert.equal(
+      resolveWinHandoffFlow({
+        sourcePipeline: salesAsk,
+        projectPipelines: [],
+        alreadyHasLinkedProject: false,
+      }),
+      "none",
+    );
+    assert.equal(
+      resolveWinHandoffFlow({
+        sourcePipeline: salesAsk,
+        projectPipelines: [proj1],
+        alreadyHasLinkedProject: false,
+      }),
+      "auto",
+    );
+    assert.equal(
+      resolveWinHandoffFlow({
+        sourcePipeline: salesAsk,
+        projectPipelines: [proj1, proj2],
+        alreadyHasLinkedProject: false,
+      }),
+      "prompt",
+    );
+    assert.equal(
+      resolveWinHandoffFlow({
+        sourcePipeline: salesAuto,
+        projectPipelines: [proj1, proj2],
+        alreadyHasLinkedProject: false,
+      }),
+      "auto",
+    );
+    assert.equal(
+      resolveWinHandoffFlow({
+        sourcePipeline: salesAsk,
+        projectPipelines: [proj1, proj2],
+        alreadyHasLinkedProject: false,
+        isAutomatedTransition: true,
+      }),
+      "auto",
+    );
+    assert.equal(
+      resolveWinHandoffFlow({
+        sourcePipeline: salesAsk,
+        projectPipelines: [proj1, proj2],
+        alreadyHasLinkedProject: true,
+      }),
+      "none",
+    );
+    assert.equal(
+      resolveWinHandoffFlow({
+        sourcePipeline: salesOff,
+        projectPipelines: [proj1, proj2],
+        alreadyHasLinkedProject: false,
+      }),
+      "none",
+    );
+    assert.equal(
+      resolveWinHandoffFlow({
+        sourcePipeline: proj1,
+        projectPipelines: [proj1, proj2],
+        alreadyHasLinkedProject: false,
+      }),
+      "none",
+    );
+  });
+
+  it("allows pipeline transfers only within the same pipeline kind", () => {
+    const sales1 = makePipeline({ id: "s1", kind: "sales" });
+    const sales2 = makePipeline({ id: "s2", kind: "sales" });
+    const proj1 = makePipeline({ id: "p1", kind: "projects" });
+    const proj2 = makePipeline({ id: "p2", kind: "projects" });
+
+    assert.deepEqual(canTransferDealBetweenPipelines(proj1, proj2), { allowed: true });
+    assert.deepEqual(canTransferDealBetweenPipelines(sales1, sales2), { allowed: true });
+    assert.deepEqual(canTransferDealBetweenPipelines(sales1, proj1), {
+      allowed: false,
+      reason: "kind_mismatch",
+    });
+    assert.deepEqual(canTransferDealBetweenPipelines(proj1, sales1), {
+      allowed: false,
+      reason: "kind_mismatch",
+    });
+    assert.deepEqual(canTransferDealBetweenPipelines(proj1, proj1), {
+      allowed: false,
+      reason: "same_pipeline",
+    });
+    assert.deepEqual(canTransferDealBetweenPipelines(null, proj1), {
+      allowed: false,
+      reason: "missing_pipeline",
     });
   });
 });

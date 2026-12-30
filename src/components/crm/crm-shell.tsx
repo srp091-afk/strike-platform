@@ -25,12 +25,17 @@ import { CsvImportModal } from "@/components/crm/csv-import-modal";
 import { DealDrawer } from "@/components/crm/deal-drawer";
 import { DealsView, type DealsFilterSnapshot } from "@/components/crm/deals-view";
 import { CrmGuideModal } from "@/components/crm/guide/crm-guide-modal";
+import {
+  HandoffDealModal,
+  type HandoffModalConfirmPayload,
+} from "@/components/crm/handoff-deal-modal";
 import { IncomingCallBanner } from "@/components/crm/incoming-call-banner";
 import { NewDealModal } from "@/components/crm/new-deal-modal";
 import { ProjectsEmptyState } from "@/components/crm/projects-empty-state";
 import { TasksView } from "@/components/crm/tasks-view";
+import { toast } from "@/components/ui/toaster";
 import { CRM_GUIDE_SEEN_KEY } from "@/lib/crm/crm-guide";
-import { filterPipelinesByKind } from "@/lib/crm/projects";
+import { filterPipelinesByKind, resolveWinHandoffFlow } from "@/lib/crm/projects";
 import type {
   CrmFieldDefinition,
   CrmTaskCounts,
@@ -78,6 +83,13 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
 
   // Global deal/project drawer when jumping from Tasks, Contacts, or Handoff links
   const [linkedOpenDeal, setLinkedOpenDeal] = useState<CrmDeal | null>(null);
+  const [linkedWinHandoff, setLinkedWinHandoff] = useState<{
+    deal: CrmDeal;
+    targetStage: CrmStage;
+    sourcePipeline: CrmPipeline;
+  } | null>(null);
+  const [linkedHandoffBusy, setLinkedHandoffBusy] = useState(false);
+  const [linkedHandoffError, setLinkedHandoffError] = useState("");
 
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [newDealStageId, setNewDealStageId] = useState<string | null | undefined>(undefined);
@@ -651,12 +663,37 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             return res.deal;
           }}
           onMoveDeal={(deal, targetStage: CrmStage) => {
-            void crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${deal.id}`, {
+            if (targetStage.stageType === "won") {
+              const decision = resolveWinHandoffFlow({
+                sourcePipeline: linkedPipeline,
+                projectPipelines,
+                alreadyHasLinkedProject: Boolean(deal.linkedProject),
+                isAutomatedTransition: false,
+              });
+              if (decision === "prompt") {
+                setLinkedHandoffError("");
+                setLinkedWinHandoff({ deal, targetStage, sourcePipeline: linkedPipeline });
+                return;
+              }
+            }
+            void crmFetch<{ deal: CrmDeal; handoffProject?: CrmDeal }>(`/api/crm/deals/${deal.id}`, {
               method: "PATCH",
               body: JSON.stringify({ stageId: targetStage.id }),
             }).then((res) => {
               setLinkedOpenDeal(res.deal);
               setRefreshNonce((n) => n + 1);
+              if (res.handoffProject) {
+                const projectId = res.handoffProject.id;
+                toast.success(
+                  t("crm.projects.handoffAutoToast", { title: res.handoffProject.title }),
+                  {
+                    action: {
+                      label: t("crm.projects.openProjectLink"),
+                      onClick: () => void openDealById(projectId),
+                    },
+                  },
+                );
+              }
             });
           }}
           onDeleteDeal={async (dealId) => {
@@ -675,6 +712,96 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           onOpenRelatedDeal={(dealId) => void openDealById(dealId)}
           onHandoffCreated={() => {
             setRefreshNonce((n) => n + 1);
+          }}
+        />
+      ) : null}
+
+      {linkedWinHandoff && projectPipelines.length > 0 ? (
+        <HandoffDealModal
+          mode="win"
+          deal={linkedWinHandoff.deal}
+          sourcePipeline={linkedWinHandoff.sourcePipeline}
+          projectPipelines={projectPipelines}
+          teamMembers={teamMembers}
+          defaultOwnerId={actorId}
+          submitting={linkedHandoffBusy}
+          error={linkedHandoffError}
+          onCancel={() => {
+            if (!linkedHandoffBusy) {
+              setLinkedWinHandoff(null);
+              setLinkedHandoffError("");
+            }
+          }}
+          onConfirm={async (payload: HandoffModalConfirmPayload) => {
+            if (linkedHandoffBusy) return;
+            setLinkedHandoffBusy(true);
+            setLinkedHandoffError("");
+            try {
+              const res = await crmFetch<{ deal: CrmDeal; handoffProject?: CrmDeal }>(
+                `/api/crm/deals/${linkedWinHandoff.deal.id}`,
+                {
+                  method: "PATCH",
+                  body: JSON.stringify({
+                    stageId: linkedWinHandoff.targetStage.id,
+                    handoff: {
+                      action: "create",
+                      targetPipelineId: payload.targetPipelineId,
+                      targetStageId: payload.targetStageId,
+                      amount: payload.amount,
+                      ownerId: payload.ownerId,
+                      ownerName: payload.ownerName,
+                    },
+                  }),
+                },
+              );
+              setLinkedOpenDeal(res.deal);
+              setLinkedWinHandoff(null);
+              setRefreshNonce((n) => n + 1);
+              if (res.handoffProject) {
+                const projectId = res.handoffProject.id;
+                toast.success(
+                  t("crm.projects.handoffManualToast", { title: res.handoffProject.title }),
+                  {
+                    action: {
+                      label: t("crm.projects.openProjectLink"),
+                      onClick: () => void openDealById(projectId),
+                    },
+                  },
+                );
+              }
+            } catch (err) {
+              setLinkedHandoffError(
+                err instanceof Error ? err.message : t("crm.projects.errHandoff"),
+              );
+            } finally {
+              setLinkedHandoffBusy(false);
+            }
+          }}
+          onSkipHandoff={async () => {
+            if (linkedHandoffBusy) return;
+            setLinkedHandoffBusy(true);
+            setLinkedHandoffError("");
+            try {
+              const res = await crmFetch<{ deal: CrmDeal }>(
+                `/api/crm/deals/${linkedWinHandoff.deal.id}`,
+                {
+                  method: "PATCH",
+                  body: JSON.stringify({
+                    stageId: linkedWinHandoff.targetStage.id,
+                    handoff: { action: "skip" },
+                  }),
+                },
+              );
+              setLinkedOpenDeal(res.deal);
+              setLinkedWinHandoff(null);
+              setRefreshNonce((n) => n + 1);
+            } catch (err) {
+              setLinkedHandoffError(
+                err instanceof Error ? err.message : t("crm.errors.moveDeal"),
+              );
+            } finally {
+              setLinkedHandoffBusy(false);
+            }
           }}
         />
       ) : null}

@@ -4,6 +4,9 @@ export type CrmStageType = (typeof CRM_STAGE_TYPES)[number];
 export const CRM_PIPELINE_KINDS = ["sales", "projects"] as const;
 export type CrmPipelineKind = (typeof CRM_PIPELINE_KINDS)[number];
 
+export const CRM_HANDOFF_MODES = ["ask_if_multiple", "auto_default"] as const;
+export type CrmHandoffMode = (typeof CRM_HANDOFF_MODES)[number];
+
 export const CRM_PAYMENT_STATUSES = ["planned", "paid"] as const;
 export type CrmPaymentStatus = (typeof CRM_PAYMENT_STATUSES)[number];
 
@@ -87,6 +90,7 @@ export type CrmPipeline = {
   lostReasons: string[];
   kind: CrmPipelineKind;
   handoffEnabled: boolean;
+  handoffMode: CrmHandoffMode;
   handoffTargetPipelineId: string | null;
   handoffTargetStageId: string | null;
   handoffCopyFiles: boolean;
@@ -146,6 +150,7 @@ export type CrmLinkedProjectRef = {
   id: string;
   title: string;
   pipelineId: string;
+  pipelineName?: string | null;
   stageId: string;
   stageName: string | null;
   stageColor: string | null;

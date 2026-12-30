@@ -20,6 +20,7 @@ import type { TeamRole } from "@/lib/team-permissions";
 import { filterPipelinesByKind } from "@/lib/crm/projects";
 import {
   CRM_STAGE_COLOR_PRESETS,
+  type CrmHandoffMode,
   type CrmPipeline,
   type CrmPipelineKind,
   type CrmStageType,
@@ -128,6 +129,9 @@ export function CrmSettingsModal({
     current?.kind ?? "sales",
   );
   const [handoffEnabled, setHandoffEnabled] = useState(current?.handoffEnabled ?? false);
+  const [handoffMode, setHandoffMode] = useState<CrmHandoffMode>(
+    current?.handoffMode ?? "ask_if_multiple",
+  );
   const [handoffTargetPipelineId, setHandoffTargetPipelineId] = useState(
     current?.handoffTargetPipelineId ?? "",
   );
@@ -167,6 +171,7 @@ export function CrmSettingsModal({
     setStages(toEditableStages(pipeline));
     setLostReasons([...pipeline.lostReasons]);
     setHandoffEnabled(pipeline.handoffEnabled);
+    setHandoffMode(pipeline.handoffMode ?? "ask_if_multiple");
     setHandoffTargetPipelineId(pipeline.handoffTargetPipelineId ?? "");
     setHandoffTargetStageId(pipeline.handoffTargetStageId ?? "");
     setHandoffCopyFiles(pipeline.handoffCopyFiles !== false);
@@ -200,6 +205,7 @@ export function CrmSettingsModal({
                 ? { defaultChecklist }
                 : {
                     handoffEnabled,
+                    handoffMode,
                     handoffTargetPipelineId: handoffTargetPipelineId || null,
                     handoffTargetStageId: handoffTargetStageId || null,
                     handoffCopyFiles,
@@ -744,6 +750,63 @@ export function CrmSettingsModal({
                         </p>
                       ) : handoffEnabled ? (
                         <div className="space-y-3 border-t border-neutral-200/70 pt-3">
+                          <div className="space-y-1.5">
+                            <p className="text-[11.5px] font-medium text-neutral-600">
+                              {t("crm.projects.settingsHandoffModeLabel")}
+                            </p>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              {(
+                                [
+                                  {
+                                    value: "ask_if_multiple" as const,
+                                    title: t("crm.projects.settingsHandoffModeAskTitle"),
+                                    desc: t("crm.projects.settingsHandoffModeAskDesc"),
+                                  },
+                                  {
+                                    value: "auto_default" as const,
+                                    title: t("crm.projects.settingsHandoffModeAutoTitle"),
+                                    desc: t("crm.projects.settingsHandoffModeAutoDesc"),
+                                  },
+                                ] as const
+                              ).map((option) => {
+                                const selected = handoffMode === option.value;
+                                return (
+                                  <button
+                                    key={option.value}
+                                    type="button"
+                                    disabled={!canManageSettings}
+                                    aria-pressed={selected}
+                                    onClick={() => setHandoffMode(option.value)}
+                                    className={`flex cursor-pointer flex-col items-start rounded-xl border p-3 text-left transition-colors disabled:opacity-50 ${
+                                      selected
+                                        ? "border-neutral-900 bg-[#ffffff] ring-1 ring-neutral-900/10"
+                                        : "border-neutral-200 bg-[#ffffff] hover:border-neutral-300"
+                                    }`}
+                                  >
+                                    <div className="flex w-full items-center gap-2">
+                                      <span
+                                        className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border ${
+                                          selected ? "border-neutral-900" : "border-neutral-300"
+                                        }`}
+                                        aria-hidden="true"
+                                      >
+                                        {selected ? (
+                                          <span className="h-2 w-2 rounded-full bg-neutral-900" />
+                                        ) : null}
+                                      </span>
+                                      <span className="font-sans text-[12.5px] font-medium leading-tight text-neutral-950">
+                                        {option.title}
+                                      </span>
+                                    </div>
+                                    <p className="mt-1 pl-6 text-[11.5px] leading-snug text-neutral-500">
+                                      {option.desc}
+                                    </p>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
                           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                             <label className="grid gap-1">
                               <span className="text-[11.5px] font-medium text-neutral-600">

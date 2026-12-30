@@ -184,8 +184,10 @@ export async function hydrateDealsProjectMetaCore(
   }
 
   // Linked project map (source_deal_id -> latest linked project)
+  const pipelineNameById = new Map<string, string>();
   const stageById = new Map<string, { name: string; color: string }>();
   for (const pipe of pipelines) {
+    pipelineNameById.set(pipe.id, pipe.name);
     for (const st of pipe.stages) {
       stageById.set(st.id, { name: st.name, color: st.color });
     }
@@ -196,12 +198,14 @@ export async function hydrateDealsProjectMetaCore(
     for (const row of linkedProjectsRes.data as Array<Record<string, unknown>>) {
       const srcId = str(row.source_deal_id);
       if (!srcId || linkedProjectMap.has(srcId)) continue;
+      const pipelineId = str(row.pipeline_id);
       const stageId = str(row.stage_id);
       const st = stageById.get(stageId);
       linkedProjectMap.set(srcId, {
         id: str(row.id),
         title: str(row.title) || "Проект",
-        pipelineId: str(row.pipeline_id),
+        pipelineId,
+        pipelineName: pipelineNameById.get(pipelineId) ?? null,
         stageId,
         stageName: st?.name ?? null,
         stageColor: st?.color ?? null,
@@ -763,13 +767,13 @@ export async function handoffDealToProjectCore(
     throw new CrmValidationError("В целевой воронке проектов нет этапов.", 400);
   }
 
-  // Idempotency check: prevent duplicate handoff into the target pipeline
+  // Idempotency check: prevent duplicate handoff for the same sales deal across any project pipeline
   const existingCheck = await supabase
     .from("crm_deals")
     .select("id")
     .eq("user_id", userId)
     .eq("source_deal_id", dealId)
-    .eq("pipeline_id", targetPipeline.id)
+    .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
 

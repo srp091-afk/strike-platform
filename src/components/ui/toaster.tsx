@@ -5,15 +5,22 @@ import { useEffect, useState } from "react";
 
 type ToastKind = "success" | "error";
 
+export type ToastAction = {
+  label: string;
+  onClick: () => void;
+};
+
 type ToastItem = {
   id: string;
   kind: ToastKind;
   message: string;
+  action?: ToastAction;
   expiresAt: number;
 };
 
 const eventName = "strike-toast";
 const TOAST_DURATION_MS = 3600;
+const TOAST_ACTION_DURATION_MS = 6000;
 
 function queue(): ToastItem[] {
   const host = window as Window & { __strikeToasts?: ToastItem[] };
@@ -31,27 +38,34 @@ function dismissToast(id: string) {
   }
 }
 
-function emit(kind: ToastKind, message: string) {
+function emit(
+  kind: ToastKind,
+  message: string,
+  options?: { action?: ToastAction; durationMs?: number },
+) {
   if (typeof window === "undefined") return;
+  const duration =
+    options?.durationMs ?? (options?.action ? TOAST_ACTION_DURATION_MS : TOAST_DURATION_MS);
   const item: ToastItem = {
     id: crypto.randomUUID(),
     kind,
     message,
-    expiresAt: Date.now() + TOAST_DURATION_MS,
+    action: options?.action,
+    expiresAt: Date.now() + duration,
   };
   queue().push(item);
   window.dispatchEvent(new CustomEvent(eventName));
   window.setTimeout(() => {
     dismissToast(item.id);
-  }, TOAST_DURATION_MS);
+  }, duration);
 }
 
 export const toast = {
-  success(message: string) {
-    emit("success", message);
+  success(message: string, options?: { action?: ToastAction; durationMs?: number }) {
+    emit("success", message, options);
   },
-  error(message: string) {
-    emit("error", message);
+  error(message: string, options?: { action?: ToastAction; durationMs?: number }) {
+    emit("error", message, options);
   },
 };
 
@@ -89,6 +103,19 @@ export function Toaster() {
             <CheckCircle2 className="h-4 w-4 shrink-0 text-[#34d399]" aria-hidden="true" />
           )}
           <span className="min-w-0 flex-1 break-words">{item.message}</span>
+          {item.action ? (
+            <button
+              type="button"
+              onClick={() => {
+                const fn = item.action?.onClick;
+                dismissToast(item.id);
+                fn?.();
+              }}
+              className="shrink-0 cursor-pointer whitespace-nowrap rounded-lg bg-[#27272a] px-2.5 py-1 text-[12px] font-medium text-[#ffffff] transition hover:bg-[#3f3f46]"
+            >
+              {item.action.label}
+            </button>
+          ) : null}
           <button
             type="button"
             aria-label="Закрыть уведомление"

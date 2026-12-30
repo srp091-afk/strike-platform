@@ -205,6 +205,7 @@ async function runTests() {
       lostReasons: ["Дорого", "Не отвечает"],
       kind: "sales",
       handoffEnabled: false,
+      handoffMode: "ask_if_multiple",
       handoffTargetPipelineId: null,
       handoffTargetStageId: null,
       handoffCopyFiles: true,

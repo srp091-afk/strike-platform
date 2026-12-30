@@ -18,6 +18,10 @@ import { crmFetch, formatMoney, periodStartIso } from "@/components/crm/crm-api"
 import { DealDrawer } from "@/components/crm/deal-drawer";
 import { DealsKanban } from "@/components/crm/deals-kanban";
 import { DealsList } from "@/components/crm/deals-list";
+import {
+  HandoffDealModal,
+  type HandoffModalConfirmPayload,
+} from "@/components/crm/handoff-deal-modal";
 import { toast } from "@/components/ui/toaster";
 import {
   CRM_DEAL_SORT_DROPDOWN_KEYS,
@@ -30,6 +34,8 @@ import type { CrmFieldDefinition, CrmTeamMember } from "@/lib/crm/phase3-types";
 import { markCrmLeadsSeen } from "@/lib/crm/seen";
 import {
   applyProjectDealDeltaToKpi,
+  filterPipelinesByKind,
+  resolveWinHandoffFlow,
   todayIsoDate,
 } from "@/lib/crm/projects";
 import {
@@ -218,6 +224,12 @@ export function DealsView({
     deal: CrmDeal;
     targetStage: CrmStage;
   } | null>(null);
+  const [winHandoffPrompt, setWinHandoffPrompt] = useState<{
+    deal: CrmDeal;
+    targetStage: CrmStage;
+  } | null>(null);
+  const [winHandoffSubmitting, setWinHandoffSubmitting] = useState(false);
+  const [winHandoffError, setWinHandoffError] = useState("");
 
   // Восстановление viewMode / sort / pageSize из localStorage без расхождения гидрации
   useEffect(() => {
@@ -367,6 +379,10 @@ export function DealsView({
 
   const activePipeline =
     pipelines.find((p) => p.id === activePipelineId) ?? pipelines[0] ?? null;
+  const projectPipelines = useMemo(
+    () => filterPipelinesByKind(allPipelines ?? pipelines, "projects"),
+    [allPipelines, pipelines],
+  );
 
   const showingClosedList =
     viewMode === "kanban" && (statusFilter === "won" || statusFilter === "lost");
@@ -653,6 +669,57 @@ export function DealsView({
           method: "PATCH",
           body: JSON.stringify(patch),
         });
+        if (res.deal.pipelineId !== activePipelineId) {
+          setDeals((curr) => curr.filter((d) => d.id !== dealId));
+          setOpenDealOverride((prev) => (prev?.id === dealId ? res.deal : res.deal));
+          if (prevDeal) {
+            if (isProjectsMode) {
+              setProjectsKpi(
+                applyProjectDealDeltaToKpi(
+                  previousProjectsKpi,
+                  prevDeal,
+                  null,
+                  activeStageIdSet,
+                  todayIso,
+                ),
+              );
+            }
+            const stat = previousStats[prevDeal.stageId];
+            if (stat) {
+              setStageStats({
+                ...previousStats,
+                [prevDeal.stageId]: {
+                  count: Math.max(0, stat.count - 1),
+                  totalAmount: Math.max(0, Math.round((stat.totalAmount - prevDeal.amount) * 100) / 100),
+                },
+              });
+            }
+            const stageType = activePipeline?.stages.find((s) => s.id === prevDeal.stageId)?.stageType;
+            const nextKpi = { ...previousKpi };
+            if (stageType === "won") {
+              nextKpi.wonCount = Math.max(0, nextKpi.wonCount - 1);
+              nextKpi.wonAmount = Math.max(0, Math.round((nextKpi.wonAmount - prevDeal.amount) * 100) / 100);
+            } else if (stageType === "lost") {
+              nextKpi.lostCount = Math.max(0, nextKpi.lostCount - 1);
+            } else {
+              nextKpi.totalActiveCount = Math.max(0, nextKpi.totalActiveCount - 1);
+              nextKpi.totalActiveAmount = Math.max(
+                0,
+                Math.round((nextKpi.totalActiveAmount - prevDeal.amount) * 100) / 100,
+              );
+            }
+            setKpi(nextKpi);
+            setStatusCounts((curr) => {
+              const next = { ...curr };
+              if (stageType === "won") next.won = Math.max(0, next.won - 1);
+              else if (stageType === "lost") next.lost = Math.max(0, next.lost - 1);
+              else next.open = Math.max(0, next.open - 1);
+              return next;
+            });
+          }
+          onProjectsMutated?.();
+          return res.deal;
+        }
         setDeals((curr) => curr.map((d) => (d.id === dealId ? res.deal : d)));
         setOpenDealOverride((prev) => (prev?.id === dealId ? res.deal : prev));
         applyAggregatesFrom(res.deal);
@@ -669,11 +736,13 @@ export function DealsView({
     },
     [
       activePipeline,
+      activePipelineId,
       activeStageIdSet,
       deals,
       isProjectsMode,
       kpi,
       nowMs,
+      onProjectsMutated,
       openDealOverride,
       projectsKpi,
       stageStats,
@@ -686,9 +755,21 @@ export function DealsView({
       deal: CrmDeal,
       targetStage: CrmStage,
       lostReason?: string | null,
-      opts?: { reopen?: boolean },
-    ) => {
-      if (!activePipeline) return;
+      opts?: {
+        reopen?: boolean;
+        handoff?:
+          | { action: "skip" }
+          | {
+              action: "create";
+              targetPipelineId: string;
+              targetStageId: string | null;
+              amount: number;
+              ownerId: string | null;
+              ownerName: string | null;
+            };
+      },
+    ): Promise<boolean> => {
+      if (!activePipeline) return false;
       const previousDeals = deals;
       const previousStats = stageStats;
       const previousKpi = kpi;
@@ -697,10 +778,18 @@ export function DealsView({
       const previousOverride = openDealOverride;
       const todayIso = nowMs ? todayIsoDate(new Date(nowMs)) : todayIsoDate();
 
+      const nextAmount =
+        opts?.handoff?.action === "create" ? opts.handoff.amount : deal.amount;
       const sourceStage = activePipeline.stages.find((s) => s.id === deal.stageId);
       const staysInCurrentFilter = matchesStatusFilter(targetStage.stageType, statusFilter);
       const updatedDeal: CrmDeal = {
         ...deal,
+        amount: nextAmount,
+        ownerId: opts?.handoff?.action === "create" ? opts.handoff.ownerId : deal.ownerId,
+        ownerName:
+          opts?.handoff?.action === "create"
+            ? opts.handoff.ownerName ?? deal.ownerName
+            : deal.ownerName,
         stageId: targetStage.id,
         closedAt: targetStage.stageType === "active" ? null : new Date().toISOString(),
         lostReason: targetStage.stageType === "lost" ? lostReason ?? null : null,
@@ -731,7 +820,7 @@ export function DealsView({
         };
         next[targetStage.id] = {
           count: toStat.count + 1,
-          totalAmount: Math.round((toStat.totalAmount + deal.amount) * 100) / 100,
+          totalAmount: Math.round((toStat.totalAmount + nextAmount) * 100) / 100,
         };
         return next;
       });
@@ -750,10 +839,10 @@ export function DealsView({
           }
           if (targetStage.stageType === "active") {
             next.totalActiveCount += 1;
-            next.totalActiveAmount += deal.amount;
+            next.totalActiveAmount += nextAmount;
           } else if (targetStage.stageType === "won") {
             next.wonCount += 1;
-            next.wonAmount += deal.amount;
+            next.wonAmount += nextAmount;
           } else if (targetStage.stageType === "lost") {
             next.lostCount += 1;
           }
@@ -780,6 +869,7 @@ export function DealsView({
             stageId: targetStage.id,
             ...(opts?.reopen ? { status: "open" } : {}),
             ...(targetStage.stageType === "lost" ? { lostReason: lostReason ?? null } : {}),
+            ...(opts?.handoff ? { handoff: opts.handoff } : {}),
           }),
         });
         setDeals((curr) => {
@@ -788,15 +878,27 @@ export function DealsView({
           }
           return curr.map((d) => (d.id === deal.id ? res.deal : d));
         });
-        if (openDealId === deal.id && !staysInCurrentFilter) {
-          setOpenDealOverride(res.deal);
+        if (openDealId === deal.id) {
+          setOpenDealOverride(staysInCurrentFilter ? null : res.deal);
         }
         if (res.handoffProject) {
+          const createdProjectId = res.handoffProject.id;
           toast.success(
-            t("crm.projects.handoffAutoToast", { title: res.handoffProject.title }),
+            opts?.handoff?.action === "create"
+              ? t("crm.projects.handoffManualToast", { title: res.handoffProject.title })
+              : t("crm.projects.handoffAutoToast", { title: res.handoffProject.title }),
+            {
+              action: onOpenRelatedDeal
+                ? {
+                    label: t("crm.projects.openProjectLink"),
+                    onClick: () => onOpenRelatedDeal(createdProjectId),
+                  }
+                : undefined,
+            },
           );
           onProjectsMutated?.();
         }
+        return true;
       } catch (err) {
         setDeals(previousDeals);
         setStageStats(previousStats);
@@ -804,7 +906,12 @@ export function DealsView({
         setProjectsKpi(previousProjectsKpi);
         setStatusCounts(previousCounts);
         setOpenDealOverride(previousOverride);
-        setError(err instanceof Error ? err.message : t("crm.errors.moveDeal"));
+        const msg = err instanceof Error ? err.message : t("crm.errors.moveDeal");
+        setError(msg);
+        if (opts?.handoff?.action === "create") {
+          setWinHandoffError(msg);
+        }
+        return false;
       }
     },
     [
@@ -814,6 +921,7 @@ export function DealsView({
       isProjectsMode,
       kpi,
       nowMs,
+      onOpenRelatedDeal,
       onProjectsMutated,
       openDealId,
       openDealOverride,
@@ -831,7 +939,55 @@ export function DealsView({
       setLostPrompt({ deal, targetStage });
       return;
     }
+    if (targetStage.stageType === "won" && activePipeline) {
+      const decision = resolveWinHandoffFlow({
+        sourcePipeline: activePipeline,
+        projectPipelines,
+        alreadyHasLinkedProject: Boolean(deal.linkedProject),
+        isAutomatedTransition: false,
+      });
+      if (decision === "prompt") {
+        setWinHandoffError("");
+        setWinHandoffPrompt({ deal, targetStage });
+        return;
+      }
+    }
     void commitStageMove(deal, targetStage);
+  }
+
+  async function handleConfirmWinHandoff(payload: HandoffModalConfirmPayload) {
+    if (!winHandoffPrompt || winHandoffSubmitting) return;
+    setWinHandoffSubmitting(true);
+    setWinHandoffError("");
+    const { deal, targetStage } = winHandoffPrompt;
+    const ok = await commitStageMove(deal, targetStage, null, {
+      handoff: {
+        action: "create",
+        targetPipelineId: payload.targetPipelineId,
+        targetStageId: payload.targetStageId,
+        amount: payload.amount,
+        ownerId: payload.ownerId,
+        ownerName: payload.ownerName,
+      },
+    });
+    setWinHandoffSubmitting(false);
+    if (ok) {
+      setWinHandoffPrompt(null);
+    }
+  }
+
+  async function handleSkipWinHandoff() {
+    if (!winHandoffPrompt || winHandoffSubmitting) return;
+    setWinHandoffSubmitting(true);
+    setWinHandoffError("");
+    const { deal, targetStage } = winHandoffPrompt;
+    const ok = await commitStageMove(deal, targetStage, null, {
+      handoff: { action: "skip" },
+    });
+    setWinHandoffSubmitting(false);
+    if (ok) {
+      setWinHandoffPrompt(null);
+    }
   }
 
   const handleReopenDeal = useCallback(
@@ -1926,6 +2082,27 @@ export function DealsView({
           onHandoffCreated={() => {
             onProjectsMutated?.();
           }}
+        />
+      ) : null}
+
+      {winHandoffPrompt && activePipeline && projectPipelines.length > 0 ? (
+        <HandoffDealModal
+          mode="win"
+          deal={winHandoffPrompt.deal}
+          sourcePipeline={activePipeline}
+          projectPipelines={projectPipelines}
+          teamMembers={teamMembers}
+          defaultOwnerId={actorId ?? viewerId}
+          submitting={winHandoffSubmitting}
+          error={winHandoffError}
+          onCancel={() => {
+            if (!winHandoffSubmitting) {
+              setWinHandoffPrompt(null);
+              setWinHandoffError("");
+            }
+          }}
+          onConfirm={handleConfirmWinHandoff}
+          onSkipHandoff={handleSkipWinHandoff}
         />
       ) : null}
 

@@ -15,6 +15,7 @@ import {
 } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { isCrmUuid } from "@/lib/crm/normalize";
+import { filterPipelinesByKind } from "@/lib/crm/projects";
 import {
   handoffDealToProjectCore,
   hydrateDealsProjectMetaCore,
@@ -60,25 +61,115 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     const scopeCheck = await assertDealScopeAccess(admin, ctx, id);
     if (!scopeCheck) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
 
+    const rawHandoff =
+      body?.handoff && typeof body.handoff === "object" && !Array.isArray(body.handoff)
+        ? (body.handoff as Record<string, unknown>)
+        : null;
+    const handoffDirective:
+      | { action: "skip" }
+      | {
+          action: "create";
+          targetPipelineId?: string;
+          targetStageId?: string | null;
+          amount?: number | string;
+          ownerId?: string | null;
+          ownerName?: string | null;
+        }
+      | null =
+      rawHandoff?.action === "skip"
+        ? { action: "skip" }
+        : rawHandoff?.action === "create"
+          ? {
+              action: "create",
+              targetPipelineId:
+                typeof rawHandoff.targetPipelineId === "string"
+                  ? rawHandoff.targetPipelineId
+                  : undefined,
+              targetStageId:
+                rawHandoff.targetStageId === null
+                  ? null
+                  : typeof rawHandoff.targetStageId === "string"
+                    ? rawHandoff.targetStageId
+                    : undefined,
+              amount:
+                typeof rawHandoff.amount === "number" || typeof rawHandoff.amount === "string"
+                  ? rawHandoff.amount
+                  : undefined,
+              ownerId:
+                rawHandoff.ownerId === null
+                  ? null
+                  : typeof rawHandoff.ownerId === "string"
+                    ? rawHandoff.ownerId
+                    : rawHandoff.assignedTo === null
+                      ? null
+                      : typeof rawHandoff.assignedTo === "string"
+                        ? rawHandoff.assignedTo
+                        : undefined,
+              ownerName:
+                rawHandoff.ownerName === null
+                  ? null
+                  : typeof rawHandoff.ownerName === "string"
+                    ? rawHandoff.ownerName
+                    : undefined,
+            }
+          : null;
+
+    if (handoffDirective?.action === "create" && handoffDirective.targetPipelineId) {
+      const checkPipelines = await listPipelinesWithStagesCore(admin, userId);
+      const validTarget = checkPipelines.find(
+        (p) => p.id === handoffDirective.targetPipelineId && p.kind === "projects",
+      );
+      if (!validTarget) {
+        return Response.json(
+          { error: "Выбранная воронка реализации не найдена." },
+          { status: 400 },
+        );
+      }
+      if (
+        handoffDirective.targetStageId &&
+        !validTarget.stages.some((s) => s.id === handoffDirective.targetStageId)
+      ) {
+        return Response.json(
+          { error: "Выбранный этап не принадлежит воронке реализации." },
+          { status: 400 },
+        );
+      }
+    }
+
     const nextOwnerId =
       body?.ownerId === null
         ? null
         : typeof body?.ownerId === "string"
           ? body.ownerId
-          : undefined;
+          : handoffDirective?.action === "create" && handoffDirective.ownerId !== undefined
+            ? handoffDirective.ownerId
+            : undefined;
     let nextOwnerName =
       body?.ownerName === null
         ? null
         : typeof body?.ownerName === "string"
           ? body.ownerName
-          : undefined;
+          : handoffDirective?.action === "create" && handoffDirective.ownerName !== undefined
+            ? handoffDirective.ownerName
+            : undefined;
 
-    if (nextOwnerId === ctx.actorId && !nextOwnerName) {
-      nextOwnerName = await resolveActorDisplayName(admin, ctx.actorId);
+    if (nextOwnerId && !nextOwnerName && isCrmUuid(nextOwnerId)) {
+      nextOwnerName = await resolveActorDisplayName(admin, nextOwnerId).catch(() => undefined);
     }
 
+    const effectiveAmount =
+      typeof body?.amount === "number" || typeof body?.amount === "string"
+        ? body.amount
+        : handoffDirective?.action === "create" && handoffDirective.amount !== undefined
+          ? handoffDirective.amount
+          : undefined;
+
     let prevStageId: string | null = null;
-    if (typeof body?.stageId === "string" || body?.status === "open") {
+    if (
+      typeof body?.stageId === "string" ||
+      typeof body?.pipelineId === "string" ||
+      body?.status === "open"
+    ) {
       const prevRes = await admin
         .from("crm_deals")
         .select("stage_id")
@@ -93,10 +184,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
     const deal = await updateDealCore(admin, userId, id, {
       title: typeof body?.title === "string" ? body.title : undefined,
-      amount:
-        typeof body?.amount === "number" || typeof body?.amount === "string"
-          ? body.amount
-          : undefined,
+      amount: effectiveAmount,
       currency: typeof body?.currency === "string" ? body.currency : undefined,
       pipelineId: typeof body?.pipelineId === "string" ? body.pipelineId : undefined,
       stageId: typeof body?.stageId === "string" ? body.stageId : undefined,
@@ -160,30 +248,45 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       const stageName = stage?.name ?? null;
       const stageType = stage?.stageType ?? "active";
 
-      // Автопередача сделки в воронку реализации при закрытии в «Успешно»
-      if (
-        stageType === "won" &&
-        sourcePipeline &&
-        sourcePipeline.kind === "sales" &&
-        sourcePipeline.handoffEnabled &&
-        sourcePipeline.handoffTargetPipelineId
-      ) {
-        try {
+      // Передача сделки в воронку реализации при закрытии в «Успешно»
+      if (stageType === "won" && sourcePipeline && sourcePipeline.kind === "sales") {
+        if (handoffDirective?.action === "skip") {
+          // Пользователь явно закрыл сделку без создания проекта
+        } else if (handoffDirective?.action === "create") {
+          const actorName = await resolveActorDisplayName(admin, ctx.actorId).catch(() => "CRM");
           const handoffRes = await handoffDealToProjectCore(admin, {
             userId,
             dealId: deal.id,
-            targetPipelineId: sourcePipeline.handoffTargetPipelineId,
-            targetStageId: sourcePipeline.handoffTargetStageId,
+            targetPipelineId:
+              handoffDirective.targetPipelineId ?? sourcePipeline.handoffTargetPipelineId,
+            targetStageId: handoffDirective.targetStageId ?? null,
             copyFiles: sourcePipeline.handoffCopyFiles,
-            mode: "auto",
-            actorName: "Автопередача CRM",
+            mode: "manual",
+            actorName,
           });
           handoffProject = handoffRes.project;
-        } catch (err) {
-          console.error(
-            "[crm-auto-handoff]",
-            err instanceof Error ? err.message : err,
-          );
+        } else if (
+          sourcePipeline.handoffEnabled &&
+          (sourcePipeline.handoffTargetPipelineId ||
+            filterPipelinesByKind(allPipelines, "projects").length > 0)
+        ) {
+          try {
+            const handoffRes = await handoffDealToProjectCore(admin, {
+              userId,
+              dealId: deal.id,
+              targetPipelineId: sourcePipeline.handoffTargetPipelineId,
+              targetStageId: sourcePipeline.handoffTargetStageId,
+              copyFiles: sourcePipeline.handoffCopyFiles,
+              mode: "auto",
+              actorName: "Автопередача CRM",
+            });
+            handoffProject = handoffRes.project;
+          } catch (err) {
+            console.error(
+              "[crm-auto-handoff]",
+              err instanceof Error ? err.message : err,
+            );
+          }
         }
       }
 
@@ -227,10 +330,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       });
     }
 
-    const [hydrated] = await hydrateDealsProjectMetaCore(admin, userId, [deal], allPipelines);
+    const toHydrate = handoffProject ? [deal, handoffProject] : [deal];
+    const hydratedList = await hydrateDealsProjectMetaCore(admin, userId, toHydrate, allPipelines);
+    const hydrated = hydratedList[0] ?? deal;
+    const hydratedProject = handoffProject ? hydratedList[1] ?? handoffProject : null;
     return Response.json({
-      deal: hydrated ?? deal,
-      ...(handoffProject ? { handoffProject } : {}),
+      deal: hydrated,
+      ...(hydratedProject ? { handoffProject: hydratedProject } : {}),
     });
   } catch (error) {
     return crmErrorResponse(error, "Не удалось обновить сделку.");
