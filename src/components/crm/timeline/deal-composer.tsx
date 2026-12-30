@@ -28,6 +28,7 @@ import {
   type CrmTaskType,
   type CrmTeamMember,
 } from "@/lib/crm/phase3-types";
+import { getDefaultTaskTitleForType, resolveTaskTitle } from "@/lib/crm/task-helpers";
 import type { CrmLinkedConversation, CrmTimelineTab } from "@/lib/crm/timeline-types";
 import { useI18n } from "@/lib/i18n/locale-provider";
 
@@ -187,15 +188,38 @@ export function DealComposer({
     setSending(false);
   }
 
+  function defaultTaskTitleFor(itemType: CrmTaskType): string {
+    switch (itemType) {
+      case "call":
+        return t("crm.tasks.defaultTitleCall");
+      case "meeting":
+        return t("crm.tasks.defaultTitleMeeting");
+      case "proposal":
+        return t("crm.tasks.defaultTitleProposal");
+      case "follow_up":
+        return t("crm.tasks.defaultTitleFollowUp");
+      case "other":
+        return t("crm.tasks.defaultTitleOther");
+      default:
+        return getDefaultTaskTitleForType(itemType, locale);
+    }
+  }
+
   async function submitTask() {
-    if (!onSendTask || !taskTitle.trim() || sending) return;
+    if (!onSendTask || sending) return;
     const dueMs = Date.parse(taskDueLocal);
     if (!Number.isFinite(dueMs)) return;
     const assignee = teamMembers.find((m) => m.userId === taskAssigneeId) ?? null;
+    const effectiveTitle = resolveTaskTitle(
+      taskTitle,
+      taskType,
+      defaultTaskTitleFor(taskType),
+      locale,
+    );
     setSending(true);
     const ok = await onSendTask({
       type: taskType,
-      title: taskTitle.trim(),
+      title: effectiveTitle,
       dueAt: new Date(dueMs).toISOString(),
       assigneeId: assignee?.userId ?? null,
       assigneeName: assignee?.name ?? null,
@@ -281,10 +305,10 @@ export function DealComposer({
   const ss = String(recordSeconds % 60).padStart(2, "0");
 
   return (
-    <div className="shrink-0 border-t border-zinc-200/80 bg-zinc-50/60 px-5 py-3.5">
+    <div className="shrink-0 border-t border-neutral-200/80 bg-neutral-50/60 px-5 py-3.5 font-sans">
       {/* Переключатель режимов композера */}
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1 rounded-xl bg-zinc-200/60 p-0.5 text-[12px]">
+        <div className="flex items-center gap-1 rounded-xl bg-neutral-200/60 p-0.5 text-[12px]">
           {(
             [
               ["note", t("crm.drawer.composerNote"), StickyNote],
@@ -300,8 +324,8 @@ export function DealComposer({
               onClick={() => setMode(id)}
               className={`inline-flex items-center gap-1.5 rounded-[9px] px-2.5 py-1 transition-colors ${
                 mode === id
-                  ? "bg-white font-medium text-zinc-950 shadow-xs"
-                  : "text-zinc-600 hover:text-zinc-900"
+                  ? "bg-[#ffffff] font-medium text-neutral-950 shadow-xs"
+                  : "text-neutral-600 hover:text-neutral-900"
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -311,13 +335,13 @@ export function DealComposer({
         </div>
 
         {linkedConversation ? (
-          <div className="flex items-center gap-1.5 text-[11.5px] text-zinc-500">
+          <div className="flex items-center gap-1.5 text-[11.5px] text-neutral-500">
             <span>{providerLabel(linkedConversation.provider)}</span>
             <button
               type="button"
               title={t("crm.drawer.composerUnlinkChat")}
               onClick={() => void onLinkConversation(null)}
-              className="text-zinc-400 hover:text-[#cf0234]"
+              className="text-neutral-400 hover:text-[#cf0234]"
             >
               <Unlink className="h-3 w-3" />
             </button>
@@ -339,13 +363,13 @@ export function DealComposer({
                 void submitNote();
               }
             }}
-            className="w-full resize-none rounded-xl border border-zinc-200 bg-white px-3 py-2 text-[13px] text-zinc-950 outline-none placeholder:text-zinc-400"
+            className="w-full resize-none rounded-xl border border-neutral-200 bg-[#ffffff] px-3 py-2 text-[13px] text-neutral-950 outline-none placeholder:text-neutral-400"
           />
           <button
             type="button"
             disabled={sending || !noteText.trim()}
             onClick={() => void submitNote()}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-zinc-900 text-white hover:bg-[#cf0234] disabled:opacity-40"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-neutral-900 text-[#ffffff] hover:bg-[#cf0234] disabled:opacity-40"
           >
             {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           </button>
@@ -353,12 +377,12 @@ export function DealComposer({
       ) : null}
 
       {mode === "task" ? (
-        <div className="space-y-2.5 rounded-xl border border-zinc-200 bg-white p-3">
+        <div className="space-y-2.5 rounded-xl border border-neutral-200 bg-[#ffffff] p-3">
           <div className="grid grid-cols-[135px_1fr] gap-2">
             <select
               value={taskType}
               onChange={(e) => setTaskType(e.target.value as CrmTaskType)}
-              className="h-9 rounded-lg border border-zinc-200 bg-white px-2 text-[12.5px] outline-none"
+              className="h-9 rounded-lg border border-neutral-200 bg-[#ffffff] px-2 text-[12.5px] outline-none"
             >
               {CRM_TASK_TYPES.map((taskTypeItem) => (
                 <option key={taskTypeItem} value={taskTypeItem}>
@@ -366,19 +390,26 @@ export function DealComposer({
                 </option>
               ))}
             </select>
-            <input
-              ref={taskInputRef}
-              value={taskTitle}
-              onChange={(e) => setTaskTitle(e.target.value)}
-              placeholder={t("crm.drawer.taskPlaceholder")}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void submitTask();
-                }
-              }}
-              className="h-9 rounded-lg border border-zinc-200 px-2.5 text-[13px] outline-none"
-            />
+            <div className="relative">
+              <input
+                ref={taskInputRef}
+                value={taskTitle}
+                onChange={(e) => setTaskTitle(e.target.value)}
+                placeholder={defaultTaskTitleFor(taskType)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void submitTask();
+                  }
+                }}
+                className="h-9 w-full rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 pr-24 text-[13px] text-neutral-950 outline-none placeholder:text-neutral-500"
+              />
+              {!taskTitle.trim() ? (
+                <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-neutral-400">
+                  {t("crm.tasks.defaultTitleBadge")}
+                </span>
+              ) : null}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -394,7 +425,7 @@ export function DealComposer({
                   key={preset}
                   type="button"
                   onClick={() => setTaskDueLocal(toLocalDateTimeInput(presetDueDate(preset)))}
-                  className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:border-zinc-300"
+                  className="rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-[11px] font-medium text-neutral-700 hover:border-neutral-300"
                 >
                   <span>{label}</span>
                 </button>
@@ -403,13 +434,13 @@ export function DealComposer({
                 type="datetime-local"
                 value={taskDueLocal}
                 onChange={(e) => setTaskDueLocal(e.target.value)}
-                className="h-7 rounded-lg border border-zinc-200 px-2 text-[11.5px] outline-none"
+                className="h-7 rounded-lg border border-neutral-200 px-2 text-[11.5px] outline-none"
               />
               {teamMembers.length > 1 ? (
                 <select
                   value={taskAssigneeId}
                   onChange={(e) => setTaskAssigneeId(e.target.value)}
-                  className="h-7 rounded-lg border border-zinc-200 bg-white px-2 text-[11.5px] outline-none"
+                  className="h-7 rounded-lg border border-neutral-200 bg-[#ffffff] px-2 text-[11.5px] outline-none"
                 >
                   <option value="">{t("crm.drawer.composerNoAssignee")}</option>
                   {teamMembers.map((m) => (
@@ -423,9 +454,9 @@ export function DealComposer({
 
             <button
               type="button"
-              disabled={sending || !taskTitle.trim()}
+              disabled={sending}
               onClick={() => void submitTask()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#cf0234] px-3 text-[12px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-40"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-strike px-3 text-[12px] font-medium text-[#ffffff] hover:bg-[#b5022d] disabled:opacity-40"
             >
               {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               <span>{t("crm.drawer.addTask")}</span>
@@ -435,9 +466,9 @@ export function DealComposer({
       ) : null}
 
       {mode === "voice" ? (
-        <div className="rounded-xl border border-zinc-200 bg-white p-3">
+        <div className="rounded-xl border border-neutral-200 bg-[#ffffff] p-3">
           {savingVoice ? (
-            <div className="flex items-center gap-2 text-[13px] text-zinc-600">
+            <div className="flex items-center gap-2 text-[13px] text-neutral-600">
               <Loader2 className="h-4 w-4 animate-spin text-[#cf0234]" />
               <span>{t("crm.drawer.composerVoiceSaving")}</span>
             </div>
@@ -445,16 +476,16 @@ export function DealComposer({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-[#cf0234]" />
-                <span className="font-mono text-[13.5px] font-semibold text-zinc-950">
+                <span className="font-mono text-[13.5px] font-semibold text-neutral-950">
                   {mm}:{ss}
                 </span>
-                <span className="text-[12px] text-zinc-500">{t("crm.drawer.composerVoiceRecording")}</span>
+                <span className="text-[12px] text-neutral-500">{t("crm.drawer.composerVoiceRecording")}</span>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={cancelRecording}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-zinc-200 px-2.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-neutral-200 px-2.5 text-[12px] font-medium text-neutral-700 hover:bg-neutral-50"
                 >
                   <X className="h-3.5 w-3.5" />
                   <span>{t("common.cancel")}</span>
@@ -462,7 +493,7 @@ export function DealComposer({
                 <button
                   type="button"
                   onClick={stopAndSaveRecording}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#cf0234] px-3 text-[12px] font-medium text-white hover:bg-[#b5022d]"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-strike px-3 text-[12px] font-medium text-[#ffffff] hover:bg-[#b5022d]"
                 >
                   <Square className="h-3 w-3 fill-current" />
                   <span>{t("crm.drawer.composerVoiceSave")}</span>
@@ -471,13 +502,13 @@ export function DealComposer({
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-[12.5px] text-zinc-500">
+              <span className="text-[12.5px] text-neutral-500">
                 {t("crm.drawer.composerVoiceHint")}
               </span>
               <button
                 type="button"
                 onClick={() => void startRecording()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#cf0234] px-3 text-[12.5px] font-medium text-white hover:bg-[#b5022d]"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#cf0234] px-3 text-[12.5px] font-medium text-[#ffffff] hover:bg-[#b5022d]"
               >
                 <Mic className="h-3.5 w-3.5" />
                 <span>{t("crm.drawer.composerVoiceStart")}</span>
@@ -491,9 +522,9 @@ export function DealComposer({
       ) : null}
 
       {mode === "file" ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-zinc-300 bg-white px-4 py-3">
-          <div className="flex items-center gap-2.5 text-[12.5px] text-zinc-600">
-            <FileUp className="h-4 w-4 text-zinc-400" />
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-neutral-300 bg-[#ffffff] px-4 py-3">
+          <div className="flex items-center gap-2.5 text-[12.5px] text-neutral-600">
+            <FileUp className="h-4 w-4 text-neutral-400" />
             <span>
               {uploadingFiles
                 ? t("crm.drawer.composerFileUploading")
@@ -516,7 +547,7 @@ export function DealComposer({
             type="button"
             disabled={uploadingFiles}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-900 hover:bg-zinc-50 disabled:opacity-60"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-neutral-200 bg-[#ffffff] px-3 text-[12.5px] font-medium text-neutral-900 hover:bg-neutral-50 disabled:opacity-60"
           >
             {uploadingFiles ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             <span>{t("crm.drawer.composerFilePick")}</span>
@@ -527,9 +558,9 @@ export function DealComposer({
       {mode === "reply" ? (
         linkedConversation ? (
           <div className="space-y-1.5">
-            <p className="text-[11.5px] text-zinc-500">
+            <p className="text-[11.5px] text-neutral-500">
               {t("crm.drawer.composerReplyTo")}{" "}
-              <strong className="text-zinc-800">
+              <strong className="text-neutral-800">
                 {providerLabel(linkedConversation.provider)}
               </strong>
             </p>
@@ -548,13 +579,13 @@ export function DealComposer({
                     void submitReply();
                   }
                 }}
-                className="w-full resize-none rounded-xl border border-zinc-200 bg-white px-3 py-2 text-[13px] text-zinc-950 outline-none placeholder:text-zinc-400"
+                className="w-full resize-none rounded-xl border border-neutral-200 bg-[#ffffff] px-3 py-2 text-[13px] text-neutral-950 outline-none placeholder:text-neutral-400"
               />
               <button
                 type="button"
                 disabled={sending || !replyText.trim()}
                 onClick={() => void submitReply()}
-                className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#cf0234] text-white hover:bg-[#b5022d] disabled:opacity-40"
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-strike text-[#ffffff] hover:bg-[#b5022d] disabled:opacity-40"
               >
                 {sending ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -565,27 +596,27 @@ export function DealComposer({
             </div>
           </div>
         ) : (
-          <div className="rounded-xl border border-zinc-200 bg-white p-3">
+          <div className="rounded-xl border border-neutral-200 bg-[#ffffff] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[12.5px] text-zinc-600">
+              <span className="text-[12.5px] text-neutral-600">
                 {t("crm.drawer.composerNoChatLinked")}
               </span>
               <button
                 type="button"
                 onClick={() => setPickerOpen((prev) => !prev)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-3 text-[12px] font-medium text-zinc-900 hover:bg-zinc-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-neutral-200 px-3 text-[12px] font-medium text-neutral-900 hover:bg-neutral-50"
               >
                 <Link2 className="h-3.5 w-3.5" />
                 <span>{t("crm.drawer.composerLinkChat")}</span>
               </button>
             </div>
             {pickerOpen ? (
-              <div className="mt-2.5 space-y-2 border-t border-zinc-100 pt-2.5">
+              <div className="mt-2.5 space-y-2 border-t border-neutral-100 pt-2.5">
                 <input
                   value={convSearch}
                   onChange={(e) => setConvSearch(e.target.value)}
                   placeholder={t("crm.drawer.composerSearchChat")}
-                  className="h-8 w-full rounded-lg border border-zinc-200 px-2.5 text-[12.5px] outline-none"
+                  className="h-8 w-full rounded-lg border border-neutral-200 px-2.5 text-[12.5px] outline-none"
                 />
                 <div className="max-h-36 space-y-1 overflow-y-auto">
                   {convOptions.map((c) => (
@@ -596,18 +627,18 @@ export function DealComposer({
                         setPickerOpen(false);
                         void onLinkConversation(c.id);
                       }}
-                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] hover:bg-zinc-100"
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12.5px] hover:bg-neutral-100"
                     >
-                      <span className="truncate font-medium text-zinc-900">
+                      <span className="truncate font-medium text-neutral-900">
                         {c.contactName || c.contactHandle || c.externalChatId}
                       </span>
-                      <span className="shrink-0 text-[11px] text-zinc-500">
+                      <span className="shrink-0 text-[11px] text-neutral-500">
                         {providerLabel(c.provider)}
                       </span>
                     </button>
                   ))}
                   {convOptions.length === 0 ? (
-                    <p className="py-2 text-center text-[12px] text-zinc-400">
+                    <p className="py-2 text-center text-[12px] text-neutral-400">
                       {t("crm.drawer.composerNoChatsFound")}
                     </p>
                   ) : null}

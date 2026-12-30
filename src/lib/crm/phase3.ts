@@ -32,7 +32,7 @@ import {
   CRM_TASK_TYPES,
 } from "@/lib/crm/phase3-types";
 import type { CrmScope } from "@/lib/team-permissions";
-import { matchesTaskSearch } from "@/lib/crm/task-helpers";
+import { matchesTaskSearch, resolveTaskTitle } from "@/lib/crm/task-helpers";
 import { recordDealActivityCore } from "@/lib/crm/timeline";
 import type { CrmContactWithStats } from "@/lib/crm/types";
 
@@ -681,8 +681,8 @@ export async function createTaskCore(
     authorName?: string | null;
   },
 ): Promise<CrmTask> {
-  const title = str(input.title).slice(0, 200);
-  if (!title) throw new CrmPhase3Error("Укажите название задачи.");
+  const taskType = normalizeTaskType(input.type);
+  const title = resolveTaskTitle(input.title, taskType).slice(0, 200);
 
   const dueMs = Date.parse(input.dueAt);
   if (!Number.isFinite(dueMs)) throw new CrmPhase3Error("Укажите корректный срок задачи.");
@@ -717,7 +717,6 @@ export async function createTaskCore(
   }
 
   const nowIso = new Date().toISOString();
-  const taskType = normalizeTaskType(input.type);
   const assigneeId = input.assigneeId && isCrmUuid(input.assigneeId) ? input.assigneeId : null;
 
   const inserted = await supabase

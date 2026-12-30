@@ -1,4 +1,9 @@
-import type { CrmTask, CrmTaskCounts, CrmTeamMember } from "@/lib/crm/phase3-types";
+import type {
+  CrmTask,
+  CrmTaskCounts,
+  CrmTaskType,
+  CrmTeamMember,
+} from "@/lib/crm/phase3-types";
 
 export type CrmDealPickerItem = {
   id: string;
@@ -25,6 +30,88 @@ export type GroupedDayTasks = {
   afternoon: CrmTask[];
   evening: CrmTask[];
 };
+
+export type GroupedOpenTasks = {
+  overdue: CrmTask[];
+  today: CrmTask[];
+  tomorrow: CrmTask[];
+  later: CrmTask[];
+};
+
+const DEFAULT_TASK_TITLES: Record<CrmTaskType, Record<"ru" | "en" | "sk", string>> = {
+  call: { ru: "Связаться", en: "Call", sk: "Kontaktovať" },
+  meeting: { ru: "Встреча", en: "Meeting", sk: "Stretnutie" },
+  proposal: { ru: "Подготовить КП", en: "Prepare proposal", sk: "Pripraviť ponuku" },
+  follow_up: { ru: "Follow-up", en: "Follow-up", sk: "Follow-up" },
+  other: { ru: "Задача", en: "Task", sk: "Úloha" },
+};
+
+export function getDefaultTaskTitleForType(
+  taskType: CrmTaskType,
+  locale: "ru" | "en" | "sk" = "ru",
+): string {
+  const entry = DEFAULT_TASK_TITLES[taskType] ?? DEFAULT_TASK_TITLES.other;
+  return entry[locale] ?? entry.ru;
+}
+
+export function resolveTaskTitle(
+  rawInput: string | null | undefined,
+  taskType: CrmTaskType,
+  defaultTitle?: string,
+  locale: "ru" | "en" | "sk" = "ru",
+): string {
+  if (typeof rawInput === "string" && rawInput.trim()) {
+    return rawInput.trim();
+  }
+  const fallback = typeof defaultTitle === "string" ? defaultTitle.trim() : "";
+  return fallback || getDefaultTaskTitleForType(taskType, locale);
+}
+
+export function groupOpenTasksByDue(
+  tasks: readonly CrmTask[],
+  nowMs = Date.now(),
+): GroupedOpenTasks {
+  const nowDate = new Date(nowMs);
+  const today = localDayBounds(nowDate, 0);
+  const tomorrow = localDayBounds(nowDate, 1);
+
+  const overdue: CrmTask[] = [];
+  const todayItems: CrmTask[] = [];
+  const tomorrowItems: CrmTask[] = [];
+  const later: CrmTask[] = [];
+
+  for (const task of tasks) {
+    if (task.completedAt) continue;
+    const dueMs = Date.parse(task.dueAt);
+    if (Number.isFinite(dueMs) && dueMs < nowMs) {
+      overdue.push(task);
+    } else if (Number.isFinite(dueMs) && dueMs < today.endMs) {
+      todayItems.push(task);
+    } else if (Number.isFinite(dueMs) && dueMs < tomorrow.endMs) {
+      tomorrowItems.push(task);
+    } else {
+      later.push(task);
+    }
+  }
+
+  const byDueAsc = (a: CrmTask, b: CrmTask) => {
+    const aMs = Date.parse(a.dueAt);
+    const bMs = Date.parse(b.dueAt);
+    return (Number.isFinite(aMs) ? aMs : 0) - (Number.isFinite(bMs) ? bMs : 0);
+  };
+
+  overdue.sort(byDueAsc);
+  todayItems.sort(byDueAsc);
+  tomorrowItems.sort(byDueAsc);
+  later.sort(byDueAsc);
+
+  return {
+    overdue,
+    today: todayItems,
+    tomorrow: tomorrowItems,
+    later,
+  };
+}
 
 function toDigits(value: string): string {
   return value.replace(/\D+/g, "");

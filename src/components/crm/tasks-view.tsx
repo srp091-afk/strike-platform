@@ -36,6 +36,7 @@ import {
   toLocalDateTimeInput,
 } from "@/components/crm/crm-api";
 import { TaskCompleteModal } from "@/components/crm/task-complete-modal";
+import { toast } from "@/components/ui/toaster";
 import {
   CRM_TASK_TYPES,
   type CrmTask,
@@ -48,9 +49,12 @@ import {
 import {
   filterDealsForTaskPicker,
   formatAssigneeDisplayName,
+  getDefaultTaskTitleForType,
   groupDayTasks,
+  groupOpenTasksByDue,
   matchesTaskSearch,
   presetDueDateExtended,
+  resolveTaskTitle,
   type CrmDealPickerItem,
   type CrmExtendedDuePreset,
 } from "@/lib/crm/task-helpers";
@@ -58,11 +62,11 @@ import { getIntlLocale, localizeDefaultCrmLabel } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/locale-provider";
 
 const BUCKETS: Array<{ id: CrmTaskBucket; key?: keyof CrmTaskCounts }> = [
+  { id: "all", key: "allOpen" },
   { id: "overdue", key: "overdue" },
   { id: "today", key: "today" },
   { id: "tomorrow", key: "tomorrow" },
   { id: "week", key: "week" },
-  { id: "all", key: "allOpen" },
   { id: "completed", key: "completed" },
 ];
 
@@ -98,7 +102,7 @@ function taskTypeTone(type: CrmTaskType): string {
     case "follow_up":
       return "bg-emerald-50 text-emerald-700 ring-emerald-200/70";
     default:
-      return "bg-zinc-100 text-zinc-700 ring-zinc-200/80";
+      return "bg-neutral-100 text-neutral-700 ring-neutral-200/80";
   }
 }
 
@@ -126,7 +130,7 @@ export function TasksView({
 }: TasksViewProps) {
   const { locale, t } = useI18n();
   const [mode, setMode] = useState<"list" | "day">("list");
-  const [bucket, setBucket] = useState<CrmTaskBucket>("today");
+  const [bucket, setBucket] = useState<CrmTaskBucket>("all");
   const [dayDate, setDayDate] = useState(() => toDayIso(new Date()));
   const [assigneeId, setAssigneeId] = useState("");
   const [taskType, setTaskType] = useState("");
@@ -270,6 +274,11 @@ export function TasksView({
     [visibleTasks, visibleOverdueTasks, dayDate, nowMs],
   );
 
+  const groupedOpen = useMemo(
+    () => groupOpenTasksByDue(visibleTasks, nowMs),
+    [visibleTasks, nowMs],
+  );
+
   const dayTotalCount =
     groupedDay.overdue.length +
     groupedDay.morning.length +
@@ -352,12 +361,12 @@ export function TasksView({
     !loading && (mode === "day" ? dayTotalCount === 0 : visibleTasks.length === 0);
 
   return (
-    <div className="mt-4">
+    <div className="mt-4 font-sans [&_h2]:font-sans [&_h3]:font-sans [&_h4]:font-sans">
       {/* Единый премиальный тулбар раздела «Задачи» */}
       <div className="flex flex-wrap items-center gap-2">
         <label className="relative min-w-[220px] flex-1">
           <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400"
             strokeWidth={1.75}
             aria-hidden="true"
           />
@@ -365,7 +374,7 @@ export function TasksView({
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder={t("crm.tasks.searchPlaceholder")}
-            className="h-10 w-full rounded-xl border border-zinc-200/90 bg-white pl-9 pr-8 text-[13.5px] text-zinc-950 outline-none transition-colors placeholder:text-zinc-400 hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+            className="h-10 w-full rounded-xl border border-neutral-200/90 bg-[#ffffff] pl-9 pr-8 text-[13.5px] text-neutral-950 outline-none transition-colors placeholder:text-neutral-400 hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
           />
           {searchInput ? (
             <button
@@ -375,7 +384,7 @@ export function TasksView({
                 setSearchInput("");
                 setDebouncedQuery("");
               }}
-              className="absolute right-2.5 top-1/2 grid h-5 w-5 -translate-y-1/2 cursor-pointer place-items-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+              className="absolute right-2.5 top-1/2 grid h-5 w-5 -translate-y-1/2 cursor-pointer place-items-center rounded-full text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -385,7 +394,7 @@ export function TasksView({
         {teamMembers.length > 0 ? (
           <div className="relative inline-flex shrink-0 items-center">
             <Users
-              className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-400"
+              className="pointer-events-none absolute left-3 h-4 w-4 text-neutral-400"
               strokeWidth={1.75}
               aria-hidden="true"
             />
@@ -393,7 +402,7 @@ export function TasksView({
               aria-label={t("crm.tasks.assigneeFilter")}
               value={assigneeId}
               onChange={(e) => setAssigneeId(e.target.value)}
-              className="h-10 max-w-[190px] cursor-pointer rounded-xl border border-zinc-200/90 bg-white pl-9 pr-3 text-[13px] font-medium text-zinc-800 outline-none transition-colors hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+              className="h-10 max-w-[190px] cursor-pointer rounded-xl border border-neutral-200/90 bg-[#ffffff] pl-9 pr-3 text-[13px] font-medium text-neutral-800 outline-none transition-colors hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
             >
               <option value="">{t("crm.filters.allManagers")}</option>
               <option value="unassigned">{t("crm.deals.unassigned")}</option>
@@ -408,7 +417,7 @@ export function TasksView({
 
         <div className="relative inline-flex shrink-0 items-center">
           <Tag
-            className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-400"
+            className="pointer-events-none absolute left-3 h-4 w-4 text-neutral-400"
             strokeWidth={1.75}
             aria-hidden="true"
           />
@@ -416,7 +425,7 @@ export function TasksView({
             aria-label={t("crm.tasks.typeFilter")}
             value={taskType}
             onChange={(e) => setTaskType(e.target.value)}
-            className="h-10 max-w-[175px] cursor-pointer rounded-xl border border-zinc-200/90 bg-white pl-9 pr-3 text-[13px] font-medium text-zinc-800 outline-none transition-colors hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+            className="h-10 max-w-[175px] cursor-pointer rounded-xl border border-neutral-200/90 bg-[#ffffff] pl-9 pr-3 text-[13px] font-medium text-neutral-800 outline-none transition-colors hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
           >
             <option value="">{t("crm.tasks.allTypes")}</option>
             {CRM_TASK_TYPES.map((type) => (
@@ -430,14 +439,14 @@ export function TasksView({
         <button
           type="button"
           onClick={() => setEditorState({ open: true, task: null })}
-          className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-zinc-800"
+          className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-neutral-900 px-3.5 text-[13px] font-medium text-[#ffffff] transition-colors hover:bg-neutral-800"
         >
           <Plus className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
           <span>{t("crm.tasks.newTask")}</span>
         </button>
 
         <span
-          className="mx-0.5 hidden h-5 w-px shrink-0 bg-zinc-200/90 sm:block"
+          className="mx-0.5 hidden h-5 w-px shrink-0 bg-neutral-200/90 sm:block"
           aria-hidden="true"
         />
 
@@ -445,7 +454,7 @@ export function TasksView({
         <div
           role="group"
           aria-label={`${t("crm.tasks.modeList")} / ${t("crm.tasks.modeDay")}`}
-          className="inline-flex h-10 shrink-0 items-center rounded-xl bg-zinc-100/90 p-1 ring-1 ring-inset ring-zinc-200/80"
+          className="inline-flex h-10 shrink-0 items-center rounded-xl bg-neutral-100/90 p-1 ring-1 ring-inset ring-neutral-200/80"
         >
           {(
             [
@@ -461,15 +470,15 @@ export function TasksView({
                 aria-pressed={active}
                 title={label}
                 onClick={() => setMode(id)}
-                className={`inline-flex h-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/15 ${
+                className={`inline-flex h-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/15 ${
                   active
-                    ? "bg-white font-medium text-zinc-950 ring-1 ring-zinc-950/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.06),0_1px_1px_rgba(0,0,0,0.04)]"
-                    : "text-zinc-500 hover:bg-white/60 hover:text-zinc-900"
+                    ? "bg-[#ffffff] font-medium text-neutral-950 ring-1 ring-neutral-950/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.06),0_1px_1px_rgba(0,0,0,0.04)]"
+                    : "text-neutral-500 hover:bg-[#ffffff]/60 hover:text-neutral-900"
                 }`}
               >
                 <Icon
                   className={`h-4 w-4 shrink-0 transition-colors ${
-                    active ? "text-[#D91E48]" : "text-zinc-400"
+                    active ? "text-[#D91E48]" : "text-neutral-400"
                   }`}
                   strokeWidth={1.75}
                   aria-hidden="true"
@@ -497,21 +506,21 @@ export function TasksView({
                 className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
                   active
                     ? isOverdue
-                      ? "border-[#cf0234] bg-[#cf0234] text-white"
-                      : "border-zinc-900 bg-zinc-900 text-white"
+                      ? "border-[#cf0234] bg-strike text-[#ffffff]"
+                      : "border-neutral-900 bg-neutral-900 text-[#ffffff]"
                     : isOverdue && count > 0
                       ? "border-rose-200 bg-rose-50 text-[#cf0234] hover:bg-rose-100/80"
-                      : "border-zinc-200/90 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50"
+                      : "border-neutral-200/90 bg-[#ffffff] text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50"
                 }`}
               >
                 <span>{bucketLabel(item.id)}</span>
                 <span
                   className={`inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums leading-none ${
                     active
-                      ? "bg-white/20 text-white"
+                      ? "bg-[#ffffff]/20 text-[#ffffff]"
                       : isOverdue && count > 0
                         ? "bg-rose-100 text-[#cf0234]"
-                        : "bg-zinc-100 text-zinc-600"
+                        : "bg-neutral-100 text-neutral-600"
                   }`}
                 >
                   {count}
@@ -521,13 +530,13 @@ export function TasksView({
           })}
         </div>
       ) : (
-        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200/90 bg-white px-4 py-2.5">
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-neutral-200/90 bg-[#ffffff] px-4 py-2.5">
           <div className="flex items-center gap-2">
             <button
               type="button"
               aria-label="Previous day"
               onClick={() => shiftDay(-1)}
-              className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-zinc-200 text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-950"
+              className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-neutral-200 text-neutral-600 transition-colors hover:bg-neutral-50 hover:text-neutral-950"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -536,8 +545,8 @@ export function TasksView({
               onClick={() => setDayDate(todayIso)}
               className={`h-8 cursor-pointer rounded-lg border px-3 text-[12.5px] font-medium transition-colors ${
                 dayDate === todayIso
-                  ? "border-zinc-900 bg-zinc-900 text-white"
-                  : "border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50"
+                  ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                  : "border-neutral-200 bg-[#ffffff] text-neutral-800 hover:bg-neutral-50"
               }`}
             >
               <span>{t("crm.tasks.today")}</span>
@@ -546,11 +555,11 @@ export function TasksView({
               type="button"
               aria-label="Next day"
               onClick={() => shiftDay(1)}
-              className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-zinc-200 text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-950"
+              className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-neutral-200 text-neutral-600 transition-colors hover:bg-neutral-50 hover:text-neutral-950"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
-            <span className="ml-2 text-[14px] font-semibold capitalize text-zinc-900">
+            <span className="ml-2 text-[14px] font-semibold capitalize text-neutral-900">
               {formattedDayTitle}
             </span>
           </div>
@@ -559,7 +568,7 @@ export function TasksView({
             type="date"
             value={dayDate}
             onChange={(e) => e.target.value && setDayDate(e.target.value)}
-            className="h-8 cursor-pointer rounded-lg border border-zinc-200/90 bg-white px-2.5 text-[12.5px] text-zinc-800 outline-none transition-colors hover:border-zinc-300 focus:border-zinc-400"
+            className="h-8 cursor-pointer rounded-lg border border-neutral-200/90 bg-[#ffffff] px-2.5 text-[12.5px] text-neutral-800 outline-none transition-colors hover:border-neutral-300 focus:border-neutral-400"
           />
         </div>
       )}
@@ -572,18 +581,18 @@ export function TasksView({
       ) : null}
 
       {loading && tasks.length === 0 ? (
-        <div className="mt-8 flex items-center justify-center gap-2 py-10 text-sm text-zinc-500">
+        <div className="mt-8 flex items-center justify-center gap-2 py-10 text-sm text-neutral-500">
           <Loader2 className="h-4 w-4 animate-spin" />
           <span>{t("common.loading")}</span>
         </div>
       ) : null}
 
       {showEmptyState ? (
-        <div className="mt-5 flex flex-col items-center justify-center rounded-2xl border border-zinc-200/80 bg-white px-6 py-16 text-center">
-          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-zinc-100 text-zinc-500">
+        <div className="mt-5 flex flex-col items-center justify-center rounded-2xl border border-neutral-200/80 bg-[#ffffff] px-6 py-16 text-center">
+          <div className="grid h-12 w-12 place-items-center rounded-2xl bg-neutral-100 text-neutral-500">
             <ListChecks className="h-6 w-6" strokeWidth={1.6} aria-hidden="true" />
           </div>
-          <h3 className="mt-4 text-[15px] font-semibold text-zinc-950">
+          <h3 className="mt-4 font-sans text-[15px] font-semibold tracking-[-0.01em] text-neutral-900">
             <span>
               {hasActiveFilters
                 ? t("crm.tasks.emptySearch")
@@ -592,7 +601,7 @@ export function TasksView({
                   : t("crm.tasks.empty")}
             </span>
           </h3>
-          <p className="mt-1.5 max-w-[380px] text-[13px] text-zinc-500">
+          <p className="mt-1.5 max-w-[380px] text-[13px] text-neutral-500">
             <span>{t("crm.tasks.emptyHint")}</span>
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
@@ -600,7 +609,7 @@ export function TasksView({
               <button
                 type="button"
                 onClick={resetFilters}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3.5 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50"
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-neutral-200 bg-[#ffffff] px-3.5 text-[13px] font-medium text-neutral-800 hover:bg-neutral-50"
               >
                 <span>{t("crm.tasks.resetFilters")}</span>
               </button>
@@ -608,7 +617,7 @@ export function TasksView({
             <button
               type="button"
               onClick={() => setEditorState({ open: true, task: null })}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 text-[13px] font-medium text-white hover:bg-zinc-800"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-neutral-900 px-3.5 text-[13px] font-medium text-[#ffffff] hover:bg-neutral-800"
             >
               <Plus className="h-4 w-4" />
               <span>{t("crm.tasks.newTask")}</span>
@@ -617,25 +626,103 @@ export function TasksView({
         </div>
       ) : null}
 
-      {/* Вид «Список» */}
+      {/* Вид «Список»: для «Все открытые» — хронологические группы, для узких фильтров — плоский список */}
       {mode === "list" && visibleTasks.length > 0 ? (
-        <div className="mt-4 space-y-2">
-          {visibleTasks.map((task) => (
-            <TaskRow
-              key={task.id}
-              task={task}
-              mode="list"
-              nowMs={nowMs}
-              teamMembers={teamMembers}
-              presetLabel={presetLabel}
-              onComplete={() => setCompleteTarget(task)}
-              onEdit={() => setEditorState({ open: true, task })}
-              onOpenDeal={onOpenDeal}
-              onReschedule={(preset) => void handleReschedule(task.id, preset)}
-              onDelete={() => void handleDelete(task.id)}
-            />
-          ))}
-        </div>
+        bucket === "all" ? (
+          <div className="mt-4 space-y-5">
+            {(
+              [
+                {
+                  id: "overdue",
+                  label: t("crm.tasks.overdue"),
+                  items: groupedOpen.overdue,
+                  tone: "danger" as const,
+                },
+                {
+                  id: "today",
+                  label: t("crm.tasks.today"),
+                  items: groupedOpen.today,
+                  tone: "neutral" as const,
+                },
+                {
+                  id: "tomorrow",
+                  label: t("crm.tasks.tomorrow"),
+                  items: groupedOpen.tomorrow,
+                  tone: "neutral" as const,
+                },
+                {
+                  id: "later",
+                  label: t("crm.tasks.later"),
+                  items: groupedOpen.later,
+                  tone: "neutral" as const,
+                },
+              ] as const
+            )
+              .filter((section) => section.items.length > 0)
+              .map((section) => (
+                <section key={section.id}>
+                  <div className="mb-2 flex items-center gap-2 px-1">
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        section.tone === "danger" ? "bg-[#cf0234]" : "bg-neutral-300"
+                      }`}
+                    />
+                    <h3
+                      className={`font-sans text-[12px] font-semibold uppercase tracking-wider ${
+                        section.tone === "danger" ? "text-[#cf0234]" : "text-neutral-600"
+                      }`}
+                    >
+                      <span>{section.label}</span>
+                    </h3>
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums ${
+                        section.tone === "danger"
+                          ? "bg-rose-100 text-[#cf0234]"
+                          : "bg-neutral-100 text-neutral-600"
+                      }`}
+                    >
+                      {section.items.length}
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {section.items.map((task) => (
+                      <TaskRow
+                        key={task.id}
+                        task={task}
+                        mode="list"
+                        nowMs={nowMs}
+                        teamMembers={teamMembers}
+                        presetLabel={presetLabel}
+                        onComplete={() => setCompleteTarget(task)}
+                        onEdit={() => setEditorState({ open: true, task })}
+                        onOpenDeal={onOpenDeal}
+                        onReschedule={(preset) => void handleReschedule(task.id, preset)}
+                        onDelete={() => void handleDelete(task.id)}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))}
+          </div>
+        ) : (
+          <div className="mt-4 space-y-2">
+            {visibleTasks.map((task) => (
+              <TaskRow
+                key={task.id}
+                task={task}
+                mode="list"
+                nowMs={nowMs}
+                teamMembers={teamMembers}
+                presetLabel={presetLabel}
+                onComplete={() => setCompleteTarget(task)}
+                onEdit={() => setEditorState({ open: true, task })}
+                onOpenDeal={onOpenDeal}
+                onReschedule={(preset) => void handleReschedule(task.id, preset)}
+                onDelete={() => void handleDelete(task.id)}
+              />
+            ))}
+          </div>
+        )
       ) : null}
 
       {/* Вид «День» с группировкой Просроченные / Утро / День / Вечер */}
@@ -679,18 +766,18 @@ export function TasksView({
                 <div className="mb-2 flex items-center gap-2 px-1">
                   <span
                     className={`h-2 w-2 rounded-full ${
-                      section.tone === "danger" ? "bg-[#cf0234]" : "bg-zinc-300"
+                      section.tone === "danger" ? "bg-[#cf0234]" : "bg-neutral-300"
                     }`}
                   />
                   <h3
                     className={`text-[12.5px] font-semibold uppercase tracking-wider ${
-                      section.tone === "danger" ? "text-[#cf0234]" : "text-zinc-600"
+                      section.tone === "danger" ? "text-[#cf0234]" : "text-neutral-600"
                     }`}
                   >
                     {section.label}
                   </h3>
                   {section.sub ? (
-                    <span className="text-[11.5px] tabular-nums text-zinc-400">
+                    <span className="text-[11.5px] tabular-nums text-neutral-400">
                       {section.sub}
                     </span>
                   ) : null}
@@ -698,7 +785,7 @@ export function TasksView({
                     className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums ${
                       section.tone === "danger"
                         ? "bg-rose-100 text-[#cf0234]"
-                        : "bg-zinc-100 text-zinc-600"
+                        : "bg-neutral-100 text-neutral-600"
                     }`}
                   >
                     {section.items.length}
@@ -732,7 +819,7 @@ export function TasksView({
             type="button"
             disabled={loadingMore}
             onClick={() => void loadMore()}
-            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50"
+            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-neutral-200 bg-[#ffffff] px-4 text-[13px] font-medium text-neutral-800 hover:bg-neutral-50"
           >
             {loadingMore ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             <span>{loadingMore ? t("common.loading") : t("crm.deals.loadMore")}</span>
@@ -759,8 +846,21 @@ export function TasksView({
           teamMembers={teamMembers}
           presetLabel={presetLabel}
           onClose={() => setEditorState({ open: false, task: null })}
-          onSaved={() => {
+          onSaved={(action, savedTask) => {
             setEditorState({ open: false, task: null });
+            if (action === "created") {
+              toast.success(t("crm.tasks.created"));
+              if (mode === "list" && bucket !== "all") {
+                setBucket("all");
+              } else if (
+                mode === "day" &&
+                Number.isFinite(Date.parse(savedTask.dueAt)) &&
+                toDayIso(new Date(savedTask.dueAt)) !== dayDate
+              ) {
+                setMode("list");
+                setBucket("all");
+              }
+            }
             setLocalRefreshNonce((n) => n + 1);
             onTasksMutated?.();
           }}
@@ -824,10 +924,10 @@ function TaskRow({
 
   return (
     <div
-      className={`group flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white px-4 py-3 transition-all ${
+      className={`group flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-[#ffffff] px-4 py-3 transition-all ${
         isOverdue
           ? "border-rose-200/90 hover:border-rose-300"
-          : "border-zinc-200/80 hover:border-zinc-300 hover:shadow-[0_2px_8px_rgba(0,0,0,0.03)]"
+          : "border-neutral-200/80 hover:border-neutral-300 hover:shadow-[0_2px_8px_rgba(0,0,0,0.03)]"
       }`}
     >
       <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -838,10 +938,10 @@ function TaskRow({
           onClick={onComplete}
           className={`mt-0.5 grid h-5 w-5 shrink-0 cursor-pointer place-items-center rounded-full border transition-colors disabled:cursor-default ${
             isCompleted
-              ? "border-emerald-600 bg-emerald-600 text-white"
+              ? "border-emerald-600 bg-emerald-600 text-[#ffffff]"
               : isOverdue
                 ? "border-[#cf0234] hover:bg-rose-50"
-                : "border-zinc-300 hover:border-zinc-900 hover:bg-zinc-50"
+                : "border-neutral-300 hover:border-neutral-900 hover:bg-neutral-50"
           }`}
         >
           {isCompleted ? <Check className="h-3 w-3" strokeWidth={2.5} /> : null}
@@ -857,7 +957,7 @@ function TaskRow({
             </span>
             <p
               className={`min-w-0 text-[14px] font-medium ${
-                isCompleted ? "text-zinc-400 line-through" : "text-zinc-950"
+                isCompleted ? "text-neutral-400 line-through" : "text-neutral-950"
               }`}
             >
               <span>{task.title}</span>
@@ -865,7 +965,7 @@ function TaskRow({
           </div>
 
           {task.resultNote ? (
-            <p className="mt-1 text-[12.5px] text-zinc-500">
+            <p className="mt-1 text-[12.5px] text-neutral-500">
               <span>{t("crm.tasks.resultPrefix", { note: task.resultNote })}</span>
             </p>
           ) : null}
@@ -875,31 +975,31 @@ function TaskRow({
               <button
                 type="button"
                 onClick={() => onOpenDeal(task.dealId!)}
-                className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50/80 px-2.5 py-1 text-left transition-colors hover:border-zinc-300 hover:bg-white"
+                className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-neutral-200/80 bg-neutral-50/80 px-2.5 py-1 text-left transition-colors hover:border-neutral-300 hover:bg-[#ffffff]"
               >
                 <span
                   className="h-2 w-2 shrink-0 rounded-full"
                   style={{ backgroundColor: task.stageColor || "#71717a" }}
                 />
-                <span className="truncate font-medium text-zinc-900">{task.dealTitle}</span>
+                <span className="truncate font-medium text-neutral-900">{task.dealTitle}</span>
                 {task.stageName ? (
-                  <span className="hidden shrink-0 text-zinc-400 sm:inline">
+                  <span className="hidden shrink-0 text-neutral-400 sm:inline">
                     · {localizeDefaultCrmLabel(task.stageName, locale)}
                   </span>
                 ) : null}
                 {task.dealAmount && task.dealAmount > 0 ? (
-                  <span className="hidden shrink-0 tabular-nums text-zinc-500 md:inline">
+                  <span className="hidden shrink-0 tabular-nums text-neutral-500 md:inline">
                     · {formatMoney(task.dealAmount, task.dealCurrency ?? "USD")}
                   </span>
                 ) : null}
                 {task.contactName || task.contactPhone ? (
-                  <span className="truncate text-zinc-500">
+                  <span className="truncate text-neutral-500">
                     · {[task.contactName, task.contactPhone].filter(Boolean).join(" ")}
                   </span>
                 ) : null}
               </button>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-lg bg-zinc-100/80 px-2 py-0.5 text-[11.5px] text-zinc-400">
+              <span className="inline-flex items-center gap-1 rounded-lg bg-neutral-100/80 px-2 py-0.5 text-[11.5px] text-neutral-400">
                 <Briefcase className="h-3 w-3" aria-hidden="true" />
                 <span>{t("crm.tasks.noDeal")}</span>
               </span>
@@ -910,8 +1010,8 @@ function TaskRow({
 
       <div className="flex shrink-0 items-center gap-2">
         {assignee.displayName ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/80 bg-zinc-50 py-0.5 pl-0.5 pr-2.5 text-[11.5px] font-medium text-zinc-700">
-            <span className="grid h-5 w-5 place-items-center rounded-full bg-zinc-200/90 text-[9.5px] font-semibold text-zinc-700">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200/80 bg-neutral-50 py-0.5 pl-0.5 pr-2.5 text-[11.5px] font-medium text-neutral-700">
+            <span className="grid h-5 w-5 place-items-center rounded-full bg-neutral-200/90 text-[9.5px] font-semibold text-neutral-700">
               {assignee.initials}
             </span>
             <span className="max-w-[110px] truncate">{assignee.displayName}</span>
@@ -925,8 +1025,8 @@ function TaskRow({
               : isDueToday
                 ? "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200/80"
                 : isCompleted
-                  ? "bg-zinc-50 text-zinc-400"
-                  : "bg-zinc-50 text-zinc-700 ring-1 ring-inset ring-zinc-200/70"
+                  ? "bg-neutral-50 text-neutral-400"
+                  : "bg-neutral-50 text-neutral-700 ring-1 ring-inset ring-neutral-200/70"
           }`}
         >
           <Clock className="h-3 w-3" aria-hidden="true" />
@@ -942,12 +1042,12 @@ function TaskRow({
                 title={t("crm.tasks.rescheduleAction")}
                 aria-label={t("crm.tasks.rescheduleAction")}
                 onClick={() => setRescheduleOpen((prev) => !prev)}
-                className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+                className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
               >
                 <CalendarClock className="h-3.5 w-3.5" />
               </button>
               {rescheduleOpen ? (
-                <div className="absolute right-0 z-30 mt-1 w-44 rounded-xl border border-zinc-200 bg-white p-1 shadow-xl">
+                <div className="absolute right-0 z-30 mt-1 w-44 rounded-xl border border-neutral-200 bg-[#ffffff] p-1 shadow-xl">
                   {DUE_PRESETS.map((preset) => (
                     <button
                       key={preset}
@@ -956,7 +1056,7 @@ function TaskRow({
                         setRescheduleOpen(false);
                         onReschedule(preset);
                       }}
-                      className="flex w-full cursor-pointer items-center rounded-lg px-2.5 py-1.5 text-left text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950"
+                      className="flex w-full cursor-pointer items-center rounded-lg px-2.5 py-1.5 text-left text-[12.5px] font-medium text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950"
                     >
                       {presetLabel(preset)}
                     </button>
@@ -971,7 +1071,7 @@ function TaskRow({
             title={t("crm.tasks.editAction")}
             aria-label={t("crm.tasks.editAction")}
             onClick={onEdit}
-            className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+            className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
           >
             <Pencil className="h-3.5 w-3.5" />
           </button>
@@ -982,7 +1082,7 @@ function TaskRow({
               title={t("crm.tasks.openDeal")}
               aria-label={t("crm.tasks.openDeal")}
               onClick={() => onOpenDeal(task.dealId!)}
-              className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+              className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
             >
               <ArrowUpRight className="h-3.5 w-3.5" />
             </button>
@@ -993,7 +1093,7 @@ function TaskRow({
             title={t("common.delete")}
             aria-label={t("common.delete")}
             onClick={onDelete}
-            className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-rose-50 hover:text-[#cf0234]"
+            className="grid h-7 w-7 cursor-pointer place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-rose-50 hover:text-[#cf0234]"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -1062,7 +1162,7 @@ function DealCombobox({
   return (
     <div ref={containerRef} className="relative">
       {selectedDeal && !open ? (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/90 bg-zinc-50/70 px-3 py-2.5">
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200/90 bg-neutral-50/70 px-3 py-2.5">
           <button
             type="button"
             onClick={() => setOpen(true)}
@@ -1073,10 +1173,10 @@ function DealCombobox({
               style={{ backgroundColor: selectedDeal.stageColor || "#71717a" }}
             />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[13.5px] font-medium text-zinc-950">
+              <p className="truncate text-[13.5px] font-medium text-neutral-950">
                 {selectedDeal.title}
               </p>
-              <p className="truncate text-[12px] text-zinc-500">
+              <p className="truncate text-[12px] text-neutral-500">
                 {[
                   selectedDeal.stageName
                     ? localizeDefaultCrmLabel(selectedDeal.stageName, locale)
@@ -1097,7 +1197,7 @@ function DealCombobox({
               onSelect(null);
               setQuery("");
             }}
-            className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-lg text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-900"
+            className="grid h-7 w-7 shrink-0 cursor-pointer place-items-center rounded-lg text-neutral-400 hover:bg-neutral-200/70 hover:text-neutral-900"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -1105,7 +1205,7 @@ function DealCombobox({
       ) : (
         <div className="relative">
           <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400"
             strokeWidth={1.75}
             aria-hidden="true"
           />
@@ -1117,16 +1217,16 @@ function DealCombobox({
               if (!open) setOpen(true);
             }}
             placeholder={t("crm.tasks.dealSearchPlaceholder")}
-            className="h-10 w-full rounded-xl border border-zinc-200/90 bg-white pl-9 pr-8 text-[13px] text-zinc-950 outline-none transition-colors placeholder:text-zinc-400 hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+            className="h-10 w-full rounded-xl border border-neutral-200/90 bg-[#ffffff] pl-9 pr-8 text-[13px] text-neutral-950 outline-none transition-colors placeholder:text-neutral-400 hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
           />
           {loading ? (
-            <Loader2 className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-zinc-400" />
+            <Loader2 className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-neutral-400" />
           ) : query ? (
             <button
               type="button"
               aria-label={t("common.close")}
               onClick={() => setQuery("")}
-              className="absolute right-2.5 top-1/2 grid h-5 w-5 -translate-y-1/2 cursor-pointer place-items-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+              className="absolute right-2.5 top-1/2 grid h-5 w-5 -translate-y-1/2 cursor-pointer place-items-center rounded-full text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -1135,18 +1235,18 @@ function DealCombobox({
       )}
 
       {selectedDeal && !open ? (
-        <p className="mt-1 text-[11.5px] text-zinc-400">{t("crm.tasks.dealSelectedHint")}</p>
+        <p className="mt-1 text-[11.5px] text-neutral-400">{t("crm.tasks.dealSelectedHint")}</p>
       ) : null}
 
       {open ? (
-        <div className="absolute inset-x-0 z-40 mt-1.5 max-h-[260px] overflow-y-auto rounded-xl border border-zinc-200 bg-white p-1.5 shadow-2xl">
+        <div className="absolute inset-x-0 z-40 mt-1.5 max-h-[260px] overflow-y-auto rounded-xl border border-neutral-200 bg-[#ffffff] p-1.5 shadow-2xl">
           {loading && filteredOptions.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 px-2.5 py-4 text-[12.5px] text-zinc-500">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />
+            <div className="flex items-center justify-center gap-2 px-2.5 py-4 text-[12.5px] text-neutral-500">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-neutral-400" />
               <span>{t("common.loading")}</span>
             </div>
           ) : filteredOptions.length === 0 ? (
-            <p className="px-2.5 py-3 text-center text-[12.5px] text-zinc-400">
+            <p className="px-2.5 py-3 text-center text-[12.5px] text-neutral-400">
               {t("crm.tasks.noDealsFound")}
             </p>
           ) : (
@@ -1163,8 +1263,8 @@ function DealCombobox({
                   }}
                   className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
                     isSelected
-                      ? "bg-zinc-100 text-zinc-950"
-                      : "hover:bg-zinc-50"
+                      ? "bg-neutral-100 text-neutral-950"
+                      : "hover:bg-neutral-50"
                   }`}
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -1173,10 +1273,10 @@ function DealCombobox({
                       style={{ backgroundColor: deal.stageColor || "#71717a" }}
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[13px] font-medium text-zinc-900">
+                      <p className="truncate text-[13px] font-medium text-neutral-900">
                         {deal.title}
                       </p>
-                      <p className="truncate text-[11.5px] text-zinc-500">
+                      <p className="truncate text-[11.5px] text-neutral-500">
                         {[deal.contactName, deal.contactPhone, deal.contactEmail, deal.contactAddress]
                           .filter(Boolean)
                           .join(" · ") || localizeDefaultCrmLabel(deal.stageName, locale)}
@@ -1184,7 +1284,7 @@ function DealCombobox({
                     </div>
                   </div>
                   {deal.stageName ? (
-                    <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-[10.5px] font-medium text-zinc-600">
+                    <span className="shrink-0 rounded-full bg-neutral-100 px-2 py-0.5 text-[10.5px] font-medium text-neutral-600">
                       {localizeDefaultCrmLabel(deal.stageName, locale)}
                     </span>
                   ) : null}
@@ -1193,7 +1293,7 @@ function DealCombobox({
             })
           )}
 
-          <div className="my-1 border-t border-zinc-100" />
+          <div className="my-1 border-t border-neutral-100" />
 
           <button
             type="button"
@@ -1204,11 +1304,11 @@ function DealCombobox({
             }}
             className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors ${
               !selectedDeal
-                ? "bg-zinc-100 font-medium text-zinc-950"
-                : "text-zinc-600 hover:bg-zinc-50 hover:text-zinc-950"
+                ? "bg-neutral-100 font-medium text-neutral-950"
+                : "text-neutral-600 hover:bg-neutral-50 hover:text-neutral-950"
             }`}
           >
-            <Briefcase className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            <Briefcase className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
             <span>{t("crm.tasks.noDealOption")}</span>
           </button>
         </div>
@@ -1228,7 +1328,7 @@ function TaskEditorModal({
   teamMembers: CrmTeamMember[];
   presetLabel: (preset: CrmExtendedDuePreset) => string;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (action: "created" | "updated", savedTask: CrmTask) => void;
 }) {
   const { locale, t } = useI18n();
   const isEdit = Boolean(task);
@@ -1265,6 +1365,23 @@ function TaskEditorModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
+  const defaultTitle = useMemo(() => {
+    switch (type) {
+      case "call":
+        return t("crm.tasks.defaultTitleCall");
+      case "meeting":
+        return t("crm.tasks.defaultTitleMeeting");
+      case "proposal":
+        return t("crm.tasks.defaultTitleProposal");
+      case "follow_up":
+        return t("crm.tasks.defaultTitleFollowUp");
+      case "other":
+        return t("crm.tasks.defaultTitleOther");
+      default:
+        return getDefaultTaskTitleForType(type, locale);
+    }
+  }, [type, locale, t]);
+
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") onClose();
@@ -1276,10 +1393,7 @@ function TaskEditorModal({
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (saving) return;
-    if (!title.trim()) {
-      setError(t("crm.tasks.errTitleRequired"));
-      return;
-    }
+    const effectiveTitle = resolveTaskTitle(title, type, defaultTitle, locale);
     const dueMs = Date.parse(dueLocal);
     if (!Number.isFinite(dueMs)) {
       setError(t("crm.tasks.errDueInvalid"));
@@ -1291,32 +1405,33 @@ function TaskEditorModal({
     const assignee = teamMembers.find((m) => m.userId === assigneeId) ?? null;
     try {
       if (isEdit && task) {
-        await crmFetch<{ task: CrmTask }>(`/api/crm/tasks/${task.id}`, {
+        const res = await crmFetch<{ task: CrmTask }>(`/api/crm/tasks/${task.id}`, {
           method: "PATCH",
           body: JSON.stringify({
             dealId: selectedDeal?.id ?? null,
             type,
-            title: title.trim(),
+            title: effectiveTitle,
             dueAt: new Date(dueMs).toISOString(),
             assigneeId: assignee?.userId ?? null,
             assigneeName: assignee?.name ?? null,
           }),
         });
+        onSaved("updated", res.task);
       } else {
-        await crmFetch<{ task: CrmTask }>("/api/crm/tasks", {
+        const res = await crmFetch<{ task: CrmTask }>("/api/crm/tasks", {
           method: "POST",
           body: JSON.stringify({
             dealId: selectedDeal?.id ?? null,
             contactId: selectedDeal?.contactId ?? null,
             type,
-            title: title.trim(),
+            title: effectiveTitle,
             dueAt: new Date(dueMs).toISOString(),
             assigneeId: assignee?.userId ?? null,
             assigneeName: assignee?.name ?? null,
           }),
         });
+        onSaved("created", res.task);
       }
-      onSaved();
     } catch (err) {
       setError(
         err instanceof Error
@@ -1331,21 +1446,21 @@ function TaskEditorModal({
   }
 
   return (
-    <div className="fixed inset-0 z-[95] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[95] flex items-center justify-center p-4 font-sans [&_h2]:font-sans [&_h3]:font-sans [&_h4]:font-sans">
       <button
         type="button"
         aria-label={t("common.close")}
-        className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
+        className="absolute inset-0 bg-neutral-950/35 backdrop-blur-[1px]"
         onClick={onClose}
       />
 
-      <div className="studio-ink relative w-full max-w-[520px] rounded-2xl border border-zinc-200 bg-white text-zinc-950 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-4">
+      <div className="studio-ink relative w-full max-w-[560px] rounded-2xl border border-neutral-200 bg-[#ffffff] text-neutral-950 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-neutral-100 px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <div className="grid h-8 w-8 place-items-center rounded-xl bg-zinc-900 text-white">
+            <div className="grid h-8 w-8 place-items-center rounded-xl bg-neutral-900 text-[#ffffff]">
               <ListChecks className="h-4 w-4" />
             </div>
-            <h3 className="text-[16px] font-semibold text-zinc-950">
+            <h3 className="font-sans text-[18px] font-semibold tracking-[-0.02em] text-neutral-950">
               <span>{isEdit ? t("crm.tasks.editTitle") : t("crm.tasks.createTitle")}</span>
             </h3>
           </div>
@@ -1353,7 +1468,7 @@ function TaskEditorModal({
             type="button"
             aria-label={t("common.close")}
             onClick={onClose}
-            className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+            className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
           >
             <X className="h-4 w-4" />
           </button>
@@ -1363,7 +1478,7 @@ function TaskEditorModal({
           <div className="space-y-4 px-5 py-4">
             {/* 1. Привязка к сделке */}
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-zinc-600">
+              <label className="mb-1.5 block text-[12px] font-medium text-neutral-600">
                 <span>{t("crm.tasks.dealLabel")}</span>
               </label>
               <DealCombobox selectedDeal={selectedDeal} onSelect={setSelectedDeal} />
@@ -1371,7 +1486,7 @@ function TaskEditorModal({
 
             {/* 2. Тип задачи + Что нужно сделать */}
             <div>
-              <span className="mb-1.5 block text-[12px] font-medium text-zinc-600">
+              <span className="mb-1.5 block text-[12px] font-medium text-neutral-600">
                 {t("crm.tasks.taskTypeLabel")}
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -1382,10 +1497,10 @@ function TaskEditorModal({
                       key={itemType}
                       type="button"
                       onClick={() => setType(itemType)}
-                      className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-medium transition-colors ${
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
                         active
-                          ? "border-zinc-900 bg-zinc-900 text-white"
-                          : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50"
+                          ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                          : "border-neutral-200 bg-[#ffffff] text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50"
                       }`}
                     >
                       <TaskTypeIcon type={itemType} className="h-3.5 w-3.5" />
@@ -1397,21 +1512,28 @@ function TaskEditorModal({
             </div>
 
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-zinc-600">
+              <label className="mb-1.5 block text-[12px] font-medium text-neutral-600">
                 <span>{t("crm.tasks.whatToDoLabel")}</span>
               </label>
-              <input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={t("crm.tasks.whatToDoPlaceholder")}
-                className="h-10 w-full rounded-xl border border-zinc-200/90 bg-white px-3 text-[13.5px] text-zinc-950 outline-none transition-colors placeholder:text-zinc-400 hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
-                autoFocus
-              />
+              <div className="relative">
+                <input
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={defaultTitle}
+                  className="h-10 w-full rounded-xl border border-neutral-200/90 bg-[#ffffff] px-3 pr-28 text-[13.5px] text-neutral-950 outline-none transition-colors placeholder:text-neutral-500 hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
+                  autoFocus
+                />
+                {!title.trim() ? (
+                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-neutral-400">
+                    {t("crm.tasks.defaultTitleBadge")}
+                  </span>
+                ) : null}
+              </div>
             </div>
 
             {/* 3. Срок с быстрыми пресетами */}
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-zinc-600">
+              <label className="mb-1.5 block text-[12px] font-medium text-neutral-600">
                 <span>{t("crm.tasks.dueDateLabel")}</span>
               </label>
               <div className="mb-2 flex flex-wrap gap-1.5">
@@ -1420,7 +1542,7 @@ function TaskEditorModal({
                     key={preset}
                     type="button"
                     onClick={() => setDueLocal(toLocalDateTimeInput(presetDueDateExtended(preset)))}
-                    className="cursor-pointer rounded-full border border-zinc-200/90 bg-zinc-50 px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-100"
+                    className="cursor-pointer rounded-full border border-neutral-200/90 bg-neutral-50 px-2.5 py-1 text-[11.5px] font-medium text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-100"
                   >
                     <span>{presetLabel(preset)}</span>
                   </button>
@@ -1430,25 +1552,25 @@ function TaskEditorModal({
                 type="datetime-local"
                 value={dueLocal}
                 onChange={(e) => setDueLocal(e.target.value)}
-                className="h-10 w-full rounded-xl border border-zinc-200/90 bg-white px-3 text-[13px] text-zinc-900 outline-none transition-colors hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+                className="h-10 w-full rounded-xl border border-neutral-200/90 bg-[#ffffff] px-3 text-[13px] tabular-nums text-neutral-900 outline-none transition-colors hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
               />
             </div>
 
             {/* 4. Ответственный */}
             <div>
-              <label className="mb-1.5 block text-[12px] font-medium text-zinc-600">
+              <label className="mb-1.5 block text-[12px] font-medium text-neutral-600">
                 <span>{t("crm.tasks.assigneeLabel")}</span>
               </label>
               <div className="relative inline-flex w-full items-center">
                 <Users
-                  className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-400"
+                  className="pointer-events-none absolute left-3 h-4 w-4 text-neutral-400"
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
                 <select
                   value={assigneeId}
                   onChange={(e) => setAssigneeId(e.target.value)}
-                  className="h-10 w-full cursor-pointer rounded-xl border border-zinc-200/90 bg-white pl-9 pr-3 text-[13px] text-zinc-900 outline-none transition-colors hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+                  className="h-10 w-full cursor-pointer rounded-xl border border-neutral-200/90 bg-[#ffffff] pl-9 pr-3 text-[13px] text-neutral-900 outline-none transition-colors hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
                 >
                   <option value="">{t("crm.tasks.noAssignee")}</option>
                   {teamMembers.map((m) => (
@@ -1463,18 +1585,18 @@ function TaskEditorModal({
             {error ? <p className="text-[12.5px] font-medium text-[#cf0234]">{error}</p> : null}
           </div>
 
-          <div className="flex items-center justify-end gap-2 border-t border-zinc-100 px-5 py-3.5">
+          <div className="flex items-center justify-end gap-2 border-t border-neutral-100 px-5 py-3.5">
             <button
               type="button"
               onClick={onClose}
-              className="h-9 cursor-pointer rounded-xl border border-zinc-200 bg-white px-3.5 text-[13px] font-medium text-zinc-700 hover:bg-zinc-50"
+              className="h-9 cursor-pointer rounded-xl border border-neutral-200 bg-[#ffffff] px-3.5 text-[13px] font-medium text-neutral-700 hover:bg-neutral-50"
             >
               <span>{t("common.cancel")}</span>
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-zinc-900 px-4 text-[13px] font-medium text-white hover:bg-zinc-800 disabled:opacity-60"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-neutral-900 px-4 text-[13px] font-medium text-[#ffffff] hover:bg-neutral-800 disabled:opacity-60"
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               <span>{isEdit ? t("crm.tasks.saveButton") : t("crm.tasks.createButton")}</span>

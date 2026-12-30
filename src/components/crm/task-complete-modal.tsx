@@ -10,6 +10,7 @@ import {
   type CrmTaskType,
   type CrmTeamMember,
 } from "@/lib/crm/phase3-types";
+import { getDefaultTaskTitleForType, resolveTaskTitle } from "@/lib/crm/task-helpers";
 import { useI18n } from "@/lib/i18n/locale-provider";
 
 type TaskCompleteModalProps = {
@@ -51,10 +52,6 @@ export function TaskCompleteModal({
     setError("");
 
     const nextAssignee = teamMembers.find((m) => m.userId === nextAssigneeId) ?? null;
-    if (scheduleNext && !nextTitle.trim()) {
-      setError(t("crm.tasks.errNextTitleRequired"));
-      return;
-    }
 
     setSaving(true);
     try {
@@ -70,7 +67,12 @@ export function TaskCompleteModal({
         }
         payload.nextTask = {
           type: nextType,
-          title: nextTitle.trim(),
+          title: resolveTaskTitle(
+            nextTitle,
+            nextType,
+            getDefaultTaskTitleForType(nextType, locale),
+            locale,
+          ),
           dueAt: new Date(dueMs).toISOString(),
           assigneeId: nextAssignee?.userId ?? null,
           assigneeName: nextAssignee?.name ?? null,
@@ -94,15 +96,15 @@ export function TaskCompleteModal({
   }
 
   return (
-    <div className="fixed inset-0 z-[95] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[95] flex items-center justify-center p-4 font-sans [&_h2]:font-sans [&_h3]:font-sans [&_h4]:font-sans">
       <button
         type="button"
         aria-label={t("common.close")}
-        className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
+        className="absolute inset-0 bg-neutral-950/35 backdrop-blur-[1px]"
         onClick={onClose}
       />
 
-      <div className="studio-ink relative w-full max-w-[480px] rounded-2xl border border-zinc-200 bg-white p-5 text-zinc-950 shadow-2xl">
+      <div className="studio-ink relative w-full max-w-[480px] rounded-2xl border border-neutral-200 bg-[#ffffff] p-5 text-neutral-950 shadow-2xl">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-emerald-600">
@@ -111,14 +113,14 @@ export function TaskCompleteModal({
                 {t("crm.tasks.completeHeader")}
               </span>
             </div>
-            <h3 className="mt-1 truncate text-[16px] font-semibold text-zinc-950">
+            <h3 className="mt-1 truncate font-sans text-[16px] font-semibold tracking-[-0.015em] text-neutral-950">
               <span>{task.title}</span>
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="grid h-7 w-7 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-100"
+            className="grid h-7 w-7 place-items-center rounded-lg text-neutral-500 hover:bg-neutral-100"
           >
             <X className="h-4 w-4" />
           </button>
@@ -126,7 +128,7 @@ export function TaskCompleteModal({
 
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-4">
           <div>
-            <label className="block text-[12px] font-medium text-zinc-600">
+            <label className="block text-[12px] font-medium text-neutral-600">
               <span>{t("crm.tasks.resultLabel")}</span>
             </label>
             <textarea
@@ -134,14 +136,14 @@ export function TaskCompleteModal({
               rows={2}
               onChange={(e) => setResultNote(e.target.value)}
               placeholder={t("crm.tasks.resultPlaceholder")}
-              className="mt-1 w-full resize-none rounded-xl border border-zinc-200 px-3 py-2 text-[13px] outline-none"
+              className="mt-1 w-full resize-none rounded-xl border border-neutral-200 bg-[#ffffff] px-3 py-2 text-[13px] text-neutral-950 outline-none placeholder:text-neutral-400"
               autoFocus
             />
           </div>
 
-          <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/60 p-3.5">
+          <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50/60 p-3.5">
             <label className="flex cursor-pointer items-center justify-between gap-2">
-              <span className="text-[13px] font-semibold text-zinc-900">
+              <span className="text-[13px] font-semibold text-neutral-900">
                 {t("crm.tasks.scheduleNextStep")}
               </span>
               <input
@@ -158,7 +160,7 @@ export function TaskCompleteModal({
                   <select
                     value={nextType}
                     onChange={(e) => setNextType(e.target.value as CrmTaskType)}
-                    className="h-9 rounded-lg border border-zinc-200 bg-white px-2 text-[12.5px] outline-none"
+                    className="h-9 rounded-lg border border-neutral-200 bg-[#ffffff] px-2 text-[12.5px] text-neutral-900 outline-none"
                   >
                     {CRM_TASK_TYPES.map((taskTypeItem) => (
                       <option key={taskTypeItem} value={taskTypeItem}>
@@ -169,8 +171,8 @@ export function TaskCompleteModal({
                   <input
                     value={nextTitle}
                     onChange={(e) => setNextTitle(e.target.value)}
-                    placeholder={t("crm.tasks.nextStepPlaceholder")}
-                    className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] outline-none"
+                    placeholder={getDefaultTaskTitleForType(nextType, locale)}
+                    className="h-9 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[13px] text-neutral-950 outline-none placeholder:text-neutral-500"
                   />
                 </div>
 
@@ -186,7 +188,7 @@ export function TaskCompleteModal({
                       key={preset}
                       type="button"
                       onClick={() => setNextDueLocal(toLocalDateTimeInput(presetDueDate(preset)))}
-                      className="rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 hover:border-zinc-300"
+                      className="rounded-full border border-neutral-200 bg-[#ffffff] px-2.5 py-1 text-[11.5px] font-medium text-neutral-700 hover:border-neutral-300"
                     >
                       <span>{label}</span>
                     </button>
@@ -198,13 +200,13 @@ export function TaskCompleteModal({
                     type="datetime-local"
                     value={nextDueLocal}
                     onChange={(e) => setNextDueLocal(e.target.value)}
-                    className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12.5px] outline-none"
+                    className="h-9 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[12.5px] tabular-nums text-neutral-900 outline-none"
                   />
                   {teamMembers.length > 1 ? (
                     <select
                       value={nextAssigneeId}
                       onChange={(e) => setNextAssigneeId(e.target.value)}
-                      className="h-9 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12.5px] outline-none"
+                      className="h-9 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[12.5px] text-neutral-900 outline-none"
                     >
                       <option value="">{t("crm.tasks.noAssignee")}</option>
                       {teamMembers.map((m) => (
@@ -225,14 +227,14 @@ export function TaskCompleteModal({
             <button
               type="button"
               onClick={onClose}
-              className="h-9 rounded-xl border border-zinc-200 bg-white px-3.5 text-[13px] font-medium text-zinc-700"
+              className="h-9 rounded-xl border border-neutral-200 bg-[#ffffff] px-3.5 text-[13px] font-medium text-neutral-700"
             >
               <span>{t("common.cancel")}</span>
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-strike px-4 text-[13px] font-medium text-[#ffffff] hover:bg-[#b5022d] disabled:opacity-60"
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               <span>{t("crm.tasks.completeButton")}</span>
