@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { normalizeStageHexColor } from "../crm/color";
-import { normalizeDefaultCurrency } from "../crm/normalize";
+import { computeStageStatsAndKpi, normalizeDefaultCurrency } from "../crm/normalize";
 import {
   applyProjectDealDeltaToKpi,
+  applySalesPaidDeltaToKpi,
   buildHandoffProjectData,
   canTransferDealBetweenPipelines,
   computeChecklistProgress,
@@ -13,10 +14,14 @@ import {
   computeProjectsBoardSummary,
   filterPipelinesByKind,
   formatMultiCurrencyAmounts,
+  getLocalIsoDate,
   getProjectPipelinePreset,
+  isFutureIsoDate,
   isProjectPipeline,
   normalizePaymentNote,
+  resolveMaxAllowedPaidDate,
   resolveWinHandoffFlow,
+  validatePaymentDate,
 } from "../crm/projects";
 import type { CrmDeal, CrmPipeline } from "../crm/types";
 
@@ -70,6 +75,7 @@ function makeDeal(overrides: Partial<CrmDeal> = {}): CrmDeal {
     ownerId: overrides.ownerId ?? "owner-1",
     ownerName: overrides.ownerName ?? "Sergey",
     customFields: overrides.customFields ?? { floor: 3 },
+    paymentSummary: overrides.paymentSummary ?? null,
     createdAt: "2026-12-10T10:00:00.000Z",
     updatedAt: "2026-12-20T12:00:00.000Z",
     contact: overrides.contact ?? null,
@@ -489,5 +495,130 @@ describe("crm projects domain helpers", () => {
       allowed: false,
       reason: "missing_pipeline",
     });
+  });
+
+  it("validates payment dates with timezone safety and rejects future paid_at", () => {
+    const sample = new Date(2026, 11, 30, 0, 30, 0);
+    assert.equal(getLocalIsoDate(sample), "2026-12-30");
+
+    assert.equal(isFutureIsoDate("2026-12-31", "2026-12-30"), true);
+    assert.equal(isFutureIsoDate("2026-12-30", "2026-12-30"), false);
+    assert.equal(isFutureIsoDate("2026-12-29", "2026-12-30"), false);
+    assert.equal(isFutureIsoDate(null, "2026-12-30"), false);
+
+    // Server UTC is 2026-12-30 22:00Z, client in UTC+4 is already on 2026-12-31
+    const serverNow = new Date("2026-12-30T22:00:00.000Z");
+    assert.equal(resolveMaxAllowedPaidDate("2026-12-31", serverNow), "2026-12-31");
+    assert.deepEqual(
+      validatePaymentDate({
+        status: "paid",
+        paidAt: "2026-12-31",
+        clientToday: "2026-12-31",
+        now: serverNow,
+      }),
+      { ok: true },
+    );
+
+    // Tampered clientToday far in future is clamped to +1 day from server UTC
+    assert.equal(resolveMaxAllowedPaidDate("2030-01-01", serverNow), "2026-12-31");
+    assert.deepEqual(
+      validatePaymentDate({
+        status: "paid",
+        paidAt: "2027-01-01",
+        clientToday: "2030-01-01",
+        now: serverNow,
+      }),
+      { ok: false, code: "PAID_DATE_IN_FUTURE", maxAllowedDate: "2026-12-31" },
+    );
+
+    // Missing clientToday uses UTC+14 upper bound
+    assert.equal(resolveMaxAllowedPaidDate(undefined, serverNow), "2026-12-31");
+    assert.deepEqual(
+      validatePaymentDate({
+        status: "paid",
+        paidAt: "2027-01-02",
+        now: serverNow,
+      }),
+      { ok: false, code: "PAID_DATE_IN_FUTURE", maxAllowedDate: "2026-12-31" },
+    );
+
+    // Future dates are always allowed for planned payments
+    assert.deepEqual(
+      validatePaymentDate({
+        status: "planned",
+        paidAt: "2027-06-01",
+        clientToday: "2026-12-30",
+        now: serverNow,
+      }),
+      { ok: true },
+    );
+  });
+
+  it("computes and updates sales paidByCurrency across active and won stages excluding lost", () => {
+    const stages = [
+      { id: "s-new", userId: "u1", pipelineId: "p1", name: "New", color: "#2563eb", stageType: "active" as const, position: 0, createdAt: "" },
+      { id: "s-work", userId: "u1", pipelineId: "p1", name: "Work", color: "#d97706", stageType: "active" as const, position: 1, createdAt: "" },
+      { id: "s-won", userId: "u1", pipelineId: "p1", name: "Won", color: "#059669", stageType: "won" as const, position: 2, createdAt: "" },
+      { id: "s-lost", userId: "u1", pipelineId: "p1", name: "Lost", color: "#71717a", stageType: "lost" as const, position: 3, createdAt: "" },
+    ];
+    const paidByDealId = new Map<string, number>([
+      ["d1", 1200],
+      ["d2", 800],
+      ["d3", 1500],
+      ["d4", 9999], // lost -> excluded
+    ]);
+
+    const { kpi } = computeStageStatsAndKpi(
+      [
+        { id: "d1", stage_id: "s-new", amount: 3000, currency: "EUR" },
+        { id: "d2", stage_id: "s-work", amount: 2000, currency: "USD" },
+        { id: "d3", stage_id: "s-won", amount: 1500, currency: "EUR" },
+        { id: "d4", stage_id: "s-lost", amount: 9999, currency: "USD" },
+      ],
+      stages,
+      paidByDealId,
+    );
+
+    assert.equal(kpi.paidAmount, 3500);
+    assert.deepEqual(kpi.paidByCurrency, { EUR: 2700, USD: 800 });
+
+    const lostStageIds = new Set(["s-lost"]);
+    const d1Before = makeDeal({
+      id: "d1",
+      stageId: "s-new",
+      currency: "EUR",
+      paymentSummary: computePaymentSummary(3000, [{ amount: 1200, status: "paid" }], "2026-12-30"),
+    });
+    const d1AfterPay = makeDeal({
+      id: "d1",
+      stageId: "s-new",
+      currency: "EUR",
+      paymentSummary: computePaymentSummary(3000, [{ amount: 1700, status: "paid" }], "2026-12-30"),
+    });
+    const afterAdd = applySalesPaidDeltaToKpi(kpi, d1Before, d1AfterPay, lostStageIds, "USD");
+    assert.deepEqual(afterAdd.paidByCurrency, { EUR: 3200, USD: 800 });
+    assert.equal(afterAdd.paidAmount, 4000);
+
+    // Move paid deal to lost -> subtracts from paidByCurrency
+    const d1Lost = makeDeal({
+      ...d1AfterPay,
+      stageId: "s-lost",
+    });
+    const afterLost = applySalesPaidDeltaToKpi(afterAdd, d1AfterPay, d1Lost, lostStageIds, "USD");
+    assert.deepEqual(afterLost.paidByCurrency, { EUR: 1500, USD: 800 });
+    assert.equal(afterLost.paidAmount, 2300);
+
+    // Switch currency EUR -> USD on an active paid deal
+    const d1Usd = makeDeal({
+      ...d1AfterPay,
+      currency: "USD",
+    });
+    const afterCurrencySwitch = applySalesPaidDeltaToKpi(afterAdd, d1AfterPay, d1Usd, lostStageIds, "USD");
+    assert.deepEqual(afterCurrencySwitch.paidByCurrency, { EUR: 1500, USD: 2500 });
+    assert.equal(afterCurrencySwitch.paidAmount, 4000);
+
+    // Delete paid deal
+    const afterDelete = applySalesPaidDeltaToKpi(afterAdd, d1AfterPay, null, lostStageIds, "USD");
+    assert.deepEqual(afterDelete.paidByCurrency, { EUR: 1500, USD: 800 });
   });
 });

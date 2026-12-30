@@ -3,12 +3,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   isCrmUuid,
   normalizeAmount,
+  normalizeCurrency,
   normalizeDefaultCurrency,
   normalizeEmail,
   normalizeHandle,
   normalizePhone,
   normalizeTags,
 } from "@/lib/crm/normalize";
+import { applyCurrencyAmountDelta } from "@/lib/crm/projects";
 import type {
   CrmDuplicateGroup,
   CrmFieldDefinition,
@@ -32,7 +34,7 @@ import {
 import type { CrmScope } from "@/lib/team-permissions";
 import { matchesTaskSearch } from "@/lib/crm/task-helpers";
 import { recordDealActivityCore } from "@/lib/crm/timeline";
-import type { CrmContact, CrmContactWithStats } from "@/lib/crm/types";
+import type { CrmContactWithStats } from "@/lib/crm/types";
 
 export const DEFAULT_TASKS_LIMIT = 60;
 export const MAX_TASKS_LIMIT = 150;
@@ -1036,24 +1038,27 @@ export async function findContactDuplicatesCore(
 
   const dealsRes = await supabase
     .from("crm_deals")
-    .select("contact_id, amount")
+    .select("contact_id, amount, currency")
     .eq("user_id", userId)
     .not("contact_id", "is", null)
     .limit(5000);
 
-  const statsMap = new Map<string, { count: number; total: number }>();
+  const statsMap = new Map<string, { count: number; total: number; byCurrency: Record<string, number> }>();
   for (const row of (dealsRes.data ?? []) as Array<Record<string, unknown>>) {
     const cid = str(row.contact_id);
     if (!cid) continue;
-    const prev = statsMap.get(cid) ?? { count: 0, total: 0 };
+    const prev = statsMap.get(cid) ?? { count: 0, total: 0, byCurrency: {} };
+    const amount = normalizeAmount(row.amount);
+    const currency = normalizeCurrency(row.currency, "USD");
     prev.count += 1;
-    prev.total = Math.round((prev.total + normalizeAmount(row.amount)) * 100) / 100;
+    prev.total = Math.round((prev.total + amount) * 100) / 100;
+    prev.byCurrency = applyCurrencyAmountDelta(prev.byCurrency, currency, amount);
     statsMap.set(cid, prev);
   }
 
   const enriched: CrmContactWithStats[] = rawContacts.map((row) => {
     const id = str(row.id);
-    const stat = statsMap.get(id) ?? { count: 0, total: 0 };
+    const stat = statsMap.get(id) ?? { count: 0, total: 0, byCurrency: {} };
     return {
       id,
       userId: str(row.user_id),
@@ -1072,6 +1077,7 @@ export async function findContactDuplicatesCore(
       updatedAt: str(row.updated_at) || str(row.created_at),
       dealsCount: stat.count,
       totalAmount: stat.total,
+      totalByCurrency: stat.byCurrency,
     };
   });
 
@@ -1232,18 +1238,22 @@ export async function mergeContactsCore(
 
   const dealStatsRes = await supabase
     .from("crm_deals")
-    .select("amount")
+    .select("amount, currency")
     .eq("user_id", userId)
     .eq("contact_id", input.primaryContactId);
 
   const dealAmounts = (dealStatsRes.data ?? []) as Array<Record<string, unknown>>;
-  const totalAmount = dealAmounts.reduce(
-    (sum, item) => Math.round((sum + normalizeAmount(item.amount)) * 100) / 100,
-    0,
-  );
+  let totalAmount = 0;
+  let totalByCurrency: Record<string, number> = {};
+  for (const item of dealAmounts) {
+    const amount = normalizeAmount(item.amount);
+    const currency = normalizeCurrency(item.currency, "USD");
+    totalAmount = Math.round((totalAmount + amount) * 100) / 100;
+    totalByCurrency = applyCurrencyAmountDelta(totalByCurrency, currency, amount);
+  }
 
   const pRow = updatePrimary.data as Record<string, unknown>;
-  const primaryContact: CrmContact & { dealsCount: number; totalAmount: number } = {
+  const primaryContact: CrmContactWithStats = {
     id: str(pRow.id),
     userId: str(pRow.user_id),
     name: str(pRow.name),
@@ -1261,6 +1271,7 @@ export async function mergeContactsCore(
     updatedAt: str(pRow.updated_at) || str(pRow.created_at),
     dealsCount: dealAmounts.length,
     totalAmount,
+    totalByCurrency,
   };
 
   return {

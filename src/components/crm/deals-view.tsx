@@ -35,6 +35,7 @@ import { markCrmLeadsSeen } from "@/lib/crm/seen";
 import {
   applyCurrencyAmountDelta,
   applyProjectDealDeltaToKpi,
+  applySalesPaidDeltaToKpi,
   filterPipelinesByKind,
   formatMultiCurrencyAmounts,
   resolveWinHandoffFlow,
@@ -126,6 +127,8 @@ const EMPTY_KPI: CrmDealsKpi = {
   wonCount: 0,
   wonAmount: 0,
   lostCount: 0,
+  paidAmount: 0,
+  paidByCurrency: {},
 };
 
 const EMPTY_PROJECTS_KPI: CrmProjectsKpi = {
@@ -553,6 +556,16 @@ export function DealsView({
     [activePipeline],
   );
 
+  const lostStageIdSet = useMemo(
+    () =>
+      new Set(
+        (activePipeline?.stages ?? [])
+          .filter((s) => s.stageType === "lost")
+          .map((s) => s.id),
+      ),
+    [activePipeline],
+  );
+
   const displayDeals = useMemo(
     () => sortDeals(deals, sort, { stagePositionById, locale }),
     [deals, sort, stagePositionById, locale],
@@ -581,6 +594,8 @@ export function DealsView({
         const nextCurrency = nextDeal.currency || defaultCurrency;
         const amountDelta = nextAmount - prevAmount;
         const currencyChanged = prevCurrency !== nextCurrency;
+        const paidChanged =
+          (prevDeal.paymentSummary?.paidTotal ?? 0) !== (nextDeal.paymentSummary?.paidTotal ?? 0);
         if (amountDelta !== 0 || currencyChanged) {
           setStageStats((curr) => {
             const stat = curr[prevDeal.stageId];
@@ -600,40 +615,59 @@ export function DealsView({
               },
             };
           });
+        }
+        if (amountDelta !== 0 || currencyChanged || (!isProjectsMode && paidChanged)) {
           const stageType = activePipeline?.stages.find((s) => s.id === prevDeal.stageId)?.stageType;
-          if (stageType === "active") {
-            setKpi((curr) => {
-              let nextMap = applyCurrencyAmountDelta(
-                curr.activeAmountsByCurrency,
-                prevCurrency,
-                -prevAmount,
-              );
-              nextMap = applyCurrencyAmountDelta(nextMap, nextCurrency, nextAmount);
-              return {
-                ...curr,
-                totalActiveAmount: Math.max(0, Math.round((curr.totalActiveAmount + amountDelta) * 100) / 100),
-                activeAmountsByCurrency: nextMap,
-              };
-            });
-          } else if (stageType === "won") {
-            setKpi((curr) => {
-              let nextMap = applyCurrencyAmountDelta(
-                curr.wonAmountsByCurrency,
-                prevCurrency,
-                -prevAmount,
-              );
-              nextMap = applyCurrencyAmountDelta(nextMap, nextCurrency, nextAmount);
-              return {
-                ...curr,
-                wonAmount: Math.max(0, Math.round((curr.wonAmount + amountDelta) * 100) / 100),
-                wonAmountsByCurrency: nextMap,
-              };
-            });
-          }
+          setKpi((curr) => {
+            let next = curr;
+            if (amountDelta !== 0 || currencyChanged) {
+              if (stageType === "active") {
+                let nextMap = applyCurrencyAmountDelta(
+                  curr.activeAmountsByCurrency,
+                  prevCurrency,
+                  -prevAmount,
+                );
+                nextMap = applyCurrencyAmountDelta(nextMap, nextCurrency, nextAmount);
+                next = {
+                  ...curr,
+                  totalActiveAmount: Math.max(
+                    0,
+                    Math.round((curr.totalActiveAmount + amountDelta) * 100) / 100,
+                  ),
+                  activeAmountsByCurrency: nextMap,
+                };
+              } else if (stageType === "won") {
+                let nextMap = applyCurrencyAmountDelta(
+                  curr.wonAmountsByCurrency,
+                  prevCurrency,
+                  -prevAmount,
+                );
+                nextMap = applyCurrencyAmountDelta(nextMap, nextCurrency, nextAmount);
+                next = {
+                  ...curr,
+                  wonAmount: Math.max(0, Math.round((curr.wonAmount + amountDelta) * 100) / 100),
+                  wonAmountsByCurrency: nextMap,
+                };
+              }
+            }
+            if (!isProjectsMode) {
+              next = applySalesPaidDeltaToKpi(next, prevDeal, nextDeal, lostStageIdSet, defaultCurrency);
+            }
+            return next;
+          });
         }
       }
     },
-    [activePipeline, activeStageIdSet, deals, defaultCurrency, isProjectsMode, nowMs, openDealOverride],
+    [
+      activePipeline,
+      activeStageIdSet,
+      deals,
+      defaultCurrency,
+      isProjectsMode,
+      lostStageIdSet,
+      nowMs,
+      openDealOverride,
+    ],
   );
 
   const saveDeal = useCallback(
@@ -688,6 +722,7 @@ export function DealsView({
             });
           }
           const stageType = activePipeline?.stages.find((s) => s.id === prevDeal.stageId)?.stageType;
+          let nextKpi = previousKpi;
           if (stageType === "active") {
             let nextMap = applyCurrencyAmountDelta(
               previousKpi.activeAmountsByCurrency,
@@ -695,11 +730,11 @@ export function DealsView({
               -prevDeal.amount,
             );
             nextMap = applyCurrencyAmountDelta(nextMap, nextCurrency, nextDeal.amount);
-            setKpi({
+            nextKpi = {
               ...previousKpi,
               totalActiveAmount: Math.max(0, Math.round((previousKpi.totalActiveAmount + amountDelta) * 100) / 100),
               activeAmountsByCurrency: nextMap,
-            });
+            };
           } else if (stageType === "won") {
             let nextMap = applyCurrencyAmountDelta(
               previousKpi.wonAmountsByCurrency,
@@ -707,12 +742,35 @@ export function DealsView({
               -prevDeal.amount,
             );
             nextMap = applyCurrencyAmountDelta(nextMap, nextCurrency, nextDeal.amount);
-            setKpi({
+            nextKpi = {
               ...previousKpi,
               wonAmount: Math.max(0, Math.round((previousKpi.wonAmount + amountDelta) * 100) / 100),
               wonAmountsByCurrency: nextMap,
-            });
+            };
           }
+          if (!isProjectsMode) {
+            nextKpi = applySalesPaidDeltaToKpi(
+              nextKpi,
+              prevDeal,
+              nextDeal,
+              lostStageIdSet,
+              defaultCurrency,
+            );
+          }
+          setKpi(nextKpi);
+        } else if (
+          !isProjectsMode &&
+          (prevDeal.paymentSummary?.paidTotal ?? 0) !== (nextDeal.paymentSummary?.paidTotal ?? 0)
+        ) {
+          setKpi(
+            applySalesPaidDeltaToKpi(
+              previousKpi,
+              prevDeal,
+              nextDeal,
+              lostStageIdSet,
+              defaultCurrency,
+            ),
+          );
         }
       }
 
@@ -759,7 +817,7 @@ export function DealsView({
               });
             }
             const stageType = activePipeline?.stages.find((s) => s.id === prevDeal.stageId)?.stageType;
-            const nextKpi = { ...previousKpi };
+            let nextKpi = { ...previousKpi };
             if (stageType === "won") {
               nextKpi.wonCount = Math.max(0, nextKpi.wonCount - 1);
               nextKpi.wonAmount = Math.max(0, Math.round((nextKpi.wonAmount - prevDeal.amount) * 100) / 100);
@@ -780,6 +838,15 @@ export function DealsView({
                 nextKpi.activeAmountsByCurrency,
                 prevCurrency,
                 -prevDeal.amount,
+              );
+            }
+            if (!isProjectsMode) {
+              nextKpi = applySalesPaidDeltaToKpi(
+                nextKpi,
+                prevDeal,
+                null,
+                lostStageIdSet,
+                defaultCurrency,
               );
             }
             setKpi(nextKpi);
@@ -816,6 +883,7 @@ export function DealsView({
       defaultCurrency,
       isProjectsMode,
       kpi,
+      lostStageIdSet,
       nowMs,
       onProjectsMutated,
       openDealOverride,
@@ -914,7 +982,7 @@ export function DealsView({
       if (sourceStage && sourceStage.stageType !== targetStage.stageType) {
         const dealCurrency = deal.currency || defaultCurrency;
         setKpi((curr) => {
-          const next = { ...curr };
+          let next = { ...curr };
           if (sourceStage.stageType === "active") {
             next.totalActiveCount = Math.max(0, next.totalActiveCount - 1);
             next.totalActiveAmount = Math.max(0, next.totalActiveAmount - deal.amount);
@@ -952,6 +1020,15 @@ export function DealsView({
             );
           } else if (targetStage.stageType === "lost") {
             next.lostCount += 1;
+          }
+          if (!isProjectsMode) {
+            next = applySalesPaidDeltaToKpi(
+              next,
+              deal,
+              updatedDeal,
+              lostStageIdSet,
+              defaultCurrency,
+            );
           }
           return next;
         });
@@ -1028,6 +1105,7 @@ export function DealsView({
       defaultCurrency,
       isProjectsMode,
       kpi,
+      lostStageIdSet,
       nowMs,
       onOpenRelatedDeal,
       onProjectsMutated,
@@ -1149,7 +1227,7 @@ export function DealsView({
       });
 
       setKpi((curr) => {
-        const next = { ...curr };
+        let next = { ...curr };
         const targetCurrency = target.currency || defaultCurrency;
         if (targetStage?.stageType === "won") {
           next.wonCount = Math.max(0, next.wonCount - 1);
@@ -1180,6 +1258,15 @@ export function DealsView({
           } else {
             next.inProgressCount = Math.max(0, next.inProgressCount - 1);
           }
+        }
+        if (!isProjectsMode) {
+          next = applySalesPaidDeltaToKpi(
+            next,
+            target,
+            null,
+            lostStageIdSet,
+            defaultCurrency,
+          );
         }
         return next;
       });
@@ -1456,7 +1543,7 @@ export function DealsView({
           />
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-4 rounded-2xl bg-[#ffffff] px-5 py-3.5 ring-1 ring-neutral-200/70 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 rounded-2xl bg-[#ffffff] px-5 py-3.5 ring-1 ring-neutral-200/70 lg:grid-cols-5">
           <KpiCell
             label={t("crm.kpi.totalInPipeline")}
             value={String(kpi.totalActiveCount)}
@@ -1490,6 +1577,18 @@ export function DealsView({
               setStageFilterIds([]);
               setPage(1);
             }}
+          />
+          <KpiCell
+            label={t("crm.kpi.paid")}
+            value={formatMultiCurrencyAmounts(
+              kpi.paidByCurrency,
+              kpi.paidAmount ?? 0,
+              defaultCurrency,
+            )}
+            accent={
+              (kpi.paidAmount ?? 0) > 0 ||
+              Object.values(kpi.paidByCurrency ?? {}).some((v) => v > 0)
+            }
           />
         </div>
       )}

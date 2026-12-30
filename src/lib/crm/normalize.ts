@@ -292,13 +292,25 @@ function addCurrencyAmount(
 }
 
 export function computeStageStatsAndKpi(
-  rows: ReadonlyArray<{ stage_id: string; amount: number | string | null; currency?: string | null }>,
+  rows: ReadonlyArray<{
+    id?: string;
+    stage_id: string;
+    amount: number | string | null;
+    currency?: string | null;
+    paid_amount?: number | string | null;
+  }>,
   stages: readonly CrmStage[],
+  paidByDealId?: ReadonlyMap<string, number>,
 ): { stageStats: Record<string, CrmStageStats>; kpi: CrmDealsKpi } {
   const stageStats: Record<string, CrmStageStats> = {};
+  const stageTypeById = new Map<string, CrmStageType>();
   for (const stage of stages) {
     stageStats[stage.id] = { count: 0, totalAmount: 0, amountsByCurrency: {} };
+    stageTypeById.set(stage.id, stage.stageType);
   }
+
+  let paidAmount = 0;
+  const paidByCurrency: Record<string, number> = {};
 
   for (const row of rows) {
     const bucket = stageStats[row.stage_id];
@@ -313,6 +325,21 @@ export function computeStageStatsAndKpi(
       const amountsByCurrency: Record<string, number> = {};
       addCurrencyAmount(amountsByCurrency, currency, amount);
       stageStats[row.stage_id] = { count: 1, totalAmount: amount, amountsByCurrency };
+    }
+
+    const stageType = stageTypeById.get(row.stage_id) ?? "active";
+    if (stageType !== "lost") {
+      const rawPaid =
+        row.id && paidByDealId?.has(row.id)
+          ? paidByDealId.get(row.id)!
+          : row.paid_amount != null
+            ? normalizeAmount(row.paid_amount)
+            : 0;
+      if (Number.isFinite(rawPaid) && rawPaid > 0) {
+        const safePaid = Math.round(rawPaid * 100) / 100;
+        paidAmount = Math.round((paidAmount + safePaid) * 100) / 100;
+        addCurrencyAmount(paidByCurrency, currency, safePaid);
+      }
     }
   }
 
@@ -373,6 +400,8 @@ export function computeStageStatsAndKpi(
       lostCount,
       activeAmountsByCurrency,
       wonAmountsByCurrency,
+      paidAmount,
+      paidByCurrency,
     },
   };
 }

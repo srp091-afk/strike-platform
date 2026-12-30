@@ -3,6 +3,7 @@ import {
   CRM_CURRENCIES,
   type CrmChecklistProgress,
   type CrmDeal,
+  type CrmDealsKpi,
   type CrmHandoffMode,
   type CrmPaymentStatus,
   type CrmPaymentSummary,
@@ -187,6 +188,83 @@ export function todayIsoDate(now: Date = new Date()): string {
   const month = String(now.getUTCMonth() + 1).padStart(2, "0");
   const day = String(now.getUTCDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+export function getLocalIsoDate(now: Date = new Date()): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function isFutureIsoDate(
+  isoDate: string | null | undefined,
+  todayIso: string,
+): boolean {
+  const normalizedDate = normalizeIsoDateOnly(isoDate);
+  const normalizedToday = normalizeIsoDateOnly(todayIso);
+  if (!normalizedDate || !normalizedToday) return false;
+  return normalizedDate > normalizedToday;
+}
+
+export function resolveMaxAllowedPaidDate(
+  clientToday?: string | null,
+  now: Date = new Date(),
+): string {
+  const normalizedClient = normalizeIsoDateOnly(clientToday);
+  if (normalizedClient) {
+    const minUtc = todayIsoDate(new Date(now.getTime() - 86_400_000));
+    const maxUtc = todayIsoDate(new Date(now.getTime() + 86_400_000));
+    if (normalizedClient < minUtc) return minUtc;
+    if (normalizedClient > maxUtc) return maxUtc;
+    return normalizedClient;
+  }
+  return todayIsoDate(new Date(now.getTime() + 14 * 3_600_000));
+}
+
+export function validatePaymentDate(input: {
+  status: CrmPaymentStatus;
+  paidAt: string | null | undefined;
+  clientToday?: string | null;
+  now?: Date;
+}): { ok: true } | { ok: false; code: "PAID_DATE_IN_FUTURE"; maxAllowedDate: string } {
+  if (input.status !== "paid") return { ok: true };
+  const maxAllowedDate = resolveMaxAllowedPaidDate(input.clientToday, input.now);
+  if (isFutureIsoDate(input.paidAt, maxAllowedDate)) {
+    return { ok: false, code: "PAID_DATE_IN_FUTURE", maxAllowedDate };
+  }
+  return { ok: true };
+}
+
+export function applySalesPaidDeltaToKpi(
+  kpi: CrmDealsKpi,
+  prevDeal: CrmDeal | null,
+  nextDeal: CrmDeal | null,
+  lostStageIds: ReadonlySet<string>,
+  defaultCurrency = "USD",
+): CrmDealsKpi {
+  const prevPaid =
+    !prevDeal || lostStageIds.has(prevDeal.stageId)
+      ? 0
+      : Math.max(0, Number.isFinite(prevDeal.paymentSummary?.paidTotal) ? prevDeal.paymentSummary!.paidTotal : 0);
+  const nextPaid =
+    !nextDeal || lostStageIds.has(nextDeal.stageId)
+      ? 0
+      : Math.max(0, Number.isFinite(nextDeal.paymentSummary?.paidTotal) ? nextDeal.paymentSummary!.paidTotal : 0);
+  const prevCurrency = normalizeCurrency(prevDeal?.currency, defaultCurrency);
+  const nextCurrency = normalizeCurrency(nextDeal?.currency, defaultCurrency);
+
+  if (prevPaid === 0 && nextPaid === 0) return kpi;
+
+  let paidByCurrency = applyCurrencyAmountDelta(kpi.paidByCurrency, prevCurrency, -prevPaid);
+  paidByCurrency = applyCurrencyAmountDelta(paidByCurrency, nextCurrency, nextPaid);
+  const paidAmount = Math.max(0, roundMoney2((kpi.paidAmount ?? 0) + (nextPaid - prevPaid)));
+
+  return {
+    ...kpi,
+    paidAmount,
+    paidByCurrency,
+  };
 }
 
 export function normalizeIsoDateOnly(raw: unknown): string | null {

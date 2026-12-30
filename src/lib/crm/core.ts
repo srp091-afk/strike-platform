@@ -40,6 +40,7 @@ import {
   type IncomingPipelineStageInput,
 } from "@/lib/crm/pipeline-templates";
 import {
+  applyCurrencyAmountDelta,
   canTransferDealBetweenPipelines,
   filterPipelinesByKind,
   normalizeDefaultChecklist,
@@ -2394,6 +2395,8 @@ export async function listDealsCore(
         wonCount: 0,
         wonAmount: 0,
         lostCount: 0,
+        paidAmount: 0,
+        paidByCurrency: {},
       },
       counts: { open: 0, won: 0, lost: 0 },
       hasMore: false,
@@ -2417,7 +2420,7 @@ export async function listDealsCore(
   const buildStatsQuery = (applyAgentFilter: boolean) => {
     let qBuilder = supabase
       .from("crm_deals")
-      .select("stage_id, amount, currency, next_task_at, tags, contact_id")
+      .select("id, stage_id, amount, currency, next_task_at, tags, contact_id")
       .eq("user_id", userId)
       .eq("pipeline_id", pipeline.id);
 
@@ -2456,6 +2459,8 @@ export async function listDealsCore(
           wonCount: 0,
           wonAmount: 0,
           lostCount: 0,
+          paidAmount: 0,
+          paidByCurrency: {},
         },
         counts: { open: 0, won: 0, lost: 0 },
         hasMore: false,
@@ -2469,6 +2474,7 @@ export async function listDealsCore(
   if (statsRes.error) throwDbError(statsRes.error.message);
 
   const rawStatsRows = (statsRes.data ?? []) as unknown as Array<{
+    id?: string;
     stage_id: string;
     amount: number | string | null;
     currency?: string | null;
@@ -2492,7 +2498,40 @@ export async function listDealsCore(
   }
   const availableTags = [...tagSet].sort((a, b) => a.localeCompare(b, "ru")).slice(0, 50);
 
-  const baseAgg = computeStageStatsAndKpi(allStatsRows, pipeline.stages);
+  const paidByDealId = new Map<string, number>();
+  if (pipeline.kind !== "projects" && allStatsRows.length > 0) {
+    const lostStageIdSet = new Set(
+      pipeline.stages.filter((stage) => stage.stageType === "lost").map((stage) => stage.id),
+    );
+    const nonLostDealIds = allStatsRows
+      .filter((row) => !lostStageIdSet.has(row.stage_id) && typeof row.id === "string" && isCrmUuid(row.id))
+      .map((row) => row.id as string);
+
+    const chunkSize = 500;
+    for (let i = 0; i < nonLostDealIds.length; i += chunkSize) {
+      const batch = nonLostDealIds.slice(i, i + chunkSize);
+      const payRes = await supabase
+        .from("crm_deal_payments")
+        .select("deal_id, amount")
+        .eq("user_id", userId)
+        .eq("status", "paid")
+        .in("deal_id", batch);
+      if (payRes.error) {
+        if (isMissingProjectsTableError(payRes.error.message)) break;
+        break;
+      }
+      for (const pRow of (payRes.data ?? []) as Array<Record<string, unknown>>) {
+        const did = str(pRow.deal_id);
+        if (!did) continue;
+        paidByDealId.set(
+          did,
+          Math.round(((paidByDealId.get(did) ?? 0) + normalizeAmount(pRow.amount)) * 100) / 100,
+        );
+      }
+    }
+  }
+
+  const baseAgg = computeStageStatsAndKpi(allStatsRows, pipeline.stages, paidByDealId);
   const counts = {
     open: baseAgg.kpi.totalActiveCount,
     won: baseAgg.kpi.wonCount,
@@ -2511,13 +2550,16 @@ export async function listDealsCore(
       : allStatsRows;
 
   if (taskStatus === "overdue" || taskStatus === "no_task" || taskStatus === "scheduled") {
-    const taskAgg = computeStageStatsAndKpi(filteredStatsRows, pipeline.stages);
+    const taskAgg = computeStageStatsAndKpi(filteredStatsRows, pipeline.stages, paidByDealId);
     stageStats = taskAgg.stageStats;
     kpi = {
       ...taskAgg.kpi,
       wonCount: baseAgg.kpi.wonCount,
       wonAmount: baseAgg.kpi.wonAmount,
+      wonAmountsByCurrency: baseAgg.kpi.wonAmountsByCurrency,
       lostCount: baseAgg.kpi.lostCount,
+      paidAmount: baseAgg.kpi.paidAmount,
+      paidByCurrency: baseAgg.kpi.paidByCurrency,
     };
   }
 
@@ -3660,28 +3702,32 @@ export async function listContactsCore(
   const contactIds = contacts.map((c) => c.id);
   const dealsRes = await supabase
     .from("crm_deals")
-    .select("contact_id, amount")
+    .select("contact_id, amount, currency")
     .eq("user_id", userId)
     .in("contact_id", contactIds);
 
   if (dealsRes.error) throwDbError(dealsRes.error.message);
 
-  const statsMap = new Map<string, { count: number; total: number }>();
+  const statsMap = new Map<string, { count: number; total: number; byCurrency: Record<string, number> }>();
   for (const row of (dealsRes.data ?? []) as Array<Record<string, unknown>>) {
     const cid = str(row.contact_id);
     if (!cid) continue;
-    const prev = statsMap.get(cid) ?? { count: 0, total: 0 };
+    const prev = statsMap.get(cid) ?? { count: 0, total: 0, byCurrency: {} };
+    const amount = normalizeAmount(row.amount);
+    const currency = normalizeCurrency(row.currency, "USD");
     prev.count += 1;
-    prev.total = Math.round((prev.total + normalizeAmount(row.amount)) * 100) / 100;
+    prev.total = Math.round((prev.total + amount) * 100) / 100;
+    prev.byCurrency = applyCurrencyAmountDelta(prev.byCurrency, currency, amount);
     statsMap.set(cid, prev);
   }
 
   const enriched: CrmContactWithStats[] = contacts.map((contact) => {
-    const stat = statsMap.get(contact.id) ?? { count: 0, total: 0 };
+    const stat = statsMap.get(contact.id) ?? { count: 0, total: 0, byCurrency: {} };
     return {
       ...contact,
       dealsCount: stat.count,
       totalAmount: stat.total,
+      totalByCurrency: stat.byCurrency,
     };
   });
 
@@ -3694,6 +3740,8 @@ export type CrmContactDetailResult = {
   tasks: CrmTask[];
   ltvWon: number;
   ltvTotal: number;
+  ltvWonByCurrency: Record<string, number>;
+  ltvTotalByCurrency: Record<string, number>;
 };
 
 export async function getContactByIdCore(
@@ -3755,13 +3803,18 @@ export async function getContactByIdCore(
 
   let ltvWon = 0;
   let ltvTotal = 0;
+  let ltvWonByCurrency: Record<string, number> = {};
+  let ltvTotalByCurrency: Record<string, number> = {};
   const deals = ((dealsRes.data ?? []) as Array<Record<string, unknown>>).map((row) => {
     const deal = mapDealRow(row);
     const st = stageInfo.get(deal.stageId);
     const stageType = st?.stageType ?? "active";
+    const currency = normalizeCurrency(deal.currency, "USD");
     ltvTotal = Math.round((ltvTotal + deal.amount) * 100) / 100;
+    ltvTotalByCurrency = applyCurrencyAmountDelta(ltvTotalByCurrency, currency, deal.amount);
     if (stageType === "won") {
       ltvWon = Math.round((ltvWon + deal.amount) * 100) / 100;
+      ltvWonByCurrency = applyCurrencyAmountDelta(ltvWonByCurrency, currency, deal.amount);
     }
     return {
       ...deal,
@@ -3777,6 +3830,8 @@ export async function getContactByIdCore(
     tasks: tasksPage.tasks,
     ltvWon,
     ltvTotal,
+    ltvWonByCurrency,
+    ltvTotalByCurrency,
   };
 }
 

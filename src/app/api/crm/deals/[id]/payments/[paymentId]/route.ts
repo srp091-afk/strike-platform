@@ -57,6 +57,7 @@ export async function PATCH(
           : typeof body?.note === "string"
             ? body.note
             : undefined,
+      clientToday: typeof body?.clientToday === "string" ? body.clientToday : undefined,
     });
     if (!result) {
       return Response.json({ error: "Платёж не найден." }, { status: 404 });

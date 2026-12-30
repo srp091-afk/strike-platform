@@ -398,6 +398,8 @@ export const en = {
       paymentNotePlaceholder: "Note: payment method, balance details…",
       paymentEditAria: "Edit payment",
       cardPaidAmountShort: "Paid {amount}",
+      paidFutureDateHint: "A future date can only be set for a planned payment",
+      paidFutureDateError: "Paid payments cannot have a future date",
       errHandoff: "Failed to send deal to delivery.",
     },
     actions: {
@@ -451,6 +453,7 @@ export const en = {
       new: "New",
       inProgress: "In progress",
       won: "Won",
+      paid: "Paid",
     },
     filters: {
       searchDealsPlaceholder: "Search deal, contact, phone, address…",
@@ -907,6 +910,8 @@ export const en = {
       totalDeals: "Deals created",
       openSub: "Open: {count}",
       wonDeals: "Won",
+      paidAllStages: "Paid (all stages)",
+      paidAllStagesSub: "Deposits and payments across active and won deals",
       conversion: "Conversion",
       wonVsClosedSub: "Of closed: {rate}%",
       revenue: "Revenue",

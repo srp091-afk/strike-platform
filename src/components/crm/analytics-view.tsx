@@ -3,9 +3,10 @@
 import { ArrowLeft, Loader2, PhoneCall } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { crmFetch, formatMoney, sourceAppearance } from "@/components/crm/crm-api";
+import { crmFetch, sourceAppearance } from "@/components/crm/crm-api";
 import type { CrmTeamMember } from "@/lib/crm/phase3-types";
 import type { CrmAnalyticsPeriod, CrmAnalyticsResponse } from "@/lib/crm/phase5-types";
+import { formatMultiCurrencyAmounts } from "@/lib/crm/projects";
 import type { CrmPipeline } from "@/lib/crm/types";
 import { localizeDefaultCrmLabel } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/locale-provider";
@@ -15,11 +16,13 @@ const PERIOD_IDS: CrmAnalyticsPeriod[] = ["7d", "30d", "90d", "all"];
 export function AnalyticsView({
   pipelines,
   initialPipelineId,
+  defaultCurrency = "USD",
   teamMembers,
   onBackToDeals,
 }: {
   pipelines: CrmPipeline[];
   initialPipelineId: string;
+  defaultCurrency?: string;
   teamMembers: CrmTeamMember[];
   onBackToDeals: () => void;
 }) {
@@ -150,8 +153,8 @@ export function AnalyticsView({
 
       {data ? (
         <>
-          {/* Верхний ряд KPI (5 карточек) */}
-          <div className="grid grid-cols-2 gap-4 rounded-2xl border border-neutral-200/80 bg-[#ffffff] px-5 py-4 lg:grid-cols-5">
+          {/* Верхний ряд KPI (6 карточек) */}
+          <div className="grid grid-cols-2 gap-4 rounded-2xl border border-neutral-200/80 bg-[#ffffff] px-5 py-4 font-sans lg:grid-cols-6">
             <KpiMetric
               label={t("crm.analytics.totalDeals")}
               value={String(data.summary.totalDeals)}
@@ -160,8 +163,25 @@ export function AnalyticsView({
             <KpiMetric
               label={t("crm.analytics.wonDeals")}
               value={String(data.summary.wonDeals)}
-              sub={formatMoney(data.summary.wonAmount)}
+              sub={formatMultiCurrencyAmounts(
+                data.summary.wonByCurrency,
+                data.summary.wonAmount,
+                defaultCurrency,
+              )}
               accent
+            />
+            <KpiMetric
+              label={t("crm.analytics.paidAllStages")}
+              value={formatMultiCurrencyAmounts(
+                data.summary.paidByCurrency,
+                data.summary.paidAmount,
+                defaultCurrency,
+              )}
+              sub={t("crm.analytics.paidAllStagesSub")}
+              paidTone={
+                data.summary.paidAmount > 0 ||
+                Object.values(data.summary.paidByCurrency ?? {}).some((v) => v > 0)
+              }
             />
             <KpiMetric
               label={t("crm.analytics.conversion")}
@@ -170,8 +190,18 @@ export function AnalyticsView({
             />
             <KpiMetric
               label={t("crm.analytics.avgDeal")}
-              value={formatMoney(data.summary.avgCheck)}
-              sub={t("crm.analytics.inPipelineSub", { amount: formatMoney(data.summary.openAmount) })}
+              value={formatMultiCurrencyAmounts(
+                data.summary.avgCheckByCurrency,
+                data.summary.avgCheck,
+                defaultCurrency,
+              )}
+              sub={t("crm.analytics.inPipelineSub", {
+                amount: formatMultiCurrencyAmounts(
+                  data.summary.openByCurrency,
+                  data.summary.openAmount,
+                  defaultCurrency,
+                ),
+              })}
             />
             <KpiMetric
               label={t("crm.analytics.avgCycle")}
@@ -230,9 +260,15 @@ export function AnalyticsView({
                             {localizeDefaultCrmLabel(stage.name, locale)}
                           </span>
                         </div>
-                        <div className="flex shrink-0 items-center gap-3 text-[12px] text-neutral-500">
+                        <div className="flex shrink-0 items-center gap-3 text-[12px] tabular-nums text-neutral-500">
                           <span>
-                            {stage.currentCount} ({formatMoney(stage.currentAmount)})
+                            {stage.currentCount} (
+                            {formatMultiCurrencyAmounts(
+                              stage.currentByCurrency,
+                              stage.currentAmount,
+                              defaultCurrency,
+                            )}
+                            )
                           </span>
                           <span className="w-12 text-right font-semibold text-neutral-900">
                             {stage.stepConversionPct}%
@@ -267,8 +303,12 @@ export function AnalyticsView({
                   </p>
                 </div>
                 {data.summary.lostAmount > 0 ? (
-                  <span className="text-[13px] font-semibold text-[#cf0234]">
-                    {formatMoney(data.summary.lostAmount)}
+                  <span className="text-[13px] font-semibold tabular-nums text-[#cf0234]">
+                    {formatMultiCurrencyAmounts(
+                      data.summary.lostByCurrency,
+                      data.summary.lostAmount,
+                      defaultCurrency,
+                    )}
                   </span>
                 ) : null}
               </div>
@@ -287,8 +327,13 @@ export function AnalyticsView({
                           <span className="truncate font-medium text-neutral-900">
                             {localizeDefaultCrmLabel(item.reason, locale)}
                           </span>
-                          <span className="shrink-0 text-[12px] text-neutral-500">
-                            {item.count} ({item.sharePct}%) · {formatMoney(item.amount)}
+                          <span className="shrink-0 text-[12px] tabular-nums text-neutral-500">
+                            {item.count} ({item.sharePct}%) ·{" "}
+                            {formatMultiCurrencyAmounts(
+                              item.byCurrency,
+                              item.amount,
+                              defaultCurrency,
+                            )}
                           </span>
                         </div>
                         <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-100">
@@ -350,8 +395,12 @@ export function AnalyticsView({
                           <td className="py-2 text-right font-medium text-neutral-900">
                             {row.conversionPct}%
                           </td>
-                          <td className="py-2 text-right font-semibold text-emerald-700">
-                            {formatMoney(row.wonAmount)}
+                          <td className="py-2 text-right font-semibold tabular-nums text-emerald-700">
+                            {formatMultiCurrencyAmounts(
+                              row.wonByCurrency,
+                              row.wonAmount,
+                              defaultCurrency,
+                            )}
                           </td>
                         </tr>
                       ))
@@ -402,8 +451,12 @@ export function AnalyticsView({
                           </td>
                           <td className="py-2 text-right text-neutral-600">{row.openCount}</td>
                           <td className="py-2 text-right text-neutral-600">{row.wonCount}</td>
-                          <td className="py-2 text-right font-semibold text-emerald-700">
-                            {formatMoney(row.wonAmount)}
+                          <td className="py-2 text-right font-semibold tabular-nums text-emerald-700">
+                            {formatMultiCurrencyAmounts(
+                              row.wonByCurrency,
+                              row.wonAmount,
+                              defaultCurrency,
+                            )}
                           </td>
                           <td className="py-2 text-right">
                             <span
@@ -485,7 +538,11 @@ export function AnalyticsView({
                           {row.conversionPct}%
                         </td>
                         <td className="py-2 text-right font-semibold tabular-nums text-emerald-700">
-                          {formatMoney(row.wonAmount)}
+                          {formatMultiCurrencyAmounts(
+                            row.wonByCurrency,
+                            row.wonAmount,
+                            defaultCurrency,
+                          )}
                         </td>
                       </tr>
                     ))
@@ -505,26 +562,32 @@ function KpiMetric({
   value,
   sub,
   accent,
+  paidTone,
 }: {
   label: string;
   value: string;
   sub?: string;
   accent?: boolean;
+  paidTone?: boolean;
 }) {
   return (
-    <div>
+    <div className="min-w-0 font-sans">
       <p className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">
         <span>{label}</span>
       </p>
       <p
-        className={`mt-1 text-[22px] font-semibold tracking-tight ${
-          accent ? "text-[#cf0234]" : "text-neutral-950"
+        className={`mt-1 text-[20px] font-semibold tracking-tight tabular-nums ${
+          accent
+            ? "text-[#cf0234]"
+            : paidTone
+              ? "text-emerald-700"
+              : "text-neutral-950"
         }`}
       >
         {value}
       </p>
       {sub ? (
-        <p className="mt-0.5 text-[12px] text-neutral-500">
+        <p className="mt-0.5 text-[12px] tabular-nums text-neutral-500">
           <span>{sub}</span>
         </p>
       ) : null}

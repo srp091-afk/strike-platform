@@ -1,9 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { ensureDefaultPipelineCore, isMissingAgentIdColumnError } from "@/lib/crm/core";
-import { isCrmUuid } from "@/lib/crm/normalize";
+import { isCrmUuid, normalizeAmount, normalizeCurrency } from "@/lib/crm/normalize";
 import { isCrmPhase3TableMissingError } from "@/lib/crm/phase3";
-import { filterPipelinesByKind } from "@/lib/crm/projects";
+import { applyCurrencyAmountDelta, filterPipelinesByKind } from "@/lib/crm/projects";
 import {
   type CrmAnalyticsAgentRow,
   type CrmAnalyticsLostReasonRow,
@@ -20,6 +20,8 @@ export type AnalyticsDealRow = {
   id: string;
   stageId: string;
   amount: number;
+  currency?: string | null;
+  paidAmount?: number | null;
   source: string;
   lostReason: string | null;
   ownerId: string | null;
@@ -70,6 +72,7 @@ export function computeCrmAnalytics(input: {
   pipeline: CrmPipeline;
   deals: AnalyticsDealRow[];
   overdueTasksByOwner?: Map<string, number>;
+  paidByDealId?: ReadonlyMap<string, number>;
   calls?: AnalyticsCallRow[];
   period: CrmAnalyticsPeriod;
 }): CrmAnalyticsResponse {
@@ -77,19 +80,42 @@ export function computeCrmAnalytics(input: {
 
   let openDeals = 0;
   let openAmount = 0;
+  let openByCurrency: Record<string, number> = {};
   let wonDeals = 0;
   let wonAmount = 0;
+  let wonByCurrency: Record<string, number> = {};
+  const wonCountByCurrency: Record<string, number> = {};
   let lostDeals = 0;
   let lostAmount = 0;
+  let lostByCurrency: Record<string, number> = {};
+  let paidAmount = 0;
+  let paidByCurrency: Record<string, number> = {};
+  let paidDealsCount = 0;
   let cycleDaysSum = 0;
   let cycleDaysCount = 0;
 
-  const currentByStage = new Map<string, { count: number; amount: number }>();
-  const lostReasonBuckets = new Map<string, { count: number; amount: number }>();
-  const sourceBuckets = new Map<string, { total: number; won: number; wonAmount: number }>();
+  const currentByStage = new Map<
+    string,
+    { count: number; amount: number; byCurrency: Record<string, number> }
+  >();
+  const lostReasonBuckets = new Map<
+    string,
+    { count: number; amount: number; byCurrency: Record<string, number> }
+  >();
+  const sourceBuckets = new Map<
+    string,
+    { total: number; won: number; wonAmount: number; wonByCurrency: Record<string, number> }
+  >();
   const ownerBuckets = new Map<
     string,
-    { ownerId: string | null; ownerName: string; openCount: number; wonCount: number; wonAmount: number }
+    {
+      ownerId: string | null;
+      ownerName: string;
+      openCount: number;
+      wonCount: number;
+      wonAmount: number;
+      wonByCurrency: Record<string, number>;
+    }
   >();
   const agentBuckets = new Map<
     string,
@@ -101,6 +127,7 @@ export function computeCrmAnalytics(input: {
       wonDeals: number;
       lostDeals: number;
       wonAmount: number;
+      wonByCurrency: Record<string, number>;
     }
   >();
 
@@ -108,14 +135,25 @@ export function computeCrmAnalytics(input: {
     const stage = stagesById.get(deal.stageId);
     const stageType = stage?.stageType ?? "active";
     const amount = Number.isFinite(deal.amount) ? deal.amount : 0;
+    const currency = normalizeCurrency(deal.currency, "USD");
 
-    const stageAgg = currentByStage.get(deal.stageId) ?? { count: 0, amount: 0 };
+    const stageAgg = currentByStage.get(deal.stageId) ?? {
+      count: 0,
+      amount: 0,
+      byCurrency: {},
+    };
     stageAgg.count += 1;
     stageAgg.amount += amount;
+    stageAgg.byCurrency = applyCurrencyAmountDelta(stageAgg.byCurrency, currency, amount);
     currentByStage.set(deal.stageId, stageAgg);
 
     const srcKey = str(deal.source) || "manual";
-    const srcAgg = sourceBuckets.get(srcKey) ?? { total: 0, won: 0, wonAmount: 0 };
+    const srcAgg = sourceBuckets.get(srcKey) ?? {
+      total: 0,
+      won: 0,
+      wonAmount: 0,
+      wonByCurrency: {},
+    };
     srcAgg.total += 1;
 
     const ownerKey = deal.ownerId || "unassigned";
@@ -125,6 +163,7 @@ export function computeCrmAnalytics(input: {
       openCount: 0,
       wonCount: 0,
       wonAmount: 0,
+      wonByCurrency: {},
     };
 
     const dealAgentId = str(deal.agentId);
@@ -137,22 +176,41 @@ export function computeCrmAnalytics(input: {
           wonDeals: 0,
           lostDeals: 0,
           wonAmount: 0,
+          wonByCurrency: {},
         }
       : null;
     if (agentAgg) {
       agentAgg.totalDeals += 1;
     }
 
+    if (stageType !== "lost") {
+      const rawPaid =
+        typeof deal.paidAmount === "number" && Number.isFinite(deal.paidAmount)
+          ? deal.paidAmount
+          : input.paidByDealId?.get(deal.id) ?? 0;
+      const safePaid = rawPaid > 0 ? Math.round(rawPaid * 100) / 100 : 0;
+      if (safePaid > 0) {
+        paidDealsCount += 1;
+        paidAmount = Math.round((paidAmount + safePaid) * 100) / 100;
+        paidByCurrency = applyCurrencyAmountDelta(paidByCurrency, currency, safePaid);
+      }
+    }
+
     if (stageType === "won") {
       wonDeals += 1;
       wonAmount += amount;
+      wonByCurrency = applyCurrencyAmountDelta(wonByCurrency, currency, amount);
+      wonCountByCurrency[currency] = (wonCountByCurrency[currency] ?? 0) + 1;
       srcAgg.won += 1;
       srcAgg.wonAmount += amount;
+      srcAgg.wonByCurrency = applyCurrencyAmountDelta(srcAgg.wonByCurrency, currency, amount);
       ownerAgg.wonCount += 1;
       ownerAgg.wonAmount += amount;
+      ownerAgg.wonByCurrency = applyCurrencyAmountDelta(ownerAgg.wonByCurrency, currency, amount);
       if (agentAgg) {
         agentAgg.wonDeals += 1;
         agentAgg.wonAmount += amount;
+        agentAgg.wonByCurrency = applyCurrencyAmountDelta(agentAgg.wonByCurrency, currency, amount);
       }
 
       if (deal.closedAt && deal.createdAt) {
@@ -166,17 +224,20 @@ export function computeCrmAnalytics(input: {
     } else if (stageType === "lost") {
       lostDeals += 1;
       lostAmount += amount;
+      lostByCurrency = applyCurrencyAmountDelta(lostByCurrency, currency, amount);
       if (agentAgg) {
         agentAgg.lostDeals += 1;
       }
       const reason = str(deal.lostReason) || "Причина не указана";
-      const rAgg = lostReasonBuckets.get(reason) ?? { count: 0, amount: 0 };
+      const rAgg = lostReasonBuckets.get(reason) ?? { count: 0, amount: 0, byCurrency: {} };
       rAgg.count += 1;
       rAgg.amount += amount;
+      rAgg.byCurrency = applyCurrencyAmountDelta(rAgg.byCurrency, currency, amount);
       lostReasonBuckets.set(reason, rAgg);
     } else {
       openDeals += 1;
       openAmount += amount;
+      openByCurrency = applyCurrencyAmountDelta(openByCurrency, currency, amount);
       ownerAgg.openCount += 1;
       if (agentAgg) {
         agentAgg.openDeals += 1;
@@ -195,6 +256,13 @@ export function computeCrmAnalytics(input: {
   const conversionRate = totalDeals > 0 ? round1((wonDeals / totalDeals) * 100) : 0;
   const wonVsClosedRate = closedCount > 0 ? round1((wonDeals / closedCount) * 100) : 0;
   const avgCheck = wonDeals > 0 ? Math.round(wonAmount / wonDeals) : 0;
+  const avgCheckByCurrency: Record<string, number> = {};
+  for (const [code, wonSum] of Object.entries(wonByCurrency)) {
+    const count = wonCountByCurrency[code] ?? 0;
+    if (count > 0) {
+      avgCheckByCurrency[code] = Math.round(wonSum / count);
+    }
+  }
   const avgCycleDays = cycleDaysCount > 0 ? round1(cycleDaysSum / cycleDaysCount) : 0;
 
   // Funnel stages (ordered active + won stages)
@@ -203,7 +271,7 @@ export function computeCrmAnalytics(input: {
     .sort((a, b) => a.position - b.position);
 
   const funnelStages: CrmAnalyticsStageRow[] = orderedLinearStages.map((stage, idx) => {
-    const current = currentByStage.get(stage.id) ?? { count: 0, amount: 0 };
+    const current = currentByStage.get(stage.id) ?? { count: 0, amount: 0, byCurrency: {} };
     const reachedCount = orderedLinearStages
       .slice(idx)
       .reduce((acc, s) => acc + (currentByStage.get(s.id)?.count ?? 0), 0);
@@ -229,6 +297,7 @@ export function computeCrmAnalytics(input: {
       stageType: stage.stageType,
       currentCount: current.count,
       currentAmount: Math.round(current.amount * 100) / 100,
+      currentByCurrency: current.byCurrency,
       reachedCount,
       stepConversionPct,
     };
@@ -239,6 +308,7 @@ export function computeCrmAnalytics(input: {
       reason,
       count: agg.count,
       amount: Math.round(agg.amount * 100) / 100,
+      byCurrency: agg.byCurrency,
       sharePct: lostDeals > 0 ? round1((agg.count / lostDeals) * 100) : 0,
     }))
     .sort((a, b) => b.count - a.count || b.amount - a.amount);
@@ -250,6 +320,7 @@ export function computeCrmAnalytics(input: {
       total: agg.total,
       won: agg.won,
       wonAmount: Math.round(agg.wonAmount * 100) / 100,
+      wonByCurrency: agg.wonByCurrency,
       conversionPct: agg.total > 0 ? round1((agg.won / agg.total) * 100) : 0,
     }))
     .sort((a, b) => b.total - a.total || b.wonAmount - a.wonAmount);
@@ -262,6 +333,7 @@ export function computeCrmAnalytics(input: {
       openCount: agg.openCount,
       wonCount: agg.wonCount,
       wonAmount: Math.round(agg.wonAmount * 100) / 100,
+      wonByCurrency: agg.wonByCurrency,
       overdueTasksCount: overdueMap.get(key) ?? 0,
     }))
     .sort((a, b) => b.wonAmount - a.wonAmount || b.openCount - a.openCount);
@@ -276,6 +348,7 @@ export function computeCrmAnalytics(input: {
       lostDeals: agg.lostDeals,
       conversionPct: agg.totalDeals > 0 ? round1((agg.wonDeals / agg.totalDeals) * 100) : 0,
       wonAmount: Math.round(agg.wonAmount * 100) / 100,
+      wonByCurrency: agg.wonByCurrency,
     }))
     .sort(
       (a, b) =>
@@ -303,13 +376,20 @@ export function computeCrmAnalytics(input: {
       totalDeals,
       openDeals,
       openAmount: Math.round(openAmount * 100) / 100,
+      openByCurrency,
       wonDeals,
       wonAmount: Math.round(wonAmount * 100) / 100,
+      wonByCurrency,
       lostDeals,
       lostAmount: Math.round(lostAmount * 100) / 100,
+      lostByCurrency,
       conversionRate,
       wonVsClosedRate,
       avgCheck,
+      avgCheckByCurrency,
+      paidAmount,
+      paidByCurrency,
+      paidDealsCount,
       avgCycleDays,
       callsTotal,
       callsMissed,
@@ -384,8 +464,8 @@ export async function loadCrmAnalyticsCore(
       .from("crm_deals")
       .select(
         withAgentId
-          ? "id, stage_id, amount, source, lost_reason, owner_id, owner_name, agent_id, created_at, closed_at"
-          : "id, stage_id, amount, source, lost_reason, owner_id, owner_name, created_at, closed_at",
+          ? "id, stage_id, amount, currency, source, lost_reason, owner_id, owner_name, agent_id, created_at, closed_at"
+          : "id, stage_id, amount, currency, source, lost_reason, owner_id, owner_name, created_at, closed_at",
       )
       .eq("user_id", userId)
       .eq("pipeline_id", pipeline.id)
@@ -462,6 +542,7 @@ export async function loadCrmAnalyticsCore(
       id: str(r.id),
       stageId: str(r.stage_id),
       amount: Number(r.amount ?? 0) || 0,
+      currency: normalizeCurrency(strOrNull(r.currency), "USD"),
       source: str(r.source) || "manual",
       lostReason: strOrNull(r.lost_reason),
       ownerId: strOrNull(r.owner_id),
@@ -472,6 +553,35 @@ export async function loadCrmAnalyticsCore(
       closedAt: strOrNull(r.closed_at),
     };
   });
+
+  const lostStageIdSet = new Set(
+    pipeline.stages.filter((stage) => stage.stageType === "lost").map((stage) => stage.id),
+  );
+  const nonLostDealIds = deals
+    .filter((d) => !lostStageIdSet.has(d.stageId) && isCrmUuid(d.id))
+    .map((d) => d.id);
+  const paidByDealId = new Map<string, number>();
+  const chunkSize = 500;
+  for (let i = 0; i < nonLostDealIds.length; i += chunkSize) {
+    const batch = nonLostDealIds.slice(i, i + chunkSize);
+    const payRes = await supabase
+      .from("crm_deal_payments")
+      .select("deal_id, amount")
+      .eq("user_id", userId)
+      .eq("status", "paid")
+      .in("deal_id", batch);
+    if (payRes.error) {
+      break;
+    }
+    for (const pRow of (payRes.data ?? []) as Array<Record<string, unknown>>) {
+      const did = str(pRow.deal_id);
+      if (!did) continue;
+      paidByDealId.set(
+        did,
+        Math.round(((paidByDealId.get(did) ?? 0) + normalizeAmount(pRow.amount)) * 100) / 100,
+      );
+    }
+  }
 
   const calls: AnalyticsCallRow[] =
     callsRes.error && !isCrmTelephonyMissingError(callsRes.error.message)
@@ -496,6 +606,7 @@ export async function loadCrmAnalyticsCore(
     pipeline,
     deals,
     overdueTasksByOwner,
+    paidByDealId,
     calls,
     period,
   });

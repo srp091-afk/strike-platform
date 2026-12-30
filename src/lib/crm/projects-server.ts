@@ -24,7 +24,9 @@ import {
   normalizeDefaultChecklist,
   normalizeIsoDateOnly,
   normalizePaymentNote,
+  resolveMaxAllowedPaidDate,
   todayIsoDate,
+  validatePaymentDate,
 } from "@/lib/crm/projects";
 import { recordDealActivityCore } from "@/lib/crm/timeline";
 import type {
@@ -568,6 +570,7 @@ export async function createDealPaymentCore(
     dueDate?: string | null;
     paidAt?: string | null;
     note?: string | null;
+    clientToday?: string | null;
   },
 ): Promise<{ payment: CrmDealPayment; payments: CrmDealPayment[]; summary: CrmPaymentSummary }> {
   const title = str(input.title).slice(0, 160);
@@ -576,10 +579,28 @@ export async function createDealPaymentCore(
   const amount = Math.max(0, normalizeAmount(input.amount));
   const status: CrmPaymentStatus = input.status === "paid" ? "paid" : "planned";
   const dueDate = normalizeIsoDateOnly(input.dueDate);
+  const defaultPaidDate = normalizeIsoDateOnly(input.clientToday)
+    ? resolveMaxAllowedPaidDate(input.clientToday)
+    : todayIsoDate();
   const paidAt =
     status === "paid"
-      ? normalizeIsoDateOnly(input.paidAt) ?? todayIsoDate()
+      ? normalizeIsoDateOnly(input.paidAt) ?? defaultPaidDate
       : null;
+
+  if (status === "paid") {
+    const validation = validatePaymentDate({
+      status: "paid",
+      paidAt,
+      clientToday: input.clientToday,
+    });
+    if (!validation.ok) {
+      throw new CrmValidationError(
+        "Нельзя указать будущую дату для оплаченного платежа.",
+        400,
+        "PAID_DATE_IN_FUTURE",
+      );
+    }
+  }
 
   const posRes = await supabase
     .from("crm_deal_payments")
@@ -627,6 +648,7 @@ export async function updateDealPaymentCore(
     dueDate?: string | null;
     paidAt?: string | null;
     note?: string | null;
+    clientToday?: string | null;
   },
 ): Promise<{ payment: CrmDealPayment; payments: CrmDealPayment[]; summary: CrmPaymentSummary } | null> {
   if (!isCrmUuid(paymentId)) return null;
@@ -644,6 +666,15 @@ export async function updateDealPaymentCore(
 
   const existingRow = existingRes.data as Record<string, unknown>;
   const prevStatus: CrmPaymentStatus = existingRow.status === "paid" ? "paid" : "planned";
+  const effectiveStatus: CrmPaymentStatus =
+    patch.status !== undefined
+      ? patch.status === "paid"
+        ? "paid"
+        : "planned"
+      : prevStatus;
+  const defaultPaidDate = normalizeIsoDateOnly(patch.clientToday)
+    ? resolveMaxAllowedPaidDate(patch.clientToday)
+    : todayIsoDate();
 
   const updateRow: Record<string, unknown> = {};
   if (patch.title !== undefined) {
@@ -664,10 +695,14 @@ export async function updateDealPaymentCore(
     const nextStatus: CrmPaymentStatus = patch.status === "paid" ? "paid" : "planned";
     updateRow.status = nextStatus;
     if (nextStatus === "paid") {
-      updateRow.paid_at =
-        patch.paidAt !== undefined
-          ? normalizeIsoDateOnly(patch.paidAt) ?? todayIsoDate()
-          : normalizeIsoDateOnly(existingRow.paid_at) ?? todayIsoDate();
+      if (patch.paidAt !== undefined) {
+        updateRow.paid_at = normalizeIsoDateOnly(patch.paidAt) ?? defaultPaidDate;
+      } else if (prevStatus !== "paid") {
+        // 1-click planned -> paid always records today, never a future due_date
+        updateRow.paid_at = defaultPaidDate;
+      } else {
+        updateRow.paid_at = normalizeIsoDateOnly(existingRow.paid_at) ?? defaultPaidDate;
+      }
     } else if (prevStatus === "paid" && patch.paidAt === undefined) {
       updateRow.paid_at = null;
     } else if (patch.paidAt !== undefined) {
@@ -675,6 +710,25 @@ export async function updateDealPaymentCore(
     }
   } else if (patch.paidAt !== undefined) {
     updateRow.paid_at = patch.paidAt === null || patch.paidAt === "" ? null : normalizeIsoDateOnly(patch.paidAt);
+  }
+
+  if (effectiveStatus === "paid") {
+    const effectivePaidAt =
+      updateRow.paid_at !== undefined
+        ? (updateRow.paid_at as string | null)
+        : normalizeIsoDateOnly(existingRow.paid_at);
+    const validation = validatePaymentDate({
+      status: "paid",
+      paidAt: effectivePaidAt,
+      clientToday: patch.clientToday,
+    });
+    if (!validation.ok) {
+      throw new CrmValidationError(
+        "Нельзя указать будущую дату для оплаченного платежа.",
+        400,
+        "PAID_DATE_IN_FUTURE",
+      );
+    }
   }
 
   if (Object.keys(updateRow).length > 0) {

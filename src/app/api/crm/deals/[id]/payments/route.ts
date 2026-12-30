@@ -75,6 +75,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
           : typeof body?.note === "string"
             ? body.note
             : undefined,
+      clientToday: typeof body?.clientToday === "string" ? body.clientToday : undefined,
     });
 
     return Response.json(result, { status: 201 });

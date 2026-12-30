@@ -626,11 +626,13 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           <AnalyticsView
             pipelines={salesPipelines.length > 0 ? salesPipelines : pipelines}
             initialPipelineId={effectiveSalesPipelineId}
+            defaultCurrency={teamSettings.defaultCurrency || "USD"}
             teamMembers={teamMembers}
             onBackToDeals={() => setTab("deals")}
           />
         ) : (
           <ContactsView
+            defaultCurrency={teamSettings.defaultCurrency || "USD"}
             contactFieldDefinitions={contactFieldDefinitions}
             telephonyEnabled={telephonyEnabled}
             onOpenDeal={(dealId) => void openDealById(dealId)}

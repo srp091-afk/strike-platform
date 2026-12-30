@@ -26,6 +26,7 @@ import type {
   CrmFieldDefinition,
   CrmTask,
 } from "@/lib/crm/phase3-types";
+import { applyCurrencyAmountDelta, formatMultiCurrencyAmounts } from "@/lib/crm/projects";
 import type {
   CrmContact,
   CrmContactWithStats,
@@ -37,12 +38,14 @@ import { localizeDefaultCrmLabel } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/locale-provider";
 
 type ContactsViewProps = {
+  defaultCurrency?: string;
   contactFieldDefinitions?: CrmFieldDefinition[];
   telephonyEnabled?: boolean;
   onOpenDeal?: (dealId: string) => void;
 };
 
 export function ContactsView({
+  defaultCurrency = "USD",
   contactFieldDefinitions = [],
   telephonyEnabled = false,
   onOpenDeal,
@@ -118,7 +121,7 @@ export function ContactsView({
   }, [debouncedQuery, loadingMore, nextOffset, t]);
 
   return (
-    <div className="mt-5">
+    <div className="mt-5 font-sans">
       {duplicateGroups.length > 0 ? (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-[13px] text-amber-950">
           <div className="flex items-center gap-2">
@@ -130,7 +133,7 @@ export function ContactsView({
           <button
             type="button"
             onClick={() => setMergeModalOpen(true)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-zinc-900 px-3 text-[12px] font-medium text-white hover:bg-[#cf0234]"
+            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-neutral-900 px-3 text-[12px] font-medium text-[#ffffff] hover:bg-[#b5022d]"
           >
             <span>{t("crm.contacts.duplicatesReview")}</span>
           </button>
@@ -139,19 +142,19 @@ export function ContactsView({
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <label className="relative min-w-[260px] flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("crm.contacts.searchPlaceholder")}
-            className="h-10 w-full rounded-xl border border-zinc-200 bg-white pl-9 pr-3 text-[13.5px] text-zinc-950 outline-none placeholder:text-zinc-400"
+            className="h-10 w-full rounded-xl border border-neutral-200 bg-[#ffffff] pl-9 pr-3 text-[13.5px] text-neutral-950 outline-none placeholder:text-neutral-400"
           />
         </label>
 
         <button
           type="button"
           onClick={() => setDrawerContact("new")}
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3.5 text-[13px] font-medium text-zinc-900 hover:bg-zinc-50"
+          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-neutral-200 bg-[#ffffff] px-3.5 text-[13px] font-medium text-neutral-900 hover:bg-neutral-50"
         >
           <Plus className="h-4 w-4" />
           <span>{t("crm.contacts.newContact")}</span>
@@ -161,16 +164,16 @@ export function ContactsView({
       {error ? <p className="mt-4 text-sm text-[#cf0234]">{error}</p> : null}
 
       {loading ? (
-        <div className="mt-6 flex items-center gap-2 text-sm text-zinc-500">
+        <div className="mt-6 flex items-center gap-2 text-sm text-neutral-500">
           <Loader2 className="h-4 w-4 animate-spin" />
           <span>{t("common.loading")}</span>
         </div>
       ) : null}
 
       {!loading && contacts.length === 0 ? (
-        <div className="mt-6 rounded-2xl border border-dashed border-zinc-200 bg-white px-6 py-16 text-center">
-          <Users className="mx-auto h-5 w-5 text-zinc-400" />
-          <p className="mt-3 text-sm text-zinc-500">
+        <div className="mt-6 rounded-2xl border border-dashed border-neutral-200 bg-[#ffffff] px-6 py-16 text-center">
+          <Users className="mx-auto h-5 w-5 text-neutral-400" />
+          <p className="mt-3 text-sm text-neutral-500">
             <span>
               {debouncedQuery ? t("crm.contacts.emptySearch") : t("crm.contacts.empty")}
             </span>
@@ -179,9 +182,9 @@ export function ContactsView({
       ) : null}
 
       {!loading && contacts.length > 0 ? (
-        <div className="mt-4 overflow-x-auto rounded-2xl border border-zinc-200/80 bg-white">
+        <div className="mt-4 overflow-x-auto rounded-2xl border border-neutral-200/80 bg-[#ffffff]">
           <table className="w-full min-w-[760px] text-left text-sm">
-            <thead className="border-b border-zinc-100 text-[11px] uppercase tracking-wider text-zinc-400">
+            <thead className="border-b border-neutral-100 text-[11px] uppercase tracking-wider text-neutral-400">
               <tr>
                 <th className="px-4 py-3 font-medium">
                   <span>{t("crm.contacts.colContact")}</span>
@@ -210,13 +213,17 @@ export function ContactsView({
               </tr>
             </thead>
             <tbody>
-              {contacts.map((contact) => (
+              {contacts.map((contact) => {
+                const hasAmount =
+                  contact.totalAmount > 0 ||
+                  Object.values(contact.totalByCurrency ?? {}).some((v) => v > 0);
+                return (
                 <tr
                   key={contact.id}
                   onClick={() => setDrawerContact(contact)}
-                  className="cursor-pointer border-t border-zinc-100 transition-colors hover:bg-zinc-50/90"
+                  className="cursor-pointer border-t border-neutral-100 transition-colors hover:bg-neutral-50/90"
                 >
-                  <td className="px-4 py-3 font-medium text-zinc-950">
+                  <td className="px-4 py-3 font-medium text-neutral-950">
                     <span className="inline-flex items-center gap-1.5">
                       <span>{contact.name || t("crm.deals.noName")}</span>
                       {contact.isLockedByPlan ? (
@@ -227,14 +234,14 @@ export function ContactsView({
                       ) : null}
                     </span>
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-[13px] text-zinc-600">
+                  <td className="whitespace-nowrap px-4 py-3 text-[13px] text-neutral-600">
                     {contact.isLockedByPlan ? (
                       <span className="select-none blur-[3px]" aria-hidden="true">+7 (999) 555-35-35</span>
                     ) : (
                       <span>{contact.phone || "—"}</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-[13px] text-zinc-600">
+                  <td className="px-4 py-3 text-[13px] text-neutral-600">
                     {contact.isLockedByPlan ? (
                       <Link
                         href="/dashboard/billing?tab=sites"
@@ -247,24 +254,32 @@ export function ContactsView({
                       <span>{contact.email || "—"}</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-[13px] text-zinc-600">
+                  <td className="px-4 py-3 text-[13px] text-neutral-600">
                     <span>{contact.company || "—"}</span>
                   </td>
-                  <td className="max-w-[220px] truncate px-4 py-3 text-[13px] text-zinc-600">
+                  <td className="max-w-[220px] truncate px-4 py-3 text-[13px] text-neutral-600">
                     <span>{contact.isLockedByPlan ? "—" : contact.address || "—"}</span>
                   </td>
-                  <td className="px-4 py-3 text-[13px] text-zinc-700">
+                  <td className="px-4 py-3 text-[13px] tabular-nums text-neutral-700">
                     <span>{contact.dealsCount}</span>
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 font-medium text-zinc-950">
-                    <span>{contact.totalAmount > 0 ? formatMoney(contact.totalAmount) : "—"}</span>
+                  <td className="whitespace-nowrap px-4 py-3 font-medium tabular-nums text-neutral-950">
+                    <span>
+                      {hasAmount
+                        ? formatMultiCurrencyAmounts(
+                            contact.totalByCurrency,
+                            contact.totalAmount,
+                            defaultCurrency,
+                          )
+                        : "—"}
+                    </span>
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-1">
                       {contact.tags.slice(0, 3).map((tag) => (
                         <span
                           key={tag}
-                          className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] text-zinc-600"
+                          className="rounded-md bg-neutral-100 px-1.5 py-0.5 text-[11px] text-neutral-600"
                         >
                           {tag}
                         </span>
@@ -272,7 +287,8 @@ export function ContactsView({
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -284,7 +300,7 @@ export function ContactsView({
             type="button"
             disabled={loadingMore}
             onClick={() => void loadMore()}
-            className="inline-flex h-9 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50"
+            className="inline-flex h-9 items-center gap-2 rounded-xl border border-neutral-200 bg-[#ffffff] px-4 text-[13px] font-medium text-neutral-800 hover:bg-neutral-50"
           >
             {loadingMore ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             <span>{loadingMore ? t("common.loading") : t("crm.deals.loadMore")}</span>
@@ -295,6 +311,7 @@ export function ContactsView({
       {mergeModalOpen ? (
         <ContactMergeModal
           groups={duplicateGroups}
+          defaultCurrency={defaultCurrency}
           onClose={() => setMergeModalOpen(false)}
           onMerged={() => setRefreshNonce((n) => n + 1)}
         />
@@ -304,6 +321,7 @@ export function ContactsView({
         <ContactDrawer
           key={drawerContact === "new" ? "new" : drawerContact.id}
           contact={drawerContact === "new" ? null : drawerContact}
+          defaultCurrency={defaultCurrency}
           contactFieldDefinitions={contactFieldDefinitions}
           telephonyEnabled={telephonyEnabled}
           onClose={() => setDrawerContact(null)}
@@ -313,7 +331,10 @@ export function ContactsView({
           }}
           onSaved={(saved, isNew) => {
             if (isNew) {
-              setContacts((prev) => [{ ...saved, dealsCount: 0, totalAmount: 0 }, ...prev]);
+              setContacts((prev) => [
+                { ...saved, dealsCount: 0, totalAmount: 0, totalByCurrency: {} },
+                ...prev,
+              ]);
             } else {
               setContacts((prev) =>
                 prev.map((c) => (c.id === saved.id ? { ...c, ...saved } : c)),
@@ -339,6 +360,7 @@ type ContactDetailDeal = CrmDeal & {
 
 function ContactDrawer({
   contact,
+  defaultCurrency = "USD",
   contactFieldDefinitions,
   telephonyEnabled = false,
   onClose,
@@ -347,6 +369,7 @@ function ContactDrawer({
   onDeleted,
 }: {
   contact: CrmContactWithStats | null;
+  defaultCurrency?: string;
   contactFieldDefinitions: CrmFieldDefinition[];
   telephonyEnabled?: boolean;
   onClose: () => void;
@@ -369,6 +392,8 @@ function ContactDrawer({
   const [tasks, setTasks] = useState<CrmTask[]>([]);
   const [ltvWon, setLtvWon] = useState(0);
   const [ltvTotal, setLtvTotal] = useState(0);
+  const [ltvWonByCurrency, setLtvWonByCurrency] = useState<Record<string, number>>({});
+  const [ltvTotalByCurrency, setLtvTotalByCurrency] = useState<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [calling, setCalling] = useState(false);
@@ -384,18 +409,40 @@ function ContactDrawer({
       tasks?: CrmTask[];
       ltvWon?: number;
       ltvTotal?: number;
+      ltvWonByCurrency?: Record<string, number>;
+      ltvTotalByCurrency?: Record<string, number>;
     }>(`/api/crm/contacts/${contact.id}`, { signal: controller.signal })
       .then((res) => {
         setDeals(res.deals);
         setTasks(res.tasks ?? []);
         setLtvWon(res.ltvWon ?? 0);
         setLtvTotal(res.ltvTotal ?? 0);
+        if (res.ltvWonByCurrency) {
+          setLtvWonByCurrency(res.ltvWonByCurrency);
+        } else {
+          let fallbackWon: Record<string, number> = {};
+          for (const d of res.deals) {
+            if (d.stageType === "won") {
+              fallbackWon = applyCurrencyAmountDelta(fallbackWon, d.currency || defaultCurrency, d.amount);
+            }
+          }
+          setLtvWonByCurrency(fallbackWon);
+        }
+        if (res.ltvTotalByCurrency) {
+          setLtvTotalByCurrency(res.ltvTotalByCurrency);
+        } else {
+          let fallbackTotal: Record<string, number> = {};
+          for (const d of res.deals) {
+            fallbackTotal = applyCurrencyAmountDelta(fallbackTotal, d.currency || defaultCurrency, d.amount);
+          }
+          setLtvTotalByCurrency(fallbackTotal);
+        }
         setAddress(res.contact.address ?? "");
         setCustomFields(res.contact.customFields ?? {});
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [contact]);
+  }, [contact, defaultCurrency]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -452,44 +499,44 @@ function ContactDrawer({
   }
 
   return (
-    <div className="fixed inset-0 z-[85] flex justify-end">
+    <div className="fixed inset-0 z-[85] flex justify-end font-sans">
       <button
         type="button"
         aria-label={t("common.close")}
-        className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
+        className="absolute inset-0 bg-neutral-950/35 backdrop-blur-[1px]"
         onClick={onClose}
       />
 
-      <aside className="studio-ink relative flex h-full w-full max-w-[520px] flex-col overflow-y-auto bg-white p-6 text-zinc-950 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
-          <h2 className="text-[18px] font-semibold text-zinc-950">
+      <aside className="studio-ink relative flex h-full w-full max-w-[520px] flex-col overflow-y-auto bg-[#ffffff] p-6 text-neutral-950 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-neutral-100 pb-4">
+          <h2 className="text-[18px] font-semibold text-neutral-950">
             <span>{contact ? contact.name || t("crm.drawer.sectionContact") : t("crm.contacts.newContact")}</span>
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="grid h-8 w-8 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-100"
+            className="grid h-8 w-8 place-items-center rounded-lg text-neutral-500 hover:bg-neutral-100"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {contact ? (
-          <div className="mt-4 grid grid-cols-2 gap-3 rounded-2xl border border-zinc-200/80 bg-zinc-50/60 p-3.5">
+          <div className="mt-4 grid grid-cols-2 gap-3 rounded-2xl border border-neutral-200/80 bg-neutral-50/60 p-3.5">
             <div>
-              <p className="text-[11px] uppercase tracking-wider text-zinc-400">
+              <p className="text-[11px] uppercase tracking-wider text-neutral-400">
                 <span>{t("crm.contacts.ltvWon")}</span>
               </p>
-              <p className="mt-0.5 text-[17px] font-semibold text-emerald-600">
-                {formatMoney(ltvWon)}
+              <p className="mt-0.5 text-[17px] font-semibold tabular-nums text-emerald-700">
+                {formatMultiCurrencyAmounts(ltvWonByCurrency, ltvWon, defaultCurrency)}
               </p>
             </div>
             <div>
-              <p className="text-[11px] uppercase tracking-wider text-zinc-400">
+              <p className="text-[11px] uppercase tracking-wider text-neutral-400">
                 <span>{t("crm.contacts.ltvTotal")}</span>
               </p>
-              <p className="mt-0.5 text-[17px] font-semibold text-zinc-950">
-                {formatMoney(ltvTotal)}
+              <p className="mt-0.5 text-[17px] font-semibold tabular-nums text-neutral-950">
+                {formatMultiCurrencyAmounts(ltvTotalByCurrency, ltvTotal, defaultCurrency)}
               </p>
             </div>
           </div>
@@ -501,15 +548,15 @@ function ContactDrawer({
               <Lock className="h-3 w-3" />
               <span>{t("crm.deals.lockedLimitBadge")}</span>
             </span>
-            <p className="select-none text-xs text-zinc-500 blur-[3px]" aria-hidden="true">
+            <p className="select-none text-xs text-neutral-500 blur-[3px]" aria-hidden="true">
               +7 (999) 555-35-35 · client@example.com
             </p>
-            <p className="text-xs leading-5 text-zinc-600">
+            <p className="text-xs leading-5 text-neutral-600">
               <span>{t("crm.contacts.lockedBannerHint")}</span>
             </p>
             <Link
               href="/dashboard/billing?tab=sites"
-              className="inline-flex h-9 items-center justify-center rounded-xl bg-[#cf0234] px-4 text-xs font-semibold text-white transition hover:bg-[#b8022e]"
+              className="inline-flex h-9 items-center justify-center rounded-xl bg-strike px-4 text-xs font-semibold text-[#ffffff] transition hover:bg-[#b5022d]"
             >
               <span>{t("crm.deals.unlockContactsCta")}</span>
             </Link>
@@ -517,19 +564,19 @@ function ContactDrawer({
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
           <div>
-            <label className="block text-[12px] font-medium text-zinc-600">{t("crm.contacts.colContact")}</label>
+            <label className="block text-[12px] font-medium text-neutral-600">{t("crm.contacts.colContact")}</label>
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={t("crm.drawer.fieldName")}
-              className="mt-1 h-9 w-full rounded-xl border border-zinc-200 px-3 text-[13.5px] outline-none"
+              className="mt-1 h-9 w-full rounded-xl border border-neutral-200 px-3 text-[13.5px] outline-none"
             />
           </div>
           <div>
-            <label className="block text-[12px] font-medium text-zinc-600">{t("crm.contacts.colPhone")}</label>
+            <label className="block text-[12px] font-medium text-neutral-600">{t("crm.contacts.colPhone")}</label>
             <div className="mt-1 flex items-center gap-2">
-              <div className="flex flex-1 items-center gap-2 rounded-xl border border-zinc-200 px-3">
-                <Phone className="h-3.5 w-3.5 text-zinc-400" />
+              <div className="flex flex-1 items-center gap-2 rounded-xl border border-neutral-200 px-3">
+                <Phone className="h-3.5 w-3.5 text-neutral-400" />
                 <input
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
@@ -558,7 +605,7 @@ function ContactDrawer({
                         )
                         .finally(() => setCalling(false));
                     }}
-                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[#cf0234] px-3 text-[12.5px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-50"
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-strike px-3 text-[12.5px] font-medium text-[#ffffff] hover:bg-[#b5022d] disabled:opacity-50"
                   >
                     <Phone className="h-3.5 w-3.5" />
                     <span>{calling ? t("crm.drawer.dialing") : t("crm.drawer.call")}</span>
@@ -566,7 +613,7 @@ function ContactDrawer({
                 ) : (
                   <a
                     href={`tel:${phone.trim().replace(/\s+/g, "")}`}
-                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-800 hover:bg-zinc-50"
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-neutral-200 bg-[#ffffff] px-3 text-[12.5px] font-medium text-neutral-800 hover:bg-neutral-50"
                   >
                     <Phone className="h-3.5 w-3.5" />
                     <span>{t("crm.drawer.call")}</span>
@@ -575,15 +622,15 @@ function ContactDrawer({
               ) : null}
             </div>
             {callNote ? (
-              <p className="mt-1 text-[11.5px] text-zinc-600">
+              <p className="mt-1 text-[11.5px] text-neutral-600">
                 <span>{callNote}</span>
               </p>
             ) : null}
           </div>
           <div>
-            <label className="block text-[12px] font-medium text-zinc-600">{t("crm.contacts.colEmail")}</label>
-            <div className="mt-1 flex items-center gap-2 rounded-xl border border-zinc-200 px-3">
-              <Mail className="h-3.5 w-3.5 text-zinc-400" />
+            <label className="block text-[12px] font-medium text-neutral-600">{t("crm.contacts.colEmail")}</label>
+            <div className="mt-1 flex items-center gap-2 rounded-xl border border-neutral-200 px-3">
+              <Mail className="h-3.5 w-3.5 text-neutral-400" />
               <input
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -593,9 +640,9 @@ function ContactDrawer({
             </div>
           </div>
           <div>
-            <label className="block text-[12px] font-medium text-zinc-600">{t("crm.contacts.colCompany")}</label>
-            <div className="mt-1 flex items-center gap-2 rounded-xl border border-zinc-200 px-3">
-              <Building2 className="h-3.5 w-3.5 text-zinc-400" />
+            <label className="block text-[12px] font-medium text-neutral-600">{t("crm.contacts.colCompany")}</label>
+            <div className="mt-1 flex items-center gap-2 rounded-xl border border-neutral-200 px-3">
+              <Building2 className="h-3.5 w-3.5 text-neutral-400" />
               <input
                 value={company}
                 onChange={(e) => setCompany(e.target.value)}
@@ -605,9 +652,9 @@ function ContactDrawer({
             </div>
           </div>
           <div>
-            <label className="block text-[12px] font-medium text-zinc-600">{t("crm.contacts.colAddress")}</label>
-            <div className="mt-1 flex items-center gap-2 rounded-xl border border-zinc-200 px-3">
-              <MapPin className="h-3.5 w-3.5 text-zinc-400" />
+            <label className="block text-[12px] font-medium text-neutral-600">{t("crm.contacts.colAddress")}</label>
+            <div className="mt-1 flex items-center gap-2 rounded-xl border border-neutral-200 px-3">
+              <MapPin className="h-3.5 w-3.5 text-neutral-400" />
               <input
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
@@ -617,23 +664,23 @@ function ContactDrawer({
             </div>
           </div>
           <div>
-            <label className="block text-[12px] font-medium text-zinc-600">Telegram</label>
+            <label className="block text-[12px] font-medium text-neutral-600">Telegram</label>
             <input
               value={telegramHandle}
               onChange={(e) => setTelegramHandle(e.target.value)}
               placeholder="@username"
-              className="mt-1 h-9 w-full rounded-xl border border-zinc-200 px-3 text-[13.5px] outline-none"
+              className="mt-1 h-9 w-full rounded-xl border border-neutral-200 px-3 text-[13.5px] outline-none"
             />
           </div>
           <div>
-            <label className="block text-[12px] font-medium text-zinc-600">
+            <label className="block text-[12px] font-medium text-neutral-600">
               {t("crm.contacts.tagsCommaLabel")}
             </label>
             <input
               value={tagsRaw}
               onChange={(e) => setTagsRaw(e.target.value)}
               placeholder={t("crm.contacts.tagsPlaceholder")}
-              className="mt-1 h-9 w-full rounded-xl border border-zinc-200 px-3 text-[13.5px] outline-none"
+              className="mt-1 h-9 w-full rounded-xl border border-neutral-200 px-3 text-[13.5px] outline-none"
             />
           </div>
 
@@ -665,14 +712,14 @@ function ContactDrawer({
                   <button
                     type="button"
                     onClick={() => void handleDelete()}
-                    className="rounded-lg bg-[#cf0234] px-3 py-1.5 text-[12px] font-medium text-white"
+                    className="rounded-lg bg-strike px-3 py-1.5 text-[12px] font-medium text-[#ffffff] hover:bg-[#b5022d]"
                   >
                     {t("common.delete")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(false)}
-                    className="text-[12px] text-zinc-500"
+                    className="text-[12px] text-neutral-500"
                   >
                     {t("common.cancel")}
                   </button>
@@ -681,7 +728,7 @@ function ContactDrawer({
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(true)}
-                  className="inline-flex items-center gap-1 text-[12.5px] text-zinc-400 hover:text-[#cf0234]"
+                  className="inline-flex items-center gap-1 text-[12.5px] text-neutral-400 hover:text-[#cf0234]"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>{t("common.delete")}</span>
@@ -694,7 +741,7 @@ function ContactDrawer({
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex h-9 items-center gap-2 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d] disabled:opacity-60"
+              className="inline-flex h-9 items-center gap-2 rounded-xl bg-strike px-4 text-[13px] font-medium text-[#ffffff] hover:bg-[#b5022d] disabled:opacity-60"
             >
               {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               <span>{t("common.save")}</span>
@@ -704,8 +751,8 @@ function ContactDrawer({
         )}
 
         {contact && deals.length > 0 ? (
-          <div className="mt-7 border-t border-zinc-100 pt-5">
-            <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
+          <div className="mt-7 border-t border-neutral-100 pt-5">
+            <h3 className="text-[12px] font-semibold uppercase tracking-wider text-neutral-400">
               <span>{t("crm.contacts.contactDealsTitle", { count: deals.length })}</span>
             </h3>
             <div className="mt-2.5 space-y-2">
@@ -714,19 +761,19 @@ function ContactDrawer({
                   key={deal.id}
                   type="button"
                   onClick={() => onOpenDeal(deal.id)}
-                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/50 px-3 py-2 text-left text-[13px] transition-colors hover:border-zinc-300 hover:bg-white"
+                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-neutral-200/80 bg-neutral-50/50 px-3 py-2 text-left text-[13px] transition-colors hover:border-neutral-300 hover:bg-[#ffffff]"
                 >
                   <div className="min-w-0">
-                    <p className="truncate font-medium text-zinc-900">{deal.title}</p>
+                    <p className="truncate font-medium text-neutral-900">{deal.title}</p>
                     {deal.stageName ? (
-                      <p className="text-[11px] text-zinc-500">
+                      <p className="text-[11px] text-neutral-500">
                         {localizeDefaultCrmLabel(deal.stageName, locale)}
                       </p>
                     ) : null}
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5 font-semibold text-zinc-800">
+                  <div className="flex shrink-0 items-center gap-1.5 font-semibold tabular-nums text-neutral-800">
                     <span>{deal.amount > 0 ? formatMoney(deal.amount, deal.currency) : "—"}</span>
-                    <ArrowUpRight className="h-3.5 w-3.5 text-zinc-400" />
+                    <ArrowUpRight className="h-3.5 w-3.5 text-neutral-400" />
                   </div>
                 </button>
               ))}
@@ -735,20 +782,20 @@ function ContactDrawer({
         ) : null}
 
         {contact && tasks.length > 0 ? (
-          <div className="mt-6 border-t border-zinc-100 pt-5">
-            <h3 className="text-[12px] font-semibold uppercase tracking-wider text-zinc-400">
+          <div className="mt-6 border-t border-neutral-100 pt-5">
+            <h3 className="text-[12px] font-semibold uppercase tracking-wider text-neutral-400">
               <span>{t("crm.contacts.contactTasksTitle", { count: tasks.length })}</span>
             </h3>
             <div className="mt-2.5 space-y-1.5">
               {tasks.map((task) => (
                 <div
                   key={task.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-white px-3 py-2 text-[12.5px]"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-neutral-200/80 bg-[#ffffff] px-3 py-2 text-[12.5px]"
                 >
-                  <span className="truncate font-medium text-zinc-900">
+                  <span className="truncate font-medium text-neutral-900">
                     {taskTypeLabel(task.type, locale)}: {task.title}
                   </span>
-                  <span className="shrink-0 text-[11.5px] text-zinc-500">
+                  <span className="shrink-0 text-[11.5px] tabular-nums text-neutral-500">
                     {formatTaskDueShort(task.dueAt, null, locale)}
                   </span>
                 </div>

@@ -381,6 +381,17 @@ export function DealsList({
                     <DealIdentityCell deal={deal} />
                     <td className="whitespace-nowrap px-4 py-3 align-top font-semibold tabular-nums text-neutral-950">
                       <span>{deal.amount > 0 ? formatMoney(deal.amount, deal.currency) : "—"}</span>
+                      {!isProjectBoard && deal.paymentSummary && deal.paymentSummary.paidTotal > 0 ? (
+                        <div className="mt-1">
+                          <span className="inline-flex max-w-full items-center rounded-md border border-emerald-200/70 bg-emerald-50/80 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-emerald-700">
+                            <span className="truncate">
+                              {t("crm.projects.cardPaidAmountShort", {
+                                amount: formatMoney(deal.paymentSummary.paidTotal, deal.currency),
+                              })}
+                            </span>
+                          </span>
+                        </div>
+                      ) : null}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 align-top text-[12.5px] tabular-nums text-neutral-500">
                       <span>{formatWhen(deal.closedAt ?? deal.updatedAt, nowMs, locale)}</span>
@@ -540,6 +551,17 @@ export function DealsList({
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 align-top font-semibold tabular-nums text-neutral-950">
                     <span>{deal.amount > 0 ? formatMoney(deal.amount, deal.currency) : "—"}</span>
+                    {!isProjectBoard && deal.paymentSummary && deal.paymentSummary.paidTotal > 0 ? (
+                      <div className="mt-1">
+                        <span className="inline-flex max-w-full items-center rounded-md border border-emerald-200/70 bg-emerald-50/80 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-emerald-700">
+                          <span className="truncate">
+                            {t("crm.projects.cardPaidAmountShort", {
+                              amount: formatMoney(deal.paymentSummary.paidTotal, deal.currency),
+                            })}
+                          </span>
+                        </span>
+                      </div>
+                    ) : null}
                   </td>
                   {isProjectBoard ? (
                     <>

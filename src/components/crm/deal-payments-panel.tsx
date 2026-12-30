@@ -8,7 +8,11 @@ import {
   formatCurrencyOptionLabel,
   getCurrencySelectCodes,
 } from "@/lib/crm/normalize";
-import { computePaymentSummary, todayIsoDate } from "@/lib/crm/projects";
+import {
+  computePaymentSummary,
+  getLocalIsoDate,
+  isFutureIsoDate,
+} from "@/lib/crm/projects";
 import type { CrmDealPayment, CrmPaymentStatus, CrmPaymentSummary } from "@/lib/crm/types";
 import { getIntlLocale, type AppLocale } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/locale-provider";
@@ -91,7 +95,8 @@ export function DealPaymentsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dealId]);
 
-  const todayIso = useMemo(() => todayIsoDate(), []);
+  const todayIso = useMemo(() => getLocalIsoDate(), []);
+  const isAddDateFuture = isFutureIsoDate(dateDraft, todayIso);
   const summary = useMemo(
     () => computePaymentSummary(contractAmount, payments, todayIso),
     [contractAmount, payments, todayIso],
@@ -116,9 +121,19 @@ export function DealPaymentsPanel({
   }
 
   function handleSelectCreateStatus(next: CrmPaymentStatus) {
+    if (next === "paid" && isFutureIsoDate(dateDraft, todayIso)) {
+      return;
+    }
     setCreateStatus(next);
     if (next === "paid" && !dateDraft) {
       setDateDraft(todayIso);
+    }
+  }
+
+  function handleAddDateChange(nextDate: string) {
+    setDateDraft(nextDate);
+    if (isFutureIsoDate(nextDate, todayIso) && createStatus === "paid") {
+      setCreateStatus("planned");
     }
   }
 
@@ -127,6 +142,11 @@ export function DealPaymentsPanel({
     const cleanTitle = title.trim();
     const parsedAmount = parseAmountDraft(amountDraft);
     if (!cleanTitle || !Number.isFinite(parsedAmount) || saving) return;
+
+    if (createStatus === "paid" && isFutureIsoDate(dateDraft, todayIso)) {
+      setError(t("crm.projects.paidFutureDateError"));
+      return;
+    }
 
     setError("");
     setSaving(true);
@@ -140,6 +160,7 @@ export function DealPaymentsPanel({
               dueDate: null,
               paidAt: dateDraft || todayIso,
               note: noteDraft.trim() || null,
+              clientToday: todayIso,
             }
           : {
               title: cleanTitle,
@@ -147,6 +168,7 @@ export function DealPaymentsPanel({
               status: "planned" as const,
               dueDate: dateDraft || null,
               note: noteDraft.trim() || null,
+              clientToday: todayIso,
             };
 
       const res = await crmFetch<{ payments: CrmDealPayment[]; summary: CrmPaymentSummary }>(
@@ -192,6 +214,11 @@ export function DealPaymentsPanel({
     const parsedAmount = parseAmountDraft(editAmount);
     if (!cleanTitle || !Number.isFinite(parsedAmount) || busyId) return;
 
+    if (payment.status === "paid" && isFutureIsoDate(editDate, todayIso)) {
+      setError(t("crm.projects.paidFutureDateError"));
+      return;
+    }
+
     setBusyId(payment.id);
     setError("");
     try {
@@ -202,12 +229,14 @@ export function DealPaymentsPanel({
               amount: parsedAmount,
               paidAt: editDate || null,
               note: editNote.trim() || null,
+              clientToday: todayIso,
             }
           : {
               title: cleanTitle,
               amount: parsedAmount,
               dueDate: editDate || null,
               note: editNote.trim() || null,
+              clientToday: todayIso,
             };
 
       const res = await crmFetch<{ payments: CrmDealPayment[]; summary: CrmPaymentSummary }>(
@@ -237,7 +266,11 @@ export function DealPaymentsPanel({
         `/api/crm/deals/${dealId}/payments/${payment.id}`,
         {
           method: "PATCH",
-          body: JSON.stringify({ status: nextStatus }),
+          body: JSON.stringify({
+          status: nextStatus,
+          ...(nextStatus === "paid" ? { paidAt: todayIso } : {}),
+          clientToday: todayIso,
+        }),
         },
       );
       setPayments(res.payments);
@@ -392,6 +425,7 @@ export function DealPaymentsPanel({
               const isEditing = editingId === payment.id;
 
               if (isEditing) {
+                const isEditPaidDateFuture = isPaid && isFutureIsoDate(editDate, todayIso);
                 return (
                   <form
                     key={payment.id}
@@ -423,6 +457,7 @@ export function DealPaymentsPanel({
                       <input
                         type="date"
                         value={editDate}
+                        max={isPaid ? todayIso : undefined}
                         onChange={(e) => setEditDate(e.target.value)}
                         aria-label={
                           isPaid
@@ -432,6 +467,11 @@ export function DealPaymentsPanel({
                         className="h-8 rounded-lg border border-neutral-200 bg-[#ffffff] px-2 text-[12px] tabular-nums text-neutral-900 outline-none focus:border-neutral-400"
                       />
                     </div>
+                    {isEditPaidDateFuture ? (
+                      <p className="text-[11.5px] text-[#cf0234]">
+                        <span>{t("crm.projects.paidFutureDateError")}</span>
+                      </p>
+                    ) : null}
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                       <input
                         value={editNote}
@@ -451,7 +491,7 @@ export function DealPaymentsPanel({
                         </button>
                         <button
                           type="submit"
-                          disabled={busyId === payment.id || !editTitle.trim()}
+                          disabled={busyId === payment.id || !editTitle.trim() || isEditPaidDateFuture}
                           className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg bg-neutral-900 px-3 text-[12px] font-medium text-[#ffffff] transition-colors hover:bg-neutral-800 disabled:opacity-50"
                         >
                           {busyId === payment.id ? (
@@ -596,8 +636,10 @@ export function DealPaymentsPanel({
               <button
                 type="button"
                 aria-pressed={createStatus === "paid"}
+                disabled={isAddDateFuture}
+                title={isAddDateFuture ? t("crm.projects.paidFutureDateHint") : undefined}
                 onClick={() => handleSelectCreateStatus("paid")}
-                className={`cursor-pointer rounded-md px-2.5 py-0.5 font-medium transition-colors ${
+                className={`cursor-pointer rounded-md px-2.5 py-0.5 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                   createStatus === "paid"
                     ? "bg-[#ffffff] text-emerald-700 shadow-xs"
                     : "text-neutral-600 hover:text-neutral-900"
@@ -654,7 +696,8 @@ export function DealPaymentsPanel({
           <input
             type="date"
             value={dateDraft}
-            onChange={(e) => setDateDraft(e.target.value)}
+            max={createStatus === "paid" ? todayIso : undefined}
+            onChange={(e) => handleAddDateChange(e.target.value)}
             aria-label={
               createStatus === "paid"
                 ? t("crm.projects.paymentPaidAtPrefix")
@@ -675,6 +718,12 @@ export function DealPaymentsPanel({
             <span>{t("common.add")}</span>
           </button>
         </div>
+
+        {isAddDateFuture ? (
+          <p className="text-[11.5px] text-neutral-500">
+            <span>{t("crm.projects.paidFutureDateHint")}</span>
+          </p>
+        ) : null}
 
         <input
           value={noteDraft}

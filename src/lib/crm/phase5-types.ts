@@ -126,6 +126,7 @@ export type CrmAnalyticsStageRow = {
   stageType: string;
   currentCount: number;
   currentAmount: number;
+  currentByCurrency: Record<string, number>;
   reachedCount: number;
   stepConversionPct: number;
 };
@@ -134,6 +135,7 @@ export type CrmAnalyticsLostReasonRow = {
   reason: string;
   count: number;
   amount: number;
+  byCurrency: Record<string, number>;
   sharePct: number;
 };
 
@@ -143,6 +145,7 @@ export type CrmAnalyticsSourceRow = {
   total: number;
   won: number;
   wonAmount: number;
+  wonByCurrency: Record<string, number>;
   conversionPct: number;
 };
 
@@ -152,6 +155,7 @@ export type CrmAnalyticsOwnerRow = {
   openCount: number;
   wonCount: number;
   wonAmount: number;
+  wonByCurrency: Record<string, number>;
   overdueTasksCount: number;
 };
 
@@ -164,6 +168,7 @@ export type CrmAnalyticsAgentRow = {
   lostDeals: number;
   conversionPct: number;
   wonAmount: number;
+  wonByCurrency: Record<string, number>;
 };
 
 export type CrmAnalyticsResponse = {
@@ -174,13 +179,20 @@ export type CrmAnalyticsResponse = {
     totalDeals: number;
     openDeals: number;
     openAmount: number;
+    openByCurrency: Record<string, number>;
     wonDeals: number;
     wonAmount: number;
+    wonByCurrency: Record<string, number>;
     lostDeals: number;
     lostAmount: number;
+    lostByCurrency: Record<string, number>;
     conversionRate: number;
     wonVsClosedRate: number;
     avgCheck: number;
+    avgCheckByCurrency: Record<string, number>;
+    paidAmount: number;
+    paidByCurrency: Record<string, number>;
+    paidDealsCount: number;
     avgCycleDays: number;
     callsTotal: number;
     callsMissed: number;

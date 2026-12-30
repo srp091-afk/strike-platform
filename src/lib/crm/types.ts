@@ -201,6 +201,7 @@ export type CrmContact = {
 export type CrmContactWithStats = CrmContact & {
   dealsCount: number;
   totalAmount: number;
+  totalByCurrency?: Record<string, number>;
 };
 
 export type CrmDealAnswerItem = {
@@ -291,6 +292,8 @@ export type CrmDealsKpi = {
   lostCount: number;
   activeAmountsByCurrency?: Record<string, number>;
   wonAmountsByCurrency?: Record<string, number>;
+  paidAmount?: number;
+  paidByCurrency?: Record<string, number>;
 };
 
 export type CrmWorkspaceAgent = {

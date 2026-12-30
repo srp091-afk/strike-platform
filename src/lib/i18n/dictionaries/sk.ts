@@ -398,6 +398,8 @@ export const sk = {
       paymentNotePlaceholder: "Poznámka: spôsob platby, detaily zostatku…",
       paymentEditAria: "Upraviť platbu",
       cardPaidAmountShort: "Zaplatené {amount}",
+      paidFutureDateHint: "Budúci dátum je možné nastaviť len pre plánovanú platbu",
+      paidFutureDateError: "Pre uhradenú platbu nie je možné zadať budúci dátum",
       errHandoff: "Nepodarilo sa odovzdať obchod do realizácie.",
     },
     actions: {
@@ -451,6 +453,7 @@ export const sk = {
       new: "Nové",
       inProgress: "V riešení",
       won: "Úspešné",
+      paid: "Uhradené",
     },
     filters: {
       searchDealsPlaceholder: "Hľadať obchod, kontakt, telefón, adresu…",
@@ -907,6 +910,8 @@ export const sk = {
       totalDeals: "Vytvorených obchodov",
       openSub: "V riešení: {count}",
       wonDeals: "Úspešné",
+      paidAllStages: "Uhradené (všetky fázy)",
+      paidAllStagesSub: "Zálohy a platby pri aktívnych a úspešných obchodoch",
       conversion: "Konverzia",
       wonVsClosedSub: "Z uzavretých: {rate}%",
       revenue: "Tržby",
