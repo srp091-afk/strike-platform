@@ -73,7 +73,8 @@ export function LeadIntegrations({
       !merged.email?.recipients.trim() &&
       !merged.email?.subject?.trim() &&
       !merged.email?.template?.trim();
-    if (telegramOff && sheetsOff && emailOff) {
+    const waOff = !merged.whatsapp_auto_followup;
+    if (telegramOff && sheetsOff && emailOff && waOff) {
       onChange(undefined);
       return;
     }

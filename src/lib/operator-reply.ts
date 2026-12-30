@@ -131,6 +131,8 @@ export async function sendOperatorReply(conversationId: string, text: string) {
     contact: chatId,
     reason: "Менеджер ответил в диалоге — задача снята с отправки",
   });
+  const { stopLeadWhatsAppEnrollmentsOnManagerReply } = await import("@/lib/lead-whatsapp/server");
+  void stopLeadWhatsAppEnrollmentsOnManagerReply(supabase, { conversationId });
   return { ok: true as const, messageId: String(stored.id) };
 }
 

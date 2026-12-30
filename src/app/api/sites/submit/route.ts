@@ -18,6 +18,7 @@ import {
   syncBookingToCrm,
 } from "@/lib/funnels/calendar-booking-server";
 import { handleSiteFormSubmitForEmailSequences } from "@/lib/leads/email-sequence-server";
+import { enqueueLeadWhatsAppSequence } from "@/lib/lead-whatsapp/server";
 import {
   isMissingMetaCapiColumnError,
   mergeMetaAttribution,
@@ -260,6 +261,16 @@ export async function POST(request: Request) {
     siteId,
   };
 
+  const leadWhatsAppAnswers = answers.map((item) => ({
+    question: item.questionTitle || "",
+    answer: item.answerText || "",
+    ...(item.questionId ? { stepId: item.questionId } : {}),
+  }));
+  const leadWhatsAppConfig =
+    parseQuizSchema(site.data.draft_schema).integrations?.whatsapp_auto_followup ??
+    schema.integrations?.whatsapp_auto_followup ??
+    null;
+
   const needsImmediateDeal = Boolean(
     bookingCfg?.enabled && (bookingCfg.displayMode === "after_contact" || bookedMeeting),
   );
@@ -387,6 +398,31 @@ export async function POST(request: Request) {
               }),
             ]
           : []),
+        ...(phone && leadWhatsAppConfig?.enabled
+          ? [
+              enqueueLeadWhatsAppSequence(
+                {
+                  userId: ownerId,
+                  sourceType: "funnel",
+                  sourceId: siteId,
+                  sourceTitle: siteTitle,
+                  submissionId,
+                  dealId,
+                  contactId,
+                  language: schema.language ?? "ru",
+                  leadName: name || null,
+                  phone,
+                  email: email || null,
+                  answers: leadWhatsAppAnswers,
+                  utm: notice.utm,
+                  bonusTitle: notice.bonus || null,
+                  resultText: resultSummary || null,
+                  pageUrl: payload.page_url || null,
+                },
+                leadWhatsAppConfig,
+              ),
+            ]
+          : []),
       ]);
     });
 
@@ -471,6 +507,29 @@ export async function POST(request: Request) {
                   configuredSequenceId: siteCrmConfig.emailSequenceId,
                 });
               }
+              if (phone && leadWhatsAppConfig?.enabled) {
+                await enqueueLeadWhatsAppSequence(
+                  {
+                    userId: ownerId,
+                    sourceType: "funnel",
+                    sourceId: siteId,
+                    sourceTitle: siteTitle,
+                    submissionId,
+                    dealId: ingested.dealId,
+                    contactId: ingested.contactId,
+                    language: schema.language ?? "ru",
+                    leadName: name || null,
+                    phone,
+                    email: email || null,
+                    answers: leadWhatsAppAnswers,
+                    utm: notice.utm,
+                    bonusTitle: notice.bonus || null,
+                    resultText: resultSummary || null,
+                    pageUrl: payload.page_url || null,
+                  },
+                  leadWhatsAppConfig,
+                );
+              }
             })().catch(async (error) => {
               console.error("[site-submit-crm]", error instanceof Error ? error.message : error);
               await dispatchLandingMetaCapiEvent({
@@ -510,6 +569,31 @@ export async function POST(request: Request) {
                     crmDealId: null,
                     configuredSequenceId: siteCrmConfig.emailSequenceId,
                   }),
+                ]
+              : []),
+            ...(phone && leadWhatsAppConfig?.enabled
+              ? [
+                  enqueueLeadWhatsAppSequence(
+                    {
+                      userId: ownerId,
+                      sourceType: "funnel",
+                      sourceId: siteId,
+                      sourceTitle: siteTitle,
+                      submissionId,
+                      dealId: null,
+                      contactId: null,
+                      language: schema.language ?? "ru",
+                      leadName: name || null,
+                      phone,
+                      email: email || null,
+                      answers: leadWhatsAppAnswers,
+                      utm: notice.utm,
+                      bonusTitle: notice.bonus || null,
+                      resultText: resultSummary || null,
+                      pageUrl: payload.page_url || null,
+                    },
+                    leadWhatsAppConfig,
+                  ),
                 ]
               : []),
           ]),

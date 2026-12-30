@@ -24,6 +24,7 @@ import { CalendarBookingInspector } from "@/components/sites/calendar-booking-in
 import { LeadIntegrations } from "@/components/sites/lead-integrations";
 import { SiteCrmRoutingSection } from "@/components/sites/site-crm-routing-section";
 import { SiteMetaCapiSection } from "@/components/sites/site-meta-capi-section";
+import { SiteWhatsAppFollowupSection } from "@/components/sites/site-whatsapp-followup-section";
 import { FooterSettings } from "@/components/sites/quiz-footer";
 import {
   SettingsAccordionRow,
@@ -1230,6 +1231,19 @@ function Settings(props: {
             </label>
           </div>
         </SettingsAccordionRow>
+
+        <SiteWhatsAppFollowupSection
+          siteId={props.siteId}
+          siteAgentId={props.agentId}
+          agents={props.agents}
+          config={props.integrations?.whatsapp_auto_followup}
+          onChange={(whatsapp_auto_followup) =>
+            props.onIntegrations({
+              ...props.integrations,
+              whatsapp_auto_followup,
+            })
+          }
+        />
 
         <LeadIntegrations siteId={props.siteId} integrations={props.integrations} onChange={props.onIntegrations} />
       </SettingsSection>

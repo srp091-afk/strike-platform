@@ -24,6 +24,7 @@ import { normalizeFocalPoint, type FocalPoint } from "@/lib/media/media-library"
 import { formatQuizMicroText, getSiteDictionary, getSiteLanguageConfig, normalizeSiteLanguage, type SiteLanguage } from "@/lib/sites/i18n";
 import { normalizePhoneCountryIso } from "@/lib/sites/phone-mask";
 import { normalizeCalendarBookingConfig, type FunnelCalendarBookingConfig } from "@/lib/funnels/calendar-booking";
+import { normalizeLeadWhatsAppConfig, type LeadWhatsAppConfig } from "@/lib/lead-whatsapp/config";
 import type { GoogleSheetsMode } from "@/lib/sites/sheets-apps-script";
 
 export { MAX_CUSTOM_CODE_LENGTH };
@@ -343,6 +344,7 @@ export type QuizIntegrations = {
   telegram?: { enabled: boolean; chatId: string; template?: string };
   googleSheets?: { enabled: boolean; webhookUrl: string; mode?: GoogleSheetsMode; sheetName?: string };
   email?: { enabled: boolean; recipients: string; subject?: string; template?: string };
+  whatsapp_auto_followup?: LeadWhatsAppConfig;
 };
 
 export type ThemeConfig = {
@@ -569,7 +571,10 @@ function optionalIntegrations(value: unknown): { integrations: QuizIntegrations 
   const emailSubject = text(email.subject, "").slice(0, 200);
   const emailTemplate = text(email.template, "").slice(0, 4000);
   const hasEmail = email.enabled === true || Boolean(recipients || emailSubject || emailTemplate);
-  if (telegram.enabled !== true && sheets.enabled !== true && !chatId && !webhookUrl && !template && !sheetMode && !sheetName && !hasEmail) return {};
+  const rawWhatsapp = record.whatsapp_auto_followup ?? record.whatsappAutoFollowup;
+  const hasWhatsapp = rawWhatsapp !== undefined && rawWhatsapp !== null && typeof rawWhatsapp === "object" && !Array.isArray(rawWhatsapp);
+  const whatsapp_auto_followup = hasWhatsapp ? normalizeLeadWhatsAppConfig(rawWhatsapp) : undefined;
+  if (telegram.enabled !== true && sheets.enabled !== true && !chatId && !webhookUrl && !template && !sheetMode && !sheetName && !hasEmail && !hasWhatsapp) return {};
   return {
     integrations: {
       telegram: { enabled: telegram.enabled === true, chatId, ...(template ? { template } : {}) },
@@ -589,6 +594,7 @@ function optionalIntegrations(value: unknown): { integrations: QuizIntegrations 
             },
           }
         : {}),
+      ...(whatsapp_auto_followup ? { whatsapp_auto_followup } : {}),
     },
   };
 }

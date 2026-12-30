@@ -7,6 +7,10 @@ import { pauseBotForHandoff, pauseIfBotLoopDetected, pauseIfDialogueOverLimit, r
 import { maybeCreateDealFromChannelMessage } from "@/lib/crm/automation-server";
 import { loadConversationLeadContext } from "@/lib/crm/whatsapp-lead-automation-server";
 import {
+  stopLeadWhatsAppEnrollmentsOnClientReply,
+  stopLeadWhatsAppEnrollmentsOnManagerReply,
+} from "@/lib/lead-whatsapp/server";
+import {
   buildMediaSystemMarker,
   normalizeDialogueForLlm,
   parseStoredAttachments,
@@ -129,6 +133,7 @@ async function handleOutgoing(request: NextRequest, body: unknown) {
   }
 
   await pauseBotForHandoff(supabase, conversationId, await readAgentHandoffDuration(supabase, channel.agentId));
+  void stopLeadWhatsAppEnrollmentsOnManagerReply(supabase, { conversationId });
 }
 
 /**
@@ -181,6 +186,11 @@ async function enqueueIncoming(request: NextRequest, body: unknown): Promise<Inc
     return null;
   }
   await markClientReplied(supabase, conversationId);
+  void stopLeadWhatsAppEnrollmentsOnClientReply(supabase, {
+    conversationId,
+    channelId: channel.integrationId,
+    phoneRaw: parsed.from,
+  });
   if (channel.crmAutoCreateAllowed) {
     await maybeCreateDealFromChannelMessage({
       userId: channel.userId,
@@ -1767,6 +1777,7 @@ async function handleEvolutionFromMe(
     }
   }
   await pauseBotForHandoff(supabase, conversation.id, await readAgentHandoffDuration(supabase, channel.agentId));
+  void stopLeadWhatsAppEnrollmentsOnManagerReply(supabase, { conversationId: conversation.id });
 }
 
 async function isOwnApiEcho(supabase: AdminClient, conversationId: string, text: string) {
@@ -1826,6 +1837,11 @@ async function enqueueEvolutionIncoming(
   });
   if (!dbMessageId) return null;
   await markClientReplied(supabase, conversation.id);
+  void stopLeadWhatsAppEnrollmentsOnClientReply(supabase, {
+    conversationId: conversation.id,
+    channelId: channel.integrationId,
+    phoneRaw: parsed.from,
+  });
   if (channel.crmAutoCreateAllowed) {
     await maybeCreateDealFromChannelMessage({
       userId: channel.userId,
