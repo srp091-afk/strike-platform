@@ -8,6 +8,7 @@ import {
   CalendarClock,
   CalendarDays,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -61,13 +62,11 @@ import {
 import { getIntlLocale, localizeDefaultCrmLabel } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/locale-provider";
 
-const BUCKETS: Array<{ id: CrmTaskBucket; key?: keyof CrmTaskCounts }> = [
+const OPEN_HORIZON_BUCKETS: Array<{ id: CrmTaskBucket; key: keyof CrmTaskCounts }> = [
   { id: "all", key: "allOpen" },
-  { id: "overdue", key: "overdue" },
   { id: "today", key: "today" },
   { id: "tomorrow", key: "tomorrow" },
   { id: "week", key: "week" },
-  { id: "completed", key: "completed" },
 ];
 
 const DUE_PRESETS: CrmExtendedDuePreset[] = ["2h", "today18", "tomorrow10", "3d"];
@@ -94,15 +93,15 @@ function isSameLocalDay(iso: string, baseMs: number): boolean {
 function taskTypeTone(type: CrmTaskType): string {
   switch (type) {
     case "call":
-      return "bg-sky-50 text-sky-700 ring-sky-200/70";
+      return "bg-sky-50 text-sky-600 ring-1 ring-sky-200/60";
     case "meeting":
-      return "bg-violet-50 text-violet-700 ring-violet-200/70";
+      return "bg-violet-50 text-violet-600 ring-1 ring-violet-200/60";
     case "proposal":
-      return "bg-amber-50 text-amber-800 ring-amber-200/70";
+      return "bg-amber-50 text-amber-600 ring-1 ring-amber-200/60";
     case "follow_up":
-      return "bg-emerald-50 text-emerald-700 ring-emerald-200/70";
+      return "bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/60";
     default:
-      return "bg-neutral-100 text-neutral-700 ring-neutral-200/80";
+      return "bg-neutral-100 text-neutral-600 ring-1 ring-neutral-200/80";
   }
 }
 
@@ -490,44 +489,124 @@ export function TasksView({
         </div>
       </div>
 
-      {/* Вкладки периодов со счётчиками (Список) или панель выбора дня (День) */}
+      {/* 3-зонная панель фильтров (Список) или панель выбора дня (День) */}
       {mode === "list" ? (
-        <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
-          {BUCKETS.map((item) => {
-            const count = item.key ? (counts[item.key] ?? 0) : 0;
-            const active = bucket === item.id;
-            const isOverdue = item.id === "overdue";
-
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setBucket(item.id)}
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
-                  active
-                    ? isOverdue
-                      ? "border-[#cf0234] bg-strike text-[#ffffff]"
-                      : "border-neutral-900 bg-neutral-900 text-[#ffffff]"
-                    : isOverdue && count > 0
-                      ? "border-rose-200 bg-rose-50 text-[#cf0234] hover:bg-rose-100/80"
-                      : "border-neutral-200/90 bg-[#ffffff] text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50"
-                }`}
-              >
-                <span>{bucketLabel(item.id)}</span>
-                <span
-                  className={`inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums leading-none ${
+        <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+          {/* Зона 1: Горизонт открытых задач (segmented bar) */}
+          <div
+            role="group"
+            aria-label={t("crm.tasks.allOpen")}
+            className="inline-flex flex-wrap items-center rounded-xl border border-neutral-200/80 bg-neutral-100/80 p-1"
+          >
+            {OPEN_HORIZON_BUCKETS.map((item) => {
+              const count = counts[item.key] ?? 0;
+              const active = bucket === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setBucket(item.id)}
+                  className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[13px] transition-all ${
                     active
-                      ? "bg-[#ffffff]/20 text-[#ffffff]"
-                      : isOverdue && count > 0
-                        ? "bg-rose-100 text-[#cf0234]"
-                        : "bg-neutral-100 text-neutral-600"
+                      ? "bg-[#ffffff] font-medium text-neutral-950 shadow-xs ring-1 ring-neutral-900/5"
+                      : "text-neutral-600 hover:text-neutral-900"
                   }`}
                 >
-                  {count}
+                  <span>{bucketLabel(item.id)}</span>
+                  <span
+                    className={`text-[12px] tabular-nums ${
+                      active ? "text-neutral-500" : "text-neutral-400"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <span className="hidden h-5 w-px bg-neutral-200 sm:block" aria-hidden="true" />
+
+          {/* Зона 2: Индикатор срочности «Просроченные» */}
+          {(() => {
+            const overdueCount = counts.overdue ?? 0;
+            const active = bucket === "overdue";
+            const hasOverdue = overdueCount > 0;
+            return (
+              <button
+                type="button"
+                aria-pressed={active}
+                onClick={() => setBucket("overdue")}
+                className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border px-3 text-[13px] font-medium transition-colors ${
+                  hasOverdue
+                    ? active
+                      ? "border-rose-300 bg-rose-600 text-[#ffffff]"
+                      : "border-rose-200/80 bg-rose-50/70 text-rose-700 hover:bg-rose-50"
+                    : active
+                      ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                      : "border-neutral-200/80 bg-[#ffffff] text-neutral-400 hover:text-neutral-600"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    active
+                      ? "bg-[#ffffff]"
+                      : hasOverdue
+                        ? "bg-rose-500"
+                        : "bg-neutral-300"
+                  }`}
+                />
+                <span>{bucketLabel("overdue")}</span>
+                <span
+                  className={`text-[12px] tabular-nums ${
+                    active
+                      ? hasOverdue
+                        ? "text-[#ffffff]/90"
+                        : "text-[#ffffff]/80"
+                      : hasOverdue
+                        ? "text-rose-600"
+                        : "text-neutral-400"
+                  }`}
+                >
+                  {overdueCount}
                 </span>
               </button>
             );
-          })}
+          })()}
+
+          {/* Зона 3: Отделённая справа вкладка «Выполненные» */}
+          {(() => {
+            const completedCount = counts.completed ?? 0;
+            const active = bucket === "completed";
+            return (
+              <button
+                type="button"
+                aria-pressed={active}
+                onClick={() => setBucket("completed")}
+                className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border px-3 text-[13px] font-medium transition-colors sm:ml-auto ${
+                  active
+                    ? "border-emerald-200 bg-emerald-50/90 text-emerald-800 shadow-xs"
+                    : "border-neutral-200/80 bg-[#ffffff] text-neutral-600 hover:border-neutral-300 hover:text-neutral-900"
+                }`}
+              >
+                <CheckCircle2
+                  className="h-3.5 w-3.5 shrink-0 text-emerald-600"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+                <span>{bucketLabel("completed")}</span>
+                <span
+                  className={`text-[12px] tabular-nums ${
+                    active ? "text-emerald-700" : "text-neutral-400"
+                  }`}
+                >
+                  {completedCount}
+                </span>
+              </button>
+            );
+          })()}
         </div>
       ) : (
         <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-neutral-200/90 bg-[#ffffff] px-4 py-2.5">
@@ -629,32 +708,36 @@ export function TasksView({
       {/* Вид «Список»: для «Все открытые» — хронологические группы, для узких фильтров — плоский список */}
       {mode === "list" && visibleTasks.length > 0 ? (
         bucket === "all" ? (
-          <div className="mt-4 space-y-5">
+          <div className="mt-5 space-y-5">
             {(
               [
                 {
                   id: "overdue",
                   label: t("crm.tasks.overdue"),
                   items: groupedOpen.overdue,
-                  tone: "danger" as const,
+                  dotClass: "bg-rose-500",
+                  titleClass: "text-rose-700",
                 },
                 {
                   id: "today",
                   label: t("crm.tasks.today"),
                   items: groupedOpen.today,
-                  tone: "neutral" as const,
+                  dotClass: "bg-amber-500",
+                  titleClass: "text-neutral-500",
                 },
                 {
                   id: "tomorrow",
                   label: t("crm.tasks.tomorrow"),
                   items: groupedOpen.tomorrow,
-                  tone: "neutral" as const,
+                  dotClass: "bg-neutral-400",
+                  titleClass: "text-neutral-500",
                 },
                 {
                   id: "later",
                   label: t("crm.tasks.later"),
                   items: groupedOpen.later,
-                  tone: "neutral" as const,
+                  dotClass: "bg-neutral-400",
+                  titleClass: "text-neutral-500",
                 },
               ] as const
             )
@@ -662,29 +745,17 @@ export function TasksView({
               .map((section) => (
                 <section key={section.id}>
                   <div className="mb-2 flex items-center gap-2 px-1">
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        section.tone === "danger" ? "bg-[#cf0234]" : "bg-neutral-300"
-                      }`}
-                    />
+                    <span className={`h-1.5 w-1.5 rounded-full ${section.dotClass}`} />
                     <h3
-                      className={`font-sans text-[12px] font-semibold uppercase tracking-wider ${
-                        section.tone === "danger" ? "text-[#cf0234]" : "text-neutral-600"
-                      }`}
+                      className={`font-sans text-[11px] font-semibold uppercase tracking-[0.06em] ${section.titleClass}`}
                     >
                       <span>{section.label}</span>
                     </h3>
-                    <span
-                      className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums ${
-                        section.tone === "danger"
-                          ? "bg-rose-100 text-[#cf0234]"
-                          : "bg-neutral-100 text-neutral-600"
-                      }`}
-                    >
+                    <span className="text-[11px] font-medium tabular-nums text-neutral-400">
                       {section.items.length}
                     </span>
                   </div>
-                  <div className="space-y-2">
+                  <div className="divide-y divide-neutral-100 rounded-2xl border border-neutral-200/80 bg-[#ffffff] shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
                     {section.items.map((task) => (
                       <TaskRow
                         key={task.id}
@@ -705,7 +776,7 @@ export function TasksView({
               ))}
           </div>
         ) : (
-          <div className="mt-4 space-y-2">
+          <div className="mt-4 divide-y divide-neutral-100 rounded-2xl border border-neutral-200/80 bg-[#ffffff] shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
             {visibleTasks.map((task) => (
               <TaskRow
                 key={task.id}
@@ -727,7 +798,7 @@ export function TasksView({
 
       {/* Вид «День» с группировкой Просроченные / Утро / День / Вечер */}
       {mode === "day" && dayTotalCount > 0 ? (
-        <div className="mt-4 space-y-5">
+        <div className="mt-5 space-y-5">
           {(
             [
               {
@@ -735,28 +806,32 @@ export function TasksView({
                 label: t("crm.tasks.overdue"),
                 sub: "",
                 items: groupedDay.overdue,
-                tone: "danger" as const,
+                dotClass: "bg-rose-500",
+                titleClass: "text-rose-700",
               },
               {
                 id: "morning",
                 label: t("crm.tasks.dayMorning"),
                 sub: "00:00 – 12:00",
                 items: groupedDay.morning,
-                tone: "neutral" as const,
+                dotClass: "bg-neutral-400",
+                titleClass: "text-neutral-500",
               },
               {
                 id: "afternoon",
                 label: t("crm.tasks.dayAfternoon"),
                 sub: "12:00 – 17:00",
                 items: groupedDay.afternoon,
-                tone: "neutral" as const,
+                dotClass: "bg-neutral-400",
+                titleClass: "text-neutral-500",
               },
               {
                 id: "evening",
                 label: t("crm.tasks.dayEvening"),
                 sub: "17:00 – 24:00",
                 items: groupedDay.evening,
-                tone: "neutral" as const,
+                dotClass: "bg-neutral-400",
+                titleClass: "text-neutral-500",
               },
             ] as const
           )
@@ -764,34 +839,22 @@ export function TasksView({
             .map((section) => (
               <section key={section.id}>
                 <div className="mb-2 flex items-center gap-2 px-1">
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      section.tone === "danger" ? "bg-[#cf0234]" : "bg-neutral-300"
-                    }`}
-                  />
+                  <span className={`h-1.5 w-1.5 rounded-full ${section.dotClass}`} />
                   <h3
-                    className={`text-[12.5px] font-semibold uppercase tracking-wider ${
-                      section.tone === "danger" ? "text-[#cf0234]" : "text-neutral-600"
-                    }`}
+                    className={`font-sans text-[11px] font-semibold uppercase tracking-[0.06em] ${section.titleClass}`}
                   >
                     {section.label}
                   </h3>
                   {section.sub ? (
-                    <span className="text-[11.5px] tabular-nums text-neutral-400">
+                    <span className="text-[11px] tabular-nums text-neutral-400">
                       {section.sub}
                     </span>
                   ) : null}
-                  <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums ${
-                      section.tone === "danger"
-                        ? "bg-rose-100 text-[#cf0234]"
-                        : "bg-neutral-100 text-neutral-600"
-                    }`}
-                  >
+                  <span className="text-[11px] font-medium tabular-nums text-neutral-400">
                     {section.items.length}
                   </span>
                 </div>
-                <div className="space-y-2">
+                <div className="divide-y divide-neutral-100 rounded-2xl border border-neutral-200/80 bg-[#ffffff] shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
                   {section.items.map((task) => (
                     <TaskRow
                       key={task.id}
@@ -923,110 +986,102 @@ function TaskRow({
       : formatTaskDueShort(task.dueAt, nowMs, locale);
 
   return (
-    <div
-      className={`group flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-[#ffffff] px-4 py-3 transition-all ${
-        isOverdue
-          ? "border-rose-200/90 hover:border-rose-300"
-          : "border-neutral-200/80 hover:border-neutral-300 hover:shadow-[0_2px_8px_rgba(0,0,0,0.03)]"
-      }`}
-    >
-      <div className="flex min-w-0 flex-1 items-start gap-3">
+    <div className="group flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors first:rounded-t-2xl last:rounded-b-2xl hover:bg-neutral-50/70">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         <button
           type="button"
           disabled={isCompleted}
           aria-label={t("crm.tasks.completeTitle")}
           onClick={onComplete}
-          className={`mt-0.5 grid h-5 w-5 shrink-0 cursor-pointer place-items-center rounded-full border transition-colors disabled:cursor-default ${
+          className={`grid h-5 w-5 shrink-0 cursor-pointer place-items-center rounded-full border-[1.5px] transition-colors disabled:cursor-default ${
             isCompleted
               ? "border-emerald-600 bg-emerald-600 text-[#ffffff]"
               : isOverdue
-                ? "border-[#cf0234] hover:bg-rose-50"
-                : "border-neutral-300 hover:border-neutral-900 hover:bg-neutral-50"
+                ? "border-rose-400 hover:border-emerald-500 hover:bg-emerald-50"
+                : "border-neutral-300 hover:border-emerald-500 hover:bg-emerald-50"
           }`}
         >
           {isCompleted ? <Check className="h-3 w-3" strokeWidth={2.5} /> : null}
         </button>
 
+        <span
+          title={taskTypeLabel(task.type, locale)}
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${taskTypeTone(task.type)}`}
+        >
+          <TaskTypeIcon type={task.type} className="h-3.5 w-3.5" />
+        </span>
+
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${taskTypeTone(task.type)}`}
+          <p
+            className={`truncate text-[14px] font-medium leading-snug ${
+              isCompleted ? "text-neutral-400 line-through" : "text-neutral-950"
+            }`}
+          >
+            <span>{task.title}</span>
+          </p>
+
+          {task.dealId && task.dealTitle ? (
+            <button
+              type="button"
+              onClick={() => onOpenDeal(task.dealId!)}
+              className="mt-0.5 inline-flex max-w-full cursor-pointer items-center gap-1.5 text-left text-[12px] text-neutral-500 transition-colors hover:text-neutral-900"
             >
-              <TaskTypeIcon type={task.type} />
-              <span>{taskTypeLabel(task.type, locale)}</span>
-            </span>
-            <p
-              className={`min-w-0 text-[14px] font-medium ${
-                isCompleted ? "text-neutral-400 line-through" : "text-neutral-950"
-              }`}
-            >
-              <span>{task.title}</span>
+              <span
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ backgroundColor: task.stageColor || "#737373" }}
+              />
+              <span className="truncate font-medium">{task.dealTitle}</span>
+              {task.stageName ? (
+                <span className="hidden shrink-0 text-neutral-400 sm:inline">
+                  · {localizeDefaultCrmLabel(task.stageName, locale)}
+                </span>
+              ) : null}
+              {task.dealAmount && task.dealAmount > 0 ? (
+                <span className="hidden shrink-0 tabular-nums text-neutral-400 md:inline">
+                  · {formatMoney(task.dealAmount, task.dealCurrency ?? "USD")}
+                </span>
+              ) : null}
+              {task.contactName || task.contactPhone ? (
+                <span className="truncate text-neutral-400">
+                  · {[task.contactName, task.contactPhone].filter(Boolean).join(" ")}
+                </span>
+              ) : null}
+            </button>
+          ) : (
+            <p className="mt-0.5 text-[12px] text-neutral-400">
+              <span>{t("crm.tasks.noDeal")}</span>
             </p>
-          </div>
+          )}
 
           {task.resultNote ? (
-            <p className="mt-1 text-[12.5px] text-neutral-500">
+            <p className="mt-1 text-[12px] text-neutral-500">
               <span>{t("crm.tasks.resultPrefix", { note: task.resultNote })}</span>
             </p>
           ) : null}
-
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
-            {task.dealId && task.dealTitle ? (
-              <button
-                type="button"
-                onClick={() => onOpenDeal(task.dealId!)}
-                className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-neutral-200/80 bg-neutral-50/80 px-2.5 py-1 text-left transition-colors hover:border-neutral-300 hover:bg-[#ffffff]"
-              >
-                <span
-                  className="h-2 w-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: task.stageColor || "#71717a" }}
-                />
-                <span className="truncate font-medium text-neutral-900">{task.dealTitle}</span>
-                {task.stageName ? (
-                  <span className="hidden shrink-0 text-neutral-400 sm:inline">
-                    · {localizeDefaultCrmLabel(task.stageName, locale)}
-                  </span>
-                ) : null}
-                {task.dealAmount && task.dealAmount > 0 ? (
-                  <span className="hidden shrink-0 tabular-nums text-neutral-500 md:inline">
-                    · {formatMoney(task.dealAmount, task.dealCurrency ?? "USD")}
-                  </span>
-                ) : null}
-                {task.contactName || task.contactPhone ? (
-                  <span className="truncate text-neutral-500">
-                    · {[task.contactName, task.contactPhone].filter(Boolean).join(" ")}
-                  </span>
-                ) : null}
-              </button>
-            ) : (
-              <span className="inline-flex items-center gap-1 rounded-lg bg-neutral-100/80 px-2 py-0.5 text-[11.5px] text-neutral-400">
-                <Briefcase className="h-3 w-3" aria-hidden="true" />
-                <span>{t("crm.tasks.noDeal")}</span>
-              </span>
-            )}
-          </div>
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-3">
         {assignee.displayName ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200/80 bg-neutral-50 py-0.5 pl-0.5 pr-2.5 text-[11.5px] font-medium text-neutral-700">
-            <span className="grid h-5 w-5 place-items-center rounded-full bg-neutral-200/90 text-[9.5px] font-semibold text-neutral-700">
+          <span className="inline-flex items-center gap-1.5" title={assignee.displayName}>
+            <span className="grid h-6 w-6 place-items-center rounded-full bg-neutral-100 text-[10px] font-semibold text-neutral-600">
               {assignee.initials}
             </span>
-            <span className="max-w-[110px] truncate">{assignee.displayName}</span>
+            <span className="hidden max-w-[110px] truncate text-[12px] text-neutral-600 md:inline">
+              {assignee.displayName}
+            </span>
           </span>
         ) : null}
 
         <span
-          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-medium tabular-nums ${
+          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[12px] font-medium tabular-nums ${
             isOverdue
-              ? "bg-rose-50 text-[#cf0234] ring-1 ring-inset ring-rose-200/80"
+              ? "bg-rose-50 text-rose-700"
               : isDueToday
-                ? "bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200/80"
+                ? "bg-amber-50 text-amber-800"
                 : isCompleted
-                  ? "bg-neutral-50 text-neutral-400"
-                  : "bg-neutral-50 text-neutral-700 ring-1 ring-inset ring-neutral-200/70"
+                  ? "bg-emerald-50 text-emerald-700"
+                  : "bg-neutral-100/80 text-neutral-600"
           }`}
         >
           <Clock className="h-3 w-3" aria-hidden="true" />

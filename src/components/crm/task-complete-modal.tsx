@@ -1,7 +1,7 @@
 "use client";
 
-import { CheckCircle2, Loader2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Check, CheckCircle2, Loader2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 
 import { crmFetch, presetDueDate, taskTypeLabel, toLocalDateTimeInput } from "@/components/crm/crm-api";
 import {
@@ -30,13 +30,30 @@ export function TaskCompleteModal({
   const [resultNote, setResultNote] = useState("");
   const [scheduleNext, setScheduleNext] = useState(true);
   const [nextType, setNextType] = useState<CrmTaskType>("follow_up");
-  const [nextTitle, setNextTitle] = useState(() => t("crm.tasks.nextStepDefaultTitle"));
+  const [nextTitle, setNextTitle] = useState("");
   const [nextDueLocal, setNextDueLocal] = useState(() =>
     toLocalDateTimeInput(presetDueDate("tomorrow10")),
   );
   const [nextAssigneeId, setNextAssigneeId] = useState(task.assigneeId ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  const defaultNextTitle = useMemo(() => {
+    switch (nextType) {
+      case "call":
+        return t("crm.tasks.defaultTitleCall");
+      case "meeting":
+        return t("crm.tasks.defaultTitleMeeting");
+      case "proposal":
+        return t("crm.tasks.defaultTitleProposal");
+      case "follow_up":
+        return t("crm.tasks.defaultTitleFollowUp");
+      case "other":
+        return t("crm.tasks.defaultTitleOther");
+      default:
+        return getDefaultTaskTitleForType(nextType, locale);
+    }
+  }, [nextType, locale, t]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -67,12 +84,7 @@ export function TaskCompleteModal({
         }
         payload.nextTask = {
           type: nextType,
-          title: resolveTaskTitle(
-            nextTitle,
-            nextType,
-            getDefaultTaskTitleForType(nextType, locale),
-            locale,
-          ),
+          title: resolveTaskTitle(nextTitle, nextType, defaultNextTitle, locale),
           dueAt: new Date(dueMs).toISOString(),
           assigneeId: nextAssignee?.userId ?? null,
           assigneeName: nextAssignee?.name ?? null,
@@ -108,8 +120,8 @@ export function TaskCompleteModal({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-emerald-600">
-              <CheckCircle2 className="h-4 w-4" />
-              <span className="text-[12px] font-semibold uppercase tracking-wider">
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em]">
                 {t("crm.tasks.completeHeader")}
               </span>
             </div>
@@ -119,8 +131,9 @@ export function TaskCompleteModal({
           </div>
           <button
             type="button"
+            aria-label={t("common.close")}
             onClick={onClose}
-            className="grid h-7 w-7 place-items-center rounded-lg text-neutral-500 hover:bg-neutral-100"
+            className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
           >
             <X className="h-4 w-4" />
           </button>
@@ -136,31 +149,43 @@ export function TaskCompleteModal({
               rows={2}
               onChange={(e) => setResultNote(e.target.value)}
               placeholder={t("crm.tasks.resultPlaceholder")}
-              className="mt-1 w-full resize-none rounded-xl border border-neutral-200 bg-[#ffffff] px-3 py-2 text-[13px] text-neutral-950 outline-none placeholder:text-neutral-400"
+              className="mt-1.5 w-full resize-none rounded-xl border border-neutral-200 bg-[#ffffff] px-3.5 py-2.5 text-[13px] text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-900/5"
               autoFocus
             />
           </div>
 
-          <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50/60 p-3.5">
-            <label className="flex cursor-pointer items-center justify-between gap-2">
+          <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50/50 p-4">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={scheduleNext}
+              onClick={() => setScheduleNext((prev) => !prev)}
+              className="flex w-full cursor-pointer items-center justify-between gap-3 text-left"
+            >
               <span className="text-[13px] font-semibold text-neutral-900">
                 {t("crm.tasks.scheduleNextStep")}
               </span>
-              <input
-                type="checkbox"
-                checked={scheduleNext}
-                onChange={(e) => setScheduleNext(e.target.checked)}
-                className="h-4 w-4 accent-[#cf0234]"
-              />
-            </label>
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ${
+                  scheduleNext ? "bg-neutral-900" : "bg-neutral-200"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-[#ffffff] shadow-xs transition-transform duration-150 ${
+                    scheduleNext ? "translate-x-[18px]" : "translate-x-[2px]"
+                  }`}
+                />
+              </span>
+            </button>
 
             {scheduleNext ? (
-              <div className="mt-3 space-y-2.5">
-                <div className="grid grid-cols-[140px_1fr] gap-2">
+              <div className="mt-3.5 space-y-3 border-t border-neutral-200/70 pt-3.5">
+                <div className="flex items-center gap-2">
                   <select
                     value={nextType}
                     onChange={(e) => setNextType(e.target.value as CrmTaskType)}
-                    className="h-9 rounded-lg border border-neutral-200 bg-[#ffffff] px-2 text-[12.5px] text-neutral-900 outline-none"
+                    className="h-9 w-[150px] shrink-0 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[12.5px] text-neutral-900 outline-none focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
                   >
                     {CRM_TASK_TYPES.map((taskTypeItem) => (
                       <option key={taskTypeItem} value={taskTypeItem}>
@@ -168,12 +193,19 @@ export function TaskCompleteModal({
                       </option>
                     ))}
                   </select>
-                  <input
-                    value={nextTitle}
-                    onChange={(e) => setNextTitle(e.target.value)}
-                    placeholder={getDefaultTaskTitleForType(nextType, locale)}
-                    className="h-9 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[13px] text-neutral-950 outline-none placeholder:text-neutral-500"
-                  />
+                  <div className="relative min-w-0 flex-1">
+                    <input
+                      value={nextTitle}
+                      onChange={(e) => setNextTitle(e.target.value)}
+                      placeholder={defaultNextTitle}
+                      className="h-9 w-full rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 pr-24 text-[13px] text-neutral-950 outline-none placeholder:text-neutral-500 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
+                    />
+                    {!nextTitle.trim() ? (
+                      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-neutral-400">
+                        {t("crm.tasks.defaultTitleBadge")}
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
@@ -188,25 +220,29 @@ export function TaskCompleteModal({
                       key={preset}
                       type="button"
                       onClick={() => setNextDueLocal(toLocalDateTimeInput(presetDueDate(preset)))}
-                      className="rounded-full border border-neutral-200 bg-[#ffffff] px-2.5 py-1 text-[11.5px] font-medium text-neutral-700 hover:border-neutral-300"
+                      className="h-7 cursor-pointer rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[12px] font-medium text-neutral-600 transition-colors hover:border-neutral-300 hover:text-neutral-900"
                     >
                       <span>{label}</span>
                     </button>
                   ))}
                 </div>
 
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div
+                  className={`grid grid-cols-1 gap-2 ${
+                    teamMembers.length > 1 ? "sm:grid-cols-2" : ""
+                  }`}
+                >
                   <input
                     type="datetime-local"
                     value={nextDueLocal}
                     onChange={(e) => setNextDueLocal(e.target.value)}
-                    className="h-9 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[12.5px] tabular-nums text-neutral-900 outline-none"
+                    className="h-9 w-full rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[12.5px] tabular-nums text-neutral-900 outline-none focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
                   />
                   {teamMembers.length > 1 ? (
                     <select
                       value={nextAssigneeId}
                       onChange={(e) => setNextAssigneeId(e.target.value)}
-                      className="h-9 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[12.5px] text-neutral-900 outline-none"
+                      className="h-9 w-full rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[12.5px] text-neutral-900 outline-none focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
                     >
                       <option value="">{t("crm.tasks.noAssignee")}</option>
                       {teamMembers.map((m) => (
@@ -223,20 +259,24 @@ export function TaskCompleteModal({
 
           {error ? <p className="text-[12.5px] font-medium text-[#cf0234]">{error}</p> : null}
 
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex items-center justify-end gap-2 pt-0.5">
             <button
               type="button"
               onClick={onClose}
-              className="h-9 rounded-xl border border-neutral-200 bg-[#ffffff] px-3.5 text-[13px] font-medium text-neutral-700"
+              className="h-9 cursor-pointer rounded-xl border border-neutral-200 bg-[#ffffff] px-3.5 text-[13px] font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
             >
               <span>{t("common.cancel")}</span>
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-strike px-4 text-[13px] font-medium text-[#ffffff] hover:bg-[#b5022d] disabled:opacity-60"
+              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-neutral-900 px-4 text-[13px] font-medium text-[#ffffff] transition-colors hover:bg-neutral-800 disabled:opacity-60"
             >
-              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              {saving ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Check className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
+              )}
               <span>{t("crm.tasks.completeButton")}</span>
             </button>
           </div>
