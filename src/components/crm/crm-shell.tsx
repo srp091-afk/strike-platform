@@ -11,7 +11,7 @@ import {
   Settings2,
   Upload,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AnalyticsView } from "@/components/crm/analytics-view";
 import { ContactsView } from "@/components/crm/contacts-view";
@@ -23,9 +23,10 @@ import { DealsView, type DealsFilterSnapshot } from "@/components/crm/deals-view
 import { CrmGuideModal } from "@/components/crm/guide/crm-guide-modal";
 import { IncomingCallBanner } from "@/components/crm/incoming-call-banner";
 import { NewDealModal } from "@/components/crm/new-deal-modal";
+import { ProjectsEmptyState } from "@/components/crm/projects-empty-state";
 import { TasksView } from "@/components/crm/tasks-view";
 import { CRM_GUIDE_SEEN_KEY } from "@/lib/crm/crm-guide";
-import { useI18n } from "@/lib/i18n/locale-provider";
+import { filterPipelinesByKind } from "@/lib/crm/projects";
 import type {
   CrmFieldDefinition,
   CrmTaskCounts,
@@ -35,15 +36,18 @@ import type {
   CrmTeamSettings,
 } from "@/lib/crm/phase3-types";
 import type { CrmDeal, CrmPipeline, CrmStage, CrmWorkspaceAgent } from "@/lib/crm/types";
+import { useI18n } from "@/lib/i18n/locale-provider";
 import { resolveTeamPermissions, type TeamPermissions } from "@/lib/team-permissions";
 
-type CrmTab = "deals" | "tasks" | "contacts" | "analytics";
+type CrmTab = "deals" | "projects" | "tasks" | "contacts" | "analytics";
 
 export function CrmShell({ viewerId }: { viewerId: string }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<CrmTab>("deals");
   const [pipelines, setPipelines] = useState<CrmPipeline[]>([]);
-  const [activePipelineId, setActivePipelineId] = useState("");
+  const [activeSalesPipelineId, setActiveSalesPipelineId] = useState("");
+  const [activeProjectPipelineId, setActiveProjectPipelineId] = useState("");
+  const [projectsMigrationReady, setProjectsMigrationReady] = useState(true);
   const [loadingPipelines, setLoadingPipelines] = useState(true);
   const [migrationRequired, setMigrationRequired] = useState(false);
   const [error, setError] = useState("");
@@ -68,7 +72,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
   const [overdueTasksCount, setOverdueTasksCount] = useState(0);
   const [telephonyEnabled, setTelephonyEnabled] = useState(false);
 
-  // Global deal drawer when jumping from Tasks or Contacts
+  // Global deal/project drawer when jumping from Tasks, Contacts, or Handoff links
   const [linkedOpenDeal, setLinkedOpenDeal] = useState<CrmDeal | null>(null);
 
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -80,6 +84,22 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
   const [importOpen, setImportOpen] = useState(false);
   const [csvMenuOpen, setCsvMenuOpen] = useState(false);
   const csvMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const salesPipelines = useMemo(() => filterPipelinesByKind(pipelines, "sales"), [pipelines]);
+  const projectPipelines = useMemo(() => filterPipelinesByKind(pipelines, "projects"), [pipelines]);
+
+  const effectiveSalesPipelineId =
+    salesPipelines.find((p) => p.id === activeSalesPipelineId)?.id ??
+    salesPipelines.find((p) => p.isDefault)?.id ??
+    salesPipelines[0]?.id ??
+    "";
+  const effectiveProjectPipelineId =
+    projectPipelines.find((p) => p.id === activeProjectPipelineId)?.id ??
+    projectPipelines[0]?.id ??
+    "";
+
+  const activePipelineIdForTab =
+    tab === "projects" ? effectiveProjectPipelineId : effectiveSalesPipelineId || pipelines[0]?.id || "";
 
   const filtersRef = useRef<DealsFilterSnapshot>({
     pipelineId: "",
@@ -159,7 +179,11 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
   useEffect(() => {
     let cancelled = false;
     void Promise.all([
-      crmFetch<{ pipelines: CrmPipeline[]; defaultPipelineId: string }>("/api/crm/pipelines"),
+      crmFetch<{
+        pipelines: CrmPipeline[];
+        defaultPipelineId: string;
+        projectsMigrationReady?: boolean;
+      }>("/api/crm/pipelines"),
       crmFetch<CrmTeamResponse>("/api/crm/team").catch(() => null),
       crmFetch<{ fields: CrmFieldDefinition[] }>("/api/crm/fields?entityType=all").catch(() => null),
       crmFetch<CrmTasksPageResult>("/api/crm/tasks?bucket=overdue&limit=1").catch(() => null),
@@ -168,11 +192,23 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     ])
       .then(([pipeRes, teamRes, fieldsRes, tasksRes, telRes, agentsRes]) => {
         if (cancelled) return;
-        setPipelines(pipeRes.pipelines);
-        setActivePipelineId((curr) =>
-          curr && pipeRes.pipelines.some((p) => p.id === curr)
+        const allPipes = pipeRes.pipelines;
+        const sales = filterPipelinesByKind(allPipes, "sales");
+        const projects = filterPipelinesByKind(allPipes, "projects");
+        setPipelines(allPipes);
+        setProjectsMigrationReady(pipeRes.projectsMigrationReady !== false);
+        setActiveSalesPipelineId((curr) =>
+          curr && sales.some((p) => p.id === curr)
             ? curr
-            : pipeRes.defaultPipelineId || pipeRes.pipelines[0]?.id || "",
+            : sales.find((p) => p.id === pipeRes.defaultPipelineId)?.id ??
+              sales.find((p) => p.isDefault)?.id ??
+              sales[0]?.id ??
+              "",
+        );
+        setActiveProjectPipelineId((curr) =>
+          curr && projects.some((p) => p.id === curr)
+            ? curr
+            : projects[0]?.id ?? "",
         );
         if (teamRes) {
           setTeamMembers(teamRes.members);
@@ -236,21 +272,24 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     setOverdueTasksCount(counts.overdue);
   }, []);
 
-  async function openDealById(dealId: string) {
-    try {
-      const res = await crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${dealId}`);
-      setLinkedOpenDeal(res.deal);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("crm.errors.openDeal"));
-    }
-  }
+  const openDealById = useCallback(
+    async (dealId: string) => {
+      try {
+        const res = await crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${dealId}`);
+        setLinkedOpenDeal(res.deal);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t("crm.errors.openDeal"));
+      }
+    },
+    [t],
+  );
 
   async function handleExportCsv() {
     setCsvMenuOpen(false);
     const snap = filtersRef.current;
     const params = new URLSearchParams();
-    if (snap.pipelineId || activePipelineId) {
-      params.set("pipelineId", snap.pipelineId || activePipelineId);
+    if (snap.pipelineId || activePipelineIdForTab) {
+      params.set("pipelineId", snap.pipelineId || activePipelineIdForTab);
     }
     if (snap.q) params.set("q", snap.q);
     if (snap.source) params.set("source", snap.source);
@@ -279,19 +318,23 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
       ? pipelines.find((p) => p.id === linkedOpenDeal.pipelineId) ?? pipelines[0] ?? null
       : null;
 
+  const canCreateInCurrentTab =
+    tab === "projects" ? Boolean(effectiveProjectPipelineId) : Boolean(effectiveSalesPipelineId || pipelines[0]?.id);
+
   return (
-    <div className="studio-ink mx-auto w-full max-w-[1440px] px-6 pb-16 pt-7 text-zinc-950">
+    <div className="studio-ink mx-auto w-full max-w-[1440px] px-6 pb-16 pt-7 text-neutral-950">
       {/* Верхняя навигация CRM */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200/80 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-200/80 pb-4">
         <div className="flex flex-wrap items-center gap-6">
-          <h1 className="text-[28px] font-semibold tracking-tight text-zinc-950">
+          <h1 className="text-[28px] font-semibold tracking-tight text-neutral-950">
             <span>CRM</span>
           </h1>
 
-          <nav aria-label={t("crm.sectionsAria")} className="flex items-center gap-1 rounded-xl bg-zinc-100 p-1">
+          <nav aria-label={t("crm.sectionsAria")} className="flex items-center gap-1 rounded-xl bg-neutral-100 p-1">
             {(
               [
                 ["deals", t("crm.tabs.deals")],
+                ["projects", t("crm.tabs.projects")],
                 ["tasks", t("crm.tabs.tasks")],
                 ["contacts", t("crm.tabs.contacts")],
               ] as const
@@ -300,15 +343,15 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
-                className={`inline-flex items-center gap-1.5 rounded-[9px] px-3.5 py-1.5 text-[13px] transition-colors ${
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[9px] px-3.5 py-1.5 text-[13px] transition-colors ${
                   tab === id
-                    ? "bg-white font-medium text-zinc-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
-                    : "text-zinc-500 hover:text-zinc-900"
+                    ? "bg-[#ffffff] font-medium text-neutral-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                    : "text-neutral-500 hover:text-neutral-900"
                 }`}
               >
                 <span>{label}</span>
                 {id === "tasks" && overdueTasksCount > 0 ? (
-                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#cf0234] px-1 text-[10px] font-semibold text-white">
+                  <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-strike px-1 text-[10px] font-semibold tabular-nums text-[#ffffff]">
                     {overdueTasksCount > 99 ? "99+" : overdueTasksCount}
                   </span>
                 ) : null}
@@ -321,44 +364,46 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={!activePipelineId}
+            disabled={!canCreateInCurrentTab}
             onClick={() => setNewDealStageId(null)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#cf0234] px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-[#b5022d] disabled:opacity-50"
+            className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-strike px-3.5 text-[13px] font-medium text-[#ffffff] transition-colors hover:bg-[#b5022d] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Plus className="h-4 w-4" />
-            <span>{t("crm.actions.newDeal")}</span>
+            <span>
+              {tab === "projects" ? t("crm.projects.newProject") : t("crm.actions.newDeal")}
+            </span>
           </button>
 
           {permissions.canExportCsv ? (
             <div ref={csvMenuRef} className="relative">
               <button
                 type="button"
-                disabled={!activePipelineId}
+                disabled={!activePipelineIdForTab}
                 onClick={() => setCsvMenuOpen((prev) => !prev)}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] font-medium text-zinc-800 hover:bg-zinc-50 disabled:opacity-50"
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-neutral-200 bg-[#ffffff] px-3 text-[13px] font-medium text-neutral-800 hover:bg-neutral-50 disabled:opacity-50"
               >
                 <span>{t("crm.actions.csv")}</span>
-                <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+                <ChevronDown className="h-3.5 w-3.5 text-neutral-400" />
               </button>
               {csvMenuOpen ? (
-                <div className="absolute right-0 z-30 mt-1.5 w-52 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-lg">
+                <div className="absolute right-0 z-30 mt-1.5 w-52 rounded-xl border border-neutral-200 bg-[#ffffff] p-1.5 shadow-lg">
                   <button
                     type="button"
                     onClick={() => {
                       setCsvMenuOpen(false);
                       setImportOpen(true);
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100"
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-neutral-800 hover:bg-neutral-100"
                   >
-                    <Upload className="h-3.5 w-3.5 text-zinc-500" />
+                    <Upload className="h-3.5 w-3.5 text-neutral-500" />
                     <span>{t("crm.actions.importCsv")}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleExportCsv()}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100"
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] text-neutral-800 hover:bg-neutral-100"
                   >
-                    <Download className="h-3.5 w-3.5 text-zinc-500" />
+                    <Download className="h-3.5 w-3.5 text-neutral-500" />
                     <span>{t("crm.actions.exportCsv")}</span>
                   </button>
                 </div>
@@ -369,12 +414,12 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           {permissions.canViewAnalytics ? (
             <button
               type="button"
-              disabled={!activePipelineId}
+              disabled={!effectiveSalesPipelineId}
               onClick={() => setTab((prev) => (prev === "analytics" ? "deals" : "analytics"))}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-[13px] font-medium transition-colors disabled:opacity-50 ${
+              className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-[13px] font-medium transition-colors disabled:opacity-50 ${
                 tab === "analytics"
-                  ? "border-zinc-900 bg-zinc-900 text-white"
-                  : "border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50"
+                  ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                  : "border-neutral-200 bg-[#ffffff] text-neutral-800 hover:bg-neutral-50"
               }`}
             >
               <BarChart3 className="h-3.5 w-3.5" />
@@ -387,12 +432,12 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
               type="button"
               title={t("crm.actions.settings")}
               aria-label={t("crm.actions.settings")}
-              disabled={!activePipelineId}
+              disabled={!pipelines.length}
               onClick={() => {
                 setSettingsInitialTab(canManageSettings ? "pipelines" : "team");
                 setSettingsOpen(true);
               }}
-              className="grid h-9 w-9 cursor-pointer place-items-center rounded-xl border border-zinc-200/90 bg-white text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
+              className="grid h-9 w-9 cursor-pointer place-items-center rounded-xl border border-neutral-200/90 bg-[#ffffff] text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-50 disabled:opacity-50"
             >
               <Settings2 className="h-4 w-4" />
             </button>
@@ -403,13 +448,13 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             title={t("crm.guide.buttonTooltip")}
             aria-label={t("crm.guide.buttonTooltip")}
             onClick={openGuide}
-            className="relative grid h-9 w-9 cursor-pointer place-items-center rounded-xl border border-zinc-200/90 bg-white text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
+            className="relative grid h-9 w-9 cursor-pointer place-items-center rounded-xl border border-neutral-200/90 bg-[#ffffff] text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-950"
           >
             <HelpCircle className="h-4 w-4" strokeWidth={1.8} />
             {showGuideDot ? (
               <span
                 aria-hidden="true"
-                className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#D91E48] ring-2 ring-white"
+                className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#D91E48] ring-2 ring-[#ffffff]"
               />
             ) : null}
           </button>
@@ -435,7 +480,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
       ) : null}
 
       {loadingPipelines ? (
-        <div className="mt-8 flex items-center gap-2 text-sm text-zinc-500">
+        <div className="mt-8 flex items-center gap-2 text-sm text-neutral-500">
           <Loader2 className="h-4 w-4 animate-spin" />
           <span>{t("crm.loading")}</span>
         </div>
@@ -444,22 +489,63 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
       {!loadingPipelines && !migrationRequired && pipelines.length > 0 ? (
         tab === "deals" ? (
           <DealsView
+            key="sales-view"
+            mode="sales"
             viewerId={viewerId}
             actorId={actorId}
             crmScope={permissions.crmScope}
             canDeleteDeals={permissions.canDeleteDeals}
-            pipelines={pipelines}
-            activePipelineId={activePipelineId}
+            pipelines={salesPipelines.length > 0 ? salesPipelines : pipelines}
+            allPipelines={pipelines}
+            activePipelineId={effectiveSalesPipelineId || pipelines[0]!.id}
             teamMembers={teamMembers}
             agents={workspaceAgents}
             dealFieldDefinitions={dealFieldDefinitions}
             telephonyEnabled={telephonyEnabled}
             refreshNonce={refreshNonce}
-            onSelectPipeline={(id) => setActivePipelineId(id)}
+            onSelectPipeline={(id) => setActiveSalesPipelineId(id)}
             onQuickCreateDeal={(stageId) => setNewDealStageId(stageId ?? null)}
             onFiltersChange={handleFiltersChange}
             onTasksChanged={refreshOverdueCount}
+            onOpenRelatedDeal={(dealId) => void openDealById(dealId)}
+            onProjectsMutated={() => setRefreshNonce((n) => n + 1)}
           />
+        ) : tab === "projects" ? (
+          !projectsMigrationReady || projectPipelines.length === 0 ? (
+            <ProjectsEmptyState
+              migrationReady={projectsMigrationReady}
+              canManageSettings={canManageSettings}
+              onCreated={(createdPipeline, allPipes) => {
+                setPipelines(allPipes);
+                setProjectsMigrationReady(true);
+                setActiveProjectPipelineId(createdPipeline.id);
+                setRefreshNonce((n) => n + 1);
+              }}
+            />
+          ) : (
+            <DealsView
+              key="projects-view"
+              mode="projects"
+              viewerId={viewerId}
+              actorId={actorId}
+              crmScope={permissions.crmScope}
+              canDeleteDeals={permissions.canDeleteDeals}
+              pipelines={projectPipelines}
+              allPipelines={pipelines}
+              activePipelineId={effectiveProjectPipelineId}
+              teamMembers={teamMembers}
+              agents={workspaceAgents}
+              dealFieldDefinitions={dealFieldDefinitions}
+              telephonyEnabled={telephonyEnabled}
+              refreshNonce={refreshNonce}
+              onSelectPipeline={(id) => setActiveProjectPipelineId(id)}
+              onQuickCreateDeal={(stageId) => setNewDealStageId(stageId ?? null)}
+              onFiltersChange={handleFiltersChange}
+              onTasksChanged={refreshOverdueCount}
+              onOpenRelatedDeal={(dealId) => void openDealById(dealId)}
+              onProjectsMutated={() => setRefreshNonce((n) => n + 1)}
+            />
+          )
         ) : tab === "tasks" ? (
           <TasksView
             teamMembers={teamMembers}
@@ -470,8 +556,8 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           />
         ) : tab === "analytics" ? (
           <AnalyticsView
-            pipelines={pipelines}
-            initialPipelineId={activePipelineId}
+            pipelines={salesPipelines.length > 0 ? salesPipelines : pipelines}
+            initialPipelineId={effectiveSalesPipelineId}
             teamMembers={teamMembers}
             onBackToDeals={() => setTab("deals")}
           />
@@ -489,6 +575,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           key={linkedOpenDeal.id}
           deal={linkedOpenDeal}
           pipeline={linkedPipeline}
+          allPipelines={pipelines}
           teamMembers={teamMembers}
           dealFieldDefinitions={dealFieldDefinitions}
           telephonyEnabled={telephonyEnabled}
@@ -532,14 +619,19 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             refreshOverdueCount();
             setRefreshNonce((n) => n + 1);
           }}
+          onOpenRelatedDeal={(dealId) => void openDealById(dealId)}
+          onHandoffCreated={() => {
+            setRefreshNonce((n) => n + 1);
+          }}
         />
       ) : null}
 
-      {newDealStageId !== undefined && activePipelineId ? (
+      {newDealStageId !== undefined && activePipelineIdForTab ? (
         <NewDealModal
-          pipelines={pipelines}
-          initialPipelineId={activePipelineId}
+          pipelines={tab === "projects" && projectPipelines.length > 0 ? projectPipelines : salesPipelines.length > 0 ? salesPipelines : pipelines}
+          initialPipelineId={activePipelineIdForTab}
           initialStageId={newDealStageId}
+          mode={tab === "projects" ? "projects" : "sales"}
           onClose={() => setNewDealStageId(undefined)}
           onCreated={() => {
             setNewDealStageId(undefined);
@@ -548,10 +640,10 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
         />
       ) : null}
 
-      {settingsOpen && activePipelineId ? (
+      {settingsOpen && pipelines.length > 0 ? (
         <CrmSettingsModal
           pipelines={pipelines}
-          activePipelineId={activePipelineId}
+          activePipelineId={activePipelineIdForTab || pipelines[0]!.id}
           fields={fields}
           teamMembers={teamMembers}
           teamSettings={teamSettings}
@@ -560,10 +652,27 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           actorRole={permissions.role}
           isPlatformAdmin={isPlatformAdmin}
           initialTab={settingsInitialTab}
+          projectsMigrationReady={projectsMigrationReady}
           onClose={() => setSettingsOpen(false)}
           onPipelinesChanged={(nextPipelines, preferredId) => {
             setPipelines(nextPipelines);
-            if (preferredId) setActivePipelineId(preferredId);
+            const nextSales = filterPipelinesByKind(nextPipelines, "sales");
+            const nextProjects = filterPipelinesByKind(nextPipelines, "projects");
+            if (preferredId) {
+              const target = nextPipelines.find((p) => p.id === preferredId);
+              if (target?.kind === "projects") {
+                setActiveProjectPipelineId(preferredId);
+              } else {
+                setActiveSalesPipelineId(preferredId);
+              }
+            } else {
+              if (!nextSales.some((p) => p.id === activeSalesPipelineId)) {
+                setActiveSalesPipelineId(nextSales[0]?.id ?? "");
+              }
+              if (!nextProjects.some((p) => p.id === activeProjectPipelineId)) {
+                setActiveProjectPipelineId(nextProjects[0]?.id ?? "");
+              }
+            }
             setRefreshNonce((n) => n + 1);
           }}
           onFieldsChanged={(nextFields) => setFields(nextFields)}
@@ -578,10 +687,10 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
         onOpenDeal={(dealId) => void openDealById(dealId)}
       />
 
-      {importOpen && activePipelineId ? (
+      {importOpen && activePipelineIdForTab ? (
         <CsvImportModal
           pipelines={pipelines}
-          initialPipelineId={activePipelineId}
+          initialPipelineId={activePipelineIdForTab}
           onClose={() => setImportOpen(false)}
           onImported={() => setRefreshNonce((n) => n + 1)}
         />

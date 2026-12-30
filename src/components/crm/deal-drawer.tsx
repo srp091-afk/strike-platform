@@ -1,14 +1,19 @@
 "use client";
 
 import {
+  ArrowUpRight,
   Bot,
   Building2,
   Calendar,
+  CalendarClock,
   Check,
   CheckCircle2,
   ChevronDown,
   Copy,
   FileText,
+  FolderKanban,
+  ListChecks,
+  Loader2,
   Lock,
   Mail,
   MapPin,
@@ -21,6 +26,7 @@ import {
   Trash2,
   User,
   UserCheck,
+  Wallet,
   X,
   XCircle,
 } from "lucide-react";
@@ -29,6 +35,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { CrmApiError, crmFetch, formatTaskDueShort, formatWhen, sourceAppearance, taskTypeLabel, trafficLightInfo } from "@/components/crm/crm-api";
 import { CustomFieldsEditor } from "@/components/crm/custom-fields-editor";
+import { DealChecklistPanel } from "@/components/crm/deal-checklist-panel";
+import { DealPaymentsPanel } from "@/components/crm/deal-payments-panel";
 import { DeleteDealModal } from "@/components/crm/delete-deal-modal";
 import { TaskCompleteModal } from "@/components/crm/task-complete-modal";
 import { useHideSupportWidget } from "@/components/support/use-hide-support-widget";
@@ -36,6 +44,11 @@ import { toast } from "@/components/ui/toaster";
 import { DealComposer, type DealComposerHandle } from "@/components/crm/timeline/deal-composer";
 import { DealTaskStickyBar } from "@/components/crm/timeline/deal-task-sticky-bar";
 import { DealTimeline } from "@/components/crm/timeline/deal-timeline";
+import {
+  computeProjectDeadlineState,
+  filterPipelinesByKind,
+  todayIsoDate,
+} from "@/lib/crm/projects";
 import type {
   CrmFieldDefinition,
   CrmTask,
@@ -72,6 +85,7 @@ import { canClaimUnassignedDeal, type CrmScope } from "@/lib/team-permissions";
 type DealDrawerProps = {
   deal: CrmDeal;
   pipeline: CrmPipeline;
+  allPipelines?: CrmPipeline[];
   teamMembers?: CrmTeamMember[];
   dealFieldDefinitions?: CrmFieldDefinition[];
   actorId?: string;
@@ -89,6 +103,8 @@ type DealDrawerProps = {
   onDeleteDeal: (dealId: string) => Promise<void>;
   onContactUpdated: (contact: CrmContact) => void;
   onTasksChanged?: () => void;
+  onOpenRelatedDeal?: (dealId: string) => void;
+  onHandoffCreated?: (project: CrmDeal) => void;
   telephonyEnabled?: boolean;
 };
 
@@ -159,6 +175,7 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
 export function DealDrawer({
   deal,
   pipeline,
+  allPipelines = [],
   teamMembers = [],
   dealFieldDefinitions = [],
   actorId,
@@ -172,10 +189,24 @@ export function DealDrawer({
   onDeleteDeal,
   onContactUpdated,
   onTasksChanged,
+  onOpenRelatedDeal,
+  onHandoffCreated,
   telephonyEnabled = false,
 }: DealDrawerProps) {
   useHideSupportWidget(true);
   const { locale, t } = useI18n();
+  const isProject = pipeline.kind === "projects";
+  const projectPipelines = useMemo(
+    () => filterPipelinesByKind(allPipelines.length > 0 ? allPipelines : [pipeline], "projects"),
+    [allPipelines, pipeline],
+  );
+  const [drawerRightMode, setDrawerRightMode] = useState<"timeline" | "checklist" | "payments">("timeline");
+  const [handoffTargetId, setHandoffTargetId] = useState<string>(
+    () => pipeline.handoffTargetPipelineId ?? projectPipelines[0]?.id ?? "",
+  );
+  const [handoffBusy, setHandoffBusy] = useState(false);
+  const [startDateDraft, setStartDateDraft] = useState(deal.projectStartDate ?? "");
+  const [dueDateDraft, setDueDateDraft] = useState(deal.projectDueDate ?? "");
   const cached = timelineCache.get(deal.id);
   const cachedTasks = dealTasksCache.get(deal.id);
   const [title, setTitle] = useState(deal.title);
@@ -939,20 +970,69 @@ export function DealDrawer({
     }
   }
 
+  async function handleManualHandoff() {
+    if (handoffBusy || projectPipelines.length === 0) return;
+    setHandoffBusy(true);
+    try {
+      const targetId = handoffTargetId || projectPipelines[0]!.id;
+      const res = await crmFetch<{
+        created: boolean;
+        alreadyExists: boolean;
+        project: CrmDeal;
+      }>(`/api/crm/deals/${deal.id}/handoff`, {
+        method: "POST",
+        body: JSON.stringify({ targetPipelineId: targetId }),
+      });
+      const targetPipe = projectPipelines.find((p) => p.id === res.project.pipelineId);
+      const targetStage = targetPipe?.stages.find((s) => s.id === res.project.stageId);
+      onPatchDealLocal?.(deal.id, (curr) => ({
+        ...curr,
+        linkedProject: {
+          id: res.project.id,
+          title: res.project.title,
+          pipelineId: res.project.pipelineId,
+          stageId: res.project.stageId,
+          stageName: targetStage?.name ?? null,
+          stageColor: targetStage?.color ?? null,
+        },
+      }));
+      onHandoffCreated?.(res.project);
+      toast.success(
+        res.alreadyExists
+          ? t("crm.projects.handoffAlreadyExists")
+          : t("crm.projects.handoffManualToast", { title: res.project.title }),
+      );
+      bumpTimeline();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("crm.projects.errHandoff"));
+    } finally {
+      setHandoffBusy(false);
+    }
+  }
+
+  const deadlineState = useMemo(() => {
+    const todayIso = nowMs ? todayIsoDate(new Date(nowMs)) : todayIsoDate();
+    return computeProjectDeadlineState(
+      dueDateDraft || deal.projectDueDate || null,
+      Boolean(currentStage && currentStage.stageType !== "active"),
+      todayIso,
+    );
+  }, [dueDateDraft, deal.projectDueDate, currentStage, nowMs]);
+
   return (
     <div className="fixed inset-0 z-[80] flex justify-end">
       <button
         type="button"
         aria-label={t("crm.drawer.close")}
-        className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
+        className="absolute inset-0 bg-neutral-950/35 backdrop-blur-[1px]"
         onClick={() => {
           if (!deletingDeal) onClose();
         }}
       />
 
-      <aside className="studio-ink relative flex h-full w-full max-w-[1000px] flex-col overflow-hidden bg-white text-zinc-950 shadow-2xl">
+      <aside className="studio-ink relative flex h-full w-full max-w-[1000px] flex-col overflow-hidden bg-[#ffffff] text-neutral-950 shadow-2xl">
         {/* Шапка карточки */}
-        <header className="flex items-start justify-between gap-4 border-b border-zinc-200/75 px-6 py-4">
+        <header className="flex items-start justify-between gap-4 border-b border-neutral-200/75 px-6 py-4">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span
@@ -961,7 +1041,21 @@ export function DealDrawer({
                 <span>{src.label}</span>
               </span>
               {deal.sourceLabel ? (
-                <span className="text-[12px] text-zinc-500">{deal.sourceLabel}</span>
+                <span className="text-[12px] text-neutral-500">{deal.sourceLabel}</span>
+              ) : null}
+              {deal.sourceDealId ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenRelatedDeal?.(deal.sourceDealId!)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 text-[11px] font-medium text-neutral-800 transition-colors hover:border-neutral-300 hover:bg-neutral-100"
+                >
+                  <span>
+                    {t("crm.projects.fromDealBadge", {
+                      title: deal.sourceDealTitle || t("crm.deals.colDeal"),
+                    })}
+                  </span>
+                  <ArrowUpRight className="h-3 w-3 shrink-0 text-neutral-500" aria-hidden="true" />
+                </button>
               ) : null}
               {currentStage?.stageType === "won" ? (
                 <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
@@ -993,7 +1087,7 @@ export function DealDrawer({
               onKeyDown={(event) => {
                 if (event.key === "Enter") (event.target as HTMLInputElement).blur();
               }}
-              className="studio-plain -mx-1.5 mt-1 w-full rounded-lg border border-transparent px-1.5 py-0.5 text-[19px] font-semibold tracking-tight text-zinc-950 outline-none transition-colors hover:bg-zinc-100/70 focus:border-zinc-300 focus:bg-white focus:ring-2 focus:ring-zinc-900/5"
+              className="studio-plain -mx-1.5 mt-1 w-full rounded-lg border border-transparent px-1.5 py-0.5 text-[19px] font-semibold tracking-tight text-neutral-950 outline-none transition-colors hover:bg-neutral-100/70 focus:border-neutral-300 focus:bg-[#ffffff] focus:ring-2 focus:ring-neutral-900/5"
             />
           </div>
 
@@ -1012,7 +1106,7 @@ export function DealDrawer({
                   }}
                   className={`inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-all ${
                     isSelected
-                      ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
+                      ? "border-emerald-600 bg-emerald-600 text-[#ffffff] shadow-sm"
                       : "border-emerald-200/90 bg-emerald-50/70 text-emerald-700 hover:border-emerald-300 hover:bg-emerald-100/80"
                   }`}
                 >
@@ -1036,8 +1130,8 @@ export function DealDrawer({
                   }}
                   className={`inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-all ${
                     isSelected
-                      ? "border-rose-600 bg-rose-600 text-white shadow-sm"
-                      : "border-zinc-200 bg-white text-zinc-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                      ? "border-rose-600 bg-rose-600 text-[#ffffff] shadow-sm"
+                      : "border-neutral-200 bg-[#ffffff] text-neutral-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
                   }`}
                 >
                   <XCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" />
@@ -1047,7 +1141,7 @@ export function DealDrawer({
             })}
 
             {wonStages.length > 0 || lostStages.length > 0 ? (
-              <span className="mx-1 hidden h-5 w-px bg-zinc-200 sm:block" aria-hidden="true" />
+              <span className="mx-1 hidden h-5 w-px bg-neutral-200 sm:block" aria-hidden="true" />
             ) : null}
 
             <div className="flex shrink-0 items-center gap-1">
@@ -1059,14 +1153,14 @@ export function DealDrawer({
                     aria-haspopup="menu"
                     aria-expanded={actionsMenuOpen}
                     onClick={() => setActionsMenuOpen((prev) => !prev)}
-                    className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+                    className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
                   >
                     <MoreHorizontal className="h-4 w-4" />
                   </button>
                   {actionsMenuOpen ? (
                     <div
                       role="menu"
-                      className="animate-in absolute right-0 z-30 mt-1.5 w-48 rounded-xl border border-zinc-200/90 bg-white p-1 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.2)]"
+                      className="animate-in absolute right-0 z-30 mt-1.5 w-48 rounded-xl border border-neutral-200/90 bg-[#ffffff] p-1 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.2)]"
                     >
                       <button
                         type="button"
@@ -1075,7 +1169,7 @@ export function DealDrawer({
                           setActionsMenuOpen(false);
                           setDeleteModalOpen(true);
                         }}
-                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-zinc-700 transition-colors hover:bg-red-50 hover:text-red-600"
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-neutral-700 transition-colors hover:bg-red-50 hover:text-red-600"
                       >
                         <Trash2 className="h-3.5 w-3.5 shrink-0" />
                         <span>{t("crm.drawer.deleteDeal")}</span>
@@ -1090,7 +1184,7 @@ export function DealDrawer({
                 aria-label={t("crm.drawer.close")}
                 disabled={deletingDeal}
                 onClick={onClose}
-                className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50"
+                className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-50"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1111,19 +1205,19 @@ export function DealDrawer({
               <span
                 className={`inline-flex rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold ${
                   currentStage.stageType === "won"
-                    ? "bg-emerald-600 text-white"
-                    : "bg-[#cf0234] text-white"
+                    ? "bg-emerald-600 text-[#ffffff]"
+                    : "bg-strike text-[#ffffff]"
                 }`}
               >
                 <span>{currentStage.stageType === "won" ? t("crm.filters.statusWon") : t("crm.filters.statusLost")}</span>
               </span>
               {currentStage.stageType === "lost" && deal.lostReason ? (
-                <span className="font-medium text-zinc-900">
+                <span className="font-medium text-neutral-900">
                   <span>{localizeDefaultCrmLabel(deal.lostReason, locale)}</span>
                 </span>
               ) : null}
               {deal.closedAt ? (
-                <span className="text-[12px] text-zinc-500">
+                <span className="text-[12px] text-neutral-500">
                   <span>{t("crm.drawer.closedAtLabel", { when: formatWhen(deal.closedAt, nowMs, locale) })}</span>
                 </span>
               ) : null}
@@ -1137,7 +1231,7 @@ export function DealDrawer({
                   onMoveDeal(deal, activeStages[0]);
                 }
               }}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-[12px] font-medium text-zinc-900 shadow-2xs transition-colors hover:border-zinc-300 hover:text-[#cf0234]"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-neutral-200 bg-[#ffffff] px-3 text-[12px] font-medium text-neutral-900 shadow-2xs transition-colors hover:border-neutral-300 hover:text-[#cf0234]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               <span>{t("crm.drawer.reopenButton")}</span>
@@ -1146,8 +1240,8 @@ export function DealDrawer({
         ) : null}
 
         {/* Цельная однострочная полоса рабочих этапов воронки */}
-        <div className="border-b border-zinc-200/80 bg-zinc-50/60 px-6 py-2.5">
-          <div className="flex w-full items-stretch gap-1 rounded-xl bg-zinc-100/85 p-1 ring-1 ring-inset ring-zinc-200/80">
+        <div className="border-b border-neutral-200/80 bg-neutral-50/60 px-6 py-2.5">
+          <div className="flex w-full items-stretch gap-1 rounded-xl bg-neutral-100/85 p-1 ring-1 ring-inset ring-neutral-200/80">
             {activeStages.map((stage, index) => {
               const stageLabel = localizeDefaultCrmLabel(stage.name, locale);
               const isCurrent = currentStage?.stageType === "active" && index === currentActiveIndex;
@@ -1161,12 +1255,12 @@ export function DealDrawer({
                   onClick={() => {
                     if (stage.id !== deal.stageId) onMoveDeal(deal, stage);
                   }}
-                  className={`relative flex h-8 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/15 ${
+                  className={`relative flex h-8 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/15 ${
                     isCurrent
-                      ? "bg-zinc-950 text-white shadow-[0_1px_3px_rgba(0,0,0,0.16)]"
+                      ? "bg-neutral-950 text-[#ffffff] shadow-[0_1px_3px_rgba(0,0,0,0.16)]"
                       : isPassed
-                        ? "bg-zinc-900/[0.06] text-zinc-700 hover:bg-zinc-900/[0.1] hover:text-zinc-950"
-                        : "bg-white/65 text-zinc-500 hover:bg-white hover:text-zinc-900"
+                        ? "bg-neutral-900/[0.06] text-neutral-700 hover:bg-neutral-900/[0.1] hover:text-neutral-950"
+                        : "bg-[#ffffff]/65 text-neutral-500 hover:bg-[#ffffff] hover:text-neutral-900"
                   }`}
                 >
                   {isPassed ? (
@@ -1195,14 +1289,14 @@ export function DealDrawer({
         {/* Двухколоночный корпус Карточки 2.0 */}
         <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[348px_1fr] lg:overflow-hidden">
           {/* Левая колонка: спокойный Property List в стиле Linear / Attio */}
-          <div className="scrollbar-crm flex flex-col divide-y divide-zinc-200/60 border-b border-zinc-200/70 bg-zinc-50/55 lg:overflow-y-auto lg:border-b-0 lg:border-r">
+          <div className="scrollbar-crm flex flex-col divide-y divide-neutral-200/60 border-b border-neutral-200/70 bg-neutral-50/55 lg:overflow-y-auto lg:border-b-0 lg:border-r">
             {/* Бюджет и ответственный */}
             <section className="space-y-4 px-6 py-5">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-400">
                   <span>{t("crm.drawer.budgetLabel")}</span>
                 </p>
-                <div className="-mx-2 mt-1 flex items-center gap-1.5 rounded-xl border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
+                <div className="-mx-2 mt-1 flex items-center gap-1.5 rounded-xl border border-transparent px-2 py-1 transition hover:bg-neutral-200/45 focus-within:border-neutral-300 focus-within:bg-[#ffffff] focus-within:ring-2 focus-within:ring-neutral-900/5">
                   <input
                     value={amount}
                     inputMode="decimal"
@@ -1222,7 +1316,7 @@ export function DealDrawer({
                     onKeyDown={(event) => {
                       if (event.key === "Enter") (event.target as HTMLInputElement).blur();
                     }}
-                    className="studio-plain min-w-0 flex-1 border-0 bg-transparent text-[24px] font-semibold leading-none tracking-tight tabular-nums text-zinc-950 outline-none placeholder:text-zinc-300"
+                    className="studio-plain min-w-0 flex-1 border-0 bg-transparent text-[24px] font-semibold leading-none tracking-tight tabular-nums text-neutral-950 outline-none placeholder:text-neutral-300"
                   />
                   <select
                     aria-label={t("crm.newDealModal.currencyLabel")}
@@ -1235,7 +1329,7 @@ export function DealDrawer({
                         currency: next,
                       }));
                     }}
-                    className="h-7 shrink-0 cursor-pointer rounded-lg border border-transparent bg-transparent px-1.5 text-[12.5px] font-medium text-zinc-500 outline-none transition hover:bg-zinc-200/60 hover:text-zinc-900"
+                    className="h-7 shrink-0 cursor-pointer rounded-lg border border-transparent bg-transparent px-1.5 text-[12.5px] font-medium text-neutral-500 outline-none transition hover:bg-neutral-200/60 hover:text-neutral-900"
                   >
                     {CRM_CURRENCIES.map((code) => (
                       <option key={code} value={code}>
@@ -1248,7 +1342,7 @@ export function DealDrawer({
 
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-400">
                     <span>{t("crm.drawer.ownerLabel")}</span>
                   </p>
                   {actorId && canClaimUnassignedDeal({ crmScope, dealOwnerId: deal.ownerId }) ? (
@@ -1266,15 +1360,15 @@ export function DealDrawer({
                           }),
                         );
                       }}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#cf0234] px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-[#b5022d]"
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-strike px-2.5 py-1 text-[11px] font-medium text-[#ffffff] transition hover:bg-[#b5022d]"
                     >
                       <UserCheck className="h-3 w-3" />
                       <span>{t("crm.drawer.claimDeal")}</span>
                     </button>
                   ) : null}
                 </div>
-                <div className="-mx-2 mt-1 flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
-                  <UserCheck className="h-[15px] w-[15px] shrink-0 text-zinc-400" />
+                <div className="-mx-2 mt-1 flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-neutral-200/45 focus-within:border-neutral-300 focus-within:bg-[#ffffff] focus-within:ring-2 focus-within:ring-neutral-900/5">
+                  <UserCheck className="h-[15px] w-[15px] shrink-0 text-neutral-400" />
                   <select
                     aria-label={t("crm.drawer.ownerLabel")}
                     value={deal.ownerId ?? ""}
@@ -1287,7 +1381,7 @@ export function DealDrawer({
                         (item) => ({ ...item, ownerId: nextId, ownerName: member?.name ?? null }),
                       );
                     }}
-                    className="h-7 w-full cursor-pointer border-0 bg-transparent text-[13.5px] font-medium text-zinc-900 outline-none"
+                    className="h-7 w-full cursor-pointer border-0 bg-transparent text-[13.5px] font-medium text-neutral-900 outline-none"
                   >
                     <option value="">{t("crm.drawer.unassigned")}</option>
                     {teamMembers.map((m) => (
@@ -1301,11 +1395,11 @@ export function DealDrawer({
 
               {formattedDealDate ? (
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-400">
                     <span>{t("crm.drawer.dealDateLabel")}</span>
                   </p>
-                  <div className="mt-1 flex items-center gap-2 py-0.5 text-[13.5px] font-medium tabular-nums text-zinc-800">
-                    <Calendar className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
+                  <div className="mt-1 flex items-center gap-2 py-0.5 text-[13.5px] font-medium tabular-nums text-neutral-800">
+                    <Calendar className="h-[15px] w-[15px] shrink-0 text-neutral-400" aria-hidden="true" />
                     <span>{formattedDealDate}</span>
                   </div>
                 </div>
@@ -1313,26 +1407,167 @@ export function DealDrawer({
 
               {deal.agentName || deal.conversationId ? (
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-400">
                     <span>{t("crm.drawer.aiAgentLabel")}</span>
                   </p>
                   <div className="mt-1 flex flex-wrap items-center justify-between gap-2 py-0.5">
                     {deal.agentName ? (
-                      <span className="inline-flex min-w-0 items-center gap-1.5 text-[13.5px] font-medium text-zinc-800">
-                        <Bot className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
+                      <span className="inline-flex min-w-0 items-center gap-1.5 text-[13.5px] font-medium text-neutral-800">
+                        <Bot className="h-[15px] w-[15px] shrink-0 text-neutral-400" aria-hidden="true" />
                         <span className="truncate">{deal.agentName}</span>
                       </span>
                     ) : null}
                     {deal.conversationId ? (
                       <Link
                         href={`/chats?chat=${deal.conversationId}`}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 py-1 text-[11.5px] font-medium text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-950"
                       >
                         <MessageCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
                         <span>{t("crm.drawer.openChat")}</span>
                       </Link>
                     ) : null}
                   </div>
+                </div>
+              ) : null}
+
+              {/* Сроки проекта (для воронок реализации) */}
+              {isProject ? (
+                <div className="space-y-2 border-t border-neutral-200/70 pt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-400">
+                      <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{t("crm.projects.datesSectionTitle")}</span>
+                    </p>
+                    {deadlineState.state !== "none" ? (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium tabular-nums ${
+                          deadlineState.state === "overdue"
+                            ? "bg-rose-50 text-[#cf0234]"
+                            : deadlineState.state === "due_soon"
+                              ? "bg-amber-50 text-amber-800"
+                              : deadlineState.state === "completed"
+                                ? "bg-emerald-50 text-emerald-700"
+                                : "bg-neutral-200/70 text-neutral-700"
+                        }`}
+                      >
+                        {deadlineState.state === "completed"
+                          ? t("crm.projects.deadlineCompleted")
+                          : deadlineState.state === "overdue"
+                            ? t("crm.projects.deadlineOverdue", {
+                                days: Math.abs(deadlineState.daysDelta ?? 0),
+                              })
+                            : deadlineState.daysDelta === 0
+                              ? t("crm.projects.deadlineToday")
+                              : t("crm.projects.deadlineDaysLeft", {
+                                  days: deadlineState.daysDelta ?? 0,
+                                })}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="grid gap-1">
+                      <span className="text-[11px] font-medium text-neutral-500">
+                        {t("crm.projects.startDateLabel")}
+                      </span>
+                      <input
+                        type="date"
+                        value={startDateDraft}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setStartDateDraft(next);
+                          void onSaveDeal(
+                            deal.id,
+                            { projectStartDate: next || null },
+                            (item) => ({ ...item, projectStartDate: next || null }),
+                          );
+                        }}
+                        className="h-8 rounded-lg border border-neutral-200 bg-[#ffffff] px-2 text-[12px] tabular-nums text-neutral-900 outline-none focus:border-neutral-400"
+                      />
+                    </label>
+                    <label className="grid gap-1">
+                      <span className="text-[11px] font-medium text-neutral-500">
+                        {t("crm.projects.dueDateLabel")}
+                      </span>
+                      <input
+                        type="date"
+                        value={dueDateDraft}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setDueDateDraft(next);
+                          void onSaveDeal(
+                            deal.id,
+                            { projectDueDate: next || null },
+                            (item) => ({ ...item, projectDueDate: next || null }),
+                          );
+                        }}
+                        className="h-8 rounded-lg border border-neutral-200 bg-[#ffffff] px-2 text-[12px] tabular-nums text-neutral-900 outline-none focus:border-neutral-400"
+                      />
+                    </label>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Двусторонняя связь сделки с проектом реализации */}
+              {!isProject && (deal.linkedProject || (projectPipelines.length > 0 && currentStage?.stageType === "won")) ? (
+                <div className="space-y-2 border-t border-neutral-200/70 pt-3">
+                  <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-400">
+                    <FolderKanban className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t("crm.projects.handoffSectionTitle")}</span>
+                  </p>
+                  {deal.linkedProject ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenRelatedDeal?.(deal.linkedProject!.id)}
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-[#ffffff] px-3 py-2 text-left transition-colors hover:border-neutral-300 hover:bg-neutral-50"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-[12.5px] font-semibold text-neutral-950">
+                          {deal.linkedProject.title}
+                        </p>
+                        {deal.linkedProject.stageName ? (
+                          <p className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-neutral-500">
+                            <span
+                              className="h-1.5 w-1.5 rounded-full"
+                              style={{ backgroundColor: deal.linkedProject.stageColor || "#737373" }}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{deal.linkedProject.stageName}</span>
+                          </p>
+                        ) : null}
+                      </div>
+                      <ArrowUpRight className="h-4 w-4 shrink-0 text-neutral-400" aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <div className="space-y-2">
+                      {projectPipelines.length > 1 ? (
+                        <select
+                          value={handoffTargetId}
+                          onChange={(e) => setHandoffTargetId(e.target.value)}
+                          className="h-8 w-full rounded-lg border border-neutral-200 bg-[#ffffff] px-2 text-[12px] text-neutral-900 outline-none"
+                        >
+                          {projectPipelines.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {localizeDefaultCrmLabel(p.name, locale)}
+                            </option>
+                          ))}
+                        </select>
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={handoffBusy}
+                        onClick={() => void handleManualHandoff()}
+                        className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-neutral-900 px-3 text-[12.5px] font-medium text-[#ffffff] transition-colors hover:bg-neutral-800 disabled:opacity-50"
+                      >
+                        {handoffBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <FolderKanban className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>{t("crm.projects.handoffButton")}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               ) : null}
             </section>
@@ -1359,11 +1594,11 @@ export function DealDrawer({
             {/* Контакт — чистый Property List без двойных рамок */}
             <section className="space-y-3 px-6 py-5">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-400">
                   <span>{t("crm.drawer.sectionContact")}</span>
                 </p>
                 {contactSaving ? (
-                  <span className="text-[11px] text-zinc-400"><span>{t("common.saving")}</span></span>
+                  <span className="text-[11px] text-neutral-400"><span>{t("common.saving")}</span></span>
                 ) : null}
               </div>
 
@@ -1373,16 +1608,16 @@ export function DealDrawer({
                     <Lock className="h-3 w-3" />
                     <span>{t("crm.deals.lockedLimitBadge")}</span>
                   </span>
-                  <div className="select-none space-y-1 text-[13px] text-zinc-500 blur-[3.5px]" aria-hidden="true">
+                  <div className="select-none space-y-1 text-[13px] text-neutral-500 blur-[3.5px]" aria-hidden="true">
                     <p>+7 (999) 555-35-35</p>
                     <p>client@example.com</p>
                   </div>
-                  <p className="text-[12px] leading-5 text-zinc-600">
+                  <p className="text-[12px] leading-5 text-neutral-600">
                     <span>{t("crm.drawer.lockedDescription")}</span>
                   </p>
                   <Link
                     href="/dashboard/billing?tab=sites"
-                    className="inline-flex h-9 w-full items-center justify-center rounded-xl bg-[#cf0234] px-3 text-[12.5px] font-semibold text-white transition hover:bg-[#b8022e]"
+                    className="inline-flex h-9 w-full items-center justify-center rounded-xl bg-strike px-3 text-[12.5px] font-semibold text-[#ffffff] transition hover:bg-[#b8022e]"
                   >
                     <span>{t("crm.deals.unlockContactsCta")}</span>
                   </Link>
@@ -1390,8 +1625,8 @@ export function DealDrawer({
               ) : (
                 <>
                   <div className="-mx-2 space-y-0.5">
-                    <label className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
-                      <User className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
+                    <label className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-neutral-200/45 focus-within:border-neutral-300 focus-within:bg-[#ffffff] focus-within:ring-2 focus-within:ring-neutral-900/5">
+                      <User className="h-[15px] w-[15px] shrink-0 text-neutral-400" aria-hidden="true" />
                       <input
                         value={contactName}
                         placeholder={t("crm.drawer.fieldName")}
@@ -1405,12 +1640,12 @@ export function DealDrawer({
                         onKeyDown={(event) => {
                           if (event.key === "Enter") (event.target as HTMLInputElement).blur();
                         }}
-                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] font-medium text-zinc-900 outline-none placeholder:text-zinc-400"
+                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] font-medium text-neutral-900 outline-none placeholder:text-neutral-400"
                       />
                     </label>
 
-                    <div className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
-                      <Phone className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
+                    <div className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-neutral-200/45 focus-within:border-neutral-300 focus-within:bg-[#ffffff] focus-within:ring-2 focus-within:ring-neutral-900/5">
+                      <Phone className="h-[15px] w-[15px] shrink-0 text-neutral-400" aria-hidden="true" />
                       <input
                         value={contactPhone}
                         placeholder={t("crm.drawer.fieldPhone")}
@@ -1424,7 +1659,7 @@ export function DealDrawer({
                         onKeyDown={(event) => {
                           if (event.key === "Enter") (event.target as HTMLInputElement).blur();
                         }}
-                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] tabular-nums text-zinc-900 outline-none placeholder:text-zinc-400"
+                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] tabular-nums text-neutral-900 outline-none placeholder:text-neutral-400"
                       />
                       {contactPhone.trim() ? (
                         <button
@@ -1436,7 +1671,7 @@ export function DealDrawer({
                           className={`grid h-6 w-6 shrink-0 cursor-pointer place-items-center rounded-md transition-all ${
                             copiedPhone
                               ? "bg-emerald-50 text-emerald-600 opacity-100"
-                              : "text-zinc-400 opacity-0 hover:bg-zinc-200/70 hover:text-zinc-800 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                              : "text-neutral-400 opacity-0 hover:bg-neutral-200/70 hover:text-neutral-800 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                           }`}
                         >
                           {copiedPhone ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
@@ -1444,8 +1679,8 @@ export function DealDrawer({
                       ) : null}
                     </div>
 
-                    <div className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
-                      <Mail className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
+                    <div className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-neutral-200/45 focus-within:border-neutral-300 focus-within:bg-[#ffffff] focus-within:ring-2 focus-within:ring-neutral-900/5">
+                      <Mail className="h-[15px] w-[15px] shrink-0 text-neutral-400" aria-hidden="true" />
                       <input
                         value={contactEmail}
                         placeholder={t("crm.drawer.fieldEmail")}
@@ -1459,7 +1694,7 @@ export function DealDrawer({
                         onKeyDown={(event) => {
                           if (event.key === "Enter") (event.target as HTMLInputElement).blur();
                         }}
-                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] text-zinc-900 outline-none placeholder:text-zinc-400"
+                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] text-neutral-900 outline-none placeholder:text-neutral-400"
                       />
                       {contactEmail.trim() ? (
                         <button
@@ -1471,7 +1706,7 @@ export function DealDrawer({
                           className={`grid h-6 w-6 shrink-0 cursor-pointer place-items-center rounded-md transition-all ${
                             copiedEmail
                               ? "bg-emerald-50 text-emerald-600 opacity-100"
-                              : "text-zinc-400 opacity-0 hover:bg-zinc-200/70 hover:text-zinc-800 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                              : "text-neutral-400 opacity-0 hover:bg-neutral-200/70 hover:text-neutral-800 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                           }`}
                         >
                           {copiedEmail ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
@@ -1479,8 +1714,8 @@ export function DealDrawer({
                       ) : null}
                     </div>
 
-                    <label className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
-                      <Building2 className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
+                    <label className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-neutral-200/45 focus-within:border-neutral-300 focus-within:bg-[#ffffff] focus-within:ring-2 focus-within:ring-neutral-900/5">
+                      <Building2 className="h-[15px] w-[15px] shrink-0 text-neutral-400" aria-hidden="true" />
                       <input
                         value={contactCompany}
                         placeholder={t("crm.drawer.fieldCompany")}
@@ -1494,12 +1729,12 @@ export function DealDrawer({
                         onKeyDown={(event) => {
                           if (event.key === "Enter") (event.target as HTMLInputElement).blur();
                         }}
-                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] text-zinc-900 outline-none placeholder:text-zinc-400"
+                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] text-neutral-900 outline-none placeholder:text-neutral-400"
                       />
                     </label>
 
-                    <label className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-zinc-200/45 focus-within:border-zinc-300 focus-within:bg-white focus-within:ring-2 focus-within:ring-zinc-900/5">
-                      <MapPin className="h-[15px] w-[15px] shrink-0 text-zinc-400" aria-hidden="true" />
+                    <label className="group flex items-center gap-2 rounded-lg border border-transparent px-2 py-1 transition hover:bg-neutral-200/45 focus-within:border-neutral-300 focus-within:bg-[#ffffff] focus-within:ring-2 focus-within:ring-neutral-900/5">
+                      <MapPin className="h-[15px] w-[15px] shrink-0 text-neutral-400" aria-hidden="true" />
                       <input
                         value={contactAddress}
                         placeholder={t("crm.drawer.fieldAddress")}
@@ -1513,7 +1748,7 @@ export function DealDrawer({
                         onKeyDown={(event) => {
                           if (event.key === "Enter") (event.target as HTMLInputElement).blur();
                         }}
-                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] text-zinc-900 outline-none placeholder:text-zinc-400"
+                        className="studio-plain h-7 min-w-0 flex-1 border-0 bg-transparent text-[14px] text-neutral-900 outline-none placeholder:text-neutral-400"
                       />
                     </label>
                   </div>
@@ -1549,9 +1784,9 @@ export function DealDrawer({
                                 })
                                 .finally(() => setCallingPhone(false));
                             }}
-                            className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-1.5 py-2.5 text-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950 disabled:opacity-50"
+                            className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-neutral-200/90 bg-[#ffffff] px-1.5 py-2.5 text-neutral-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-950 disabled:opacity-50"
                           >
-                            <Phone className="h-4 w-4 shrink-0 text-zinc-700" strokeWidth={1.85} aria-hidden="true" />
+                            <Phone className="h-4 w-4 shrink-0 text-neutral-700" strokeWidth={1.85} aria-hidden="true" />
                             <span className="whitespace-nowrap text-[11px] font-medium leading-none">
                               {callingPhone ? t("crm.drawer.dialing") : t("crm.drawer.callShort")}
                             </span>
@@ -1560,9 +1795,9 @@ export function DealDrawer({
                           <a
                             href={`tel:${contactPhone.replace(/\s+/g, "")}`}
                             title={t("crm.drawer.call")}
-                            className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-1.5 py-2.5 text-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
+                            className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-neutral-200/90 bg-[#ffffff] px-1.5 py-2.5 text-neutral-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-950"
                           >
-                            <Phone className="h-4 w-4 shrink-0 text-zinc-700" strokeWidth={1.85} aria-hidden="true" />
+                            <Phone className="h-4 w-4 shrink-0 text-neutral-700" strokeWidth={1.85} aria-hidden="true" />
                             <span className="whitespace-nowrap text-[11px] font-medium leading-none">
                               {t("crm.drawer.callShort")}
                             </span>
@@ -1571,9 +1806,9 @@ export function DealDrawer({
                       ) : (
                         <span
                           title={t("crm.drawer.addPhoneToCall")}
-                          className="pointer-events-none flex flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-1.5 py-2.5 text-zinc-700 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                          className="pointer-events-none flex flex-col items-center justify-center gap-1.5 rounded-xl border border-neutral-200/90 bg-[#ffffff] px-1.5 py-2.5 text-neutral-700 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
                         >
-                          <Phone className="h-4 w-4 shrink-0 text-zinc-700" strokeWidth={1.85} aria-hidden="true" />
+                          <Phone className="h-4 w-4 shrink-0 text-neutral-700" strokeWidth={1.85} aria-hidden="true" />
                           <span className="whitespace-nowrap text-[11px] font-medium leading-none">
                             {t("crm.drawer.callShort")}
                           </span>
@@ -1586,7 +1821,7 @@ export function DealDrawer({
                           target="_blank"
                           rel="noreferrer"
                           title={t("crm.drawer.writeWhatsapp")}
-                          className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-1.5 py-2.5 text-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
+                          className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-neutral-200/90 bg-[#ffffff] px-1.5 py-2.5 text-neutral-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-950"
                         >
                           <MessageCircle className="h-4 w-4 shrink-0 text-emerald-600" strokeWidth={1.85} aria-hidden="true" />
                           <span className="whitespace-nowrap text-[11px] font-medium leading-none">
@@ -1596,7 +1831,7 @@ export function DealDrawer({
                       ) : (
                         <span
                           title={t("crm.drawer.addPhoneForWhatsapp")}
-                          className="pointer-events-none flex flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-1.5 py-2.5 text-zinc-700 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                          className="pointer-events-none flex flex-col items-center justify-center gap-1.5 rounded-xl border border-neutral-200/90 bg-[#ffffff] px-1.5 py-2.5 text-neutral-700 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
                         >
                           <MessageCircle className="h-4 w-4 shrink-0 text-emerald-600" strokeWidth={1.85} aria-hidden="true" />
                           <span className="whitespace-nowrap text-[11px] font-medium leading-none">
@@ -1611,7 +1846,7 @@ export function DealDrawer({
                           target="_blank"
                           rel="noreferrer"
                           title={t("crm.drawer.writeTelegram")}
-                          className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-1.5 py-2.5 text-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950"
+                          className="flex flex-col items-center justify-center gap-1.5 rounded-xl border border-neutral-200/90 bg-[#ffffff] px-1.5 py-2.5 text-neutral-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-neutral-300 hover:bg-neutral-50 hover:text-neutral-950"
                         >
                           <Send className="h-4 w-4 shrink-0 text-sky-600" strokeWidth={1.85} aria-hidden="true" />
                           <span className="whitespace-nowrap text-[11px] font-medium leading-none">
@@ -1621,7 +1856,7 @@ export function DealDrawer({
                       ) : (
                         <span
                           title={t("crm.drawer.addPhoneOrTg")}
-                          className="pointer-events-none flex flex-col items-center justify-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-1.5 py-2.5 text-zinc-700 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                          className="pointer-events-none flex flex-col items-center justify-center gap-1.5 rounded-xl border border-neutral-200/90 bg-[#ffffff] px-1.5 py-2.5 text-neutral-700 opacity-45 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
                         >
                           <Send className="h-4 w-4 shrink-0 text-sky-600" strokeWidth={1.85} aria-hidden="true" />
                           <span className="whitespace-nowrap text-[11px] font-medium leading-none">
@@ -1631,7 +1866,7 @@ export function DealDrawer({
                       )}
                     </div>
                     {callStatusMsg ? (
-                      <p className="text-[11.5px] text-zinc-600">
+                      <p className="text-[11.5px] text-neutral-600">
                         <span>{callStatusMsg}</span>
                       </p>
                     ) : null}
@@ -1642,21 +1877,21 @@ export function DealDrawer({
 
             {/* Теги */}
             <section className="px-6 py-4">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-neutral-400">
                 <span>{t("crm.drawer.sectionTags")}</span>
               </p>
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                 {deal.tags.map((tag) => (
                   <span
                     key={tag}
-                    className="group/tag inline-flex items-center gap-1 rounded-full bg-zinc-200/65 px-2.5 py-1 text-xs font-medium text-zinc-700 transition hover:bg-zinc-200"
+                    className="group/tag inline-flex items-center gap-1 rounded-full bg-neutral-200/65 px-2.5 py-1 text-xs font-medium text-neutral-700 transition hover:bg-neutral-200"
                   >
                     <span>{tag}</span>
                     <button
                       type="button"
                       aria-label={t("crm.drawer.removeTagAria", { tag })}
                       onClick={() => removeTag(tag)}
-                      className="cursor-pointer rounded-full text-zinc-400 opacity-70 transition hover:text-zinc-900 group-hover/tag:opacity-100"
+                      className="cursor-pointer rounded-full text-neutral-400 opacity-70 transition hover:text-neutral-900 group-hover/tag:opacity-100"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -1681,13 +1916,13 @@ export function DealDrawer({
                         setTagInputOpen(false);
                       }
                     }}
-                    className="h-7 w-28 rounded-full border border-zinc-300 bg-white px-2.5 text-xs text-zinc-900 outline-none placeholder:text-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+                    className="h-7 w-28 rounded-full border border-neutral-300 bg-[#ffffff] px-2.5 text-xs text-neutral-900 outline-none placeholder:text-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
                   />
                 ) : (
                   <button
                     type="button"
                     onClick={() => setTagInputOpen(true)}
-                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-dashed border-zinc-300/90 px-2.5 text-xs font-medium text-zinc-500 transition hover:border-zinc-400 hover:bg-white hover:text-zinc-900"
+                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-dashed border-neutral-300/90 px-2.5 text-xs font-medium text-neutral-500 transition hover:border-neutral-400 hover:bg-[#ffffff] hover:text-neutral-900"
                   >
                     <Plus className="h-3 w-3 shrink-0" aria-hidden="true" />
                     <span>{t("crm.drawer.addTag")}</span>
@@ -1703,18 +1938,18 @@ export function DealDrawer({
                   type="button"
                   aria-expanded={answersOpen}
                   onClick={() => setAnswersOpen((prev) => !prev)}
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 px-6 py-3.5 text-left transition-colors hover:bg-zinc-100/80"
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 px-6 py-3.5 text-left transition-colors hover:bg-neutral-100/80"
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-[12.5px] font-medium text-zinc-800">
+                    <span className="truncate text-[12.5px] font-medium text-neutral-800">
                       {t("crm.drawer.sectionAnswers")}
                     </span>
-                    <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-zinc-200/70 px-1.5 text-[10.5px] font-semibold tabular-nums text-zinc-600">
+                    <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-neutral-200/70 px-1.5 text-[10.5px] font-semibold tabular-nums text-neutral-600">
                       {answersCount}
                     </span>
                   </span>
                   <ChevronDown
-                    className={`h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-150 ${answersOpen ? "rotate-180" : ""}`}
+                    className={`h-4 w-4 shrink-0 text-neutral-400 transition-transform duration-150 ${answersOpen ? "rotate-180" : ""}`}
                     aria-hidden="true"
                   />
                 </button>
@@ -1726,7 +1961,7 @@ export function DealDrawer({
                           <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                           <span>{t("funnelBooking.runner.crmBookingLabel")}</span>
                         </div>
-                        <p className="mt-1 text-[13px] font-medium text-zinc-900">
+                        <p className="mt-1 text-[13px] font-medium text-neutral-900">
                           {deal.answers.booking.startAt
                             ? formatBookingDateTime(
                                 deal.answers.booking.startAt,
@@ -1735,7 +1970,7 @@ export function DealDrawer({
                               )
                             : deal.answers.booking.title || deal.answers.booking.provider}
                           {deal.answers.booking.timezone ? (
-                            <span className="ml-1.5 text-xs font-normal text-zinc-500">
+                            <span className="ml-1.5 text-xs font-normal text-neutral-500">
                               {deal.answers.booking.timezone}
                             </span>
                           ) : null}
@@ -1763,16 +1998,16 @@ export function DealDrawer({
                     ) : null}
                     {deal.answers.eventReason ? (
                       <div>
-                        <p className="text-xs text-zinc-500"><span>{t("crm.drawer.eventReasonLabel")}</span></p>
-                        <p className="mt-0.5 break-words text-[13px] font-medium text-zinc-900">
+                        <p className="text-xs text-neutral-500"><span>{t("crm.drawer.eventReasonLabel")}</span></p>
+                        <p className="mt-0.5 break-words text-[13px] font-medium text-neutral-900">
                           {deal.answers.eventReason}
                         </p>
                       </div>
                     ) : null}
                     {deal.answers.resultText ? (
                       <div>
-                        <p className="text-xs text-zinc-500"><span>{t("crm.drawer.resultLabel")}</span></p>
-                        <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] font-medium text-zinc-900">
+                        <p className="text-xs text-neutral-500"><span>{t("crm.drawer.resultLabel")}</span></p>
+                        <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] font-medium text-neutral-900">
                           {deal.answers.resultText}
                         </p>
                       </div>
@@ -1783,13 +2018,13 @@ export function DealDrawer({
                         <div key={`${item.questionId}-${idx}`}>
                           {label ? (
                             <>
-                              <p className="text-xs text-zinc-500">{label}</p>
-                              <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] font-medium text-zinc-900">
+                              <p className="text-xs text-neutral-500">{label}</p>
+                              <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] font-medium text-neutral-900">
                                 {item.answerText || "—"}
                               </p>
                             </>
                           ) : (
-                            <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-zinc-800">
+                            <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-neutral-800">
                               {item.answerText || "—"}
                             </p>
                           )}
@@ -1810,8 +2045,8 @@ export function DealDrawer({
                     {answerItems.length === 0 &&
                       extractedEntries.map(([key, value]) => (
                         <div key={key}>
-                          <p className="text-xs text-zinc-500">{humanizeDetailKey(key)}</p>
-                          <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] font-medium text-zinc-900">
+                          <p className="text-xs text-neutral-500">{humanizeDetailKey(key)}</p>
+                          <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] font-medium text-neutral-900">
                             {value}
                           </p>
                         </div>
@@ -1827,28 +2062,28 @@ export function DealDrawer({
                 type="button"
                 aria-expanded={attributionOpen}
                 onClick={() => setAttributionOpen((prev) => !prev)}
-                className="flex w-full cursor-pointer items-center justify-between gap-2 px-6 py-3.5 text-left transition-colors hover:bg-zinc-100/80"
+                className="flex w-full cursor-pointer items-center justify-between gap-2 px-6 py-3.5 text-left transition-colors hover:bg-neutral-100/80"
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <span className="truncate text-[12.5px] font-medium text-zinc-800">
+                  <span className="truncate text-[12.5px] font-medium text-neutral-800">
                     {t("crm.drawer.sectionSource")}
                   </span>
                   {attributionCount > 0 ? (
-                    <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-zinc-200/70 px-1.5 text-[10.5px] font-semibold tabular-nums text-zinc-600">
+                    <span className="inline-flex h-5 min-w-[20px] shrink-0 items-center justify-center rounded-full bg-neutral-200/70 px-1.5 text-[10.5px] font-semibold tabular-nums text-neutral-600">
                       {attributionCount}
                     </span>
                   ) : null}
                 </span>
                 <ChevronDown
-                  className={`h-4 w-4 shrink-0 text-zinc-400 transition-transform duration-150 ${attributionOpen ? "rotate-180" : ""}`}
+                  className={`h-4 w-4 shrink-0 text-neutral-400 transition-transform duration-150 ${attributionOpen ? "rotate-180" : ""}`}
                   aria-hidden="true"
                 />
               </button>
               {attributionOpen ? (
                 <div className="space-y-2 px-6 pb-5 pt-1 text-xs">
                   <div className="flex items-start justify-between gap-3">
-                    <span className="shrink-0 text-zinc-500"><span>{t("crm.deals.colSource")}</span></span>
-                    <span className="min-w-0 break-all text-right font-medium text-zinc-900">
+                    <span className="shrink-0 text-neutral-500"><span>{t("crm.deals.colSource")}</span></span>
+                    <span className="min-w-0 break-all text-right font-medium text-neutral-900">
                       {deal.answers.siteId ? (
                         <Link
                           href={`/funnels/${deal.answers.siteId}`}
@@ -1863,108 +2098,183 @@ export function DealDrawer({
                   </div>
                   {deal.answers.bonusTitle ? (
                     <div className="flex items-start justify-between gap-3">
-                      <span className="shrink-0 text-zinc-500"><span>{t("crm.drawer.bonusLabel")}</span></span>
-                      <span className="min-w-0 break-words text-right font-medium text-zinc-900">
+                      <span className="shrink-0 text-neutral-500"><span>{t("crm.drawer.bonusLabel")}</span></span>
+                      <span className="min-w-0 break-words text-right font-medium text-neutral-900">
                         {deal.answers.bonusTitle}
                       </span>
                     </div>
                   ) : null}
                   {deal.answers.pageUrl ? (
                     <div className="flex items-start justify-between gap-3">
-                      <span className="shrink-0 text-zinc-500"><span>{t("crm.drawer.pageUrlLabel")}</span></span>
-                      <span className="min-w-0 break-all text-right font-medium text-zinc-800">
+                      <span className="shrink-0 text-neutral-500"><span>{t("crm.drawer.pageUrlLabel")}</span></span>
+                      <span className="min-w-0 break-all text-right font-medium text-neutral-800">
                         {deal.answers.pageUrl}
                       </span>
                     </div>
                   ) : null}
                   {utmEntries.map(([key, value]) => (
                     <div key={key} className="flex items-start justify-between gap-3">
-                      <span className="shrink-0 font-mono text-[11px] text-zinc-500">{key}</span>
-                      <span className="min-w-0 break-all text-right font-medium text-zinc-900">
+                      <span className="shrink-0 font-mono text-[11px] text-neutral-500">{key}</span>
+                      <span className="min-w-0 break-all text-right font-medium text-neutral-900">
                         {value}
                       </span>
                     </div>
                   ))}
                   {attributionCount === 0 ? (
-                    <p className="text-zinc-400"><span>{t("crm.drawer.noUtm")}</span></p>
+                    <p className="text-neutral-400"><span>{t("crm.drawer.noUtm")}</span></p>
                   ) : null}
                 </div>
               ) : null}
             </section>
           </div>
 
-          {/* Правая колонка: единый таймлайн событий + док-бар задач + мультимодальный композер */}
-          <div className="flex min-h-[460px] flex-col overflow-hidden bg-white">
-            {openTasks[0] && taskBarState.kind !== "overdue" ? (
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-zinc-200/80 bg-zinc-50/70 px-5 py-2.5">
-                <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
-                  <span
-                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                      trafficLightInfo(openTasks[0].dueAt, nowMs, locale).dotClass
-                    }`}
-                  />
-                  <span className="truncate font-medium text-zinc-900">
-                    {taskTypeLabel(openTasks[0].type, locale)}: {openTasks[0].title}
+          {/* Правая колонка: вкладки (Лента | Чек-лист | Оплаты) + единый таймлайн + композер */}
+          <div className="flex min-h-[460px] flex-col overflow-hidden bg-[#ffffff]">
+            <div className="flex shrink-0 items-center gap-1 border-b border-neutral-200/80 bg-neutral-50/50 px-5 py-2">
+              <button
+                type="button"
+                onClick={() => setDrawerRightMode("timeline")}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors ${
+                  drawerRightMode === "timeline"
+                    ? "bg-[#ffffff] font-medium text-neutral-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-neutral-200/80"
+                    : "text-neutral-500 hover:text-neutral-900"
+                }`}
+              >
+                <span>{t("crm.drawer.filterFeed")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawerRightMode("checklist")}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors ${
+                  drawerRightMode === "checklist"
+                    ? "bg-[#ffffff] font-medium text-neutral-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-neutral-200/80"
+                    : "text-neutral-500 hover:text-neutral-900"
+                }`}
+              >
+                <ListChecks className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{t("crm.projects.tabChecklist")}</span>
+                {deal.checklistProgress && deal.checklistProgress.total > 0 ? (
+                  <span className="rounded-full bg-neutral-100 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums text-neutral-600">
+                    {deal.checklistProgress.done}/{deal.checklistProgress.total}
                   </span>
-                  <span className="shrink-0 text-zinc-500">
-                    · {formatTaskDueShort(openTasks[0].dueAt, nowMs, locale)}
+                ) : null}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawerRightMode("payments")}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors ${
+                  drawerRightMode === "payments"
+                    ? "bg-[#ffffff] font-medium text-neutral-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-neutral-200/80"
+                    : "text-neutral-500 hover:text-neutral-900"
+                }`}
+              >
+                <Wallet className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{t("crm.projects.tabPayments")}</span>
+                {deal.paymentSummary && (deal.paymentSummary.paidTotal > 0 || deal.paymentSummary.plannedTotal > 0) ? (
+                  <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums text-emerald-700">
+                    {deal.paymentSummary.paidPct}%
                   </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCompletingTask(openTasks[0]!)}
-                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-[11.5px] font-medium text-zinc-900 hover:border-zinc-300"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>{t("crm.drawer.completeTask")}</span>
-                </button>
-              </div>
-            ) : null}
+                ) : null}
+              </button>
+            </div>
 
-            <DealTimeline
-              filter={timelineFilter}
-              items={visibleTimelineItems}
-              countsByFilter={countsByFilter}
-              latestAiSummary={latestAiSummary}
-              linkedConversation={linkedConversation}
-              chatSummary={chatSummary}
-              suggestedConversation={suggestedConversation}
-              loading={timelineLoading}
-              generatingSummary={generatingSummary}
-              retranscribingId={retranscribingId}
-              error={timelineError}
-              onChangeFilter={handleChangeTimelineFilter}
-              onGenerateSummary={() => void handleGenerateSummary()}
-              onLinkSuggestedConversation={(convId) => void handleLinkConversation(convId)}
-              onDeleteActivity={(actId) => void handleDeleteActivity(actId)}
-              onRetranscribeVoice={(actId) => void handleRetranscribeVoice(actId)}
-              onDropFiles={(dropped) => void handleUploadFiles(dropped)}
-            />
+            {drawerRightMode === "checklist" ? (
+              <DealChecklistPanel
+                dealId={deal.id}
+                pipeline={pipeline}
+                onProgressChange={(progress) => {
+                  onPatchDealLocal?.(deal.id, (curr) => ({
+                    ...curr,
+                    checklistProgress: progress,
+                  }));
+                }}
+              />
+            ) : drawerRightMode === "payments" ? (
+              <DealPaymentsPanel
+                dealId={deal.id}
+                contractAmount={deal.amount}
+                currency={deal.currency}
+                onSummaryChange={(summary) => {
+                  onPatchDealLocal?.(deal.id, (curr) => ({
+                    ...curr,
+                    paymentSummary: summary,
+                  }));
+                }}
+              />
+            ) : (
+              <>
+                {openTasks[0] && taskBarState.kind !== "overdue" ? (
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-200/80 bg-neutral-50/70 px-5 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
+                      <span
+                        className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                          trafficLightInfo(openTasks[0].dueAt, nowMs, locale).dotClass
+                        }`}
+                      />
+                      <span className="truncate font-medium text-neutral-900">
+                        {taskTypeLabel(openTasks[0].type, locale)}: {openTasks[0].title}
+                      </span>
+                      <span className="shrink-0 text-neutral-500">
+                        · {formatTaskDueShort(openTasks[0].dueAt, nowMs, locale)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCompletingTask(openTasks[0]!)}
+                      className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[11.5px] font-medium text-neutral-900 hover:border-neutral-300"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                      <span>{t("crm.drawer.completeTask")}</span>
+                    </button>
+                  </div>
+                ) : null}
 
-            <DealTaskStickyBar
-              state={taskBarState}
-              nowMs={nowMs}
-              busyAction={taskBarBusy}
-              onSelectPreset={(preset) => void handleQuickPresetTask(preset)}
-              onOpenCustomTask={() => composerRef.current?.openTaskComposer()}
-              onCompleteTask={(task) => void handleCompleteOverdueTask(task)}
-              onRescheduleTomorrow={(task) => void handleRescheduleTomorrow(task)}
-            />
+                <DealTimeline
+                  filter={timelineFilter}
+                  items={visibleTimelineItems}
+                  countsByFilter={countsByFilter}
+                  latestAiSummary={latestAiSummary}
+                  linkedConversation={linkedConversation}
+                  chatSummary={chatSummary}
+                  suggestedConversation={suggestedConversation}
+                  loading={timelineLoading}
+                  generatingSummary={generatingSummary}
+                  retranscribingId={retranscribingId}
+                  error={timelineError}
+                  onChangeFilter={handleChangeTimelineFilter}
+                  onGenerateSummary={() => void handleGenerateSummary()}
+                  onLinkSuggestedConversation={(convId) => void handleLinkConversation(convId)}
+                  onDeleteActivity={(actId) => void handleDeleteActivity(actId)}
+                  onRetranscribeVoice={(actId) => void handleRetranscribeVoice(actId)}
+                  onDropFiles={(dropped) => void handleUploadFiles(dropped)}
+                />
 
-            <DealComposer
-              composerRef={composerRef}
-              dealId={deal.id}
-              dealOwnerId={deal.ownerId}
-              teamMembers={teamMembers}
-              linkedConversation={linkedConversation}
-              uploadingFiles={uploadingFiles}
-              onSendNote={handleSendNote}
-              onSendTask={handleSendTask}
-              onSendVoiceNote={handleSendVoiceNote}
-              onUploadFiles={handleUploadFiles}
-              onSendChatReply={handleSendChatReply}
-              onLinkConversation={handleLinkConversation}
-            />
+                <DealTaskStickyBar
+                  state={taskBarState}
+                  nowMs={nowMs}
+                  busyAction={taskBarBusy}
+                  onSelectPreset={(preset) => void handleQuickPresetTask(preset)}
+                  onOpenCustomTask={() => composerRef.current?.openTaskComposer()}
+                  onCompleteTask={(task) => void handleCompleteOverdueTask(task)}
+                  onRescheduleTomorrow={(task) => void handleRescheduleTomorrow(task)}
+                />
+
+                <DealComposer
+                  composerRef={composerRef}
+                  dealId={deal.id}
+                  dealOwnerId={deal.ownerId}
+                  teamMembers={teamMembers}
+                  linkedConversation={linkedConversation}
+                  uploadingFiles={uploadingFiles}
+                  onSendNote={handleSendNote}
+                  onSendTask={handleSendTask}
+                  onSendVoiceNote={handleSendVoiceNote}
+                  onUploadFiles={handleUploadFiles}
+                  onSendChatReply={handleSendChatReply}
+                  onLinkConversation={handleLinkConversation}
+                />
+              </>
+            )}
           </div>
         </div>
       </aside>

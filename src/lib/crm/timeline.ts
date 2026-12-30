@@ -1028,13 +1028,13 @@ export async function deleteDealActivityCore(
     .eq("activity_id", activityId);
 
   if (attRes.error) throwTimelineDbError(attRes.error.message);
-  const paths = ((attRes.data ?? []) as Array<Record<string, unknown>>)
-    .map((r) => str(r.storage_path))
-    .filter(Boolean);
-
-  if (paths.length > 0 && supabase.storage) {
-    await supabase.storage.from(CRM_ATTACHMENTS_BUCKET).remove(paths).catch(() => undefined);
-  }
+  const paths = [
+    ...new Set(
+      ((attRes.data ?? []) as Array<Record<string, unknown>>)
+        .map((r) => str(r.storage_path))
+        .filter(Boolean),
+    ),
+  ];
 
   const delRes = await supabase
     .from("crm_activities")
@@ -1046,6 +1046,32 @@ export async function deleteDealActivityCore(
     .maybeSingle();
 
   if (delRes.error) throwTimelineDbError(delRes.error.message);
+
+  // Удаляем физический объект из Storage только если на него больше не ссылается
+  // ни одна другая сделка или проект (после handoff метаданные могут делить один storage_path).
+  if (delRes.data && paths.length > 0 && supabase.storage) {
+    const refRes = await supabase
+      .from("crm_attachments")
+      .select("storage_path")
+      .in("storage_path", paths);
+
+    const stillReferenced = new Set(
+      !refRes.error && Array.isArray(refRes.data)
+        ? (refRes.data as Array<Record<string, unknown>>)
+            .map((r) => str(r.storage_path))
+            .filter(Boolean)
+        : paths,
+    );
+
+    const unreferencedPaths = paths.filter((p) => !stillReferenced.has(p));
+    if (unreferencedPaths.length > 0) {
+      await supabase.storage
+        .from(CRM_ATTACHMENTS_BUCKET)
+        .remove(unreferencedPaths)
+        .catch(() => undefined);
+    }
+  }
+
   return Boolean(delRes.data);
 }
 

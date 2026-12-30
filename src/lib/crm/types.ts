@@ -1,6 +1,12 @@
 export const CRM_STAGE_TYPES = ["active", "won", "lost"] as const;
 export type CrmStageType = (typeof CRM_STAGE_TYPES)[number];
 
+export const CRM_PIPELINE_KINDS = ["sales", "projects"] as const;
+export type CrmPipelineKind = (typeof CRM_PIPELINE_KINDS)[number];
+
+export const CRM_PAYMENT_STATUSES = ["planned", "paid"] as const;
+export type CrmPaymentStatus = (typeof CRM_PAYMENT_STATUSES)[number];
+
 export const CRM_DEAL_STATUS_FILTERS = ["open", "won", "lost", "all"] as const;
 export type CrmDealStatusFilter = (typeof CRM_DEAL_STATUS_FILTERS)[number];
 
@@ -79,9 +85,78 @@ export type CrmPipeline = {
   isDefault: boolean;
   position: number;
   lostReasons: string[];
+  kind: CrmPipelineKind;
+  handoffEnabled: boolean;
+  handoffTargetPipelineId: string | null;
+  handoffTargetStageId: string | null;
+  handoffCopyFiles: boolean;
+  defaultChecklist: string[];
   stages: CrmStage[];
   createdAt: string;
   updatedAt: string;
+};
+
+export type CrmChecklistItem = {
+  id: string;
+  userId: string;
+  dealId: string;
+  title: string;
+  isDone: boolean;
+  position: number;
+  doneAt: string | null;
+  createdAt: string;
+};
+
+export type CrmDealPayment = {
+  id: string;
+  userId: string;
+  dealId: string;
+  title: string;
+  amount: number;
+  status: CrmPaymentStatus;
+  dueDate: string | null;
+  paidAt: string | null;
+  note: string | null;
+  position: number;
+  createdAt: string;
+};
+
+export type CrmPaymentSummary = {
+  contractAmount: number;
+  plannedTotal: number;
+  paidTotal: number;
+  remainingAmount: number;
+  paidPct: number;
+  overduePaymentsCount: number;
+  unallocatedAmount: number;
+};
+
+export type CrmChecklistProgress = {
+  done: number;
+  total: number;
+  pct: number;
+};
+
+export type CrmProjectDeadlineState = {
+  state: "none" | "completed" | "overdue" | "due_soon" | "on_track";
+  daysDelta: number | null;
+};
+
+export type CrmLinkedProjectRef = {
+  id: string;
+  title: string;
+  pipelineId: string;
+  stageId: string;
+  stageName: string | null;
+  stageColor: string | null;
+};
+
+export type CrmProjectsKpi = {
+  activeCount: number;
+  contractAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+  overdueCount: number;
 };
 
 export type CrmContact = {
@@ -167,6 +242,13 @@ export type CrmDeal = {
   ownerId: string | null;
   ownerName: string | null;
   customFields: Record<string, unknown>;
+  sourceDealId?: string | null;
+  sourceDealTitle?: string | null;
+  linkedProject?: CrmLinkedProjectRef | null;
+  projectStartDate?: string | null;
+  projectDueDate?: string | null;
+  checklistProgress?: CrmChecklistProgress | null;
+  paymentSummary?: CrmPaymentSummary | null;
   createdAt: string;
   updatedAt: string;
   contact: CrmContact | null;
@@ -199,6 +281,7 @@ export type CrmDealsPageResult = {
   deals: CrmDeal[];
   stageStats: Record<string, CrmStageStats>;
   kpi: CrmDealsKpi;
+  projectsKpi?: CrmProjectsKpi;
   counts: CrmDealsStatusCounts;
   hasMore: boolean;
   nextOffset: number | null;

@@ -8,6 +8,7 @@ import { crmFetch } from "@/components/crm/crm-api";
 import { StudioSelect, StudioToggle } from "@/components/sites/studio-controls";
 import { SelectField } from "@/components/ui/select-field";
 import type { SiteCrmConfig } from "@/lib/crm/site-routing";
+import { filterPipelinesByKind } from "@/lib/crm/projects";
 import type { CrmPipeline } from "@/lib/crm/types";
 import { localizeDefaultCrmLabel } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/locale-provider";
@@ -66,17 +67,26 @@ export function SiteCrmRoutingSection({
     };
   }, []);
 
+  const selectablePipelines = useMemo(() => {
+    const sales = filterPipelinesByKind(pipelines, "sales");
+    if (value.pipelineId && !sales.some((p) => p.id === value.pipelineId)) {
+      const explicit = pipelines.find((p) => p.id === value.pipelineId);
+      if (explicit) return [...sales, explicit];
+    }
+    return sales.length > 0 ? sales : pipelines;
+  }, [pipelines, value.pipelineId]);
+
   const defaultPipeline = useMemo(
-    () => pipelines.find((p) => p.isDefault) ?? pipelines[0] ?? null,
-    [pipelines],
+    () => selectablePipelines.find((p) => p.isDefault) ?? selectablePipelines[0] ?? null,
+    [selectablePipelines],
   );
 
   const selectedPipeline = useMemo(
     () =>
       value.pipelineId
-        ? pipelines.find((p) => p.id === value.pipelineId) ?? defaultPipeline
+        ? selectablePipelines.find((p) => p.id === value.pipelineId) ?? defaultPipeline
         : defaultPipeline,
-    [pipelines, value.pipelineId, defaultPipeline],
+    [selectablePipelines, value.pipelineId, defaultPipeline],
   );
 
   const activeStages = useMemo(
@@ -87,12 +97,12 @@ export function SiteCrmRoutingSection({
   const pipelineOptions = useMemo(
     () => [
       { value: "", label: t("sites.crmRouting.defaultPipeline") },
-      ...pipelines.map((p) => ({
+      ...selectablePipelines.map((p) => ({
         value: p.id,
         label: localizeDefaultCrmLabel(p.name, locale),
       })),
     ],
-    [pipelines, locale, t],
+    [selectablePipelines, locale, t],
   );
 
   const stageOptions = useMemo(

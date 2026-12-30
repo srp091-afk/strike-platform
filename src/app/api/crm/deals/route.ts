@@ -11,6 +11,7 @@ import {
   MAX_DEALS_LIMIT,
   createDealCore,
   listDealsCore,
+  listPipelinesWithStagesCore,
   parseLimit,
   parseOffset,
   searchDealsForPickerCore,
@@ -21,6 +22,11 @@ import {
   resolveActorDisplayName,
 } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
+import { computeProjectDeadlineState, todayIsoDate } from "@/lib/crm/projects";
+import {
+  computeProjectsKpiCore,
+  hydrateDealsProjectMetaCore,
+} from "@/lib/crm/projects-server";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function GET(request: Request) {
@@ -70,6 +76,11 @@ export async function GET(request: Request) {
       rawTaskStatus === "overdue" || rawTaskStatus === "no_task" || rawTaskStatus === "scheduled"
         ? rawTaskStatus
         : "all";
+    const rawProjectFilter = url.searchParams.get("projectFilter");
+    const projectFilter =
+      rawProjectFilter === "overdue_deadline" || rawProjectFilter === "has_balance"
+        ? rawProjectFilter
+        : null;
 
     const rawStageIds = url.searchParams.get("stageIds");
     const stageIds = rawStageIds
@@ -89,11 +100,16 @@ export async function GET(request: Request) {
         ? Number(rawAmountMax)
         : null;
     const sort = normalizeDealSort(url.searchParams.get("sort"));
+    const requestedLimit =
+      view === "kanban"
+        ? parseLimit(url.searchParams.get("limit"), 1000, 1000)
+        : parseLimit(url.searchParams.get("limit"), DEFAULT_DEALS_LIMIT, MAX_DEALS_LIMIT);
+    const requestedOffset = parseOffset(url.searchParams.get("offset"));
 
-    const [result, lockedIds] = await Promise.all([
+    const [result, lockedIds, allPipelines] = await Promise.all([
       listDealsCore(admin, ctx.userId, {
         pipelineId: url.searchParams.get("pipelineId"),
-        view,
+        view: projectFilter ? "kanban" : view,
         q: url.searchParams.get("q"),
         stageId: url.searchParams.get("stageId"),
         stageIds,
@@ -109,22 +125,104 @@ export async function GET(request: Request) {
         dateFrom: url.searchParams.get("dateFrom"),
         dateTo: url.searchParams.get("dateTo"),
         sort,
-        limit:
-          view === "kanban"
-            ? parseLimit(url.searchParams.get("limit"), 1000, 1000)
-            : parseLimit(url.searchParams.get("limit"), DEFAULT_DEALS_LIMIT, MAX_DEALS_LIMIT),
-        offset: parseOffset(url.searchParams.get("offset")),
+        limit: projectFilter ? 1000 : requestedLimit,
+        offset: projectFilter ? 0 : requestedOffset,
         scopeFilter,
       }),
       getLockedSiteSubmissionIds(admin, ctx.userId),
+      listPipelinesWithStagesCore(admin, ctx.userId),
     ]);
+
+    const hydratedDeals = await hydrateDealsProjectMetaCore(
+      admin,
+      ctx.userId,
+      result.deals,
+      allPipelines,
+    );
+
+    let finalDeals = hydratedDeals;
+    let totalCount = result.totalCount;
+    let hasMore = result.hasMore;
+    let nextOffset = result.nextOffset;
+    let projectsKpi = undefined;
+
+    if (result.pipeline.kind === "projects") {
+      const todayIso = todayIsoDate();
+      const activeStageIds = new Set(
+        result.pipeline.stages.filter((s) => s.stageType === "active").map((s) => s.id),
+      );
+      // Compute Projects KPI across all active deals in the pipeline (independent of list pagination)
+      let allActiveRows: Array<{ id: string; amount: number; project_due_date: string | null }> = [];
+      const activeQuery = await admin
+        .from("crm_deals")
+        .select("id, amount, stage_id, project_due_date")
+        .eq("user_id", ctx.userId)
+        .eq("pipeline_id", result.pipeline.id)
+        .limit(2000);
+      if (!activeQuery.error && Array.isArray(activeQuery.data)) {
+        allActiveRows = (activeQuery.data as Array<Record<string, unknown>>)
+          .filter((r) => activeStageIds.has(String(r.stage_id ?? "")))
+          .map((r) => ({
+            id: String(r.id ?? ""),
+            amount: Number(r.amount ?? 0) || 0,
+            project_due_date:
+              typeof r.project_due_date === "string" ? r.project_due_date : null,
+          }));
+      } else {
+        allActiveRows = hydratedDeals
+          .filter((d) => activeStageIds.has(d.stageId))
+          .map((d) => ({
+            id: d.id,
+            amount: d.amount,
+            project_due_date: d.projectDueDate ?? null,
+          }));
+      }
+
+      const kpiRes = await computeProjectsKpiCore(admin, ctx.userId, allActiveRows, todayIso);
+      projectsKpi = kpiRes.kpi;
+
+      if (projectFilter === "overdue_deadline") {
+        const filtered = hydratedDeals.filter((d) => {
+          const isCompleted = !activeStageIds.has(d.stageId);
+          return computeProjectDeadlineState(d.projectDueDate, isCompleted, todayIso).state === "overdue";
+        });
+        totalCount = filtered.length;
+        if (view === "list") {
+          finalDeals = filtered.slice(requestedOffset, requestedOffset + requestedLimit);
+          hasMore = requestedOffset + requestedLimit < filtered.length;
+          nextOffset = hasMore ? requestedOffset + requestedLimit : null;
+        } else {
+          finalDeals = filtered;
+          hasMore = false;
+          nextOffset = null;
+        }
+      } else if (projectFilter === "has_balance") {
+        const filtered = hydratedDeals.filter(
+          (d) => (d.paymentSummary?.remainingAmount ?? Math.max(0, d.amount)) > 0,
+        );
+        totalCount = filtered.length;
+        if (view === "list") {
+          finalDeals = filtered.slice(requestedOffset, requestedOffset + requestedLimit);
+          hasMore = requestedOffset + requestedLimit < filtered.length;
+          nextOffset = hasMore ? requestedOffset + requestedLimit : null;
+        } else {
+          finalDeals = filtered;
+          hasMore = false;
+          nextOffset = null;
+        }
+      }
+    }
 
     return Response.json({
       ...result,
+      ...(projectsKpi ? { projectsKpi } : {}),
+      totalCount,
+      hasMore,
+      nextOffset,
       deals:
         lockedIds.size > 0
-          ? result.deals.map((deal) => maskLockedCrmDeal(deal, lockedIds))
-          : result.deals,
+          ? finalDeals.map((deal) => maskLockedCrmDeal(deal, lockedIds))
+          : finalDeals,
     });
   } catch (error) {
     return crmErrorResponse(error, "Не удалось загрузить сделки CRM.", 401);
@@ -173,6 +271,18 @@ export async function POST(request: Request) {
         : undefined,
       ownerId,
       ownerName,
+      projectStartDate:
+        body?.projectStartDate === null
+          ? null
+          : typeof body?.projectStartDate === "string"
+            ? body.projectStartDate
+            : undefined,
+      projectDueDate:
+        body?.projectDueDate === null
+          ? null
+          : typeof body?.projectDueDate === "string"
+            ? body.projectDueDate
+            : undefined,
       customFields:
         body?.customFields && typeof body.customFields === "object" && !Array.isArray(body.customFields)
           ? (body.customFields as Record<string, unknown>)

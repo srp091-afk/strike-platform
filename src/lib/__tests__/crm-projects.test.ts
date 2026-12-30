@@ -1,0 +1,213 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import {
+  buildHandoffProjectData,
+  computeChecklistProgress,
+  computePaymentSummary,
+  computeProjectDeadlineState,
+  filterPipelinesByKind,
+  getProjectPipelinePreset,
+  isProjectPipeline,
+} from "../crm/projects";
+import type { CrmDeal, CrmPipeline } from "../crm/types";
+
+function makePipeline(overrides: Partial<CrmPipeline>): CrmPipeline {
+  return {
+    id: overrides.id ?? "11111111-1111-4111-8111-111111111111",
+    userId: "u1",
+    name: overrides.name ?? "Pipeline",
+    isDefault: overrides.isDefault ?? false,
+    position: overrides.position ?? 0,
+    lostReasons: [],
+    kind: overrides.kind ?? "sales",
+    handoffEnabled: overrides.handoffEnabled ?? false,
+    handoffTargetPipelineId: overrides.handoffTargetPipelineId ?? null,
+    handoffTargetStageId: overrides.handoffTargetStageId ?? null,
+    handoffCopyFiles: overrides.handoffCopyFiles ?? true,
+    defaultChecklist: overrides.defaultChecklist ?? [],
+    stages: overrides.stages ?? [],
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+  };
+}
+
+function makeDeal(overrides: Partial<CrmDeal> = {}): CrmDeal {
+  return {
+    id: overrides.id ?? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    userId: overrides.userId ?? "u1",
+    pipelineId: overrides.pipelineId ?? "11111111-1111-4111-8111-111111111111",
+    stageId: overrides.stageId ?? "stage-won",
+    contactId: overrides.contactId ?? "contact-1",
+    legacyLeadId: overrides.legacyLeadId ?? "legacy-1",
+    agentId: overrides.agentId ?? "agent-1",
+    agentName: overrides.agentName ?? "Qualify Bot",
+    title: overrides.title ?? "Kitchen renovation — Jozef",
+    amount: overrides.amount ?? 10000,
+    currency: overrides.currency ?? "EUR",
+    position: 0,
+    source: overrides.source ?? "quiz",
+    sourceLabel: overrides.sourceLabel ?? "Quiz Bratislava",
+    utm: overrides.utm ?? { utm_source: "meta" },
+    answers: overrides.answers ?? {
+      items: [{ questionId: "q1", questionTitle: "Area", answerText: "25 m2" }],
+    },
+    notes: overrides.notes ?? "Call after 18:00",
+    tags: overrides.tags ?? ["vip", "kitchen"],
+    lostReason: null,
+    closedAt: "2026-12-20T12:00:00.000Z",
+    nextTaskAt: null,
+    conversationId: overrides.conversationId ?? "conv-1",
+    ownerId: overrides.ownerId ?? "owner-1",
+    ownerName: overrides.ownerName ?? "Sergey",
+    customFields: overrides.customFields ?? { floor: 3 },
+    createdAt: "2026-12-10T10:00:00.000Z",
+    updatedAt: "2026-12-20T12:00:00.000Z",
+    contact: overrides.contact ?? null,
+  };
+}
+
+describe("crm projects domain helpers", () => {
+  it("filters pipelines strictly by sales vs projects kind", () => {
+    const sales = makePipeline({ id: "p1", kind: "sales", isDefault: true });
+    const proj = makePipeline({ id: "p2", kind: "projects" });
+    const legacySales = { ...makePipeline({ id: "p3" }), kind: "sales" as const };
+
+    assert.deepEqual(
+      filterPipelinesByKind([sales, proj, legacySales], "sales").map((p) => p.id),
+      ["p1", "p3"],
+    );
+    assert.deepEqual(
+      filterPipelinesByKind([sales, proj, legacySales], "projects").map((p) => p.id),
+      ["p2"],
+    );
+    assert.equal(isProjectPipeline(proj), true);
+    assert.equal(isProjectPipeline(sales), false);
+    assert.equal(isProjectPipeline(null), false);
+  });
+
+  it("computes payment summary for advance, milestone, remainder, and overdue installments", () => {
+    const summary = computePaymentSummary(
+      10000,
+      [
+        { amount: 3000, status: "paid", dueDate: "2026-12-01" },
+        { amount: 2000, status: "planned", dueDate: "2026-12-10" }, // overdue
+        { amount: 5000, status: "planned", dueDate: "2027-01-15" },
+      ],
+      "2026-12-30",
+    );
+
+    assert.equal(summary.contractAmount, 10000);
+    assert.equal(summary.plannedTotal, 10000);
+    assert.equal(summary.paidTotal, 3000);
+    assert.equal(summary.remainingAmount, 7000);
+    assert.equal(summary.unallocatedAmount, 0);
+    assert.equal(summary.paidPct, 30);
+    assert.equal(summary.overduePaymentsCount, 1);
+  });
+
+  it("handles overpayment and zero contract amount safely", () => {
+    const overpaid = computePaymentSummary(
+      1000,
+      [{ amount: 1200, status: "paid", dueDate: "2026-12-01" }],
+      "2026-12-30",
+    );
+    assert.equal(overpaid.remainingAmount, 0);
+    assert.equal(overpaid.unallocatedAmount, 0);
+    assert.equal(overpaid.paidPct, 100);
+    assert.equal(overpaid.overduePaymentsCount, 0);
+
+    const zeroContract = computePaymentSummary(0, [], "2026-12-30");
+    assert.equal(zeroContract.contractAmount, 0);
+    assert.equal(zeroContract.paidTotal, 0);
+    assert.equal(zeroContract.remainingAmount, 0);
+    assert.equal(zeroContract.paidPct, 0);
+    assert.equal(zeroContract.unallocatedAmount, 0);
+  });
+
+  it("computes checklist progress for empty, partial, and complete checklists", () => {
+    assert.deepEqual(computeChecklistProgress([]), { done: 0, total: 0, pct: 0 });
+    assert.deepEqual(
+      computeChecklistProgress([{ isDone: true }, { isDone: false }, { isDone: true }, { isDone: false }]),
+      { done: 2, total: 4, pct: 50 },
+    );
+    assert.deepEqual(
+      computeChecklistProgress([{ isDone: true }, { isDone: true }]),
+      { done: 2, total: 2, pct: 100 },
+    );
+  });
+
+  it("computes project deadline states and never marks completed projects overdue", () => {
+    assert.deepEqual(computeProjectDeadlineState(null, false, "2026-12-30"), {
+      state: "none",
+      daysDelta: null,
+    });
+    assert.deepEqual(computeProjectDeadlineState("2027-01-10", false, "2026-12-30"), {
+      state: "on_track",
+      daysDelta: 11,
+    });
+    assert.deepEqual(computeProjectDeadlineState("2027-01-02", false, "2026-12-30"), {
+      state: "due_soon",
+      daysDelta: 3,
+    });
+    assert.deepEqual(computeProjectDeadlineState("2026-12-30", false, "2026-12-30"), {
+      state: "due_soon",
+      daysDelta: 0,
+    });
+    assert.deepEqual(computeProjectDeadlineState("2026-12-28", false, "2026-12-30"), {
+      state: "overdue",
+      daysDelta: -2,
+    });
+    assert.deepEqual(computeProjectDeadlineState("2026-12-20", true, "2026-12-30"), {
+      state: "completed",
+      daysDelta: -10,
+    });
+  });
+
+  it("builds handoff project data without mutating the source deal", () => {
+    const sourceDeal = makeDeal();
+    const originalTagsRef = sourceDeal.tags;
+    const originalUtmRef = sourceDeal.utm;
+    const originalAnswersItemsRef = sourceDeal.answers.items;
+
+    const projectData = buildHandoffProjectData({
+      sourceDeal,
+      targetPipelineId: "22222222-2222-4222-8222-222222222222",
+      targetStageId: "stage-proj-1",
+      todayIso: "2026-12-30",
+    });
+
+    assert.equal(projectData.pipeline_id, "22222222-2222-4222-8222-222222222222");
+    assert.equal(projectData.stage_id, "stage-proj-1");
+    assert.equal(projectData.source_deal_id, sourceDeal.id);
+    assert.equal(projectData.legacy_lead_id, null);
+    assert.equal(projectData.contact_id, sourceDeal.contactId);
+    assert.equal(projectData.conversation_id, sourceDeal.conversationId);
+    assert.equal(projectData.amount, 10000);
+    assert.equal(projectData.currency, "EUR");
+    assert.equal(projectData.owner_id, "owner-1");
+    assert.equal(projectData.project_start_date, "2026-12-30");
+    assert.equal(projectData.closed_at, null);
+
+    // Ensure cloned nested objects do not mutate source deal
+    (projectData.tags as string[]).push("project-tag");
+    (projectData.utm as Record<string, string>).utm_campaign = "changed";
+    assert.deepEqual(sourceDeal.tags, ["vip", "kitchen"]);
+    assert.equal(sourceDeal.utm.utm_campaign, undefined);
+    assert.equal(sourceDeal.tags, originalTagsRef);
+    assert.equal(sourceDeal.utm, originalUtmRef);
+    assert.equal(sourceDeal.answers.items, originalAnswersItemsRef);
+  });
+
+  it("exposes localized presets for ru, en, and sk", () => {
+    for (const locale of ["ru", "en", "sk"] as const) {
+      const preset = getProjectPipelinePreset("construction", locale);
+      assert.ok(preset);
+      assert.ok(preset.name.length > 0);
+      assert.ok(preset.stages.some((s) => s.stageType === "active"));
+      assert.ok(preset.stages.some((s) => s.stageType === "won"));
+      assert.ok(preset.stages.some((s) => s.stageType === "lost"));
+      assert.equal(preset.defaultChecklist.length, 6);
+    }
+  });
+});

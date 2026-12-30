@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { ensureDefaultPipelineCore, isMissingAgentIdColumnError } from "@/lib/crm/core";
 import { isCrmUuid } from "@/lib/crm/normalize";
 import { isCrmPhase3TableMissingError } from "@/lib/crm/phase3";
+import { filterPipelinesByKind } from "@/lib/crm/projects";
 import {
   type CrmAnalyticsAgentRow,
   type CrmAnalyticsLostReasonRow,
@@ -368,10 +369,13 @@ export async function loadCrmAnalyticsCore(
 ): Promise<CrmAnalyticsResponse> {
   const period = params.period ?? "30d";
   const { pipelines, defaultPipeline } = await ensureDefaultPipelineCore(supabase, userId);
+  const salesPipelines = filterPipelinesByKind(pipelines, "sales");
+  const effectiveDefault =
+    salesPipelines.find((p) => p.isDefault) ?? salesPipelines[0] ?? defaultPipeline;
   const pipeline =
     (params.pipelineId && isCrmUuid(params.pipelineId)
-      ? pipelines.find((p) => p.id === params.pipelineId)
-      : null) ?? defaultPipeline;
+      ? salesPipelines.find((p) => p.id === params.pipelineId)
+      : null) ?? effectiveDefault;
 
   const { fromIso, toIso } = resolvePeriodBounds(period, params.dateFrom, params.dateTo);
 

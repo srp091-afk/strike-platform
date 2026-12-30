@@ -1,9 +1,14 @@
 import { connection } from "next/server";
 
-import { createPipelineCore, ensureDefaultPipelineCore } from "@/lib/crm/core";
+import {
+  createPipelineCore,
+  ensureDefaultPipelineCore,
+  listPipelinesWithStagesCore,
+} from "@/lib/crm/core";
 import { requireCrmContext, requireCrmUser } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
-import type { CrmStageType } from "@/lib/crm/types";
+import { createProjectPipelineFromPresetCore } from "@/lib/crm/projects-server";
+import type { CrmPipelineKind, CrmStageType } from "@/lib/crm/types";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function GET() {
@@ -11,8 +16,13 @@ export async function GET() {
   try {
     const userId = await requireCrmUser();
     const admin = createSupabaseAdminClient();
-    const { pipelines, defaultPipeline } = await ensureDefaultPipelineCore(admin, userId);
-    return Response.json({ pipelines, defaultPipelineId: defaultPipeline.id });
+    const { pipelines, defaultPipeline, projectsMigrationReady } =
+      await ensureDefaultPipelineCore(admin, userId);
+    return Response.json({
+      pipelines,
+      defaultPipelineId: defaultPipeline.id,
+      projectsMigrationReady,
+    });
   } catch (error) {
     return crmErrorResponse(error, "Не удалось загрузить воронки CRM.", 401);
   }
@@ -29,7 +39,20 @@ export async function POST(request: Request) {
       );
     }
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const admin = createSupabaseAdminClient();
+
+    // 1-клик создание воронки реализации из готового шаблона
+    if (typeof body?.presetId === "string" && body.presetId.trim()) {
+      const result = await createProjectPipelineFromPresetCore(admin, userId, {
+        presetId: body.presetId.trim(),
+        locale: typeof body.locale === "string" ? body.locale : undefined,
+        enableAutoHandoff: body.enableAutoHandoff === true,
+      });
+      return Response.json(result, { status: 201 });
+    }
+
     const name = typeof body?.name === "string" ? body.name : "";
+    const kind: CrmPipelineKind = body?.kind === "projects" ? "projects" : "sales";
     const lostReasons = Array.isArray(body?.lostReasons)
       ? body.lostReasons.filter((v): v is string => typeof v === "string")
       : undefined;
@@ -42,10 +65,30 @@ export async function POST(request: Request) {
             stageType: typeof item.stageType === "string" ? (item.stageType as CrmStageType) : undefined,
           }))
       : undefined;
+    const defaultChecklist = Array.isArray(body?.defaultChecklist)
+      ? body.defaultChecklist.filter((v): v is string => typeof v === "string")
+      : undefined;
 
-    const admin = createSupabaseAdminClient();
-    const pipeline = await createPipelineCore(admin, userId, { name, lostReasons, stages });
-    return Response.json({ pipeline }, { status: 201 });
+    const pipeline = await createPipelineCore(admin, userId, {
+      name,
+      kind,
+      lostReasons,
+      stages,
+      handoffEnabled: typeof body?.handoffEnabled === "boolean" ? body.handoffEnabled : undefined,
+      handoffTargetPipelineId:
+        typeof body?.handoffTargetPipelineId === "string"
+          ? body.handoffTargetPipelineId
+          : undefined,
+      handoffTargetStageId:
+        typeof body?.handoffTargetStageId === "string"
+          ? body.handoffTargetStageId
+          : undefined,
+      handoffCopyFiles:
+        typeof body?.handoffCopyFiles === "boolean" ? body.handoffCopyFiles : undefined,
+      defaultChecklist,
+    });
+    const pipelines = await listPipelinesWithStagesCore(admin, userId);
+    return Response.json({ pipeline, pipelines }, { status: 201 });
   } catch (error) {
     return crmErrorResponse(error, "Не удалось создать воронку.");
   }

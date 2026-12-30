@@ -6,6 +6,7 @@ import {
   type IngestLeadInput,
 } from "@/lib/crm/core";
 import { isCrmUuid } from "@/lib/crm/normalize";
+import { filterPipelinesByKind } from "@/lib/crm/projects";
 import type { CrmPipeline, CrmStage } from "@/lib/crm/types";
 import { isMissingEmailSequenceTableError } from "@/lib/leads/email-sequences";
 
@@ -96,8 +97,16 @@ export function resolveSiteCrmTarget(
   stage: CrmStage | null;
   dedupeOpenDeal: boolean;
 } {
+  const salesPipelines = filterPipelinesByKind(pipelines, "sales");
+  const defaultSalesCandidate =
+    defaultPipeline && defaultPipeline.kind !== "projects" ? defaultPipeline : null;
   const fallbackPipeline =
-    defaultPipeline ?? pipelines.find((p) => p.isDefault) ?? pipelines[0] ?? null;
+    defaultSalesCandidate ??
+    salesPipelines.find((p) => p.isDefault) ??
+    salesPipelines[0] ??
+    defaultPipeline ??
+    pipelines[0] ??
+    null;
 
   const matchedPipeline =
     config.pipelineId

@@ -34,6 +34,13 @@ import {
   type SiteCrmConfig,
 } from "@/lib/crm/site-routing";
 import {
+  filterPipelinesByKind,
+  normalizeDefaultChecklist,
+  normalizeIsoDateOnly,
+  normalizePipelineKind,
+  todayIsoDate,
+} from "@/lib/crm/projects";
+import {
   assignNextRoundRobinOwnerCore,
   listFieldDefinitionsCore,
   listTasksCore,
@@ -55,6 +62,7 @@ import type {
   CrmImportResult,
   CrmImportRow,
   CrmPipeline,
+  CrmPipelineKind,
   CrmStage,
   CrmStageType,
 } from "@/lib/crm/types";
@@ -147,10 +155,41 @@ function mapPipelineRow(
     isDefault: row.is_default === true,
     position: typeof row.position === "number" ? row.position : Number(row.position) || 0,
     lostReasons: normalizeLostReasons(row.lost_reasons),
+    kind: normalizePipelineKind(row.kind),
+    handoffEnabled: row.handoff_enabled === true,
+    handoffTargetPipelineId: strOrNull(row.handoff_target_pipeline_id),
+    handoffTargetStageId: strOrNull(row.handoff_target_stage_id),
+    handoffCopyFiles: row.handoff_copy_files !== false,
+    defaultChecklist: normalizeDefaultChecklist(row.default_checklist),
     stages: [...stages].sort((a, b) => a.position - b.position),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at) || str(row.created_at),
   };
+}
+
+export function isMissingPipelineProjectsColumnError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return (
+    /\b(kind|handoff_enabled|handoff_target_pipeline_id|handoff_target_stage_id|handoff_copy_files|default_checklist)\b/i.test(
+      message,
+    ) && /(does not exist|schema cache|Could not find|42703)/i.test(message)
+  );
+}
+
+export function isMissingDealProjectsColumnError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return (
+    /\b(source_deal_id|project_start_date|project_due_date)\b/i.test(message) &&
+    /(does not exist|schema cache|Could not find|42703)/i.test(message)
+  );
+}
+
+export function isMissingProjectsTableError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return (
+    /crm_deal_(checklist_items|payments)/i.test(message) &&
+    /(does not exist|schema cache|Could not find)/i.test(message)
+  );
 }
 
 export function isMissingContactAddressColumnError(message: string | null | undefined): boolean {
@@ -236,6 +275,9 @@ export function mapDealRow(row: Record<string, unknown>): CrmDeal {
     ownerId: strOrNull(row.owner_id),
     ownerName: strOrNull(row.owner_name),
     customFields: asRecord(row.custom_fields),
+    sourceDealId: row.source_deal_id !== undefined ? strOrNull(row.source_deal_id) : null,
+    projectStartDate: row.project_start_date !== undefined ? normalizeIsoDateOnly(row.project_start_date) : null,
+    projectDueDate: row.project_due_date !== undefined ? normalizeIsoDateOnly(row.project_due_date) : null,
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at) || str(row.created_at),
     contact,
@@ -248,10 +290,11 @@ const CONTACT_SELECT =
 const CONTACT_SELECT_LEGACY =
   "id, user_id, name, phone, phone_normalized, email, email_normalized, company, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at";
 
-function buildDealSelect(hasAddress: boolean, hasAgentId: boolean): string {
+function buildDealSelect(hasAddress: boolean, hasAgentId: boolean, hasProjectCols: boolean): string {
   const agentCol = hasAgentId ? ", agent_id" : "";
+  const projectCols = hasProjectCols ? ", source_deal_id, project_start_date, project_due_date" : "";
   const contactCols = hasAddress ? CONTACT_SELECT : CONTACT_SELECT_LEGACY;
-  return `id, user_id, pipeline_id, stage_id, contact_id, legacy_lead_id${agentCol}, title, amount, currency, position, source, source_label, utm, answers, notes, tags, lost_reason, closed_at, next_task_at, conversation_id, owner_id, owner_name, custom_fields, created_at, updated_at, contact:crm_contacts(${contactCols})`;
+  return `id, user_id, pipeline_id, stage_id, contact_id, legacy_lead_id${agentCol}${projectCols}, title, amount, currency, position, source, source_label, utm, answers, notes, tags, lost_reason, closed_at, next_task_at, conversation_id, owner_id, owner_name, custom_fields, created_at, updated_at, contact:crm_contacts(${contactCols})`;
 }
 
 export async function hydrateDealsAgentNamesCore(
@@ -296,11 +339,12 @@ export async function hydrateDealsAgentNamesCore(
 
 async function execDealSelectWithFallback<T>(
   run: (selectExpr: string) => PromiseLike<{ data: T; error: { message: string; code?: string } | null }>,
-): Promise<{ data: T; error: { message: string; code?: string } | null; hasAgentId: boolean }> {
+): Promise<{ data: T; error: { message: string; code?: string } | null; hasAgentId: boolean; hasProjectCols: boolean }> {
   let hasAddress = true;
   let hasAgentId = true;
-  let res = await run(buildDealSelect(hasAddress, hasAgentId));
-  for (let attempt = 0; attempt < 2 && res.error; attempt += 1) {
+  let hasProjectCols = true;
+  let res = await run(buildDealSelect(hasAddress, hasAgentId, hasProjectCols));
+  for (let attempt = 0; attempt < 3 && res.error; attempt += 1) {
     let changed = false;
     if (hasAddress && isMissingContactAddressColumnError(res.error.message)) {
       hasAddress = false;
@@ -310,10 +354,14 @@ async function execDealSelectWithFallback<T>(
       hasAgentId = false;
       changed = true;
     }
+    if (hasProjectCols && isMissingDealProjectsColumnError(res.error.message)) {
+      hasProjectCols = false;
+      changed = true;
+    }
     if (!changed) break;
-    res = await run(buildDealSelect(hasAddress, hasAgentId));
+    res = await run(buildDealSelect(hasAddress, hasAgentId, hasProjectCols));
   }
-  return { ...res, hasAgentId };
+  return { ...res, hasAgentId, hasProjectCols };
 }
 
 export function parseLimit(raw: string | number | null | undefined, def: number, max: number): number {
@@ -332,24 +380,41 @@ export function parseOffset(raw: string | number | null | undefined): number {
 // Pipelines & Stages
 // ---------------------------------------------------------------------------
 
-export async function listPipelinesWithStagesCore(
+const PIPELINE_SELECT_FULL =
+  "id, user_id, name, is_default, position, lost_reasons, kind, handoff_enabled, handoff_target_pipeline_id, handoff_target_stage_id, handoff_copy_files, default_checklist, created_at, updated_at";
+const PIPELINE_SELECT_LEGACY =
+  "id, user_id, name, is_default, position, lost_reasons, created_at, updated_at";
+
+export async function listPipelinesWithStatusCore(
   supabase: SupabaseClient,
   userId: string,
-): Promise<CrmPipeline[]> {
-  const [pipelinesRes, stagesRes] = await Promise.all([
-    supabase
+): Promise<{ pipelines: CrmPipeline[]; projectsMigrationReady: boolean }> {
+  let projectsMigrationReady = true;
+  const stagesPromise = supabase
+    .from("crm_stages")
+    .select("id, user_id, pipeline_id, name, color, stage_type, position, created_at")
+    .eq("user_id", userId)
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true });
+
+  let pipelinesRes = await supabase
+    .from("crm_pipelines")
+    .select(PIPELINE_SELECT_FULL)
+    .eq("user_id", userId)
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true });
+
+  if (pipelinesRes.error && isMissingPipelineProjectsColumnError(pipelinesRes.error.message)) {
+    projectsMigrationReady = false;
+    pipelinesRes = (await supabase
       .from("crm_pipelines")
-      .select("id, user_id, name, is_default, position, lost_reasons, created_at, updated_at")
+      .select(PIPELINE_SELECT_LEGACY)
       .eq("user_id", userId)
       .order("position", { ascending: true })
-      .order("created_at", { ascending: true }),
-    supabase
-      .from("crm_stages")
-      .select("id, user_id, pipeline_id, name, color, stage_type, position, created_at")
-      .eq("user_id", userId)
-      .order("position", { ascending: true })
-      .order("created_at", { ascending: true }),
-  ]);
+      .order("created_at", { ascending: true })) as unknown as typeof pipelinesRes;
+  }
+
+  const stagesRes = await stagesPromise;
 
   if (pipelinesRes.error) throwDbError(pipelinesRes.error.message);
   if (stagesRes.error) throwDbError(stagesRes.error.message);
@@ -362,9 +427,19 @@ export async function listPipelinesWithStagesCore(
     stagesByPipeline.set(stage.pipelineId, list);
   }
 
-  return ((pipelinesRes.data ?? []) as Array<Record<string, unknown>>).map((row) =>
-    mapPipelineRow(row, stagesByPipeline.get(str(row.id)) ?? []),
+  const pipelines = ((pipelinesRes.data ?? []) as unknown as Array<Record<string, unknown>>).map(
+    (row) => mapPipelineRow(row, stagesByPipeline.get(str(row.id)) ?? []),
   );
+
+  return { pipelines, projectsMigrationReady };
+}
+
+export async function listPipelinesWithStagesCore(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<CrmPipeline[]> {
+  const { pipelines } = await listPipelinesWithStatusCore(supabase, userId);
+  return pipelines;
 }
 
 export async function ensureDefaultPipelineCore(
@@ -375,41 +450,75 @@ export async function ensureDefaultPipelineCore(
   pipelines: CrmPipeline[];
   defaultPipeline: CrmPipeline;
   created: boolean;
+  projectsMigrationReady: boolean;
 }> {
-  const existing = await listPipelinesWithStagesCore(supabase, userId);
+  const { pipelines: existing, projectsMigrationReady } = await listPipelinesWithStatusCore(
+    supabase,
+    userId,
+  );
   if (existing.length > 0) {
-    const defaultPipeline = existing.find((p) => p.isDefault) ?? existing[0]!;
-    return { pipelines: existing, defaultPipeline, created: false };
+    const salesPipelines = filterPipelinesByKind(existing, "sales");
+    const defaultPipeline =
+      salesPipelines.find((p) => p.isDefault) ??
+      salesPipelines[0] ??
+      existing.find((p) => p.isDefault) ??
+      existing[0]!;
+    return { pipelines: existing, defaultPipeline, created: false, projectsMigrationReady };
   }
 
   const nowIso = new Date().toISOString();
-  const insertPipeline = await supabase
+  const baseInsert: Record<string, unknown> = {
+    user_id: userId,
+    name: DEFAULT_PIPELINE_NAME,
+    is_default: true,
+    position: 0,
+    lost_reasons: [...DEFAULT_LOST_REASONS],
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+  let nextMigrationReady = projectsMigrationReady;
+  let insertPipeline = await supabase
     .from("crm_pipelines")
-    .insert({
-      user_id: userId,
-      name: DEFAULT_PIPELINE_NAME,
-      is_default: true,
-      position: 0,
-      lost_reasons: [...DEFAULT_LOST_REASONS],
-      created_at: nowIso,
-      updated_at: nowIso,
-    })
-    .select("id, user_id, name, is_default, position, lost_reasons, created_at, updated_at")
+    .insert(nextMigrationReady ? { ...baseInsert, kind: "sales" } : baseInsert)
+    .select(nextMigrationReady ? PIPELINE_SELECT_FULL : PIPELINE_SELECT_LEGACY)
     .single();
+
+  if (
+    insertPipeline.error &&
+    nextMigrationReady &&
+    isMissingPipelineProjectsColumnError(insertPipeline.error.message)
+  ) {
+    nextMigrationReady = false;
+    insertPipeline = (await supabase
+      .from("crm_pipelines")
+      .insert(baseInsert)
+      .select(PIPELINE_SELECT_LEGACY)
+      .single()) as unknown as typeof insertPipeline;
+  }
 
   if (insertPipeline.error) {
     // Handle concurrent first-load race on unique default index
     if (insertPipeline.error.code === "23505" || /duplicate key/i.test(insertPipeline.error.message)) {
-      const refetched = await listPipelinesWithStagesCore(supabase, userId);
-      if (refetched.length > 0) {
-        const defaultPipeline = refetched.find((p) => p.isDefault) ?? refetched[0]!;
-        return { pipelines: refetched, defaultPipeline, created: false };
+      const refetched = await listPipelinesWithStatusCore(supabase, userId);
+      if (refetched.pipelines.length > 0) {
+        const sales = filterPipelinesByKind(refetched.pipelines, "sales");
+        const defaultPipeline =
+          sales.find((p) => p.isDefault) ??
+          sales[0] ??
+          refetched.pipelines.find((p) => p.isDefault) ??
+          refetched.pipelines[0]!;
+        return {
+          pipelines: refetched.pipelines,
+          defaultPipeline,
+          created: false,
+          projectsMigrationReady: refetched.projectsMigrationReady,
+        };
       }
     }
     throwDbError(insertPipeline.error.message);
   }
 
-  const createdPipelineRow = insertPipeline.data as Record<string, unknown>;
+  const createdPipelineRow = insertPipeline.data as unknown as Record<string, unknown>;
   const pipelineId = str(createdPipelineRow.id);
 
   const stagePayload = DEFAULT_PIPELINE_STAGES.map((stage) => ({
@@ -441,6 +550,7 @@ export async function ensureDefaultPipelineCore(
     pipelines: [defaultPipeline],
     defaultPipeline,
     created: true,
+    projectsMigrationReady: nextMigrationReady,
   };
 }
 
@@ -1436,17 +1546,36 @@ export async function createPipelineCore(
   userId: string,
   input: {
     name: string;
+    kind?: CrmPipelineKind;
     lostReasons?: string[];
     stages?: Array<{ name: string; color?: string; stageType?: CrmStageType }>;
+    handoffEnabled?: boolean;
+    handoffTargetPipelineId?: string | null;
+    handoffTargetStageId?: string | null;
+    handoffCopyFiles?: boolean;
+    defaultChecklist?: string[];
   },
 ): Promise<CrmPipeline> {
   const name = str(input.name).slice(0, 120);
   if (!name) throw new CrmValidationError("Укажите название воронки.");
 
-  const existing = await listPipelinesWithStagesCore(supabase, userId);
-  const isDefault = existing.length === 0;
+  const kind: CrmPipelineKind = normalizePipelineKind(input.kind);
+  const { pipelines: existing, projectsMigrationReady } = await listPipelinesWithStatusCore(
+    supabase,
+    userId,
+  );
+  if (kind === "projects" && !projectsMigrationReady) {
+    throw new CrmValidationError(
+      "Для создания воронок проектов выполните SQL-миграцию 20261250_crm_projects_realization.sql в Supabase.",
+      503,
+      "PROJECTS_MIGRATION_REQUIRED",
+    );
+  }
+  const hasSalesDefault = existing.some((p) => p.isDefault);
+  const isDefault = kind === "sales" && !hasSalesDefault;
   const position = existing.reduce((max, item) => Math.max(max, item.position + 1), 0);
   const lostReasons = normalizeLostReasons(input.lostReasons);
+  const defaultChecklist = normalizeDefaultChecklist(input.defaultChecklist);
 
   const stagesInput =
     Array.isArray(input.stages) && input.stages.length > 0
@@ -1467,7 +1596,7 @@ export async function createPipelineCore(
   }
   if (!normalizedStages.some((s) => s.stage_type === "won")) {
     normalizedStages.push({
-      name: "Сделка (Успешно)",
+      name: kind === "projects" ? "Завершён" : "Сделка (Успешно)",
       color: "#059669",
       stage_type: "won",
       position: normalizedStages.length,
@@ -1475,30 +1604,76 @@ export async function createPipelineCore(
   }
   if (!normalizedStages.some((s) => s.stage_type === "lost")) {
     normalizedStages.push({
-      name: "Отказ",
-      color: "#71717a",
+      name: kind === "projects" ? "Отменён" : "Отказ",
+      color: "#737373",
       stage_type: "lost",
       position: normalizedStages.length,
     });
   }
 
+  let handoffTargetPipelineId: string | null = null;
+  let handoffTargetStageId: string | null = null;
+  const handoffEnabled = kind === "sales" && input.handoffEnabled === true;
+  if (input.handoffTargetPipelineId && isCrmUuid(input.handoffTargetPipelineId)) {
+    const targetPipe = existing.find((p) => p.id === input.handoffTargetPipelineId);
+    if (targetPipe && targetPipe.kind === "projects") {
+      handoffTargetPipelineId = targetPipe.id;
+      if (input.handoffTargetStageId && isCrmUuid(input.handoffTargetStageId)) {
+        const targetStage = targetPipe.stages.find((s) => s.id === input.handoffTargetStageId);
+        if (targetStage) handoffTargetStageId = targetStage.id;
+      }
+    }
+  }
+
   const nowIso = new Date().toISOString();
-  const inserted = await supabase
+  const baseInsert: Record<string, unknown> = {
+    user_id: userId,
+    name,
+    is_default: isDefault,
+    position,
+    lost_reasons: lostReasons,
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+  let inserted = await supabase
     .from("crm_pipelines")
-    .insert({
-      user_id: userId,
-      name,
-      is_default: isDefault,
-      position,
-      lost_reasons: lostReasons,
-      created_at: nowIso,
-      updated_at: nowIso,
-    })
-    .select("id, user_id, name, is_default, position, lost_reasons, created_at, updated_at")
+    .insert(
+      projectsMigrationReady
+        ? {
+            ...baseInsert,
+            kind,
+            handoff_enabled: handoffEnabled,
+            handoff_target_pipeline_id: handoffTargetPipelineId,
+            handoff_target_stage_id: handoffTargetStageId,
+            handoff_copy_files: input.handoffCopyFiles !== false,
+            default_checklist: defaultChecklist,
+          }
+        : baseInsert,
+    )
+    .select(projectsMigrationReady ? PIPELINE_SELECT_FULL : PIPELINE_SELECT_LEGACY)
     .single();
 
+  if (
+    inserted.error &&
+    projectsMigrationReady &&
+    isMissingPipelineProjectsColumnError(inserted.error.message)
+  ) {
+    if (kind === "projects") {
+      throw new CrmValidationError(
+        "Для создания воронок проектов выполните SQL-миграцию 20261250_crm_projects_realization.sql в Supabase.",
+        503,
+        "PROJECTS_MIGRATION_REQUIRED",
+      );
+    }
+    inserted = (await supabase
+      .from("crm_pipelines")
+      .insert(baseInsert)
+      .select(PIPELINE_SELECT_LEGACY)
+      .single()) as unknown as typeof inserted;
+  }
+
   if (inserted.error) throwDbError(inserted.error.message);
-  const pipelineRow = inserted.data as Record<string, unknown>;
+  const pipelineRow = inserted.data as unknown as Record<string, unknown>;
   const pipelineId = str(pipelineRow.id);
 
   const stagesRes = await supabase
@@ -1526,19 +1701,27 @@ export async function updatePipelineCore(
   pipelineId: string,
   input: {
     name?: string;
+    kind?: CrmPipelineKind;
     lostReasons?: string[];
     stages?: Array<{ id?: string; name: string; color?: string; stageType?: CrmStageType }>;
     moveDealsToStageId?: string | null;
     stageMigrations?: Record<string, string>;
+    handoffEnabled?: boolean;
+    handoffTargetPipelineId?: string | null;
+    handoffTargetStageId?: string | null;
+    handoffCopyFiles?: boolean;
+    defaultChecklist?: string[];
   },
 ): Promise<CrmPipeline | null> {
   if (!isCrmUuid(pipelineId)) return null;
 
-  const pipelines = await listPipelinesWithStagesCore(supabase, userId);
+  const { pipelines, projectsMigrationReady } = await listPipelinesWithStatusCore(supabase, userId);
   const current = pipelines.find((p) => p.id === pipelineId);
   if (!current) return null;
 
   const pipelinePatch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  let touchesProjectCols = false;
+
   if (input.name !== undefined) {
     const cleanName = str(input.name).slice(0, 120);
     if (!cleanName) throw new CrmValidationError("Название воронки не может быть пустым.");
@@ -1547,13 +1730,97 @@ export async function updatePipelineCore(
   if (input.lostReasons !== undefined) {
     pipelinePatch.lost_reasons = normalizeLostReasons(input.lostReasons);
   }
+  if (input.kind !== undefined && !current.isDefault) {
+    pipelinePatch.kind = normalizePipelineKind(input.kind);
+    touchesProjectCols = true;
+  }
+  if (input.defaultChecklist !== undefined) {
+    pipelinePatch.default_checklist = normalizeDefaultChecklist(input.defaultChecklist);
+    touchesProjectCols = true;
+  }
+  if (input.handoffCopyFiles !== undefined) {
+    pipelinePatch.handoff_copy_files = input.handoffCopyFiles !== false;
+    touchesProjectCols = true;
+  }
+  if (input.handoffTargetPipelineId !== undefined) {
+    if (input.handoffTargetPipelineId === null || input.handoffTargetPipelineId === "") {
+      pipelinePatch.handoff_target_pipeline_id = null;
+      pipelinePatch.handoff_target_stage_id = null;
+    } else if (isCrmUuid(input.handoffTargetPipelineId)) {
+      const targetPipe = pipelines.find((p) => p.id === input.handoffTargetPipelineId);
+      if (!targetPipe || targetPipe.kind !== "projects") {
+        throw new CrmValidationError("Целевая воронка автопередачи должна иметь тип «Проекты».");
+      }
+      pipelinePatch.handoff_target_pipeline_id = targetPipe.id;
+      if (input.handoffTargetStageId !== undefined) {
+        if (!input.handoffTargetStageId) {
+          pipelinePatch.handoff_target_stage_id = null;
+        } else if (
+          isCrmUuid(input.handoffTargetStageId) &&
+          targetPipe.stages.some((s) => s.id === input.handoffTargetStageId)
+        ) {
+          pipelinePatch.handoff_target_stage_id = input.handoffTargetStageId;
+        } else {
+          throw new CrmValidationError("Выбранный этап не принадлежит целевой воронке проектов.");
+        }
+      }
+    } else {
+      throw new CrmValidationError("Некорректная целевая воронка автопередачи.");
+    }
+    touchesProjectCols = true;
+  } else if (input.handoffTargetStageId !== undefined) {
+    if (!input.handoffTargetStageId) {
+      pipelinePatch.handoff_target_stage_id = null;
+    } else if (current.handoffTargetPipelineId) {
+      const targetPipe = pipelines.find((p) => p.id === current.handoffTargetPipelineId);
+      if (
+        targetPipe &&
+        isCrmUuid(input.handoffTargetStageId) &&
+        targetPipe.stages.some((s) => s.id === input.handoffTargetStageId)
+      ) {
+        pipelinePatch.handoff_target_stage_id = input.handoffTargetStageId;
+      } else {
+        throw new CrmValidationError("Выбранный этап не принадлежит целевой воронке проектов.");
+      }
+    }
+    touchesProjectCols = true;
+  }
+  if (input.handoffEnabled !== undefined) {
+    const nextEnabled = Boolean(input.handoffEnabled);
+    const effectiveTargetId =
+      pipelinePatch.handoff_target_pipeline_id !== undefined
+        ? (pipelinePatch.handoff_target_pipeline_id as string | null)
+        : current.handoffTargetPipelineId;
+    if (nextEnabled && (!effectiveTargetId || !pipelines.some((p) => p.id === effectiveTargetId && p.kind === "projects"))) {
+      throw new CrmValidationError("Выберите целевую воронку реализации для автопередачи.");
+    }
+    pipelinePatch.handoff_enabled = nextEnabled;
+    touchesProjectCols = true;
+  }
+
+  if (touchesProjectCols && !projectsMigrationReady) {
+    throw new CrmValidationError(
+      "Для настроек проектов и автопередачи выполните SQL-миграцию 20261250_crm_projects_realization.sql в Supabase.",
+      503,
+      "PROJECTS_MIGRATION_REQUIRED",
+    );
+  }
 
   const updateRes = await supabase
     .from("crm_pipelines")
     .update(pipelinePatch)
     .eq("id", pipelineId)
     .eq("user_id", userId);
-  if (updateRes.error) throwDbError(updateRes.error.message);
+  if (updateRes.error) {
+    if (isMissingPipelineProjectsColumnError(updateRes.error.message)) {
+      throw new CrmValidationError(
+        "Для настроек проектов и автопередачи выполните SQL-миграцию 20261250_crm_projects_realization.sql в Supabase.",
+        503,
+        "PROJECTS_MIGRATION_REQUIRED",
+      );
+    }
+    throwDbError(updateRes.error.message);
+  }
 
   if (Array.isArray(input.stages)) {
     const incoming = input.stages
@@ -1703,10 +1970,13 @@ export async function deletePipelineCore(
 
   const dealsCount = countRes.count ?? 0;
   if (dealsCount > 0) {
+    const sameKindFallback = pipelines.find(
+      (p) => p.id !== pipelineId && p.kind === target.kind,
+    );
     const dest =
       moveDealsToPipelineId && isCrmUuid(moveDealsToPipelineId)
-        ? pipelines.find((p) => p.id === moveDealsToPipelineId && p.id !== pipelineId)
-        : null;
+        ? pipelines.find((p) => p.id === moveDealsToPipelineId && p.id !== pipelineId) ?? sameKindFallback
+        : sameKindFallback ?? null;
     const destStage = dest?.stages.find((s) => s.stageType === "active") ?? dest?.stages[0];
     if (!dest || !destStage) {
       throw new CrmValidationError(
@@ -2413,6 +2683,8 @@ export async function createDealCore(
     ownerId?: string | null;
     ownerName?: string | null;
     customFields?: Record<string, unknown>;
+    projectStartDate?: string | null;
+    projectDueDate?: string | null;
   },
 ): Promise<CrmDeal> {
   const { pipelines, defaultPipeline } = await ensureDefaultPipelineCore(supabase, userId);
@@ -2483,7 +2755,16 @@ export async function createDealCore(
         )
       : {};
 
-  const insertDealPayload = {
+  const normalizedStart =
+    input.projectStartDate !== undefined
+      ? normalizeIsoDateOnly(input.projectStartDate)
+      : pipeline.kind === "projects"
+        ? todayIsoDate()
+        : null;
+  const normalizedDue =
+    input.projectDueDate !== undefined ? normalizeIsoDateOnly(input.projectDueDate) : null;
+
+  const insertDealPayload: Record<string, unknown> = {
     user_id: userId,
     pipeline_id: pipeline.id,
     stage_id: stage.id,
@@ -2499,24 +2780,54 @@ export async function createDealCore(
     owner_id: input.ownerId && isCrmUuid(input.ownerId) ? input.ownerId : null,
     owner_name: strOrNull(input.ownerName)?.slice(0, 120) ?? null,
     custom_fields: customFields,
+    ...(normalizedStart ? { project_start_date: normalizedStart } : {}),
+    ...(normalizedDue ? { project_due_date: normalizedDue } : {}),
     closed_at: transition.closed_at,
     lost_reason: transition.lost_reason,
     created_at: nowIso,
     updated_at: nowIso,
   };
 
-  const inserted = await execDealSelectWithFallback((selectExpr) =>
+  let inserted = await execDealSelectWithFallback((selectExpr) =>
     supabase.from("crm_deals").insert(insertDealPayload).select(selectExpr).single(),
   );
 
+  if (
+    inserted.error &&
+    (insertDealPayload.project_start_date !== undefined || insertDealPayload.project_due_date !== undefined) &&
+    isMissingDealProjectsColumnError(inserted.error.message)
+  ) {
+    delete insertDealPayload.project_start_date;
+    delete insertDealPayload.project_due_date;
+    inserted = await execDealSelectWithFallback((selectExpr) =>
+      supabase.from("crm_deals").insert(insertDealPayload).select(selectExpr).single(),
+    );
+  }
+
   if (inserted.error) throwDbError(inserted.error.message);
   const createdDeal = mapDealRow(inserted.data as unknown as Record<string, unknown>);
+
+  // Автоматическое наполнение чек-листа из шаблона воронки проектов
+  if (pipeline.kind === "projects" && pipeline.defaultChecklist.length > 0) {
+    const checklistRows = pipeline.defaultChecklist.map((itemTitle, idx) => ({
+      user_id: userId,
+      deal_id: createdDeal.id,
+      title: itemTitle,
+      is_done: false,
+      position: idx,
+    }));
+    await supabase.from("crm_deal_checklist_items").insert(checklistRows).then(
+      () => undefined,
+      () => undefined,
+    );
+  }
+
   await recordDealActivityCore(supabase, {
     userId,
     dealId: createdDeal.id,
     contactId: createdDeal.contactId,
     type: "deal_created",
-    body: "Сделка создана",
+    body: pipeline.kind === "projects" ? "Проект создан" : "Сделка создана",
     metadata: {
       source: createdDeal.source,
       stageName: stage.name,
@@ -2570,6 +2881,8 @@ export async function updateDealCore(
     ownerId?: string | null;
     ownerName?: string | null;
     customFields?: Record<string, unknown>;
+    projectStartDate?: string | null;
+    projectDueDate?: string | null;
   },
 ): Promise<CrmDeal | null> {
   const current = await getDealByIdCore(supabase, userId, dealId);
@@ -2595,6 +2908,18 @@ export async function updateDealCore(
   }
   if (patch.ownerName !== undefined) {
     row.owner_name = strOrNull(patch.ownerName)?.slice(0, 120) ?? null;
+  }
+  if (patch.projectStartDate !== undefined) {
+    row.project_start_date =
+      patch.projectStartDate === null || patch.projectStartDate === ""
+        ? null
+        : normalizeIsoDateOnly(patch.projectStartDate);
+  }
+  if (patch.projectDueDate !== undefined) {
+    row.project_due_date =
+      patch.projectDueDate === null || patch.projectDueDate === ""
+        ? null
+        : normalizeIsoDateOnly(patch.projectDueDate);
   }
   if (patch.customFields !== undefined) {
     const defs = await listFieldDefinitionsCore(supabase, userId, "deal");
@@ -2691,7 +3016,16 @@ export async function updateDealCore(
       .maybeSingle(),
   );
 
-  if (updatedRes.error) throwDbError(updatedRes.error.message);
+  if (updatedRes.error) {
+    if (isMissingDealProjectsColumnError(updatedRes.error.message)) {
+      throw new CrmValidationError(
+        "Для сроков проекта выполните SQL-миграцию 20261250_crm_projects_realization.sql в Supabase.",
+        503,
+        "PROJECTS_MIGRATION_REQUIRED",
+      );
+    }
+    throwDbError(updatedRes.error.message);
+  }
   if (!updatedRes.data) return null;
 
   const [updated] = await hydrateDealsAgentNamesCore(supabase, userId, [

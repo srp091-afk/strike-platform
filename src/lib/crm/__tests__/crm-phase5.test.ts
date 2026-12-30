@@ -203,6 +203,12 @@ async function runTests() {
       isDefault: true,
       position: 0,
       lostReasons: ["Дорого", "Не отвечает"],
+      kind: "sales",
+      handoffEnabled: false,
+      handoffTargetPipelineId: null,
+      handoffTargetStageId: null,
+      handoffCopyFiles: true,
+      defaultChecklist: [],
       stages: [
         { id: S_NEW, userId: USER_ID, pipelineId: PIPE_ID, name: "Новая", color: "#111", stageType: "active", position: 0, createdAt: "" },
         { id: S_WORK, userId: USER_ID, pipelineId: PIPE_ID, name: "В работе", color: "#2563eb", stageType: "active", position: 1, createdAt: "" },

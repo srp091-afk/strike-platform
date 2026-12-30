@@ -4,7 +4,7 @@ import { deletePipelineCore, updatePipelineCore } from "@/lib/crm/core";
 import { requireCrmContext } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { isCrmUuid } from "@/lib/crm/normalize";
-import type { CrmStageType } from "@/lib/crm/types";
+import type { CrmPipelineKind, CrmStageType } from "@/lib/crm/types";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -22,6 +22,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const name = typeof body?.name === "string" ? body.name : undefined;
+    const kind: CrmPipelineKind | undefined =
+      body?.kind === "sales" || body?.kind === "projects" ? body.kind : undefined;
     const lostReasons = Array.isArray(body?.lostReasons)
       ? body.lostReasons.filter((v): v is string => typeof v === "string")
       : undefined;
@@ -46,14 +48,34 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
             ),
           )
         : undefined;
+    const defaultChecklist = Array.isArray(body?.defaultChecklist)
+      ? body.defaultChecklist.filter((v): v is string => typeof v === "string")
+      : undefined;
 
     const admin = createSupabaseAdminClient();
     const pipeline = await updatePipelineCore(admin, userId, id, {
       name,
+      kind,
       lostReasons,
       stages,
       moveDealsToStageId,
       stageMigrations,
+      handoffEnabled: typeof body?.handoffEnabled === "boolean" ? body.handoffEnabled : undefined,
+      handoffTargetPipelineId:
+        body?.handoffTargetPipelineId === null
+          ? null
+          : typeof body?.handoffTargetPipelineId === "string"
+            ? body.handoffTargetPipelineId
+            : undefined,
+      handoffTargetStageId:
+        body?.handoffTargetStageId === null
+          ? null
+          : typeof body?.handoffTargetStageId === "string"
+            ? body.handoffTargetStageId
+            : undefined,
+      handoffCopyFiles:
+        typeof body?.handoffCopyFiles === "boolean" ? body.handoffCopyFiles : undefined,
+      defaultChecklist,
     });
     if (!pipeline) return Response.json({ error: "Воронка не найдена." }, { status: 404 });
     return Response.json({ pipeline });

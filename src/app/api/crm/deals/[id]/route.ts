@@ -2,7 +2,12 @@ import { after, connection } from "next/server";
 
 import { getLockedSiteSubmissionIds, maskLockedCrmDeal } from "@/lib/billing/sites-entitlements";
 import { dispatchCrmEvent, runStageTriggers } from "@/lib/crm/automation-server";
-import { deleteDealCore, getDealByIdCore, updateDealCore } from "@/lib/crm/core";
+import {
+  deleteDealCore,
+  getDealByIdCore,
+  listPipelinesWithStagesCore,
+  updateDealCore,
+} from "@/lib/crm/core";
 import {
   assertDealScopeAccess,
   requireCrmContext,
@@ -10,6 +15,11 @@ import {
 } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
 import { isCrmUuid } from "@/lib/crm/normalize";
+import {
+  handoffDealToProjectCore,
+  hydrateDealsProjectMetaCore,
+} from "@/lib/crm/projects-server";
+import type { CrmDeal } from "@/lib/crm/types";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
@@ -23,12 +33,14 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     const scopeCheck = await assertDealScopeAccess(admin, ctx, id);
     if (!scopeCheck) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
 
-    const [deal, lockedIds] = await Promise.all([
+    const [deal, lockedIds, allPipelines] = await Promise.all([
       getDealByIdCore(admin, ctx.userId, id),
       getLockedSiteSubmissionIds(admin, ctx.userId),
+      listPipelinesWithStagesCore(admin, ctx.userId),
     ]);
     if (!deal) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
-    return Response.json({ deal: maskLockedCrmDeal(deal, lockedIds) });
+    const [hydrated] = await hydrateDealsProjectMetaCore(admin, ctx.userId, [deal], allPipelines);
+    return Response.json({ deal: maskLockedCrmDeal(hydrated ?? deal, lockedIds) });
   } catch (error) {
     return crmErrorResponse(error, "Не удалось загрузить сделку.", 401);
   }
@@ -119,6 +131,18 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
             : undefined,
       ownerId: nextOwnerId,
       ownerName: nextOwnerName,
+      projectStartDate:
+        body?.projectStartDate === null
+          ? null
+          : typeof body?.projectStartDate === "string"
+            ? body.projectStartDate
+            : undefined,
+      projectDueDate:
+        body?.projectDueDate === null
+          ? null
+          : typeof body?.projectDueDate === "string"
+            ? body.projectDueDate
+            : undefined,
       customFields:
         body?.customFields && typeof body.customFields === "object" && !Array.isArray(body.customFields)
           ? (body.customFields as Record<string, unknown>)
@@ -127,21 +151,41 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
 
     if (!deal) return Response.json({ error: "Сделка не найдена." }, { status: 404 });
 
+    const allPipelines = await listPipelinesWithStagesCore(admin, userId);
+    let handoffProject: CrmDeal | null = null;
+
     if (prevStageId && deal.stageId !== prevStageId) {
-      const stageRow = await admin
-        .from("crm_stages")
-        .select("name, stage_type")
-        .eq("id", deal.stageId)
-        .eq("user_id", userId)
-        .maybeSingle();
-      const stageName =
-        typeof (stageRow.data as Record<string, unknown> | null)?.name === "string"
-          ? String((stageRow.data as Record<string, unknown>).name)
-          : null;
-      const stageType =
-        typeof (stageRow.data as Record<string, unknown> | null)?.stage_type === "string"
-          ? String((stageRow.data as Record<string, unknown>).stage_type)
-          : "active";
+      const sourcePipeline = allPipelines.find((p) => p.id === deal.pipelineId) ?? null;
+      const stage = sourcePipeline?.stages.find((s) => s.id === deal.stageId) ?? null;
+      const stageName = stage?.name ?? null;
+      const stageType = stage?.stageType ?? "active";
+
+      // Автопередача сделки в воронку реализации при закрытии в «Успешно»
+      if (
+        stageType === "won" &&
+        sourcePipeline &&
+        sourcePipeline.kind === "sales" &&
+        sourcePipeline.handoffEnabled &&
+        sourcePipeline.handoffTargetPipelineId
+      ) {
+        try {
+          const handoffRes = await handoffDealToProjectCore(admin, {
+            userId,
+            dealId: deal.id,
+            targetPipelineId: sourcePipeline.handoffTargetPipelineId,
+            targetStageId: sourcePipeline.handoffTargetStageId,
+            copyFiles: sourcePipeline.handoffCopyFiles,
+            mode: "auto",
+            actorName: "Автопередача CRM",
+          });
+          handoffProject = handoffRes.project;
+        } catch (err) {
+          console.error(
+            "[crm-auto-handoff]",
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }
 
       const eventPayload = {
         dealId: deal.id,
@@ -183,7 +227,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       });
     }
 
-    return Response.json({ deal });
+    const [hydrated] = await hydrateDealsProjectMetaCore(admin, userId, [deal], allPipelines);
+    return Response.json({
+      deal: hydrated ?? deal,
+      ...(handoffProject ? { handoffProject } : {}),
+    });
   } catch (error) {
     return crmErrorResponse(error, "Не удалось обновить сделку.");
   }

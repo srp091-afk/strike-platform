@@ -17,6 +17,7 @@ import { crmFetch, formatMoney, periodStartIso } from "@/components/crm/crm-api"
 import { DealDrawer } from "@/components/crm/deal-drawer";
 import { DealsKanban } from "@/components/crm/deals-kanban";
 import { DealsList } from "@/components/crm/deals-list";
+import { toast } from "@/components/ui/toaster";
 import {
   CRM_DEAL_SORT_DROPDOWN_KEYS,
   countActivePopoverFilters,
@@ -35,6 +36,7 @@ import {
   type CrmDealsStatusCounts,
   type CrmDealStatusFilter,
   type CrmPipeline,
+  type CrmProjectsKpi,
   type CrmStage,
   type CrmStageStats,
   type CrmStageType,
@@ -81,11 +83,13 @@ export type DealsFilterSnapshot = {
 };
 
 type DealsViewProps = {
+  mode?: "sales" | "projects";
   viewerId: string;
   actorId?: string;
   crmScope?: CrmScope;
   canDeleteDeals?: boolean;
   pipelines: CrmPipeline[];
+  allPipelines?: CrmPipeline[];
   activePipelineId: string;
   teamMembers?: CrmTeamMember[];
   agents?: CrmWorkspaceAgent[];
@@ -96,6 +100,8 @@ type DealsViewProps = {
   onQuickCreateDeal: (stageId?: string | null) => void;
   onFiltersChange: (filters: DealsFilterSnapshot) => void;
   onTasksChanged?: () => void;
+  onOpenRelatedDeal?: (dealId: string) => void;
+  onProjectsMutated?: () => void;
 };
 
 const EMPTY_KPI: CrmDealsKpi = {
@@ -106,6 +112,14 @@ const EMPTY_KPI: CrmDealsKpi = {
   wonCount: 0,
   wonAmount: 0,
   lostCount: 0,
+};
+
+const EMPTY_PROJECTS_KPI: CrmProjectsKpi = {
+  activeCount: 0,
+  contractAmount: 0,
+  paidAmount: 0,
+  remainingAmount: 0,
+  overdueCount: 0,
 };
 
 const EMPTY_COUNTS: CrmDealsStatusCounts = {
@@ -132,11 +146,13 @@ function parseNumericDraft(value: string): string {
 }
 
 export function DealsView({
+  mode = "sales",
   viewerId,
   actorId,
   crmScope = "all",
   canDeleteDeals = true,
   pipelines,
+  allPipelines,
   activePipelineId,
   teamMembers = [],
   agents = [],
@@ -147,8 +163,11 @@ export function DealsView({
   onQuickCreateDeal,
   onFiltersChange,
   onTasksChanged,
+  onOpenRelatedDeal,
+  onProjectsMutated,
 }: DealsViewProps) {
   const { locale, t } = useI18n();
+  const isProjectsMode = mode === "projects";
   const [viewMode, setViewMode] = useState<"kanban" | "list">("kanban");
   const [sort, setSort] = useState<CrmDealSortKey>("created_desc");
   const [pageSize, setPageSize] = useState<number>(50);
@@ -171,6 +190,7 @@ export function DealsView({
   const [debouncedAmountMin, setDebouncedAmountMin] = useState("");
   const [debouncedAmountMax, setDebouncedAmountMax] = useState("");
   const [taskStatus, setTaskStatus] = useState<"all" | "overdue" | "no_task">("all");
+  const [projectFilter, setProjectFilter] = useState<"" | "overdue_deadline" | "has_balance">("");
   const [stageFilterIds, setStageFilterIds] = useState<string[]>([]);
 
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -179,6 +199,7 @@ export function DealsView({
   const [deals, setDeals] = useState<CrmDeal[]>([]);
   const [stageStats, setStageStats] = useState<Record<string, CrmStageStats>>({});
   const [kpi, setKpi] = useState<CrmDealsKpi>(EMPTY_KPI);
+  const [projectsKpi, setProjectsKpi] = useState<CrmProjectsKpi>(EMPTY_PROJECTS_KPI);
   const [statusCounts, setStatusCounts] = useState<CrmDealsStatusCounts>(EMPTY_COUNTS);
   const [totalCount, setTotalCount] = useState<number>(0);
   const [availableTags, setAvailableTags] = useState<string[]>([]);
@@ -364,6 +385,9 @@ export function DealsView({
       if ((statusFilter === "open" || statusFilter === "all") && taskStatus !== "all") {
         params.set("taskStatus", taskStatus);
       }
+      if (isProjectsMode && projectFilter) {
+        params.set("projectFilter", projectFilter);
+      }
       if (effectiveDateFrom) params.set("dateFrom", effectiveDateFrom);
       if (effectiveDateTo) params.set("dateTo", effectiveDateTo);
       if (stageFilterIds.length > 0) params.set("stageIds", stageFilterIds.join(","));
@@ -391,6 +415,8 @@ export function DealsView({
       debouncedAmountMin,
       debouncedAmountMax,
       taskStatus,
+      isProjectsMode,
+      projectFilter,
       effectiveDateFrom,
       effectiveDateTo,
       stageFilterIds,
@@ -409,6 +435,7 @@ export function DealsView({
         setDeals(res.deals);
         setStageStats(res.stageStats);
         setKpi(res.kpi);
+        if (res.projectsKpi) setProjectsKpi(res.projectsKpi);
         setStatusCounts(
           res.counts ?? {
             open: res.kpi.totalActiveCount,
@@ -452,6 +479,7 @@ export function DealsView({
         setDeals(res.deals);
         setStageStats(res.stageStats);
         setKpi(res.kpi);
+        if (res.projectsKpi) setProjectsKpi(res.projectsKpi);
         setStatusCounts(
           res.counts ?? {
             open: res.kpi.totalActiveCount,
@@ -619,7 +647,7 @@ export function DealsView({
       }
 
       try {
-        const res = await crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${deal.id}`, {
+        const res = await crmFetch<{ deal: CrmDeal; handoffProject?: CrmDeal }>(`/api/crm/deals/${deal.id}`, {
           method: "PATCH",
           body: JSON.stringify({
             stageId: targetStage.id,
@@ -636,6 +664,12 @@ export function DealsView({
         if (openDealId === deal.id && !staysInCurrentFilter) {
           setOpenDealOverride(res.deal);
         }
+        if (res.handoffProject) {
+          toast.success(
+            t("crm.projects.handoffAutoToast", { title: res.handoffProject.title }),
+          );
+          onProjectsMutated?.();
+        }
       } catch (err) {
         setDeals(previousDeals);
         setStageStats(previousStats);
@@ -645,7 +679,7 @@ export function DealsView({
         setError(err instanceof Error ? err.message : t("crm.errors.moveDeal"));
       }
     },
-    [activePipeline, deals, kpi, openDealId, openDealOverride, stageStats, statusCounts, statusFilter, t],
+    [activePipeline, deals, kpi, onProjectsMutated, openDealId, openDealOverride, stageStats, statusCounts, statusFilter, t],
   );
 
   function handleMoveDeal(deal: CrmDeal, targetStage: CrmStage) {
@@ -763,6 +797,7 @@ export function DealsView({
     setSearchInput("");
     setDebouncedQuery("");
     setTaskStatus("all");
+    setProjectFilter("");
     setPage(1);
   }
 
@@ -933,40 +968,88 @@ export function DealsView({
   return (
     <div className="mt-4">
       {/* Компактная строка KPI */}
-      <div className="grid grid-cols-2 gap-4 rounded-2xl bg-white px-5 py-3.5 ring-1 ring-zinc-200/70 lg:grid-cols-4">
-        <KpiCell
-          label={t("crm.kpi.totalInPipeline")}
-          value={String(kpi.totalActiveCount)}
-          sub={formatMoney(kpi.totalActiveAmount, dominantCurrency)}
-          onClick={() => {
-            setStatusFilter("open");
-            setTaskStatus("all");
-            setStageFilterIds([]);
-            setPage(1);
-          }}
-        />
-        <KpiCell label={t("crm.kpi.new")} value={String(kpi.newCount)} />
-        <KpiCell label={t("crm.kpi.inProgress")} value={String(kpi.inProgressCount)} />
-        <KpiCell
-          label={t("crm.kpi.won")}
-          value={String(kpi.wonCount)}
-          sub={formatMoney(kpi.wonAmount, dominantCurrency)}
-          accent
-          active={statusFilter === "won"}
-          onClick={() => {
-            setStatusFilter("won");
-            setTaskStatus("all");
-            setStageFilterIds([]);
-            setPage(1);
-          }}
-        />
-      </div>
+      {isProjectsMode ? (
+        <div className="grid grid-cols-2 gap-4 rounded-2xl bg-[#ffffff] px-5 py-3.5 ring-1 ring-neutral-200/70 lg:grid-cols-5">
+          <KpiCell
+            label={t("crm.projects.kpiActive")}
+            value={String(projectsKpi.activeCount)}
+            onClick={() => {
+              setStatusFilter("open");
+              setProjectFilter("");
+              setTaskStatus("all");
+              setPage(1);
+            }}
+          />
+          <KpiCell
+            label={t("crm.projects.kpiContractAmount")}
+            value={formatMoney(projectsKpi.contractAmount, dominantCurrency)}
+          />
+          <KpiCell
+            label={t("crm.projects.kpiPaid")}
+            value={formatMoney(projectsKpi.paidAmount, dominantCurrency)}
+            accent
+          />
+          <KpiCell
+            label={t("crm.projects.kpiRemaining")}
+            value={formatMoney(projectsKpi.remainingAmount, dominantCurrency)}
+            onClick={() => {
+              setStatusFilter("open");
+              setProjectFilter("has_balance");
+              setTaskStatus("all");
+              setPage(1);
+            }}
+          />
+          <KpiCell
+            label={t("crm.projects.kpiOverdue")}
+            value={String(projectsKpi.overdueCount)}
+            danger={projectsKpi.overdueCount > 0}
+            active={projectFilter === "overdue_deadline"}
+            onClick={() => {
+              setStatusFilter("open");
+              setProjectFilter((prev) =>
+                prev === "overdue_deadline" ? "" : "overdue_deadline",
+              );
+              setTaskStatus("all");
+              setPage(1);
+            }}
+          />
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-4 rounded-2xl bg-[#ffffff] px-5 py-3.5 ring-1 ring-neutral-200/70 lg:grid-cols-4">
+          <KpiCell
+            label={t("crm.kpi.totalInPipeline")}
+            value={String(kpi.totalActiveCount)}
+            sub={formatMoney(kpi.totalActiveAmount, dominantCurrency)}
+            onClick={() => {
+              setStatusFilter("open");
+              setTaskStatus("all");
+              setStageFilterIds([]);
+              setPage(1);
+            }}
+          />
+          <KpiCell label={t("crm.kpi.new")} value={String(kpi.newCount)} />
+          <KpiCell label={t("crm.kpi.inProgress")} value={String(kpi.inProgressCount)} />
+          <KpiCell
+            label={t("crm.kpi.won")}
+            value={String(kpi.wonCount)}
+            sub={formatMoney(kpi.wonAmount, dominantCurrency)}
+            accent
+            active={statusFilter === "won"}
+            onClick={() => {
+              setStatusFilter("won");
+              setTaskStatus("all");
+              setStageFilterIds([]);
+              setPage(1);
+            }}
+          />
+        </div>
+      )}
 
       {/* Чистая панель управления (первая линия: Воронка · Поиск · Фильтры · Сортировка · Канбан/Список) */}
       <div className="mt-3.5 flex flex-wrap items-center gap-2">
         <div className="relative inline-flex shrink-0 items-center">
           <Layers
-            className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-400"
+            className="pointer-events-none absolute left-3 h-4 w-4 text-neutral-400"
             strokeWidth={1.75}
             aria-hidden="true"
           />
@@ -978,7 +1061,7 @@ export function DealsView({
               setPage(1);
               onSelectPipeline(e.target.value);
             }}
-            className="h-10 max-w-[200px] cursor-pointer rounded-xl border border-zinc-200/90 bg-white pl-9 pr-3 text-[13.5px] font-medium text-zinc-950 outline-none transition-colors hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+            className="h-10 max-w-[200px] cursor-pointer rounded-xl border border-neutral-200/90 bg-[#ffffff] pl-9 pr-3 text-[13.5px] font-medium text-neutral-950 outline-none transition-colors hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
           >
             {pipelines.map((p) => (
               <option key={p.id} value={p.id}>
@@ -990,7 +1073,7 @@ export function DealsView({
 
         <label className="relative min-w-[220px] flex-1">
           <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400"
             strokeWidth={1.75}
             aria-hidden="true"
           />
@@ -998,7 +1081,7 @@ export function DealsView({
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder={t("crm.filters.searchDealsPlaceholder")}
-            className="h-10 w-full rounded-xl border border-zinc-200/90 bg-white pl-9 pr-8 text-[13.5px] text-zinc-950 outline-none transition-colors placeholder:text-zinc-400 hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+            className="h-10 w-full rounded-xl border border-neutral-200/90 bg-[#ffffff] pl-9 pr-8 text-[13.5px] text-neutral-950 outline-none transition-colors placeholder:text-neutral-400 hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
           />
           {searchInput ? (
             <button
@@ -1009,7 +1092,7 @@ export function DealsView({
                 setDebouncedQuery("");
                 setPage(1);
               }}
-              className="absolute right-2.5 top-1/2 grid h-5 w-5 -translate-y-1/2 cursor-pointer place-items-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+              className="absolute right-2.5 top-1/2 grid h-5 w-5 -translate-y-1/2 cursor-pointer place-items-center rounded-full text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -1022,10 +1105,10 @@ export function DealsView({
             type="button"
             aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen((prev) => !prev)}
-            className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3.5 text-[13px] font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-zinc-900/5 ${
+            className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3.5 text-[13px] font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-neutral-900/5 ${
               filtersOpen || activePopoverCount > 0
-                ? "border-zinc-900 bg-zinc-900 text-white"
-                : "border-zinc-200/90 bg-white text-zinc-800 hover:border-zinc-300 hover:bg-zinc-50"
+                ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                : "border-neutral-200/90 bg-[#ffffff] text-neutral-800 hover:border-neutral-300 hover:bg-neutral-50"
             }`}
           >
             <SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
@@ -1034,8 +1117,8 @@ export function DealsView({
               <span
                 className={`inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${
                   filtersOpen || activePopoverCount > 0
-                    ? "bg-[#cf0234] text-white"
-                    : "bg-zinc-100 text-zinc-700"
+                    ? "bg-strike text-[#ffffff]"
+                    : "bg-neutral-100 text-neutral-700"
                 }`}
               >
                 {activePopoverCount}
@@ -1044,11 +1127,11 @@ export function DealsView({
           </button>
 
           {filtersOpen ? (
-            <div className="absolute right-0 z-40 mt-2 w-[min(420px,calc(100vw-32px))] rounded-2xl border border-zinc-200 bg-white p-4 shadow-2xl">
+            <div className="absolute right-0 z-40 mt-2 w-[min(420px,calc(100vw-32px))] rounded-2xl border border-neutral-200 bg-[#ffffff] p-4 shadow-2xl">
               <div className="space-y-4">
                 {activePipeline && activePipeline.stages.length > 0 ? (
                   <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
                       <span>{t("crm.filters.stagesLabel")}</span>
                     </p>
                     <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1061,8 +1144,8 @@ export function DealsView({
                             onClick={() => toggleStageFilter(st.id)}
                             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors ${
                               selected
-                                ? "border-zinc-900 bg-zinc-900 text-white"
-                                : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
+                                ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                                : "border-neutral-200 bg-[#ffffff] text-neutral-700 hover:border-neutral-300"
                             }`}
                           >
                             <span
@@ -1079,7 +1162,7 @@ export function DealsView({
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="grid gap-1">
-                    <span className="text-[11.5px] font-medium text-zinc-500">
+                    <span className="text-[11.5px] font-medium text-neutral-500">
                       {t("crm.deals.colSource")}
                     </span>
                     <select
@@ -1088,7 +1171,7 @@ export function DealsView({
                         setSource(e.target.value);
                         setPage(1);
                       }}
-                      className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-900 outline-none"
+                      className="h-9 rounded-xl border border-neutral-200 bg-[#ffffff] px-2.5 text-[13px] text-neutral-900 outline-none"
                     >
                       {SOURCE_IDS.filter(
                         (id) => !id || CRM_SOURCES.includes(id as (typeof CRM_SOURCES)[number]) || id === "telephony",
@@ -1103,7 +1186,7 @@ export function DealsView({
                   </label>
 
                   <label className="grid gap-1">
-                    <span className="text-[11.5px] font-medium text-zinc-500">
+                    <span className="text-[11.5px] font-medium text-neutral-500">
                       {t("crm.filters.periodLabel")}
                     </span>
                     <select
@@ -1117,7 +1200,7 @@ export function DealsView({
                         }
                         setPage(1);
                       }}
-                      className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-900 outline-none"
+                      className="h-9 rounded-xl border border-neutral-200 bg-[#ffffff] px-2.5 text-[13px] text-neutral-900 outline-none"
                     >
                       {PERIOD_IDS.map((pid) => (
                         <option key={pid} value={pid}>
@@ -1131,7 +1214,7 @@ export function DealsView({
                 {period === "custom" ? (
                   <div className="grid grid-cols-2 gap-2.5">
                     <label className="grid gap-1">
-                      <span className="text-[11px] font-medium text-zinc-500">
+                      <span className="text-[11px] font-medium text-neutral-500">
                         {t("crm.filters.dateFrom")}
                       </span>
                       <input
@@ -1141,11 +1224,11 @@ export function DealsView({
                           setCustomDateFrom(e.target.value);
                           setPage(1);
                         }}
-                        className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[12.5px] text-zinc-900 outline-none"
+                        className="h-9 rounded-xl border border-neutral-200 bg-[#ffffff] px-2.5 text-[12.5px] text-neutral-900 outline-none"
                       />
                     </label>
                     <label className="grid gap-1">
-                      <span className="text-[11px] font-medium text-zinc-500">
+                      <span className="text-[11px] font-medium text-neutral-500">
                         {t("crm.filters.dateTo")}
                       </span>
                       <input
@@ -1155,7 +1238,7 @@ export function DealsView({
                           setCustomDateTo(e.target.value);
                           setPage(1);
                         }}
-                        className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[12.5px] text-zinc-900 outline-none"
+                        className="h-9 rounded-xl border border-neutral-200 bg-[#ffffff] px-2.5 text-[12.5px] text-neutral-900 outline-none"
                       />
                     </label>
                   </div>
@@ -1163,7 +1246,7 @@ export function DealsView({
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="grid gap-1">
-                    <span className="text-[11.5px] font-medium text-zinc-500">
+                    <span className="text-[11.5px] font-medium text-neutral-500">
                       {t("crm.deals.colOwner")}
                     </span>
                     <select
@@ -1172,7 +1255,7 @@ export function DealsView({
                         setOwnerFilter(e.target.value);
                         setPage(1);
                       }}
-                      className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-900 outline-none"
+                      className="h-9 rounded-xl border border-neutral-200 bg-[#ffffff] px-2.5 text-[13px] text-neutral-900 outline-none"
                     >
                       <option value="">{t("crm.filters.allManagers")}</option>
                       <option value="unassigned">{t("crm.deals.unassigned")}</option>
@@ -1185,7 +1268,7 @@ export function DealsView({
                   </label>
 
                   <label className="grid gap-1">
-                    <span className="text-[11.5px] font-medium text-zinc-500">
+                    <span className="text-[11.5px] font-medium text-neutral-500">
                       {t("crm.filters.agentLabel")}
                     </span>
                     <select
@@ -1194,7 +1277,7 @@ export function DealsView({
                         setAgentFilter(e.target.value);
                         setPage(1);
                       }}
-                      className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-900 outline-none"
+                      className="h-9 rounded-xl border border-neutral-200 bg-[#ffffff] px-2.5 text-[13px] text-neutral-900 outline-none"
                     >
                       <option value="">{t("crm.filters.allAgents")}</option>
                       <option value="none">{t("crm.filters.noAgent")}</option>
@@ -1208,7 +1291,7 @@ export function DealsView({
 
                   {availableTags.length > 0 ? (
                     <label className="grid gap-1">
-                      <span className="text-[11.5px] font-medium text-zinc-500">
+                      <span className="text-[11.5px] font-medium text-neutral-500">
                         {t("crm.filters.tagsLabel")}
                       </span>
                       <select
@@ -1217,7 +1300,7 @@ export function DealsView({
                           setTagFilter(e.target.value);
                           setPage(1);
                         }}
-                        className="h-9 rounded-xl border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-900 outline-none"
+                        className="h-9 rounded-xl border border-neutral-200 bg-[#ffffff] px-2.5 text-[13px] text-neutral-900 outline-none"
                       >
                         <option value="">{t("crm.filters.allTags")}</option>
                         {availableTags.map((tg) => (
@@ -1231,19 +1314,19 @@ export function DealsView({
                 </div>
 
                 <label className="grid gap-1">
-                  <span className="text-[11.5px] font-medium text-zinc-500">
+                  <span className="text-[11.5px] font-medium text-neutral-500">
                     {t("crm.filters.addressLabel")}
                   </span>
                   <input
                     value={addressInput}
                     onChange={(e) => setAddressInput(e.target.value)}
                     placeholder={t("crm.filters.addressPlaceholder")}
-                    className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-zinc-400"
+                    className="h-9 rounded-xl border border-neutral-200 bg-[#ffffff] px-3 text-[13px] text-neutral-900 outline-none placeholder:text-neutral-400 focus:border-neutral-400"
                   />
                 </label>
 
                 <div>
-                  <p className="text-[11.5px] font-medium text-zinc-500">
+                  <p className="text-[11.5px] font-medium text-neutral-500">
                     <span>{t("crm.filters.amountLabel")}</span>
                   </p>
                   <div className="mt-1 grid grid-cols-2 gap-2.5">
@@ -1252,31 +1335,31 @@ export function DealsView({
                       value={amountMinInput}
                       onChange={(e) => setAmountMinInput(e.target.value)}
                       placeholder={t("crm.filters.amountFrom")}
-                      className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-zinc-400"
+                      className="h-9 rounded-xl border border-neutral-200 bg-[#ffffff] px-3 text-[13px] text-neutral-900 outline-none placeholder:text-neutral-400 focus:border-neutral-400"
                     />
                     <input
                       inputMode="decimal"
                       value={amountMaxInput}
                       onChange={(e) => setAmountMaxInput(e.target.value)}
                       placeholder={t("crm.filters.amountTo")}
-                      className="h-9 rounded-xl border border-zinc-200 bg-white px-3 text-[13px] text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-zinc-400"
+                      className="h-9 rounded-xl border border-neutral-200 bg-[#ffffff] px-3 text-[13px] text-neutral-900 outline-none placeholder:text-neutral-400 focus:border-neutral-400"
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="mt-4 flex items-center justify-between border-t border-zinc-100 pt-3">
+              <div className="mt-4 flex items-center justify-between border-t border-neutral-100 pt-3">
                 <button
                   type="button"
                   onClick={() => resetAllFilters()}
-                  className="cursor-pointer text-[12.5px] font-medium text-zinc-500 hover:text-[#cf0234]"
+                  className="cursor-pointer text-[12.5px] font-medium text-neutral-500 hover:text-[#cf0234]"
                 >
                   <span>{t("crm.filters.clearFilters")}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setFiltersOpen(false)}
-                  className="h-8 cursor-pointer rounded-lg bg-zinc-900 px-3.5 text-[12.5px] font-medium text-white hover:bg-zinc-800"
+                  className="h-8 cursor-pointer rounded-lg bg-neutral-900 px-3.5 text-[12.5px] font-medium text-[#ffffff] hover:bg-neutral-800"
                 >
                   <span>{t("crm.filters.applyDone")}</span>
                 </button>
@@ -1288,7 +1371,7 @@ export function DealsView({
         {/* Единый селект сортировки */}
         <div className="relative inline-flex shrink-0 items-center">
           <ArrowUpDown
-            className="pointer-events-none absolute left-3 h-4 w-4 text-zinc-400"
+            className="pointer-events-none absolute left-3 h-4 w-4 text-neutral-400"
             strokeWidth={1.75}
             aria-hidden="true"
           />
@@ -1296,7 +1379,7 @@ export function DealsView({
             aria-label={t("crm.filters.sortLabel")}
             value={sort}
             onChange={(e) => updateSort(normalizeDealSort(e.target.value))}
-            className="h-10 max-w-[215px] cursor-pointer rounded-xl border border-zinc-200/90 bg-white pl-9 pr-3 text-[13px] font-medium text-zinc-800 outline-none transition-colors hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/5"
+            className="h-10 max-w-[215px] cursor-pointer rounded-xl border border-neutral-200/90 bg-[#ffffff] pl-9 pr-3 text-[13px] font-medium text-neutral-800 outline-none transition-colors hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
           >
             {sortOptions.map((key) => (
               <option key={key} value={key}>
@@ -1307,7 +1390,7 @@ export function DealsView({
         </div>
 
         <span
-          className="mx-0.5 hidden h-5 w-px shrink-0 bg-zinc-200/90 sm:block"
+          className="mx-0.5 hidden h-5 w-px shrink-0 bg-neutral-200/90 sm:block"
           aria-hidden="true"
         />
 
@@ -1315,7 +1398,7 @@ export function DealsView({
         <div
           role="group"
           aria-label={`${t("crm.actions.viewKanban")} / ${t("crm.actions.viewList")}`}
-          className="inline-flex h-10 shrink-0 items-center rounded-xl bg-zinc-100/90 p-1 ring-1 ring-inset ring-zinc-200/80"
+          className="inline-flex h-10 shrink-0 items-center rounded-xl bg-neutral-100/90 p-1 ring-1 ring-inset ring-neutral-200/80"
         >
           {(
             [
@@ -1331,15 +1414,15 @@ export function DealsView({
                 aria-pressed={active}
                 title={label}
                 onClick={() => updateViewMode(id)}
-                className={`inline-flex h-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/15 ${
+                className={`inline-flex h-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/15 ${
                   active
-                    ? "bg-white font-medium text-zinc-950 ring-1 ring-zinc-950/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.06),0_1px_1px_rgba(0,0,0,0.04)]"
-                    : "text-zinc-500 hover:bg-white/60 hover:text-zinc-900"
+                    ? "bg-[#ffffff] font-medium text-neutral-950 ring-1 ring-neutral-950/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.06),0_1px_1px_rgba(0,0,0,0.04)]"
+                    : "text-neutral-500 hover:bg-[#ffffff]/60 hover:text-neutral-900"
                 }`}
               >
                 <Icon
                   className={`h-4 w-4 shrink-0 transition-colors ${
-                    active ? "text-[#D91E48]" : "text-zinc-400"
+                    active ? "text-[#D91E48]" : "text-neutral-400"
                   }`}
                   strokeWidth={1.75}
                   aria-hidden="true"
@@ -1358,20 +1441,21 @@ export function DealsView({
           onClick={() => {
             setStatusFilter("open");
             setTaskStatus("all");
+            setProjectFilter("");
             setPage(1);
           }}
           className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
-            statusFilter === "open" && taskStatus === "all"
-              ? "border-zinc-900 bg-zinc-900 text-white"
-              : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
+            statusFilter === "open" && taskStatus === "all" && !projectFilter
+              ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+              : "border-neutral-200 bg-[#ffffff] text-neutral-600 hover:border-neutral-300"
           }`}
         >
-          <span>{t("crm.filters.statusOpen")}</span>
+          <span>{isProjectsMode ? t("crm.projects.filterActive") : t("crm.filters.statusOpen")}</span>
           <span
             className={`rounded-full px-1.5 py-0.2 text-[10.5px] tabular-nums ${
-              statusFilter === "open" && taskStatus === "all"
-                ? "bg-white/20 text-white"
-                : "bg-zinc-100 text-zinc-500"
+              statusFilter === "open" && taskStatus === "all" && !projectFilter
+                ? "bg-[#ffffff]/20 text-[#ffffff]"
+                : "bg-neutral-100 text-neutral-500"
             }`}
           >
             {statusCounts.open}
@@ -1383,25 +1467,26 @@ export function DealsView({
           onClick={() => {
             setStatusFilter("won");
             setTaskStatus("all");
+            setProjectFilter("");
             setStageFilterIds([]);
             setPage(1);
           }}
           className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
             statusFilter === "won"
-              ? "border-emerald-600 bg-emerald-600 text-white"
-              : "border-zinc-200 bg-white text-zinc-700 hover:border-emerald-300"
+              ? "border-emerald-600 bg-emerald-600 text-[#ffffff]"
+              : "border-neutral-200 bg-[#ffffff] text-neutral-700 hover:border-emerald-300"
           }`}
         >
           <span
             className={`h-1.5 w-1.5 rounded-full ${
-              statusFilter === "won" ? "bg-white" : "bg-emerald-500"
+              statusFilter === "won" ? "bg-[#ffffff]" : "bg-emerald-500"
             }`}
           />
-          <span>{t("crm.filters.statusWon")}</span>
+          <span>{isProjectsMode ? t("crm.projects.filterCompleted") : t("crm.filters.statusWon")}</span>
           <span
             className={`rounded-full px-1.5 py-0.2 text-[10.5px] tabular-nums ${
               statusFilter === "won"
-                ? "bg-white/20 text-white"
+                ? "bg-[#ffffff]/20 text-[#ffffff]"
                 : "bg-emerald-50 text-emerald-700"
             }`}
           >
@@ -1409,36 +1494,38 @@ export function DealsView({
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setStatusFilter("lost");
-            setTaskStatus("all");
-            setStageFilterIds([]);
-            setPage(1);
-          }}
-          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
-            statusFilter === "lost"
-              ? "border-[#cf0234] bg-[#cf0234] text-white"
-              : "border-zinc-200 bg-white text-zinc-700 hover:border-rose-300"
-          }`}
-        >
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              statusFilter === "lost" ? "bg-white" : "bg-[#cf0234]"
-            }`}
-          />
-          <span>{t("crm.filters.statusLost")}</span>
-          <span
-            className={`rounded-full px-1.5 py-0.2 text-[10.5px] tabular-nums ${
+        {!isProjectsMode ? (
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter("lost");
+              setTaskStatus("all");
+              setStageFilterIds([]);
+              setPage(1);
+            }}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
               statusFilter === "lost"
-                ? "bg-white/20 text-white"
-                : "bg-rose-50 text-[#cf0234]"
+                ? "border-strike bg-strike text-[#ffffff]"
+                : "border-neutral-200 bg-[#ffffff] text-neutral-700 hover:border-rose-300"
             }`}
           >
-            {statusCounts.lost}
-          </span>
-        </button>
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                statusFilter === "lost" ? "bg-[#ffffff]" : "bg-strike"
+              }`}
+            />
+            <span>{t("crm.filters.statusLost")}</span>
+            <span
+              className={`rounded-full px-1.5 py-0.2 text-[10.5px] tabular-nums ${
+                statusFilter === "lost"
+                  ? "bg-[#ffffff]/20 text-[#ffffff]"
+                  : "bg-rose-50 text-[#cf0234]"
+              }`}
+            >
+              {statusCounts.lost}
+            </span>
+          </button>
+        ) : null}
 
         {viewMode === "list" ? (
           <button
@@ -1450,16 +1537,16 @@ export function DealsView({
             }}
             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
               statusFilter === "all" && taskStatus === "all"
-                ? "border-zinc-900 bg-zinc-900 text-white"
-                : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
+                ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                : "border-neutral-200 bg-[#ffffff] text-neutral-600 hover:border-neutral-300"
             }`}
           >
             <span>{t("crm.filters.statusAll")}</span>
             <span
               className={`rounded-full px-1.5 py-0.2 text-[10.5px] tabular-nums ${
                 statusFilter === "all" && taskStatus === "all"
-                  ? "bg-white/20 text-white"
-                  : "bg-zinc-100 text-zinc-500"
+                  ? "bg-[#ffffff]/20 text-[#ffffff]"
+                  : "bg-neutral-100 text-neutral-500"
               }`}
             >
               {totalAllDeals}
@@ -1467,54 +1554,112 @@ export function DealsView({
           </button>
         ) : null}
 
-        <span className="mx-1 h-4 w-px bg-zinc-200" />
+        <span className="mx-1 h-4 w-px bg-neutral-200" />
 
-        {(
-          [
-            ["overdue", t("crm.filters.overdueTasks"), "bg-[#cf0234]"],
-            ["no_task", t("crm.filters.noTask"), "bg-amber-400"],
-          ] as const
-        ).map(([id, label, dot]) => {
-          const active = statusFilter === "open" && taskStatus === id;
-          return (
+        {isProjectsMode ? (
+          <>
+            {(
+              [
+                ["overdue_deadline", t("crm.projects.filterOverdue"), "bg-strike"],
+                ["has_balance", t("crm.projects.filterHasBalance"), "bg-amber-400"],
+              ] as const
+            ).map(([id, label, dot]) => {
+              const active = statusFilter === "open" && projectFilter === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    if (active) {
+                      setProjectFilter("");
+                    } else {
+                      setStatusFilter("open");
+                      setProjectFilter(id);
+                      setTaskStatus("all");
+                    }
+                    setPage(1);
+                  }}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
+                    active
+                      ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                      : "border-neutral-200 bg-[#ffffff] text-neutral-600 hover:border-neutral-300"
+                  }`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
             <button
-              key={id}
               type="button"
               onClick={() => {
-                if (active) {
+                if (statusFilter === "open" && taskStatus === "no_task") {
                   setTaskStatus("all");
                 } else {
                   setStatusFilter("open");
-                  setTaskStatus(id);
+                  setTaskStatus("no_task");
+                  setProjectFilter("");
                 }
                 setPage(1);
               }}
               className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
-                active
-                  ? "border-zinc-900 bg-zinc-900 text-white"
-                  : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
+                statusFilter === "open" && taskStatus === "no_task"
+                  ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                  : "border-neutral-200 bg-[#ffffff] text-neutral-600 hover:border-neutral-300"
               }`}
             >
-              <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
-              <span>{label}</span>
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+              <span>{t("crm.filters.noTask")}</span>
             </button>
-          );
-        })}
+          </>
+        ) : (
+          (
+            [
+              ["overdue", t("crm.filters.overdueTasks"), "bg-strike"],
+              ["no_task", t("crm.filters.noTask"), "bg-amber-400"],
+            ] as const
+          ).map(([id, label, dot]) => {
+            const active = statusFilter === "open" && taskStatus === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  if (active) {
+                    setTaskStatus("all");
+                  } else {
+                    setStatusFilter("open");
+                    setTaskStatus(id);
+                  }
+                  setPage(1);
+                }}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
+                  active
+                    ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                    : "border-neutral-200 bg-[#ffffff] text-neutral-600 hover:border-neutral-300"
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
+                <span>{label}</span>
+              </button>
+            );
+          })
+        )}
 
         {activeFilterChips.length > 0 ? (
           <>
-            <span className="mx-1 h-4 w-px bg-zinc-200" />
+            <span className="mx-1 h-4 w-px bg-neutral-200" />
             {activeFilterChips.map((chip) => (
               <span
                 key={chip.id}
-                className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-100 px-2.5 py-1 text-[11.5px] font-medium text-zinc-800"
+                className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-100 px-2.5 py-1 text-[11.5px] font-medium text-neutral-800"
               >
                 <span>{chip.label}</span>
                 <button
                   type="button"
                   aria-label={t("common.close")}
                   onClick={chip.onRemove}
-                  className="cursor-pointer rounded-full text-zinc-500 hover:text-zinc-950"
+                  className="cursor-pointer rounded-full text-neutral-500 hover:text-neutral-950"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -1534,23 +1679,23 @@ export function DealsView({
       {error ? <p className="mt-4 text-sm text-[#cf0234]">{error}</p> : null}
 
       {loading && deals.length === 0 ? (
-        <div className="mt-8 flex items-center gap-2 text-sm text-zinc-500">
+        <div className="mt-8 flex items-center gap-2 text-sm text-neutral-500">
           <Loader2 className="h-4 w-4 animate-spin" />
           <span>{t("common.loading")}</span>
         </div>
       ) : null}
 
       {!loading && displayDeals.length === 0 && isTableMode ? (
-        <div className="mt-6 rounded-2xl border border-dashed border-zinc-200 bg-white px-6 py-16 text-center">
-          <Inbox className="mx-auto h-5 w-5 text-zinc-400" />
-          <p className="mt-3 text-sm text-zinc-500">
+        <div className="mt-6 rounded-2xl border border-dashed border-neutral-200 bg-[#ffffff] px-6 py-16 text-center">
+          <Inbox className="mx-auto h-5 w-5 text-neutral-400" />
+          <p className="mt-3 text-sm text-neutral-500">
             <span>{t("crm.deals.emptyFiltered")}</span>
           </p>
           {activeFilterChips.length > 0 || debouncedQuery ? (
             <button
               type="button"
               onClick={() => resetAllFilters()}
-              className="mt-4 inline-flex h-8 cursor-pointer items-center rounded-xl border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-800 hover:bg-zinc-50"
+              className="mt-4 inline-flex h-8 cursor-pointer items-center rounded-xl border border-neutral-200 bg-[#ffffff] px-3 text-[12.5px] font-medium text-neutral-800 hover:bg-neutral-50"
             >
               <span>{t("crm.filters.resetAll")}</span>
             </button>
@@ -1600,6 +1745,7 @@ export function DealsView({
           key={openDeal.id}
           deal={openDeal}
           pipeline={activePipeline}
+          allPipelines={allPipelines ?? pipelines}
           teamMembers={teamMembers}
           dealFieldDefinitions={dealFieldDefinitions}
           telephonyEnabled={telephonyEnabled}
@@ -1617,6 +1763,10 @@ export function DealsView({
           onDeleteDeal={handleDeleteDeal}
           onContactUpdated={handleContactUpdated}
           onTasksChanged={onTasksChanged}
+          onOpenRelatedDeal={onOpenRelatedDeal}
+          onHandoffCreated={() => {
+            onProjectsMutated?.();
+          }}
         />
       ) : null}
 
@@ -1641,6 +1791,7 @@ function KpiCell({
   value,
   sub,
   accent = false,
+  danger = false,
   active = false,
   onClick,
 }: {
@@ -1648,28 +1799,33 @@ function KpiCell({
   value: string;
   sub?: string;
   accent?: boolean;
+  danger?: boolean;
   active?: boolean;
   onClick?: () => void;
 }) {
   const content = (
     <>
-      <p className="text-[12px] text-zinc-500">
+      <p className="text-[12px] text-neutral-500">
         <span>{label}</span>
       </p>
       <div className="mt-1 flex items-baseline gap-1.5">
         <span
           className={`text-[22px] font-semibold tracking-tight tabular-nums ${
-            accent ? "text-emerald-600" : "text-zinc-950"
+            danger
+              ? "text-[#cf0234]"
+              : accent
+                ? "text-emerald-600"
+                : "text-neutral-950"
           }`}
         >
           {value}
         </span>
         {sub ? (
           <>
-            <span className="text-[13px] text-zinc-300" aria-hidden="true">
+            <span className="text-[13px] text-neutral-300" aria-hidden="true">
               ·
             </span>
-            <span className="truncate text-[13px] font-medium tabular-nums text-zinc-500">
+            <span className="truncate text-[13px] font-medium tabular-nums text-neutral-500">
               {sub}
             </span>
           </>
@@ -1684,7 +1840,11 @@ function KpiCell({
         type="button"
         onClick={onClick}
         className={`-mx-2 -my-1 min-w-0 cursor-pointer rounded-xl px-2 py-1 text-left transition-colors ${
-          active ? "bg-emerald-50/70 ring-1 ring-emerald-200/80" : "hover:bg-zinc-50"
+          active
+            ? danger
+              ? "bg-rose-50/70 ring-1 ring-rose-200/80"
+              : "bg-emerald-50/70 ring-1 ring-emerald-200/80"
+            : "hover:bg-neutral-50"
         }`}
       >
         {content}
@@ -1723,24 +1883,24 @@ function LostReasonModal({
       <button
         type="button"
         aria-label={t("common.close")}
-        className="absolute inset-0 bg-zinc-950/35 backdrop-blur-[1px]"
+        className="absolute inset-0 bg-neutral-950/35 backdrop-blur-[1px]"
         onClick={onCancel}
       />
 
-      <div className="studio-ink relative w-full max-w-[420px] rounded-2xl border border-zinc-200 bg-white p-5 text-zinc-950 shadow-2xl">
+      <div className="studio-ink relative w-full max-w-[420px] rounded-2xl border border-neutral-200 bg-[#ffffff] p-5 text-neutral-950 shadow-2xl">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h3 className="text-[16px] font-semibold text-zinc-950">
+            <h3 className="text-[16px] font-semibold text-neutral-950">
               <span>{t("crm.deals.lostModalTitle")}</span>
             </h3>
-            <p className="mt-0.5 truncate text-[12px] text-zinc-500">
+            <p className="mt-0.5 truncate text-[12px] text-neutral-500">
               <span>{dealTitle}</span>
             </p>
           </div>
           <button
             type="button"
             onClick={onCancel}
-            className="grid h-7 w-7 place-items-center rounded-lg text-zinc-500 hover:bg-zinc-100"
+            className="grid h-7 w-7 place-items-center rounded-lg text-neutral-500 hover:bg-neutral-100"
           >
             <X className="h-4 w-4" />
           </button>
@@ -1757,8 +1917,8 @@ function LostReasonModal({
               }}
               className={`rounded-full border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
                 selected === reason && !custom
-                  ? "border-[#cf0234] bg-[#cf0234] text-white"
-                  : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
+                  ? "border-[#cf0234] bg-strike text-[#ffffff]"
+                  : "border-neutral-200 bg-[#ffffff] text-neutral-700 hover:border-neutral-300"
               }`}
             >
               <span>{localizeDefaultCrmLabel(reason, locale)}</span>
@@ -1770,21 +1930,21 @@ function LostReasonModal({
           value={custom}
           onChange={(e) => setCustom(e.target.value)}
           placeholder={t("crm.deals.lostReasonPlaceholder")}
-          className="mt-3 h-9 w-full rounded-xl border border-zinc-200 px-3 text-[13px] outline-none"
+          className="mt-3 h-9 w-full rounded-xl border border-neutral-200 px-3 text-[13px] outline-none"
         />
 
         <div className="mt-4 flex items-center justify-end gap-2">
           <button
             type="button"
             onClick={onCancel}
-            className="h-9 rounded-xl border border-zinc-200 bg-white px-3.5 text-[13px] font-medium text-zinc-700"
+            className="h-9 rounded-xl border border-neutral-200 bg-[#ffffff] px-3.5 text-[13px] font-medium text-neutral-700"
           >
             <span>{t("common.cancel")}</span>
           </button>
           <button
             type="button"
             onClick={() => onConfirm((custom.trim() || selected.trim()) || null)}
-            className="h-9 rounded-xl bg-[#cf0234] px-4 text-[13px] font-medium text-white hover:bg-[#b5022d]"
+            className="h-9 rounded-xl bg-strike px-4 text-[13px] font-medium text-[#ffffff] hover:bg-[#b5022d]"
           >
             <span>{t("crm.deals.confirmLost")}</span>
           </button>
