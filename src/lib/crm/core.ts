@@ -46,6 +46,7 @@ import {
   assignNextRoundRobinOwnerCore,
   listFieldDefinitionsCore,
   listTasksCore,
+  readCrmDefaultCurrencyCore,
   validateAndCoerceCustomFields,
 } from "@/lib/crm/phase3";
 import type { CrmTask } from "@/lib/crm/phase3-types";
@@ -1373,7 +1374,12 @@ export async function ingestLeadToCrmCore(
       : {};
 
   const nowIso = new Date().toISOString();
-  const rrOwner = await assignNextRoundRobinOwnerCore(supabase, input.userId);
+  const [rrOwner, resolvedDefaultCurrency] = await Promise.all([
+    assignNextRoundRobinOwnerCore(supabase, input.userId),
+    str(input.currency)
+      ? Promise.resolve("USD")
+      : readCrmDefaultCurrencyCore(supabase, input.userId),
+  ]);
   const baseUtm = asRecord(input.utm);
   const insertDealRow: Record<string, unknown> = {
     user_id: input.userId,
@@ -1389,7 +1395,7 @@ export async function ingestLeadToCrmCore(
       sourceLabel: input.sourceLabel,
     }),
     amount: normalizeAmount(input.amount),
-    currency: normalizeCurrency(input.currency, "USD"),
+    currency: normalizeCurrency(input.currency, resolvedDefaultCurrency),
     position: 0,
     source: str(input.source) || "manual",
     source_label: strOrNull(input.sourceLabel),
@@ -2395,7 +2401,7 @@ export async function listDealsCore(
   const buildStatsQuery = (applyAgentFilter: boolean) => {
     let qBuilder = supabase
       .from("crm_deals")
-      .select("stage_id, amount, next_task_at, tags, contact_id")
+      .select("stage_id, amount, currency, next_task_at, tags, contact_id")
       .eq("user_id", userId)
       .eq("pipeline_id", pipeline.id);
 
@@ -2449,6 +2455,7 @@ export async function listDealsCore(
   const rawStatsRows = (statsRes.data ?? []) as unknown as Array<{
     stage_id: string;
     amount: number | string | null;
+    currency?: string | null;
     next_task_at?: string | null;
     tags?: string[] | null;
     contact_id?: string | null;
@@ -2817,6 +2824,10 @@ export async function createDealCore(
   const normalizedDue =
     input.projectDueDate !== undefined ? normalizeIsoDateOnly(input.projectDueDate) : null;
 
+  const resolvedDefaultCurrency = str(input.currency)
+    ? "USD"
+    : await readCrmDefaultCurrencyCore(supabase, userId);
+
   const insertDealPayload: Record<string, unknown> = {
     user_id: userId,
     pipeline_id: pipeline.id,
@@ -2824,7 +2835,7 @@ export async function createDealCore(
     contact_id: contactId,
     title,
     amount: normalizeAmount(input.amount),
-    currency: normalizeCurrency(input.currency, "USD"),
+    currency: normalizeCurrency(input.currency, resolvedDefaultCurrency),
     position: 0,
     source: str(input.source) || "manual",
     source_label: strOrNull(input.sourceLabel),

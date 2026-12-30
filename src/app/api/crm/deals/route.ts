@@ -152,10 +152,15 @@ export async function GET(request: Request) {
         result.pipeline.stages.filter((s) => s.stageType === "active").map((s) => s.id),
       );
       // Compute Projects KPI across all active deals in the pipeline (independent of list pagination)
-      let allActiveRows: Array<{ id: string; amount: number; project_due_date: string | null }> = [];
+      let allActiveRows: Array<{
+        id: string;
+        amount: number;
+        currency: string;
+        project_due_date: string | null;
+      }> = [];
       const activeQuery = await admin
         .from("crm_deals")
-        .select("id, amount, stage_id, project_due_date")
+        .select("id, amount, currency, stage_id, project_due_date")
         .eq("user_id", ctx.userId)
         .eq("pipeline_id", result.pipeline.id)
         .limit(2000);
@@ -165,6 +170,7 @@ export async function GET(request: Request) {
           .map((r) => ({
             id: String(r.id ?? ""),
             amount: Number(r.amount ?? 0) || 0,
+            currency: typeof r.currency === "string" && r.currency.trim() ? r.currency : "USD",
             project_due_date:
               typeof r.project_due_date === "string" ? r.project_due_date : null,
           }));
@@ -174,6 +180,7 @@ export async function GET(request: Request) {
           .map((d) => ({
             id: d.id,
             amount: d.amount,
+            currency: d.currency || "USD",
             project_due_date: d.projectDueDate ?? null,
           }));
       }

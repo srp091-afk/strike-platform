@@ -6,7 +6,7 @@ import type {
   CrmStageStats,
   CrmStageType,
 } from "@/lib/crm/types";
-import { CRM_STAGE_TYPES, DEFAULT_LOST_REASONS } from "@/lib/crm/types";
+import { CRM_CURRENCIES, CRM_STAGE_TYPES, DEFAULT_LOST_REASONS } from "@/lib/crm/types";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -78,16 +78,45 @@ export function normalizeCurrency(value: unknown, fallback = "USD"): string {
   return cleaned || fallback;
 }
 
+export function normalizeDefaultCurrency(value: unknown, fallback = "USD"): string {
+  const code = normalizeCurrency(value, fallback);
+  return (CRM_CURRENCIES as readonly string[]).includes(code) ? code : fallback;
+}
+
+export function getCurrencySelectCodes(current?: string | null): string[] {
+  const list: string[] = [...CRM_CURRENCIES];
+  const normalized = typeof current === "string" ? normalizeCurrency(current, "") : "";
+  if (normalized && !list.includes(normalized)) {
+    list.push(normalized);
+  }
+  return list;
+}
+
 const CURRENCY_SYMBOLS: Record<string, string> = {
-  USD: "$",
   EUR: "€",
+  USD: "$",
+  CZK: "Kč",
+  PLN: "zł",
+  GEL: "₾",
+  UAH: "₴",
   RUB: "₽",
+  GBP: "£",
   KZT: "₸",
   BYN: "Br",
-  GEL: "₾",
 };
 
-const PREFIX_CURRENCIES = new Set(["USD", "EUR"]);
+const PREFIX_CURRENCIES = new Set(["USD", "EUR", "GBP"]);
+
+export function getCurrencySymbol(currency: string): string {
+  const code = normalizeCurrency(currency, "USD");
+  return CURRENCY_SYMBOLS[code] ?? code;
+}
+
+export function formatCurrencyOptionLabel(code: string): string {
+  const normalized = normalizeCurrency(code, "USD");
+  const sym = CURRENCY_SYMBOLS[normalized];
+  return sym ? `${normalized} (${sym})` : normalized;
+}
 
 export function formatMoney(amount: number, currency?: string | null): string {
   const safe = Number.isFinite(amount) ? amount : 0;
@@ -253,23 +282,37 @@ export function mapLegacySourceToCrmSource(
   return "site";
 }
 
+function addCurrencyAmount(
+  bucket: Record<string, number>,
+  currency: string,
+  amount: number,
+) {
+  if (!Number.isFinite(amount) || amount <= 0) return;
+  bucket[currency] = Math.round(((bucket[currency] ?? 0) + amount) * 100) / 100;
+}
+
 export function computeStageStatsAndKpi(
-  rows: ReadonlyArray<{ stage_id: string; amount: number | string | null }>,
+  rows: ReadonlyArray<{ stage_id: string; amount: number | string | null; currency?: string | null }>,
   stages: readonly CrmStage[],
 ): { stageStats: Record<string, CrmStageStats>; kpi: CrmDealsKpi } {
   const stageStats: Record<string, CrmStageStats> = {};
   for (const stage of stages) {
-    stageStats[stage.id] = { count: 0, totalAmount: 0 };
+    stageStats[stage.id] = { count: 0, totalAmount: 0, amountsByCurrency: {} };
   }
 
   for (const row of rows) {
     const bucket = stageStats[row.stage_id];
     const amount = normalizeAmount(row.amount);
+    const currency = normalizeCurrency(row.currency, "USD");
     if (bucket) {
       bucket.count += 1;
       bucket.totalAmount = Math.round((bucket.totalAmount + amount) * 100) / 100;
+      bucket.amountsByCurrency ??= {};
+      addCurrencyAmount(bucket.amountsByCurrency, currency, amount);
     } else {
-      stageStats[row.stage_id] = { count: 1, totalAmount: amount };
+      const amountsByCurrency: Record<string, number> = {};
+      addCurrencyAmount(amountsByCurrency, currency, amount);
+      stageStats[row.stage_id] = { count: 1, totalAmount: amount, amountsByCurrency };
     }
   }
 
@@ -280,11 +323,15 @@ export function computeStageStatsAndKpi(
 
   let totalActiveCount = 0;
   let totalActiveAmount = 0;
+  const activeAmountsByCurrency: Record<string, number> = {};
   for (const stage of activeStages) {
     const stat = stageStats[stage.id];
     if (stat) {
       totalActiveCount += stat.count;
       totalActiveAmount = Math.round((totalActiveAmount + stat.totalAmount) * 100) / 100;
+      for (const [code, val] of Object.entries(stat.amountsByCurrency ?? {})) {
+        addCurrencyAmount(activeAmountsByCurrency, code, val);
+      }
     }
   }
 
@@ -297,11 +344,15 @@ export function computeStageStatsAndKpi(
 
   let wonCount = 0;
   let wonAmount = 0;
+  const wonAmountsByCurrency: Record<string, number> = {};
   for (const stage of wonStages) {
     const stat = stageStats[stage.id];
     if (stat) {
       wonCount += stat.count;
       wonAmount = Math.round((wonAmount + stat.totalAmount) * 100) / 100;
+      for (const [code, val] of Object.entries(stat.amountsByCurrency ?? {})) {
+        addCurrencyAmount(wonAmountsByCurrency, code, val);
+      }
     }
   }
 
@@ -320,6 +371,8 @@ export function computeStageStatsAndKpi(
       wonCount,
       wonAmount,
       lostCount,
+      activeAmountsByCurrency,
+      wonAmountsByCurrency,
     },
   };
 }

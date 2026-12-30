@@ -127,6 +127,7 @@ export type CrmTeamSettings = {
   roundRobinEnabled: boolean;
   roundRobinMembers: CrmRoundRobinMember[];
   roundRobinCursor: number;
+  defaultCurrency: string;
   updatedAt: string;
 };
 

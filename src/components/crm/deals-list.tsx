@@ -411,7 +411,12 @@ export function DealsList({
                       {isProjectBoard ? (
                         <span className="text-[12.5px] font-medium tabular-nums text-neutral-700">
                           {deal.paymentSummary
-                            ? `${deal.paymentSummary.paidPct}% · ${formatMoney(deal.paymentSummary.paidTotal, deal.currency)}`
+                            ? deal.paymentSummary.hasContractAmount &&
+                              deal.paymentSummary.paidPct !== null
+                              ? `${deal.paymentSummary.paidPct}% · ${formatMoney(deal.paymentSummary.paidTotal, deal.currency)}`
+                              : deal.paymentSummary.paidTotal > 0
+                                ? formatMoney(deal.paymentSummary.paidTotal, deal.currency)
+                                : "—"
                             : "—"}
                         </span>
                       ) : (
@@ -540,17 +545,26 @@ export function DealsList({
                     <>
                       <td className="whitespace-nowrap px-4 py-3 align-top">
                         {deal.paymentSummary ? (
-                          <div className="space-y-1">
-                            <span className="text-[12px] font-medium tabular-nums text-neutral-900">
-                              {formatMoney(deal.paymentSummary.paidTotal, deal.currency)} · {deal.paymentSummary.paidPct}%
-                            </span>
-                            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-neutral-100">
-                              <div
-                                className="h-full rounded-full bg-emerald-600"
-                                style={{ width: `${deal.paymentSummary.paidPct}%` }}
-                              />
+                          deal.paymentSummary.hasContractAmount &&
+                          deal.paymentSummary.paidPct !== null ? (
+                            <div className="space-y-1">
+                              <span className="text-[12px] font-medium tabular-nums text-neutral-900">
+                                {formatMoney(deal.paymentSummary.paidTotal, deal.currency)} · {deal.paymentSummary.paidPct}%
+                              </span>
+                              <div className="h-1.5 w-24 overflow-hidden rounded-full bg-neutral-100">
+                                <div
+                                  className="h-full rounded-full bg-emerald-600"
+                                  style={{ width: `${deal.paymentSummary.paidPct}%` }}
+                                />
+                              </div>
                             </div>
-                          </div>
+                          ) : deal.paymentSummary.paidTotal > 0 ? (
+                            <span className="text-[12px] font-medium tabular-nums text-emerald-700">
+                              {formatMoney(deal.paymentSummary.paidTotal, deal.currency)}
+                            </span>
+                          ) : (
+                            <span className="text-neutral-400">—</span>
+                          )
                         ) : (
                           <span className="text-neutral-400">—</span>
                         )}

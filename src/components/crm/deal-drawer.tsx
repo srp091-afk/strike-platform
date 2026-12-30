@@ -79,8 +79,13 @@ import type {
   CrmTimelineResponse,
   CrmTimelineTab,
 } from "@/lib/crm/timeline-types";
+import {
+  formatCurrencyOptionLabel,
+  getCurrencySelectCodes,
+} from "@/lib/crm/normalize";
 import { humanizeDetailKey } from "@/lib/crm/csv";
-import { CRM_CURRENCIES, type CrmContact, type CrmDeal, type CrmPipeline, type CrmStage } from "@/lib/crm/types";
+import { type CrmContact, type CrmDeal, type CrmPipeline, type CrmStage } from "@/lib/crm/types";
+import { formatMoney } from "@/lib/crm/normalize";
 import { formatDealDate, localizeDefaultCrmLabel } from "@/lib/i18n";
 import { formatBookingDateTime } from "@/lib/funnels/calendar-booking";
 import { useI18n } from "@/lib/i18n/locale-provider";
@@ -232,7 +237,8 @@ export function DealDrawer({
   const cachedTasks = dealTasksCache.get(deal.id);
   const [title, setTitle] = useState(deal.title);
   const [amount, setAmount] = useState(deal.amount > 0 ? String(deal.amount) : "");
-  const [currency, setCurrency] = useState(deal.currency || "USD");
+  const currency = deal.currency || "USD";
+  const currencyCodes = useMemo(() => getCurrencySelectCodes(currency), [currency]);
   const [tagDraft, setTagDraft] = useState("");
   const [tagInputOpen, setTagInputOpen] = useState(false);
   const [attributionOpen, setAttributionOpen] = useState(false);
@@ -1445,23 +1451,24 @@ export function DealDrawer({
                           0,
                           Math.round((nextAmount - paidTotal) * 100) / 100,
                         );
-                        const paidPct =
-                          nextAmount > 0
-                            ? Math.min(100, Math.round((paidTotal / nextAmount) * 100))
-                            : paidTotal > 0
-                              ? 100
-                              : 0;
-                        const unallocatedAmount = Math.max(
-                          0,
-                          Math.round((nextAmount - item.paymentSummary.plannedTotal) * 100) / 100,
-                        );
+                        const hasContractAmount = nextAmount > 0;
+                        const paidPct = hasContractAmount
+                          ? Math.min(100, Math.round((paidTotal / nextAmount) * 100))
+                          : null;
+                        const unallocatedAmount = hasContractAmount
+                          ? Math.max(
+                              0,
+                              Math.round((nextAmount - item.paymentSummary.plannedTotal) * 100) / 100,
+                            )
+                          : 0;
                         return {
                           ...item,
                           amount: nextAmount,
                           paymentSummary: {
                             ...item.paymentSummary,
                             contractAmount: nextAmount,
-                            remainingAmount,
+                            hasContractAmount,
+                            remainingAmount: hasContractAmount ? remainingAmount : 0,
                             paidPct,
                             unallocatedAmount,
                           },
@@ -1478,7 +1485,6 @@ export function DealDrawer({
                     value={currency}
                     onChange={(event) => {
                       const next = event.target.value;
-                      setCurrency(next);
                       void onSaveDeal(deal.id, { currency: next }, (item) => ({
                         ...item,
                         currency: next,
@@ -1486,9 +1492,9 @@ export function DealDrawer({
                     }}
                     className="h-7 shrink-0 cursor-pointer rounded-lg border border-transparent bg-transparent px-1.5 text-[12.5px] font-medium text-neutral-500 outline-none transition hover:bg-neutral-200/60 hover:text-neutral-900"
                   >
-                    {CRM_CURRENCIES.map((code) => (
+                    {currencyCodes.map((code) => (
                       <option key={code} value={code}>
-                        {code}
+                        {formatCurrencyOptionLabel(code)}
                       </option>
                     ))}
                   </select>
@@ -2331,8 +2337,18 @@ export function DealDrawer({
                 <Wallet className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>{t("crm.projects.tabPayments")}</span>
                 {deal.paymentSummary && (deal.paymentSummary.paidTotal > 0 || deal.paymentSummary.plannedTotal > 0) ? (
-                  <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums text-emerald-700">
-                    {deal.paymentSummary.paidPct}%
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold leading-none tabular-nums ${
+                      deal.paymentSummary.paidTotal > 0
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "bg-neutral-100 text-neutral-600"
+                    }`}
+                  >
+                    {deal.paymentSummary.hasContractAmount && deal.paymentSummary.paidPct !== null
+                      ? `${deal.paymentSummary.paidPct}%`
+                      : deal.paymentSummary.paidTotal > 0
+                        ? formatMoney(deal.paymentSummary.paidTotal, deal.currency)
+                        : formatMoney(deal.paymentSummary.plannedTotal, deal.currency)}
                   </span>
                 ) : null}
               </button>
@@ -2354,6 +2370,12 @@ export function DealDrawer({
                 dealId={deal.id}
                 contractAmount={deal.amount}
                 currency={deal.currency}
+                onCurrencyChange={async (nextCurrency) => {
+                  await onSaveDeal(deal.id, { currency: nextCurrency }, (item) => ({
+                    ...item,
+                    currency: nextCurrency,
+                  }));
+                }}
                 onSummaryChange={(summary) => {
                   onPatchDealLocal?.(deal.id, (curr) => ({
                     ...curr,

@@ -19,7 +19,18 @@ export type CrmDealsStatusCounts = {
   lost: number;
 };
 
-export const CRM_CURRENCIES = ["USD", "EUR", "RUB", "KZT", "BYN", "GEL"] as const;
+export const CRM_CURRENCIES = [
+  "EUR",
+  "USD",
+  "CZK",
+  "PLN",
+  "GEL",
+  "UAH",
+  "RUB",
+  "GBP",
+  "KZT",
+  "BYN",
+] as const;
 export type CrmCurrency = (typeof CRM_CURRENCIES)[number] | (string & {});
 
 export const CRM_SOURCES = [
@@ -127,10 +138,11 @@ export type CrmDealPayment = {
 
 export type CrmPaymentSummary = {
   contractAmount: number;
+  hasContractAmount: boolean;
   plannedTotal: number;
   paidTotal: number;
   remainingAmount: number;
-  paidPct: number;
+  paidPct: number | null;
   overduePaymentsCount: number;
   unallocatedAmount: number;
 };
@@ -162,6 +174,9 @@ export type CrmProjectsKpi = {
   paidAmount: number;
   remainingAmount: number;
   overdueCount: number;
+  contractByCurrency?: Record<string, number>;
+  paidByCurrency?: Record<string, number>;
+  remainingByCurrency?: Record<string, number>;
 };
 
 export type CrmContact = {
@@ -263,6 +278,7 @@ export type CrmDeal = {
 export type CrmStageStats = {
   count: number;
   totalAmount: number;
+  amountsByCurrency?: Record<string, number>;
 };
 
 export type CrmDealsKpi = {
@@ -273,6 +289,8 @@ export type CrmDealsKpi = {
   wonCount: number;
   wonAmount: number;
   lostCount: number;
+  activeAmountsByCurrency?: Record<string, number>;
+  wonAmountsByCurrency?: Record<string, number>;
 };
 
 export type CrmWorkspaceAgent = {

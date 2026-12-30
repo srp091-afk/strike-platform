@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { normalizeStageHexColor } from "../crm/color";
+import { normalizeDefaultCurrency } from "../crm/normalize";
 import {
   applyProjectDealDeltaToKpi,
   buildHandoffProjectData,
@@ -11,8 +12,10 @@ import {
   computeProjectDeadlineState,
   computeProjectsBoardSummary,
   filterPipelinesByKind,
+  formatMultiCurrencyAmounts,
   getProjectPipelinePreset,
   isProjectPipeline,
+  normalizePaymentNote,
   resolveWinHandoffFlow,
 } from "../crm/projects";
 import type { CrmDeal, CrmPipeline } from "../crm/types";
@@ -104,6 +107,7 @@ describe("crm projects domain helpers", () => {
     );
 
     assert.equal(summary.contractAmount, 10000);
+    assert.equal(summary.hasContractAmount, true);
     assert.equal(summary.plannedTotal, 10000);
     assert.equal(summary.paidTotal, 3000);
     assert.equal(summary.remainingAmount, 7000);
@@ -112,12 +116,13 @@ describe("crm projects domain helpers", () => {
     assert.equal(summary.overduePaymentsCount, 1);
   });
 
-  it("handles overpayment and zero contract amount safely", () => {
+  it("handles overpayment and zero contract amount without fake 100%", () => {
     const overpaid = computePaymentSummary(
       1000,
       [{ amount: 1200, status: "paid", dueDate: "2026-12-01" }],
       "2026-12-30",
     );
+    assert.equal(overpaid.hasContractAmount, true);
     assert.equal(overpaid.remainingAmount, 0);
     assert.equal(overpaid.unallocatedAmount, 0);
     assert.equal(overpaid.paidPct, 100);
@@ -125,10 +130,21 @@ describe("crm projects domain helpers", () => {
 
     const zeroContract = computePaymentSummary(0, [], "2026-12-30");
     assert.equal(zeroContract.contractAmount, 0);
+    assert.equal(zeroContract.hasContractAmount, false);
     assert.equal(zeroContract.paidTotal, 0);
     assert.equal(zeroContract.remainingAmount, 0);
-    assert.equal(zeroContract.paidPct, 0);
+    assert.equal(zeroContract.paidPct, null);
     assert.equal(zeroContract.unallocatedAmount, 0);
+
+    const zeroContractWithPaid = computePaymentSummary(
+      0,
+      [{ amount: 2500, status: "paid", dueDate: null }],
+      "2026-12-30",
+    );
+    assert.equal(zeroContractWithPaid.hasContractAmount, false);
+    assert.equal(zeroContractWithPaid.paidTotal, 2500);
+    assert.equal(zeroContractWithPaid.paidPct, null);
+    assert.equal(zeroContractWithPaid.remainingAmount, 0);
   });
 
   it("computes checklist progress for empty, partial, and complete checklists", () => {
@@ -254,13 +270,11 @@ describe("crm projects domain helpers", () => {
     } as unknown as CrmDeal;
 
     let kpi = computeProjectsBoardSummary([baseDeal, deal2], activeIds, "2026-12-30");
-    assert.deepEqual(kpi, {
-      activeCount: 2,
-      contractAmount: 1500,
-      paidAmount: 200,
-      remainingAmount: 1300,
-      overdueCount: 1,
-    });
+    assert.equal(kpi.activeCount, 2);
+    assert.equal(kpi.contractAmount, 1500);
+    assert.equal(kpi.paidAmount, 200);
+    assert.equal(kpi.remainingAmount, 1300);
+    assert.equal(kpi.overdueCount, 1);
 
     // Mark p1 fully paid -> paidAmount jumps to 1200, remaining drops to 300
     const p1Paid = {
@@ -272,13 +286,11 @@ describe("crm projects domain helpers", () => {
       ),
     } as unknown as CrmDeal;
     kpi = applyProjectDealDeltaToKpi(kpi, baseDeal, p1Paid, activeIds, "2026-12-30");
-    assert.deepEqual(kpi, {
-      activeCount: 2,
-      contractAmount: 1500,
-      paidAmount: 1200,
-      remainingAmount: 300,
-      overdueCount: 1,
-    });
+    assert.equal(kpi.activeCount, 2);
+    assert.equal(kpi.contractAmount, 1500);
+    assert.equal(kpi.paidAmount, 1200);
+    assert.equal(kpi.remainingAmount, 300);
+    assert.equal(kpi.overdueCount, 1);
 
     // Increase p2 contract amount 500 -> 800
     const p2Bigger = {
@@ -291,24 +303,77 @@ describe("crm projects domain helpers", () => {
       ),
     } as unknown as CrmDeal;
     kpi = applyProjectDealDeltaToKpi(kpi, deal2, p2Bigger, activeIds, "2026-12-30");
-    assert.deepEqual(kpi, {
-      activeCount: 2,
-      contractAmount: 1800,
-      paidAmount: 1200,
-      remainingAmount: 600,
-      overdueCount: 1,
-    });
+    assert.equal(kpi.activeCount, 2);
+    assert.equal(kpi.contractAmount, 1800);
+    assert.equal(kpi.paidAmount, 1200);
+    assert.equal(kpi.remainingAmount, 600);
+    assert.equal(kpi.overdueCount, 1);
 
     // Move overdue p1 to won stage -> activeCount drops to 1, overdueCount to 0
     const p1Won = { ...p1Paid, stageId: "s-won", closedAt: "2026-12-30T10:00:00Z" } as unknown as CrmDeal;
     kpi = applyProjectDealDeltaToKpi(kpi, p1Paid, p1Won, activeIds, "2026-12-30");
-    assert.deepEqual(kpi, {
-      activeCount: 1,
-      contractAmount: 800,
-      paidAmount: 200,
-      remainingAmount: 600,
-      overdueCount: 0,
-    });
+    assert.equal(kpi.activeCount, 1);
+    assert.equal(kpi.contractAmount, 800);
+    assert.equal(kpi.paidAmount, 200);
+    assert.equal(kpi.remainingAmount, 600);
+    assert.equal(kpi.overdueCount, 0);
+  });
+
+  it("groups and formats mixed currencies separately without blindly summing them", () => {
+    const activeIds = new Set(["s-active"]);
+    const eurDeal = {
+      id: "e1",
+      stageId: "s-active",
+      amount: 4200,
+      currency: "EUR",
+      closedAt: null,
+      projectDueDate: null,
+      paymentSummary: computePaymentSummary(4200, [{ amount: 1200, status: "paid" }], "2026-12-30"),
+    } as unknown as CrmDeal;
+    const usdDeal = {
+      id: "u1",
+      stageId: "s-active",
+      amount: 1500,
+      currency: "USD",
+      closedAt: null,
+      projectDueDate: null,
+      paymentSummary: computePaymentSummary(1500, [{ amount: 500, status: "paid" }], "2026-12-30"),
+    } as unknown as CrmDeal;
+
+    const kpi = computeProjectsBoardSummary([eurDeal, usdDeal], activeIds, "2026-12-30");
+    assert.deepEqual(kpi.contractByCurrency, { EUR: 4200, USD: 1500 });
+    assert.deepEqual(kpi.paidByCurrency, { EUR: 1200, USD: 500 });
+    assert.deepEqual(kpi.remainingByCurrency, { EUR: 3000, USD: 1000 });
+
+    const formatted = formatMultiCurrencyAmounts(kpi.contractByCurrency, kpi.contractAmount, "USD");
+    assert.ok(formatted.includes("€"));
+    assert.ok(formatted.includes("$"));
+    assert.ok(formatted.includes(" · "));
+
+    const switched = applyProjectDealDeltaToKpi(
+      kpi,
+      usdDeal,
+      { ...usdDeal, currency: "EUR" },
+      activeIds,
+      "2026-12-30",
+    );
+    assert.deepEqual(switched.contractByCurrency, { EUR: 5700 });
+    assert.deepEqual(switched.paidByCurrency, { EUR: 1700 });
+  });
+
+  it("normalizes default CRM currency and payment notes cleanly", () => {
+    assert.equal(normalizeDefaultCurrency("eur"), "EUR");
+    assert.equal(normalizeDefaultCurrency("czk"), "CZK");
+    assert.equal(normalizeDefaultCurrency("pln"), "PLN");
+    assert.equal(normalizeDefaultCurrency("uah"), "UAH");
+    assert.equal(normalizeDefaultCurrency("gbp"), "GBP");
+    assert.equal(normalizeDefaultCurrency("xyz"), "USD");
+    assert.equal(normalizeDefaultCurrency(null, "EUR"), "EUR");
+
+    assert.equal(normalizePaymentNote("  Оплачено картой  "), "Оплачено картой");
+    assert.equal(normalizePaymentNote("   "), null);
+    assert.equal(normalizePaymentNote(null), null);
+    assert.equal(normalizePaymentNote("a".repeat(600))?.length, 500);
   });
 
   it("resolves win handoff flow across pipeline counts, modes, and automated transitions", () => {

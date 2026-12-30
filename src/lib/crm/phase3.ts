@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   isCrmUuid,
   normalizeAmount,
+  normalizeDefaultCurrency,
   normalizeEmail,
   normalizeHandle,
   normalizePhone,
@@ -1294,15 +1295,38 @@ function normalizeRoundRobinMembers(raw: unknown): CrmRoundRobinMember[] {
   return result;
 }
 
+export function isMissingTeamSettingsCurrencyColumnError(
+  message: string | null | undefined,
+): boolean {
+  if (!message) return false;
+  return (
+    /\bdefault_currency\b/i.test(message) &&
+    /(does not exist|schema cache|Could not find|42703)/i.test(message)
+  );
+}
+
+const TEAM_SETTINGS_SELECT_FULL =
+  "user_id, round_robin_enabled, round_robin_members, round_robin_cursor, default_currency, updated_at";
+const TEAM_SETTINGS_SELECT_LEGACY =
+  "user_id, round_robin_enabled, round_robin_members, round_robin_cursor, updated_at";
+
 export async function readTeamSettingsCore(
   supabase: SupabaseClient,
   userId: string,
 ): Promise<CrmTeamSettings> {
-  const res = await supabase
+  let res = await supabase
     .from("crm_team_settings")
-    .select("user_id, round_robin_enabled, round_robin_members, round_robin_cursor, updated_at")
+    .select(TEAM_SETTINGS_SELECT_FULL)
     .eq("user_id", userId)
     .maybeSingle();
+
+  if (res.error && isMissingTeamSettingsCurrencyColumnError(res.error.message)) {
+    res = (await supabase
+      .from("crm_team_settings")
+      .select(TEAM_SETTINGS_SELECT_LEGACY)
+      .eq("user_id", userId)
+      .maybeSingle()) as unknown as typeof res;
+  }
 
   if (res.error) {
     if (isCrmPhase3TableMissingError(res.error.message)) {
@@ -1311,6 +1335,7 @@ export async function readTeamSettingsCore(
         roundRobinEnabled: false,
         roundRobinMembers: [],
         roundRobinCursor: 0,
+        defaultCurrency: "USD",
         updatedAt: new Date().toISOString(),
       };
     }
@@ -1323,19 +1348,33 @@ export async function readTeamSettingsCore(
       roundRobinEnabled: false,
       roundRobinMembers: [],
       roundRobinCursor: 0,
+      defaultCurrency: "USD",
       updatedAt: new Date().toISOString(),
     };
   }
 
-  const row = res.data as Record<string, unknown>;
+  const row = res.data as unknown as Record<string, unknown>;
   return {
     userId,
     roundRobinEnabled: row.round_robin_enabled === true,
     roundRobinMembers: normalizeRoundRobinMembers(row.round_robin_members),
     roundRobinCursor:
       typeof row.round_robin_cursor === "number" ? row.round_robin_cursor : 0,
+    defaultCurrency: normalizeDefaultCurrency(row.default_currency, "USD"),
     updatedAt: str(row.updated_at) || new Date().toISOString(),
   };
+}
+
+export async function readCrmDefaultCurrencyCore(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<string> {
+  try {
+    const settings = await readTeamSettingsCore(supabase, userId);
+    return normalizeDefaultCurrency(settings.defaultCurrency, "USD");
+  } catch {
+    return "USD";
+  }
 }
 
 export async function updateTeamSettingsCore(
@@ -1344,6 +1383,7 @@ export async function updateTeamSettingsCore(
   input: {
     roundRobinEnabled?: boolean;
     roundRobinMembers?: CrmRoundRobinMember[];
+    defaultCurrency?: string;
   },
 ): Promise<CrmTeamSettings> {
   const current = await readTeamSettingsCore(supabase, userId);
@@ -1353,31 +1393,56 @@ export async function updateTeamSettingsCore(
     input.roundRobinMembers !== undefined
       ? normalizeRoundRobinMembers(input.roundRobinMembers)
       : current.roundRobinMembers;
+  const nextDefaultCurrency =
+    input.defaultCurrency !== undefined
+      ? normalizeDefaultCurrency(input.defaultCurrency, current.defaultCurrency || "USD")
+      : current.defaultCurrency || "USD";
 
   const nowIso = new Date().toISOString();
-  const res = await supabase
+  const basePayload = {
+    user_id: userId,
+    round_robin_enabled: nextEnabled,
+    round_robin_members: nextMembers,
+    round_robin_cursor: current.roundRobinCursor,
+    updated_at: nowIso,
+  };
+  let res = await supabase
     .from("crm_team_settings")
     .upsert(
-      {
-        user_id: userId,
-        round_robin_enabled: nextEnabled,
-        round_robin_members: nextMembers,
-        round_robin_cursor: current.roundRobinCursor,
-        updated_at: nowIso,
-      },
+      { ...basePayload, default_currency: nextDefaultCurrency },
       { onConflict: "user_id" },
     )
-    .select("user_id, round_robin_enabled, round_robin_members, round_robin_cursor, updated_at")
+    .select(TEAM_SETTINGS_SELECT_FULL)
     .single();
 
+  if (res.error && isMissingTeamSettingsCurrencyColumnError(res.error.message)) {
+    if (
+      input.defaultCurrency !== undefined &&
+      input.roundRobinEnabled === undefined &&
+      input.roundRobinMembers === undefined
+    ) {
+      throw new CrmPhase3Error(
+        "Выполните SQL-миграцию 20261252_crm_default_currency_setting.sql в Supabase для сохранения валюты по умолчанию.",
+        503,
+        "CURRENCY_MIGRATION_REQUIRED",
+      );
+    }
+    res = (await supabase
+      .from("crm_team_settings")
+      .upsert(basePayload, { onConflict: "user_id" })
+      .select(TEAM_SETTINGS_SELECT_LEGACY)
+      .single()) as unknown as typeof res;
+  }
+
   if (res.error) throwPhase3DbError(res.error.message);
-  const row = res.data as Record<string, unknown>;
+  const row = res.data as unknown as Record<string, unknown>;
   return {
     userId,
     roundRobinEnabled: row.round_robin_enabled === true,
     roundRobinMembers: normalizeRoundRobinMembers(row.round_robin_members),
     roundRobinCursor:
       typeof row.round_robin_cursor === "number" ? row.round_robin_cursor : 0,
+    defaultCurrency: normalizeDefaultCurrency(row.default_currency, "USD"),
     updatedAt: str(row.updated_at) || nowIso,
   };
 }

@@ -5,7 +5,10 @@ import { useEffect, useState } from "react";
 
 import { crmFetch } from "@/components/crm/crm-api";
 import {
-  CRM_CURRENCIES,
+  formatCurrencyOptionLabel,
+  getCurrencySelectCodes,
+} from "@/lib/crm/normalize";
+import {
   type CrmContactWithStats,
   type CrmDeal,
   type CrmPipeline,
@@ -17,6 +20,7 @@ type NewDealModalProps = {
   pipelines: CrmPipeline[];
   initialPipelineId: string;
   initialStageId?: string | null;
+  defaultCurrency?: string;
   mode?: "sales" | "projects";
   onClose: () => void;
   onCreated: (deal: CrmDeal) => void;
@@ -26,6 +30,7 @@ export function NewDealModal({
   pipelines,
   initialPipelineId,
   initialStageId,
+  defaultCurrency = "USD",
   mode = "sales",
   onClose,
   onCreated,
@@ -46,7 +51,8 @@ export function NewDealModal({
   const [stageId, setStageId] = useState(defaultStageId);
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState(defaultCurrency || "USD");
+  const currencyCodes = getCurrencySelectCodes(currency);
   const [notes, setNotes] = useState("");
   const [projectDueDate, setProjectDueDate] = useState("");
 
@@ -250,9 +256,9 @@ export function NewDealModal({
                 onChange={(event) => setCurrency(event.target.value)}
                 className="mt-1 h-10 w-full rounded-xl border border-neutral-200 bg-[#ffffff] px-3 text-[13.5px] text-neutral-950 outline-none"
               >
-                {CRM_CURRENCIES.map((code) => (
+                {currencyCodes.map((code) => (
                   <option key={code} value={code}>
-                    {code}
+                    {formatCurrencyOptionLabel(code)}
                   </option>
                 ))}
               </select>

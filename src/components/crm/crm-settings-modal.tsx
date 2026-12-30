@@ -9,6 +9,11 @@ import { IntegrationsTab } from "@/components/crm/settings/integrations-tab";
 import { TeamTab } from "@/components/crm/settings/team-tab";
 import { TriggersTab } from "@/components/crm/settings/triggers-tab";
 import { useHideSupportWidget } from "@/components/support/use-hide-support-widget";
+import { toast } from "@/components/ui/toaster";
+import {
+  formatCurrencyOptionLabel,
+  getCurrencySelectCodes,
+} from "@/lib/crm/normalize";
 import type {
   CrmFieldDefinition,
   CrmFieldEntityType,
@@ -155,7 +160,33 @@ export function CrmSettingsModal({
   const [newFieldType, setNewFieldType] = useState<CrmFieldType>("text");
   const [newFieldOptions, setNewFieldOptions] = useState("");
   const [savingField, setSavingField] = useState(false);
+  const [savingCurrency, setSavingCurrency] = useState(false);
   const [error, setError] = useState("");
+  const defaultCurrencyValue = teamSettings.defaultCurrency || "USD";
+  const defaultCurrencyCodes = getCurrencySelectCodes(defaultCurrencyValue);
+
+  async function handleDefaultCurrencyChange(nextCurrency: string) {
+    if (!canManageSettings || savingCurrency || nextCurrency === defaultCurrencyValue) return;
+    setSavingCurrency(true);
+    setError("");
+    try {
+      const res = await crmFetch<{ settings: CrmTeamSettings }>("/api/crm/team", {
+        method: "PATCH",
+        body: JSON.stringify({ defaultCurrency: nextCurrency }),
+      });
+      onTeamSettingsChanged(res.settings);
+      toast.success(
+        t("crm.settingsModal.defaultCurrencySaved", { currency: nextCurrency }),
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : t("crm.settingsModal.errSaveDefaultCurrency");
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setSavingCurrency(false);
+    }
+  }
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -409,6 +440,30 @@ export function CrmSettingsModal({
         <div className="flex-1 overflow-y-auto p-6">
           {tab === "pipelines" ? (
             <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-neutral-200 bg-neutral-50/50 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="font-sans text-[13.5px] font-semibold tracking-[-0.01em] text-neutral-900">
+                    {t("crm.settingsModal.defaultCurrencyTitle")}
+                  </p>
+                  <p className="mt-0.5 text-[12px] text-neutral-500">
+                    {t("crm.settingsModal.defaultCurrencyDesc")}
+                  </p>
+                </div>
+                <select
+                  aria-label={t("crm.settingsModal.defaultCurrencyTitle")}
+                  disabled={!canManageSettings || savingCurrency}
+                  value={defaultCurrencyValue}
+                  onChange={(e) => void handleDefaultCurrencyChange(e.target.value)}
+                  className="h-9 shrink-0 cursor-pointer rounded-xl border border-neutral-200 bg-[#ffffff] px-3 font-sans text-[13px] font-medium text-neutral-900 outline-none transition-colors hover:border-neutral-300 focus:border-neutral-400 disabled:opacity-60"
+                >
+                  {defaultCurrencyCodes.map((code) => (
+                    <option key={code} value={code}>
+                      {formatCurrencyOptionLabel(code)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div className="flex flex-wrap items-center gap-2">
                 {pipelines.map((p) => (
                   <button

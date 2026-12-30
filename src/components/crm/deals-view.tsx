@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { crmFetch, formatMoney, periodStartIso } from "@/components/crm/crm-api";
+import { crmFetch, periodStartIso } from "@/components/crm/crm-api";
 import { DealDrawer } from "@/components/crm/deal-drawer";
 import { DealsKanban } from "@/components/crm/deals-kanban";
 import { DealsList } from "@/components/crm/deals-list";
@@ -33,8 +33,10 @@ import {
 import type { CrmFieldDefinition, CrmTeamMember } from "@/lib/crm/phase3-types";
 import { markCrmLeadsSeen } from "@/lib/crm/seen";
 import {
+  applyCurrencyAmountDelta,
   applyProjectDealDeltaToKpi,
   filterPipelinesByKind,
+  formatMultiCurrencyAmounts,
   resolveWinHandoffFlow,
   todayIsoDate,
 } from "@/lib/crm/projects";
@@ -102,6 +104,7 @@ type DealsViewProps = {
   pipelines: CrmPipeline[];
   allPipelines?: CrmPipeline[];
   activePipelineId: string;
+  defaultCurrency?: string;
   teamMembers?: CrmTeamMember[];
   agents?: CrmWorkspaceAgent[];
   dealFieldDefinitions?: CrmFieldDefinition[];
@@ -165,6 +168,7 @@ export function DealsView({
   pipelines,
   allPipelines,
   activePipelineId,
+  defaultCurrency = "USD",
   teamMembers = [],
   agents = [],
   dealFieldDefinitions = [],
@@ -571,35 +575,65 @@ export function DealsView({
             applyProjectDealDeltaToKpi(curr, prevDeal, nextDeal, activeStageIdSet, todayIso),
           );
         }
-        const amountDelta = nextDeal.amount - prevDeal.amount;
-        if (amountDelta !== 0) {
+        const prevAmount = prevDeal.amount;
+        const nextAmount = nextDeal.amount;
+        const prevCurrency = prevDeal.currency || defaultCurrency;
+        const nextCurrency = nextDeal.currency || defaultCurrency;
+        const amountDelta = nextAmount - prevAmount;
+        const currencyChanged = prevCurrency !== nextCurrency;
+        if (amountDelta !== 0 || currencyChanged) {
           setStageStats((curr) => {
             const stat = curr[prevDeal.stageId];
             if (!stat) return curr;
+            let nextByCurrency = applyCurrencyAmountDelta(
+              stat.amountsByCurrency,
+              prevCurrency,
+              -prevAmount,
+            );
+            nextByCurrency = applyCurrencyAmountDelta(nextByCurrency, nextCurrency, nextAmount);
             return {
               ...curr,
               [prevDeal.stageId]: {
                 ...stat,
                 totalAmount: Math.max(0, Math.round((stat.totalAmount + amountDelta) * 100) / 100),
+                amountsByCurrency: nextByCurrency,
               },
             };
           });
           const stageType = activePipeline?.stages.find((s) => s.id === prevDeal.stageId)?.stageType;
           if (stageType === "active") {
-            setKpi((curr) => ({
-              ...curr,
-              totalActiveAmount: Math.max(0, Math.round((curr.totalActiveAmount + amountDelta) * 100) / 100),
-            }));
+            setKpi((curr) => {
+              let nextMap = applyCurrencyAmountDelta(
+                curr.activeAmountsByCurrency,
+                prevCurrency,
+                -prevAmount,
+              );
+              nextMap = applyCurrencyAmountDelta(nextMap, nextCurrency, nextAmount);
+              return {
+                ...curr,
+                totalActiveAmount: Math.max(0, Math.round((curr.totalActiveAmount + amountDelta) * 100) / 100),
+                activeAmountsByCurrency: nextMap,
+              };
+            });
           } else if (stageType === "won") {
-            setKpi((curr) => ({
-              ...curr,
-              wonAmount: Math.max(0, Math.round((curr.wonAmount + amountDelta) * 100) / 100),
-            }));
+            setKpi((curr) => {
+              let nextMap = applyCurrencyAmountDelta(
+                curr.wonAmountsByCurrency,
+                prevCurrency,
+                -prevAmount,
+              );
+              nextMap = applyCurrencyAmountDelta(nextMap, nextCurrency, nextAmount);
+              return {
+                ...curr,
+                wonAmount: Math.max(0, Math.round((curr.wonAmount + amountDelta) * 100) / 100),
+                wonAmountsByCurrency: nextMap,
+              };
+            });
           }
         }
       }
     },
-    [activePipeline, activeStageIdSet, deals, isProjectsMode, nowMs, openDealOverride],
+    [activePipeline, activeStageIdSet, deals, defaultCurrency, isProjectsMode, nowMs, openDealOverride],
   );
 
   const saveDeal = useCallback(
@@ -631,28 +665,52 @@ export function DealsView({
             ),
           );
         }
+        const prevCurrency = prevDeal.currency || defaultCurrency;
+        const nextCurrency = nextDeal.currency || defaultCurrency;
         const amountDelta = nextDeal.amount - prevDeal.amount;
-        if (amountDelta !== 0) {
+        const currencyChanged = prevCurrency !== nextCurrency;
+        if (amountDelta !== 0 || currencyChanged) {
           const stat = previousStats[prevDeal.stageId];
           if (stat) {
+            let nextByCurrency = applyCurrencyAmountDelta(
+              stat.amountsByCurrency,
+              prevCurrency,
+              -prevDeal.amount,
+            );
+            nextByCurrency = applyCurrencyAmountDelta(nextByCurrency, nextCurrency, nextDeal.amount);
             setStageStats({
               ...previousStats,
               [prevDeal.stageId]: {
                 ...stat,
                 totalAmount: Math.max(0, Math.round((stat.totalAmount + amountDelta) * 100) / 100),
+                amountsByCurrency: nextByCurrency,
               },
             });
           }
           const stageType = activePipeline?.stages.find((s) => s.id === prevDeal.stageId)?.stageType;
           if (stageType === "active") {
+            let nextMap = applyCurrencyAmountDelta(
+              previousKpi.activeAmountsByCurrency,
+              prevCurrency,
+              -prevDeal.amount,
+            );
+            nextMap = applyCurrencyAmountDelta(nextMap, nextCurrency, nextDeal.amount);
             setKpi({
               ...previousKpi,
               totalActiveAmount: Math.max(0, Math.round((previousKpi.totalActiveAmount + amountDelta) * 100) / 100),
+              activeAmountsByCurrency: nextMap,
             });
           } else if (stageType === "won") {
+            let nextMap = applyCurrencyAmountDelta(
+              previousKpi.wonAmountsByCurrency,
+              prevCurrency,
+              -prevDeal.amount,
+            );
+            nextMap = applyCurrencyAmountDelta(nextMap, nextCurrency, nextDeal.amount);
             setKpi({
               ...previousKpi,
               wonAmount: Math.max(0, Math.round((previousKpi.wonAmount + amountDelta) * 100) / 100),
+              wonAmountsByCurrency: nextMap,
             });
           }
         }
@@ -685,12 +743,18 @@ export function DealsView({
               );
             }
             const stat = previousStats[prevDeal.stageId];
+            const prevCurrency = prevDeal.currency || defaultCurrency;
             if (stat) {
               setStageStats({
                 ...previousStats,
                 [prevDeal.stageId]: {
                   count: Math.max(0, stat.count - 1),
                   totalAmount: Math.max(0, Math.round((stat.totalAmount - prevDeal.amount) * 100) / 100),
+                  amountsByCurrency: applyCurrencyAmountDelta(
+                    stat.amountsByCurrency,
+                    prevCurrency,
+                    -prevDeal.amount,
+                  ),
                 },
               });
             }
@@ -699,6 +763,11 @@ export function DealsView({
             if (stageType === "won") {
               nextKpi.wonCount = Math.max(0, nextKpi.wonCount - 1);
               nextKpi.wonAmount = Math.max(0, Math.round((nextKpi.wonAmount - prevDeal.amount) * 100) / 100);
+              nextKpi.wonAmountsByCurrency = applyCurrencyAmountDelta(
+                nextKpi.wonAmountsByCurrency,
+                prevCurrency,
+                -prevDeal.amount,
+              );
             } else if (stageType === "lost") {
               nextKpi.lostCount = Math.max(0, nextKpi.lostCount - 1);
             } else {
@@ -706,6 +775,11 @@ export function DealsView({
               nextKpi.totalActiveAmount = Math.max(
                 0,
                 Math.round((nextKpi.totalActiveAmount - prevDeal.amount) * 100) / 100,
+              );
+              nextKpi.activeAmountsByCurrency = applyCurrencyAmountDelta(
+                nextKpi.activeAmountsByCurrency,
+                prevCurrency,
+                -prevDeal.amount,
               );
             }
             setKpi(nextKpi);
@@ -739,6 +813,7 @@ export function DealsView({
       activePipelineId,
       activeStageIdSet,
       deals,
+      defaultCurrency,
       isProjectsMode,
       kpi,
       nowMs,
@@ -812,37 +887,69 @@ export function DealsView({
 
       setStageStats((curr) => {
         const next = { ...curr };
-        const fromStat = next[deal.stageId] ?? { count: 0, totalAmount: 0 };
-        const toStat = next[targetStage.id] ?? { count: 0, totalAmount: 0 };
+        const dealCurrency = deal.currency || defaultCurrency;
+        const fromStat = next[deal.stageId] ?? { count: 0, totalAmount: 0, amountsByCurrency: {} };
+        const toStat = next[targetStage.id] ?? { count: 0, totalAmount: 0, amountsByCurrency: {} };
         next[deal.stageId] = {
           count: Math.max(0, fromStat.count - 1),
           totalAmount: Math.max(0, Math.round((fromStat.totalAmount - deal.amount) * 100) / 100),
+          amountsByCurrency: applyCurrencyAmountDelta(
+            fromStat.amountsByCurrency,
+            dealCurrency,
+            -deal.amount,
+          ),
         };
         next[targetStage.id] = {
           count: toStat.count + 1,
           totalAmount: Math.round((toStat.totalAmount + nextAmount) * 100) / 100,
+          amountsByCurrency: applyCurrencyAmountDelta(
+            toStat.amountsByCurrency,
+            dealCurrency,
+            nextAmount,
+          ),
         };
         return next;
       });
 
       if (sourceStage && sourceStage.stageType !== targetStage.stageType) {
+        const dealCurrency = deal.currency || defaultCurrency;
         setKpi((curr) => {
           const next = { ...curr };
           if (sourceStage.stageType === "active") {
             next.totalActiveCount = Math.max(0, next.totalActiveCount - 1);
             next.totalActiveAmount = Math.max(0, next.totalActiveAmount - deal.amount);
+            next.activeAmountsByCurrency = applyCurrencyAmountDelta(
+              next.activeAmountsByCurrency,
+              dealCurrency,
+              -deal.amount,
+            );
           } else if (sourceStage.stageType === "won") {
             next.wonCount = Math.max(0, next.wonCount - 1);
             next.wonAmount = Math.max(0, next.wonAmount - deal.amount);
+            next.wonAmountsByCurrency = applyCurrencyAmountDelta(
+              next.wonAmountsByCurrency,
+              dealCurrency,
+              -deal.amount,
+            );
           } else if (sourceStage.stageType === "lost") {
             next.lostCount = Math.max(0, next.lostCount - 1);
           }
           if (targetStage.stageType === "active") {
             next.totalActiveCount += 1;
             next.totalActiveAmount += nextAmount;
+            next.activeAmountsByCurrency = applyCurrencyAmountDelta(
+              next.activeAmountsByCurrency,
+              dealCurrency,
+              nextAmount,
+            );
           } else if (targetStage.stageType === "won") {
             next.wonCount += 1;
             next.wonAmount += nextAmount;
+            next.wonAmountsByCurrency = applyCurrencyAmountDelta(
+              next.wonAmountsByCurrency,
+              dealCurrency,
+              nextAmount,
+            );
           } else if (targetStage.stageType === "lost") {
             next.lostCount += 1;
           }
@@ -918,6 +1025,7 @@ export function DealsView({
       activePipeline,
       activeStageIdSet,
       deals,
+      defaultCurrency,
       isProjectsMode,
       kpi,
       nowMs,
@@ -1031,17 +1139,28 @@ export function DealsView({
               0,
               Math.round((stat.totalAmount - target.amount) * 100) / 100,
             ),
+            amountsByCurrency: applyCurrencyAmountDelta(
+              stat.amountsByCurrency,
+              target.currency || defaultCurrency,
+              -target.amount,
+            ),
           },
         };
       });
 
       setKpi((curr) => {
         const next = { ...curr };
+        const targetCurrency = target.currency || defaultCurrency;
         if (targetStage?.stageType === "won") {
           next.wonCount = Math.max(0, next.wonCount - 1);
           next.wonAmount = Math.max(
             0,
             Math.round((next.wonAmount - target.amount) * 100) / 100,
+          );
+          next.wonAmountsByCurrency = applyCurrencyAmountDelta(
+            next.wonAmountsByCurrency,
+            targetCurrency,
+            -target.amount,
           );
         } else if (targetStage?.stageType === "lost") {
           next.lostCount = Math.max(0, next.lostCount - 1);
@@ -1050,6 +1169,11 @@ export function DealsView({
           next.totalActiveAmount = Math.max(
             0,
             Math.round((next.totalActiveAmount - target.amount) * 100) / 100,
+          );
+          next.activeAmountsByCurrency = applyCurrencyAmountDelta(
+            next.activeAmountsByCurrency,
+            targetCurrency,
+            -target.amount,
           );
           if (firstActiveStageId && target.stageId === firstActiveStageId) {
             next.newCount = Math.max(0, next.newCount - 1);
@@ -1267,7 +1391,7 @@ export function DealsView({
     ? deals.find((d) => d.id === openDealId) ??
       (openDealOverride?.id === openDealId ? openDealOverride : null)
     : null;
-  const dominantCurrency = deals[0]?.currency ?? "USD";
+  const dominantCurrency = deals[0]?.currency ?? defaultCurrency;
   const totalAllDeals = statusCounts.open + statusCounts.won + statusCounts.lost;
 
   return (
@@ -1287,16 +1411,28 @@ export function DealsView({
           />
           <KpiCell
             label={t("crm.projects.kpiContractAmount")}
-            value={formatMoney(projectsKpi.contractAmount, dominantCurrency)}
+            value={formatMultiCurrencyAmounts(
+              projectsKpi.contractByCurrency,
+              projectsKpi.contractAmount,
+              dominantCurrency,
+            )}
           />
           <KpiCell
             label={t("crm.projects.kpiPaid")}
-            value={formatMoney(projectsKpi.paidAmount, dominantCurrency)}
+            value={formatMultiCurrencyAmounts(
+              projectsKpi.paidByCurrency,
+              projectsKpi.paidAmount,
+              dominantCurrency,
+            )}
             accent={projectsKpi.paidAmount > 0}
           />
           <KpiCell
             label={t("crm.projects.kpiRemaining")}
-            value={formatMoney(projectsKpi.remainingAmount, dominantCurrency)}
+            value={formatMultiCurrencyAmounts(
+              projectsKpi.remainingByCurrency,
+              projectsKpi.remainingAmount,
+              dominantCurrency,
+            )}
             onClick={() => {
               setStatusFilter("open");
               setProjectFilter("has_balance");
@@ -1324,7 +1460,11 @@ export function DealsView({
           <KpiCell
             label={t("crm.kpi.totalInPipeline")}
             value={String(kpi.totalActiveCount)}
-            sub={formatMoney(kpi.totalActiveAmount, dominantCurrency)}
+            sub={formatMultiCurrencyAmounts(
+              kpi.activeAmountsByCurrency,
+              kpi.totalActiveAmount,
+              dominantCurrency,
+            )}
             onClick={() => {
               setStatusFilter("open");
               setTaskStatus("all");
@@ -1337,7 +1477,11 @@ export function DealsView({
           <KpiCell
             label={t("crm.kpi.won")}
             value={String(kpi.wonCount)}
-            sub={formatMoney(kpi.wonAmount, dominantCurrency)}
+            sub={formatMultiCurrencyAmounts(
+              kpi.wonAmountsByCurrency,
+              kpi.wonAmount,
+              dominantCurrency,
+            )}
             accent={kpi.wonCount > 0}
             active={statusFilter === "won"}
             onClick={() => {
@@ -2023,6 +2167,7 @@ export function DealsView({
           pipeline={activePipeline}
           deals={displayDeals}
           stageStats={stageStats}
+          defaultCurrency={defaultCurrency}
           nowMs={nowMs}
           onOpenDeal={(dealId) => {
             setOpenDealOverride(null);

@@ -48,11 +48,21 @@ export async function PATCH(request: Request) {
     const roundRobinMembers = Array.isArray(body?.roundRobinMembers)
       ? (body.roundRobinMembers as CrmRoundRobinMember[])
       : undefined;
+    const defaultCurrency =
+      typeof body?.defaultCurrency === "string" ? body.defaultCurrency : undefined;
+
+    if (defaultCurrency !== undefined && !ctx.canManageSettings) {
+      return Response.json(
+        { error: "Изменять валюту CRM по умолчанию может только владелец аккаунта." },
+        { status: 403 },
+      );
+    }
 
     const admin = createSupabaseAdminClient();
     const settings = await updateTeamSettingsCore(admin, ctx.userId, {
       roundRobinEnabled,
       roundRobinMembers,
+      defaultCurrency,
     });
 
     return Response.json({ settings });

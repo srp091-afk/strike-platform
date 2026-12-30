@@ -38,7 +38,11 @@ import {
 } from "react";
 
 import { formatMoney, formatWhen, sourceAppearance, trafficLightInfo } from "@/components/crm/crm-api";
-import { computeProjectDeadlineState, todayIsoDate } from "@/lib/crm/projects";
+import {
+  computeProjectDeadlineState,
+  formatMultiCurrencyAmounts,
+  todayIsoDate,
+} from "@/lib/crm/projects";
 import type { CrmDeal, CrmPipeline, CrmStage, CrmStageStats } from "@/lib/crm/types";
 import { getIntlLocale, localizeDefaultCrmLabel } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/locale-provider";
@@ -49,6 +53,7 @@ type DealsKanbanProps = {
   pipeline: CrmPipeline;
   deals: CrmDeal[];
   stageStats: Record<string, CrmStageStats>;
+  defaultCurrency?: string;
   nowMs: number | null;
   onOpenDeal: (dealId: string) => void;
   onMoveDeal: (deal: CrmDeal, targetStage: CrmStage) => void;
@@ -69,6 +74,7 @@ export function DealsKanban({
   pipeline,
   deals,
   stageStats,
+  defaultCurrency = "USD",
   nowMs,
   onOpenDeal,
   onMoveDeal,
@@ -197,7 +203,7 @@ export function DealsKanban({
         {activeStages.map((stage) => {
           const cards = deals.filter((deal) => deal.stageId === stage.id);
           const stat = stageStats[stage.id] ?? { count: cards.length, totalAmount: 0 };
-          const dominantCurrency = cards[0]?.currency ?? "USD";
+          const dominantCurrency = cards[0]?.currency ?? defaultCurrency;
           const limit = visibleLimits[stage.id] ?? COLUMN_PAGE_SIZE;
           const visibleCards = cards.slice(0, limit);
           const remaining = cards.length - visibleCards.length;
@@ -208,6 +214,7 @@ export function DealsKanban({
               stage={stage}
               count={stat.count}
               totalAmount={stat.totalAmount}
+              amountsByCurrency={stat.amountsByCurrency}
               currency={dominantCurrency}
               onQuickCreate={() => onQuickCreateInStage(stage.id)}
               quickCreateTitle={isProjectBoard ? t("crm.projects.newProject") : t("crm.deals.addDealToStage")}
@@ -290,6 +297,7 @@ function KanbanColumn({
   stage,
   count,
   totalAmount,
+  amountsByCurrency,
   currency,
   onQuickCreate,
   quickCreateTitle,
@@ -298,6 +306,7 @@ function KanbanColumn({
   stage: CrmStage;
   count: number;
   totalAmount: number;
+  amountsByCurrency?: Record<string, number>;
   currency: string;
   onQuickCreate: () => void;
   quickCreateTitle: string;
@@ -328,7 +337,7 @@ function KanbanColumn({
             </span>
           </div>
           <p className="mt-0.5 font-sans text-xs font-medium tabular-nums text-neutral-400">
-            <span>{formatMoney(totalAmount, currency)}</span>
+            <span>{formatMultiCurrencyAmounts(amountsByCurrency, totalAmount, currency)}</span>
           </p>
         </div>
         <button
@@ -480,7 +489,7 @@ function DealCardBody({
             ) : null}
           </div>
 
-          {deal.amount > 0 || (payment && payment.paidTotal > 0) ? (
+          {deal.amount > 0 ? (
             <div className="space-y-1">
               <div className="flex items-center justify-between gap-2 text-[10.5px] text-neutral-500">
                 <span className="tabular-nums font-medium text-neutral-700">
@@ -501,6 +510,12 @@ function DealCardBody({
                 />
               </div>
             </div>
+          ) : payment && payment.paidTotal > 0 ? (
+            <p className="text-[11px] font-medium tabular-nums text-emerald-700">
+              {t("crm.projects.cardPaidAmountShort", {
+                amount: formatMoney(payment.paidTotal, deal.currency),
+              })}
+            </p>
           ) : null}
 
           <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">

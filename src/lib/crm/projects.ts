@@ -1,15 +1,66 @@
-import type {
-  CrmChecklistProgress,
-  CrmDeal,
-  CrmHandoffMode,
-  CrmPaymentStatus,
-  CrmPaymentSummary,
-  CrmPipeline,
-  CrmPipelineKind,
-  CrmProjectDeadlineState,
-  CrmProjectsKpi,
-  CrmStageType,
+import { formatMoney, normalizeCurrency } from "@/lib/crm/normalize";
+import {
+  CRM_CURRENCIES,
+  type CrmChecklistProgress,
+  type CrmDeal,
+  type CrmHandoffMode,
+  type CrmPaymentStatus,
+  type CrmPaymentSummary,
+  type CrmPipeline,
+  type CrmPipelineKind,
+  type CrmProjectDeadlineState,
+  type CrmProjectsKpi,
+  type CrmStageType,
 } from "@/lib/crm/types";
+
+export type CurrencyAmountMap = Record<string, number>;
+
+export function normalizePaymentNote(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().slice(0, 500);
+  return trimmed || null;
+}
+
+export function applyCurrencyAmountDelta(
+  map: CurrencyAmountMap | undefined,
+  currency: string | null | undefined,
+  delta: number,
+): CurrencyAmountMap {
+  const next: CurrencyAmountMap = { ...(map ?? {}) };
+  if (!Number.isFinite(delta) || delta === 0) return next;
+  const code = normalizeCurrency(currency, "USD");
+  const updated = Math.round(((next[code] ?? 0) + delta) * 100) / 100;
+  if (updated <= 0) {
+    delete next[code];
+  } else {
+    next[code] = updated;
+  }
+  return next;
+}
+
+export function formatMultiCurrencyAmounts(
+  amountsByCurrency: CurrencyAmountMap | null | undefined,
+  fallbackAmount = 0,
+  fallbackCurrency = "USD",
+): string {
+  const order = new Map<string, number>(
+    (CRM_CURRENCIES as readonly string[]).map((c, idx) => [c, idx]),
+  );
+  const entries = Object.entries(amountsByCurrency ?? {}).filter(
+    ([, val]) => Number.isFinite(val) && val > 0,
+  );
+  if (entries.length === 0) {
+    return formatMoney(fallbackAmount, fallbackCurrency);
+  }
+  entries.sort(([codeA, valA], [codeB, valB]) => {
+    if (valB !== valA) return valB - valA;
+    const rankA = order.get(codeA) ?? 999;
+    const rankB = order.get(codeB) ?? 999;
+    if (rankA !== rankB) return rankA - rankB;
+    return codeA.localeCompare(codeB);
+  });
+  return entries.map(([code, val]) => formatMoney(val, code)).join(" · ");
+}
 
 export type ProjectPipelinePresetId = "construction" | "services" | "production";
 
@@ -178,19 +229,20 @@ export function computePaymentSummary(
     }
   }
 
+  const hasContractAmount = contractAmount > 0;
   const roundedPlanned = round2(plannedTotal);
   const roundedPaid = round2(paidTotal);
-  const remainingAmount = round2(Math.max(0, contractAmount - roundedPaid));
-  const unallocatedAmount = round2(Math.max(0, contractAmount - roundedPlanned));
-  const paidPct =
-    contractAmount > 0
-      ? Math.min(100, Math.max(0, Math.round((roundedPaid / contractAmount) * 100)))
-      : roundedPaid > 0
-        ? 100
-        : 0;
+  const remainingAmount = hasContractAmount ? round2(Math.max(0, contractAmount - roundedPaid)) : 0;
+  const unallocatedAmount = hasContractAmount
+    ? round2(Math.max(0, contractAmount - roundedPlanned))
+    : 0;
+  const paidPct = hasContractAmount
+    ? Math.min(100, Math.max(0, Math.round((roundedPaid / contractAmount) * 100)))
+    : null;
 
   return {
     contractAmount,
+    hasContractAmount,
     plannedTotal: roundedPlanned,
     paidTotal: roundedPaid,
     remainingAmount,
@@ -566,11 +618,16 @@ function roundMoney2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+type ProjectDealContribution = CrmProjectsKpi & {
+  currency: string;
+};
+
 function projectDealKpiContribution(
   deal: CrmDeal | null,
   activeStageIds: ReadonlySet<string>,
   todayIso: string,
-): CrmProjectsKpi {
+): ProjectDealContribution {
+  const currency = normalizeCurrency(deal?.currency, "USD");
   if (!deal || !activeStageIds.has(deal.stageId)) {
     return {
       activeCount: 0,
@@ -578,6 +635,7 @@ function projectDealKpiContribution(
       paidAmount: 0,
       remainingAmount: 0,
       overdueCount: 0,
+      currency,
     };
   }
   const amount = Number.isFinite(deal.amount) && deal.amount > 0 ? deal.amount : 0;
@@ -586,7 +644,9 @@ function projectDealKpiContribution(
   const remaining =
     deal.paymentSummary && deal.paymentSummary.contractAmount === amount
       ? Math.max(0, deal.paymentSummary.remainingAmount)
-      : Math.max(0, amount - safePaid);
+      : amount > 0
+        ? Math.max(0, amount - safePaid)
+        : 0;
   const deadline = computeProjectDeadlineState(
     deal.projectDueDate ?? null,
     Boolean(deal.closedAt),
@@ -598,6 +658,7 @@ function projectDealKpiContribution(
     paidAmount: roundMoney2(safePaid),
     remainingAmount: roundMoney2(remaining),
     overdueCount: deadline.state === "overdue" ? 1 : 0,
+    currency,
   };
 }
 
@@ -611,6 +672,9 @@ export function computeProjectsBoardSummary(
   let paidAmount = 0;
   let remainingAmount = 0;
   let overdueCount = 0;
+  let contractByCurrency: CurrencyAmountMap = {};
+  let paidByCurrency: CurrencyAmountMap = {};
+  let remainingByCurrency: CurrencyAmountMap = {};
 
   for (const deal of deals) {
     const c = projectDealKpiContribution(deal, activeStageIds, todayIso);
@@ -619,6 +683,13 @@ export function computeProjectsBoardSummary(
     paidAmount += c.paidAmount;
     remainingAmount += c.remainingAmount;
     overdueCount += c.overdueCount;
+    contractByCurrency = applyCurrencyAmountDelta(contractByCurrency, c.currency, c.contractAmount);
+    paidByCurrency = applyCurrencyAmountDelta(paidByCurrency, c.currency, c.paidAmount);
+    remainingByCurrency = applyCurrencyAmountDelta(
+      remainingByCurrency,
+      c.currency,
+      c.remainingAmount,
+    );
   }
 
   return {
@@ -627,6 +698,9 @@ export function computeProjectsBoardSummary(
     paidAmount: roundMoney2(paidAmount),
     remainingAmount: roundMoney2(remainingAmount),
     overdueCount,
+    contractByCurrency,
+    paidByCurrency,
+    remainingByCurrency,
   };
 }
 
@@ -640,11 +714,39 @@ export function applyProjectDealDeltaToKpi(
   const prev = projectDealKpiContribution(prevDeal, activeStageIds, todayIso);
   const next = projectDealKpiContribution(nextDeal, activeStageIds, todayIso);
 
+  let contractByCurrency = applyCurrencyAmountDelta(
+    kpi.contractByCurrency,
+    prev.currency,
+    -prev.contractAmount,
+  );
+  contractByCurrency = applyCurrencyAmountDelta(
+    contractByCurrency,
+    next.currency,
+    next.contractAmount,
+  );
+
+  let paidByCurrency = applyCurrencyAmountDelta(kpi.paidByCurrency, prev.currency, -prev.paidAmount);
+  paidByCurrency = applyCurrencyAmountDelta(paidByCurrency, next.currency, next.paidAmount);
+
+  let remainingByCurrency = applyCurrencyAmountDelta(
+    kpi.remainingByCurrency,
+    prev.currency,
+    -prev.remainingAmount,
+  );
+  remainingByCurrency = applyCurrencyAmountDelta(
+    remainingByCurrency,
+    next.currency,
+    next.remainingAmount,
+  );
+
   return {
     activeCount: Math.max(0, kpi.activeCount + (next.activeCount - prev.activeCount)),
     contractAmount: Math.max(0, roundMoney2(kpi.contractAmount + (next.contractAmount - prev.contractAmount))),
     paidAmount: Math.max(0, roundMoney2(kpi.paidAmount + (next.paidAmount - prev.paidAmount))),
     remainingAmount: Math.max(0, roundMoney2(kpi.remainingAmount + (next.remainingAmount - prev.remainingAmount))),
     overdueCount: Math.max(0, kpi.overdueCount + (next.overdueCount - prev.overdueCount)),
+    contractByCurrency,
+    paidByCurrency,
+    remainingByCurrency,
   };
 }

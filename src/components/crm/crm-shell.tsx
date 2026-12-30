@@ -69,6 +69,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     roundRobinEnabled: false,
     roundRobinMembers: [],
     roundRobinCursor: 0,
+    defaultCurrency: "USD",
     updatedAt: "",
   });
   const [canManageSettings, setCanManageSettings] = useState(true);
@@ -563,6 +564,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             pipelines={salesPipelines.length > 0 ? salesPipelines : pipelines}
             allPipelines={pipelines}
             activePipelineId={effectiveSalesPipelineId || pipelines[0]!.id}
+            defaultCurrency={teamSettings.defaultCurrency || "USD"}
             teamMembers={teamMembers}
             agents={workspaceAgents}
             dealFieldDefinitions={dealFieldDefinitions}
@@ -598,6 +600,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
               pipelines={projectPipelines}
               allPipelines={pipelines}
               activePipelineId={effectiveProjectPipelineId}
+              defaultCurrency={teamSettings.defaultCurrency || "USD"}
               teamMembers={teamMembers}
               agents={workspaceAgents}
               dealFieldDefinitions={dealFieldDefinitions}
@@ -811,6 +814,7 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
           pipelines={tab === "projects" && projectPipelines.length > 0 ? projectPipelines : salesPipelines.length > 0 ? salesPipelines : pipelines}
           initialPipelineId={activePipelineIdForTab}
           initialStageId={newDealStageId}
+          defaultCurrency={teamSettings.defaultCurrency || "USD"}
           mode={tab === "projects" ? "projects" : "sales"}
           onClose={() => setNewDealStageId(undefined)}
           onCreated={() => {

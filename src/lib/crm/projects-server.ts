@@ -12,8 +12,9 @@ import {
   listPipelinesWithStagesCore,
   updatePipelineCore,
 } from "@/lib/crm/core";
-import { isCrmUuid, normalizeAmount } from "@/lib/crm/normalize";
+import { isCrmUuid, normalizeAmount, normalizeCurrency } from "@/lib/crm/normalize";
 import {
+  applyCurrencyAmountDelta,
   buildHandoffProjectData,
   computeChecklistProgress,
   computePaymentSummary,
@@ -22,6 +23,7 @@ import {
   getProjectPipelinePreset,
   normalizeDefaultChecklist,
   normalizeIsoDateOnly,
+  normalizePaymentNote,
   todayIsoDate,
 } from "@/lib/crm/projects";
 import { recordDealActivityCore } from "@/lib/crm/timeline";
@@ -250,6 +252,7 @@ export async function computeProjectsKpiCore(
   activeRows: ReadonlyArray<{
     id: string;
     amount: number | string | null;
+    currency?: string | null;
     project_due_date?: string | null;
   }>,
   todayIso: string = todayIsoDate(),
@@ -263,6 +266,9 @@ export async function computeProjectsKpiCore(
         paidAmount: 0,
         remainingAmount: 0,
         overdueCount: 0,
+        contractByCurrency: {},
+        paidByCurrency: {},
+        remainingByCurrency: {},
       },
       paidByDealId,
     };
@@ -290,13 +296,21 @@ export async function computeProjectsKpiCore(
   let paidAmount = 0;
   let remainingAmount = 0;
   let overdueCount = 0;
+  let contractByCurrency: Record<string, number> = {};
+  let paidByCurrency: Record<string, number> = {};
+  let remainingByCurrency: Record<string, number> = {};
 
   for (const row of activeRows) {
+    const currency = normalizeCurrency(row.currency, "USD");
     const amt = Math.max(0, normalizeAmount(row.amount));
     const paid = Math.max(0, paidByDealId.get(row.id) ?? 0);
+    const rem = amt > 0 ? Math.max(0, amt - paid) : 0;
     contractAmount += amt;
     paidAmount += paid;
-    remainingAmount += Math.max(0, amt - paid);
+    remainingAmount += rem;
+    contractByCurrency = applyCurrencyAmountDelta(contractByCurrency, currency, amt);
+    paidByCurrency = applyCurrencyAmountDelta(paidByCurrency, currency, paid);
+    remainingByCurrency = applyCurrencyAmountDelta(remainingByCurrency, currency, rem);
     const dl = computeProjectDeadlineState(row.project_due_date ?? null, false, todayIso);
     if (dl.state === "overdue") overdueCount += 1;
   }
@@ -308,6 +322,9 @@ export async function computeProjectsKpiCore(
       paidAmount: Math.round(paidAmount * 100) / 100,
       remainingAmount: Math.round(remainingAmount * 100) / 100,
       overdueCount,
+      contractByCurrency,
+      paidByCurrency,
+      remainingByCurrency,
     },
     paidByDealId,
   };
@@ -562,7 +579,7 @@ export async function createDealPaymentCore(
   const paidAt =
     status === "paid"
       ? normalizeIsoDateOnly(input.paidAt) ?? todayIsoDate()
-      : normalizeIsoDateOnly(input.paidAt);
+      : null;
 
   const posRes = await supabase
     .from("crm_deal_payments")
@@ -586,7 +603,7 @@ export async function createDealPaymentCore(
       status,
       due_date: dueDate,
       paid_at: paidAt,
-      note: strOrNull(input.note)?.slice(0, 500) ?? null,
+      note: normalizePaymentNote(input.note),
       position: nextPosition,
     })
     .select("id, user_id, deal_id, title, amount, status, due_date, paid_at, note, position, created_at")
@@ -641,7 +658,7 @@ export async function updateDealPaymentCore(
     updateRow.due_date = patch.dueDate === null || patch.dueDate === "" ? null : normalizeIsoDateOnly(patch.dueDate);
   }
   if (patch.note !== undefined) {
-    updateRow.note = patch.note === null ? null : strOrNull(patch.note)?.slice(0, 500) ?? null;
+    updateRow.note = normalizePaymentNote(patch.note);
   }
   if (patch.status !== undefined) {
     const nextStatus: CrmPaymentStatus = patch.status === "paid" ? "paid" : "planned";
