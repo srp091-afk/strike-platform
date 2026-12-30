@@ -327,17 +327,17 @@ export const PROJECT_PIPELINE_PRESETS: ReadonlyArray<ProjectPipelinePresetDefini
         name: { ru: "Приёмка / Сдача", en: "Inspection & Handover", sk: "Prebierka a odovzdanie" },
       },
       {
-        color: "#0f766e",
+        color: "#0D9488",
         stageType: "active",
         name: { ru: "Финальный расчёт", en: "Final Settlement", sk: "Konečné vyúčtovanie" },
       },
       {
-        color: "#059669",
+        color: "#16A34A",
         stageType: "won",
         name: { ru: "Завершён", en: "Completed", sk: "Dokončené" },
       },
       {
-        color: "#737373",
+        color: "#E11D48",
         stageType: "lost",
         name: { ru: "Отменён", en: "Cancelled", sk: "Zrušené" },
       },
@@ -408,17 +408,17 @@ export const PROJECT_PIPELINE_PRESETS: ReadonlyArray<ProjectPipelinePresetDefini
         name: { ru: "Правки и финализация", en: "Revisions & Finalizing", sk: "Úpravy a finalizácia" },
       },
       {
-        color: "#0f766e",
+        color: "#0D9488",
         stageType: "active",
         name: { ru: "Сдача и закрытие", en: "Delivery & Closure", sk: "Odovzdanie a uzavretie" },
       },
       {
-        color: "#059669",
+        color: "#16A34A",
         stageType: "won",
         name: { ru: "Завершён", en: "Completed", sk: "Dokončené" },
       },
       {
-        color: "#737373",
+        color: "#E11D48",
         stageType: "lost",
         name: { ru: "Отменён", en: "Cancelled", sk: "Zrušené" },
       },
@@ -489,17 +489,17 @@ export const PROJECT_PIPELINE_PRESETS: ReadonlyArray<ProjectPipelinePresetDefini
         name: { ru: "Контроль качества", en: "Quality Control", sk: "Kontrola kvality" },
       },
       {
-        color: "#0f766e",
+        color: "#0D9488",
         stageType: "active",
         name: { ru: "Доставка и расчёт", en: "Delivery & Settlement", sk: "Dodanie a vyúčtovanie" },
       },
       {
-        color: "#059669",
+        color: "#16A34A",
         stageType: "won",
         name: { ru: "Завершён", en: "Completed", sk: "Dokončené" },
       },
       {
-        color: "#737373",
+        color: "#E11D48",
         stageType: "lost",
         name: { ru: "Отменён", en: "Cancelled", sk: "Zrušené" },
       },

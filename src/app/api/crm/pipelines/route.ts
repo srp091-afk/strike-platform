@@ -7,6 +7,7 @@ import {
 } from "@/lib/crm/core";
 import { requireCrmContext, requireCrmUser } from "@/lib/crm/guard";
 import { crmErrorResponse } from "@/lib/crm/http";
+import type { IncomingPipelineStageInput } from "@/lib/crm/pipeline-templates";
 import { createProjectPipelineFromPresetCore } from "@/lib/crm/projects-server";
 import type { CrmHandoffMode, CrmPipelineKind, CrmStageType } from "@/lib/crm/types";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -53,16 +54,25 @@ export async function POST(request: Request) {
 
     const name = typeof body?.name === "string" ? body.name : "";
     const kind: CrmPipelineKind = body?.kind === "projects" ? "projects" : "sales";
+    const templateKey =
+      typeof body?.templateKey === "string" && body.templateKey.trim()
+        ? body.templateKey.trim()
+        : undefined;
+    const locale = typeof body?.locale === "string" ? body.locale : undefined;
     const lostReasons = Array.isArray(body?.lostReasons)
       ? body.lostReasons.filter((v): v is string => typeof v === "string")
       : undefined;
-    const stages = Array.isArray(body?.stages)
+    const stages: IncomingPipelineStageInput[] | undefined = Array.isArray(body?.stages)
       ? body.stages
           .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
           .map((item) => ({
             name: typeof item.name === "string" ? item.name : "",
             color: typeof item.color === "string" ? item.color : undefined,
             stageType: typeof item.stageType === "string" ? (item.stageType as CrmStageType) : undefined,
+            stage_type: typeof item.stage_type === "string" ? item.stage_type : undefined,
+            is_won: item.is_won === true ? true : undefined,
+            is_lost: item.is_lost === true ? true : undefined,
+            position: typeof item.position === "number" ? item.position : undefined,
           }))
       : undefined;
     const defaultChecklist = Array.isArray(body?.defaultChecklist)
@@ -76,6 +86,8 @@ export async function POST(request: Request) {
     const pipeline = await createPipelineCore(admin, userId, {
       name,
       kind,
+      templateKey,
+      locale,
       lostReasons,
       stages,
       handoffEnabled: typeof body?.handoffEnabled === "boolean" ? body.handoffEnabled : undefined,

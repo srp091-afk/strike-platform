@@ -33,6 +33,12 @@ import {
   resolveSiteCrmTarget,
   type SiteCrmConfig,
 } from "@/lib/crm/site-routing";
+import { normalizeStageHexColor } from "@/lib/crm/color";
+import {
+  getPipelineTemplateByKey,
+  resolveIncomingPipelineStages,
+  type IncomingPipelineStageInput,
+} from "@/lib/crm/pipeline-templates";
 import {
   canTransferDealBetweenPipelines,
   filterPipelinesByKind,
@@ -1576,8 +1582,10 @@ export async function createPipelineCore(
   input: {
     name: string;
     kind?: CrmPipelineKind;
+    templateKey?: string | null;
+    locale?: string;
     lostReasons?: string[];
-    stages?: Array<{ name: string; color?: string; stageType?: CrmStageType }>;
+    stages?: IncomingPipelineStageInput[];
     handoffEnabled?: boolean;
     handoffMode?: CrmHandoffMode;
     handoffTargetPipelineId?: string | null;
@@ -1604,22 +1612,30 @@ export async function createPipelineCore(
   const hasSalesDefault = existing.some((p) => p.isDefault);
   const isDefault = kind === "sales" && !hasSalesDefault;
   const position = existing.reduce((max, item) => Math.max(max, item.position + 1), 0);
-  const lostReasons = normalizeLostReasons(input.lostReasons);
-  const defaultChecklist = normalizeDefaultChecklist(input.defaultChecklist);
+  const matchedTemplate = input.templateKey
+    ? getPipelineTemplateByKey(input.templateKey, input.locale)
+    : null;
+  const lostReasons = normalizeLostReasons(
+    input.lostReasons !== undefined
+      ? input.lostReasons
+      : matchedTemplate?.kind === kind
+        ? matchedTemplate.lostReasons
+        : undefined,
+  );
+  const defaultChecklist = normalizeDefaultChecklist(
+    input.defaultChecklist !== undefined
+      ? input.defaultChecklist
+      : kind === "projects" && matchedTemplate?.kind === "projects"
+        ? matchedTemplate.defaultChecklist
+        : undefined,
+  );
 
-  const stagesInput =
-    Array.isArray(input.stages) && input.stages.length > 0
-      ? input.stages
-      : DEFAULT_PIPELINE_STAGES;
-
-  const normalizedStages = stagesInput
-    .map((stage, idx) => ({
-      name: str(stage.name).slice(0, 80) || `Этап ${idx + 1}`,
-      color: str(stage.color).slice(0, 24) || "#111113",
-      stage_type: normalizeStageType(stage.stageType),
-      position: idx,
-    }))
-    .slice(0, 20);
+  const normalizedStages = resolveIncomingPipelineStages({
+    kind,
+    stages: input.stages,
+    templateKey: input.templateKey,
+    locale: input.locale,
+  });
 
   if (!normalizedStages.some((s) => s.stage_type === "active")) {
     throw new CrmValidationError("В воронке должен быть хотя бы один активный этап.");
@@ -1627,7 +1643,7 @@ export async function createPipelineCore(
   if (!normalizedStages.some((s) => s.stage_type === "won")) {
     normalizedStages.push({
       name: kind === "projects" ? "Завершён" : "Сделка (Успешно)",
-      color: "#059669",
+      color: "#16A34A",
       stage_type: "won",
       position: normalizedStages.length,
     });
@@ -1635,7 +1651,7 @@ export async function createPipelineCore(
   if (!normalizedStages.some((s) => s.stage_type === "lost")) {
     normalizedStages.push({
       name: kind === "projects" ? "Отменён" : "Отказ",
-      color: "#737373",
+      color: "#E11D48",
       stage_type: "lost",
       position: normalizedStages.length,
     });
@@ -1886,7 +1902,7 @@ export async function updatePipelineCore(
       .map((s, idx) => ({
         id: s.id && isCrmUuid(s.id) ? s.id : null,
         name: str(s.name).slice(0, 80) || `Этап ${idx + 1}`,
-        color: str(s.color).slice(0, 24) || "#111113",
+        color: normalizeStageHexColor(s.color) ?? "#2563EB",
         stageType: normalizeStageType(s.stageType),
         position: idx,
       }))

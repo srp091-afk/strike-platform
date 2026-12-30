@@ -1,7 +1,17 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Loader2, Plus, ShieldAlert, Trash2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  LayoutTemplate,
+  Loader2,
+  Plus,
+  ShieldAlert,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { CrmApiError, crmFetch } from "@/components/crm/crm-api";
 import { StageColorPicker } from "@/components/crm/stage-color-picker";
@@ -22,6 +32,13 @@ import type {
   CrmTeamSettings,
 } from "@/lib/crm/phase3-types";
 import type { TeamRole } from "@/lib/team-permissions";
+import {
+  applyTemplateStagesPreservingIds,
+  getDefaultPipelineTemplateKey,
+  getPipelineTemplateByKey,
+  listPipelineTemplatesByKind,
+  type PipelineTemplateKey,
+} from "@/lib/crm/pipeline-templates";
 import { filterPipelinesByKind } from "@/lib/crm/projects";
 import {
   CRM_STAGE_COLOR_PRESETS,
@@ -75,6 +92,18 @@ function toEditableStages(pipeline: CrmPipeline): EditableStage[] {
       color: stage.color,
       stageType: stage.stageType,
     }));
+}
+
+function templateStagesToEditable(
+  templateStages: ReadonlyArray<{ name: string; color: string; stageType: CrmStageType }>,
+): EditableStage[] {
+  const stamp = Date.now();
+  return templateStages.map((stage, idx) => ({
+    key: `new-tpl-${stamp}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    name: stage.name,
+    color: stage.color,
+    stageType: stage.stageType,
+  }));
 }
 
 export function CrmSettingsModal({
@@ -133,6 +162,18 @@ export function CrmSettingsModal({
   const [newPipelineKind, setNewPipelineKind] = useState<CrmPipelineKind>(
     current?.kind ?? "sales",
   );
+  const [newTemplateKey, setNewTemplateKey] = useState<PipelineTemplateKey>(() =>
+    getDefaultPipelineTemplateKey(current?.kind ?? "sales"),
+  );
+  const [newStages, setNewStages] = useState<EditableStage[]>(() => {
+    const tpl = getPipelineTemplateByKey(
+      getDefaultPipelineTemplateKey(current?.kind ?? "sales"),
+      locale,
+    );
+    return tpl ? templateStagesToEditable(tpl.stages) : [];
+  });
+  const [applyTemplateOpen, setApplyTemplateOpen] = useState(false);
+  const applyTemplateRef = useRef<HTMLDivElement | null>(null);
   const [handoffEnabled, setHandoffEnabled] = useState(current?.handoffEnabled ?? false);
   const [handoffMode, setHandoffMode] = useState<CrmHandoffMode>(
     current?.handoffMode ?? "ask_if_multiple",
@@ -189,14 +230,33 @@ export function CrmSettingsModal({
   }
 
   useEffect(() => {
+    if (!applyTemplateOpen) return;
+    function onDocMouseDown(event: MouseEvent) {
+      if (applyTemplateRef.current && !applyTemplateRef.current.contains(event.target as Node)) {
+        setApplyTemplateOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onDocMouseDown);
+    return () => document.removeEventListener("mousedown", onDocMouseDown);
+  }, [applyTemplateOpen]);
+
+  useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape") return;
+      if (applyTemplateOpen) {
+        event.stopPropagation();
+        setApplyTemplateOpen(false);
+        return;
+      }
+      onClose();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [onClose, applyTemplateOpen]);
 
   function selectPipeline(pipeline: CrmPipeline) {
+    setCreatingNew(false);
+    setApplyTemplateOpen(false);
     setSelectedId(pipeline.id);
     setName(pipeline.name);
     setStages(toEditableStages(pipeline));
@@ -210,6 +270,46 @@ export function CrmSettingsModal({
     setChecklistDraft("");
     setMoveDealsToStageId("");
     setNeedsMoveTarget(false);
+    setError("");
+  }
+
+  function openCreateMode(kind: CrmPipelineKind) {
+    const safeKind: CrmPipelineKind = projectsMigrationReady ? kind : "sales";
+    const defaultKey = getDefaultPipelineTemplateKey(safeKind);
+    const tpl = getPipelineTemplateByKey(defaultKey, locale);
+    setCreatingNew(true);
+    setApplyTemplateOpen(false);
+    setNewPipelineKind(safeKind);
+    setNewTemplateKey(defaultKey);
+    setNewPipelineName("");
+    setNewStages(tpl ? templateStagesToEditable(tpl.stages) : []);
+    setError("");
+  }
+
+  function switchCreateKind(nextKind: CrmPipelineKind) {
+    const prevTpl = getPipelineTemplateByKey(newTemplateKey, locale);
+    const nextKey = getDefaultPipelineTemplateKey(nextKind);
+    const nextTpl = getPipelineTemplateByKey(nextKey, locale);
+    setNewPipelineKind(nextKind);
+    setNewTemplateKey(nextKey);
+    if (nextTpl) {
+      setNewStages(templateStagesToEditable(nextTpl.stages));
+      if (!newPipelineName.trim() || (prevTpl && newPipelineName.trim() === prevTpl.name)) {
+        setNewPipelineName(nextTpl.name);
+      }
+    }
+    setError("");
+  }
+
+  function selectCreateTemplate(templateKey: PipelineTemplateKey) {
+    const prevTpl = getPipelineTemplateByKey(newTemplateKey, locale);
+    const nextTpl = getPipelineTemplateByKey(templateKey, locale);
+    if (!nextTpl) return;
+    setNewTemplateKey(templateKey);
+    setNewStages(templateStagesToEditable(nextTpl.stages));
+    if (!newPipelineName.trim() || (prevTpl && newPipelineName.trim() === prevTpl.name)) {
+      setNewPipelineName(nextTpl.name);
+    }
     setError("");
   }
 
@@ -249,11 +349,15 @@ export function CrmSettingsModal({
       const nextList = pipelines.map((p) => (p.id === res.pipeline.id ? res.pipeline : p));
       setNeedsMoveTarget(false);
       onPipelinesChanged(nextList, res.pipeline.id);
+      selectPipeline(res.pipeline);
+      toast.success(t("crm.settingsModal.pipelineSavedToast"));
     } catch (err) {
       if (err instanceof CrmApiError && err.code === "MOVE_TARGET_REQUIRED") {
         setNeedsMoveTarget(true);
       }
-      setError(err instanceof Error ? err.message : t("crm.settingsModal.errSavePipeline"));
+      const msg = err instanceof Error ? err.message : t("crm.settingsModal.errSavePipeline");
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSavingPipeline(false);
     }
@@ -265,13 +369,31 @@ export function CrmSettingsModal({
     setError("");
     setSavingPipeline(true);
     try {
+      const effectiveKind: CrmPipelineKind = projectsMigrationReady ? newPipelineKind : "sales";
+      const matchedTpl = getPipelineTemplateByKey(newTemplateKey, locale);
       const res = await crmFetch<{ pipeline: CrmPipeline; pipelines?: CrmPipeline[] }>(
         "/api/crm/pipelines",
         {
           method: "POST",
           body: JSON.stringify({
             name: clean,
-            kind: projectsMigrationReady ? newPipelineKind : "sales",
+            kind: effectiveKind,
+            templateKey: newTemplateKey,
+            locale,
+            stages: newStages.map((stage, idx) => ({
+              name: stage.name.trim(),
+              color: stage.color,
+              stageType: stage.stageType,
+              position: idx,
+            })),
+            ...(matchedTpl?.kind === effectiveKind
+              ? {
+                  lostReasons: matchedTpl.lostReasons,
+                  ...(effectiveKind === "projects" && matchedTpl.defaultChecklist.length > 0
+                    ? { defaultChecklist: matchedTpl.defaultChecklist }
+                    : {}),
+                }
+              : {}),
           }),
         },
       );
@@ -280,8 +402,15 @@ export function CrmSettingsModal({
       setNewPipelineName("");
       onPipelinesChanged(nextList, res.pipeline.id);
       selectPipeline(res.pipeline);
+      toast.success(
+        t("crm.settingsModal.pipelineCreatedToast", {
+          name: res.pipeline.name,
+        }),
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("crm.settingsModal.errCreatePipeline"));
+      const msg = err instanceof Error ? err.message : t("crm.settingsModal.errCreatePipeline");
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSavingPipeline(false);
     }
@@ -298,8 +427,11 @@ export function CrmSettingsModal({
       const nextList = pipelines.filter((p) => p.id !== current.id);
       onPipelinesChanged(nextList, nextList[0]?.id);
       if (nextList[0]) selectPipeline(nextList[0]);
+      toast.success(t("crm.settingsModal.pipelineDeletedToast"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("crm.settingsModal.errDeletePipeline"));
+      const msg = err instanceof Error ? err.message : t("crm.settingsModal.errDeletePipeline");
+      setError(msg);
+      toast.error(msg);
     } finally {
       setDeletingPipeline(false);
     }
@@ -357,21 +489,43 @@ export function CrmSettingsModal({
     setStages(copy);
   }
 
-  function addStage() {
-    const lastActiveIndex = stages.reduce(
+  function addStageToList(
+    setter: React.Dispatch<React.SetStateAction<EditableStage[]>>,
+    list: EditableStage[],
+  ) {
+    const lastActiveIndex = list.reduce(
       (acc, s, idx) => (s.stageType === "active" ? idx : acc),
       -1,
     );
-    const insertAt = lastActiveIndex >= 0 ? lastActiveIndex + 1 : stages.length;
-    const copy = [...stages];
+    const insertAt = lastActiveIndex >= 0 ? lastActiveIndex + 1 : list.length;
+    const copy = [...list];
     copy.splice(insertAt, 0, {
       key: `new-${Date.now()}-${Math.random()}`,
       name: t("crm.settingsModal.newStageName"),
-      color: CRM_STAGE_COLOR_PRESETS[stages.length % CRM_STAGE_COLOR_PRESETS.length] ?? "#2563eb",
+      color: CRM_STAGE_COLOR_PRESETS[list.length % CRM_STAGE_COLOR_PRESETS.length] ?? "#2563EB",
       stageType: "active",
     });
-    setStages(copy);
+    setter(copy);
   }
+
+  function addStage() {
+    addStageToList(setStages, stages);
+  }
+
+  function moveNewStage(index: number, delta: -1 | 1) {
+    const target = index + delta;
+    if (target < 0 || target >= newStages.length) return;
+    const copy = [...newStages];
+    const [item] = copy.splice(index, 1);
+    copy.splice(target, 0, item!);
+    setNewStages(copy);
+  }
+
+  const createTemplates = listPipelineTemplatesByKind(
+    projectsMigrationReady ? newPipelineKind : "sales",
+    locale,
+  );
+  const editTemplates = current ? listPipelineTemplatesByKind(current.kind, locale) : [];
 
   const keptExistingStages = stages.filter((s) => Boolean(s.id));
   const entityFields = fields.filter((f) => f.entityType === fieldEntity);
@@ -465,102 +619,250 @@ export function CrmSettingsModal({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {pipelines.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => selectPipeline(p)}
-                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
-                      current?.id === p.id
-                        ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
-                        : "border-neutral-200 bg-[#ffffff] text-neutral-700 hover:border-neutral-300"
-                    }`}
-                  >
-                    <span>{localizeDefaultCrmLabel(p.name, locale)}</span>
-                    <span
-                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none ${
-                        current?.id === p.id
-                          ? "bg-[#ffffff]/20 text-[#ffffff]"
-                          : p.kind === "projects"
-                            ? "bg-emerald-50 text-emerald-700"
-                            : "bg-neutral-100 text-neutral-500"
+                {pipelines.map((p) => {
+                  const selected = !creatingNew && current?.id === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => selectPipeline(p)}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
+                        selected
+                          ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                          : "border-neutral-200 bg-[#ffffff] text-neutral-700 hover:border-neutral-300"
                       }`}
                     >
-                      {p.kind === "projects"
-                        ? t("crm.projects.kindProjectsShort")
-                        : t("crm.projects.kindSalesShort")}
-                    </span>
-                  </button>
-                ))}
+                      <span>{localizeDefaultCrmLabel(p.name, locale)}</span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none ${
+                          selected
+                            ? "bg-[#ffffff]/20 text-[#ffffff]"
+                            : p.kind === "projects"
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-neutral-100 text-neutral-500"
+                        }`}
+                      >
+                        {p.kind === "projects"
+                          ? t("crm.projects.kindProjectsShort")
+                          : t("crm.projects.kindSalesShort")}
+                      </span>
+                    </button>
+                  );
+                })}
 
                 {canManageSettings ? (
-                  creatingNew ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <input
-                        value={newPipelineName}
-                        onChange={(e) => setNewPipelineName(e.target.value)}
-                        placeholder={t("crm.settingsModal.pipelineNameLabel")}
-                        className="h-8 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[12.5px] outline-none"
-                        autoFocus
-                      />
-                      {projectsMigrationReady ? (
-                        <div className="inline-flex rounded-lg bg-neutral-100 p-0.5 text-[11.5px]">
-                          <button
-                            type="button"
-                            onClick={() => setNewPipelineKind("sales")}
-                            className={`cursor-pointer rounded-md px-2 py-1 font-medium ${
-                              newPipelineKind === "sales"
-                                ? "bg-[#ffffff] text-neutral-950 shadow-xs"
-                                : "text-neutral-500"
-                            }`}
-                          >
-                            {t("crm.projects.kindSalesShort")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setNewPipelineKind("projects")}
-                            className={`cursor-pointer rounded-md px-2 py-1 font-medium ${
-                              newPipelineKind === "projects"
-                                ? "bg-[#ffffff] text-neutral-950 shadow-xs"
-                                : "text-neutral-500"
-                            }`}
-                          >
-                            {t("crm.projects.kindProjectsShort")}
-                          </button>
-                        </div>
-                      ) : null}
-                      <button
-                        type="button"
-                        onClick={() => void handleCreatePipeline()}
-                        className="h-8 cursor-pointer rounded-lg bg-strike px-3 text-[12px] font-medium text-[#ffffff] hover:bg-[#b5022d]"
-                      >
-                        {t("common.create")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCreatingNew(false)}
-                        className="h-8 cursor-pointer px-2 text-[12px] text-neutral-500"
-                      >
-                        {t("common.cancel")}
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNewPipelineKind(current?.kind ?? "sales");
-                        setCreatingNew(true);
-                      }}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-xl border border-dashed border-neutral-300 bg-[#ffffff] px-3 text-[12.5px] font-medium text-neutral-600 hover:border-neutral-400"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>{t("crm.settingsModal.newPipeline")}</span>
-                    </button>
-                  )
+                  <button
+                    type="button"
+                    onClick={() => openCreateMode(current?.kind ?? "sales")}
+                    className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-xl border px-3 text-[12.5px] font-medium transition-colors ${
+                      creatingNew
+                        ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                        : "border-dashed border-neutral-300 bg-[#ffffff] text-neutral-600 hover:border-neutral-400 hover:text-neutral-900"
+                    }`}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{t("crm.settingsModal.newPipeline")}</span>
+                  </button>
                 ) : null}
               </div>
 
-              {current ? (
+              {creatingNew && canManageSettings ? (
+                <div className="space-y-5 rounded-2xl border border-neutral-200 bg-neutral-50/40 p-5">
+                  <div>
+                    <h3 className="font-sans text-[15px] font-semibold tracking-[-0.01em] text-neutral-950">
+                      {t("crm.settingsModal.createPipelineTitle")}
+                    </h3>
+                    {projectsMigrationReady ? (
+                      <div className="mt-3 space-y-1.5">
+                        <p className="font-sans text-[11px] font-medium uppercase tracking-[0.06em] text-neutral-400">
+                          {t("crm.settingsModal.createPipelineTypeLabel")}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <div className="inline-flex rounded-xl bg-neutral-200/70 p-1 text-[12.5px]">
+                            <button
+                              type="button"
+                              onClick={() => switchCreateKind("sales")}
+                              className={`cursor-pointer rounded-lg px-3 py-1 font-medium transition-colors ${
+                                newPipelineKind === "sales"
+                                  ? "bg-[#ffffff] text-neutral-950 shadow-xs"
+                                  : "text-neutral-600 hover:text-neutral-900"
+                              }`}
+                            >
+                              {t("crm.projects.kindSalesShort")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => switchCreateKind("projects")}
+                              className={`cursor-pointer rounded-lg px-3 py-1 font-medium transition-colors ${
+                                newPipelineKind === "projects"
+                                  ? "bg-[#ffffff] text-neutral-950 shadow-xs"
+                                  : "text-neutral-600 hover:text-neutral-900"
+                              }`}
+                            >
+                              {t("crm.projects.kindProjectsShort")}
+                            </button>
+                          </div>
+                          <span className="text-[12px] text-neutral-500">
+                            {newPipelineKind === "projects"
+                              ? t("crm.settingsModal.createKindProjectsHint")
+                              : t("crm.settingsModal.createKindSalesHint")}
+                          </span>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {/* Сетка из 6 нишевых шаблонов */}
+                  <div>
+                    <p className="font-sans text-[11px] font-medium uppercase tracking-[0.06em] text-neutral-400">
+                      {t("crm.settingsModal.templatePickerLabel")}
+                    </p>
+                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {createTemplates.map((tpl) => {
+                        const active = newTemplateKey === tpl.key;
+                        return (
+                          <button
+                            key={tpl.key}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => selectCreateTemplate(tpl.key)}
+                            className={`flex cursor-pointer flex-col items-start gap-2 rounded-xl border p-3 text-left transition-all ${
+                              active
+                                ? "border-neutral-900 bg-[#ffffff] ring-1 ring-neutral-900/10"
+                                : "border-neutral-200 bg-[#ffffff] hover:border-neutral-300"
+                            }`}
+                          >
+                            <span className="line-clamp-2 font-sans text-[12.5px] font-semibold leading-snug text-neutral-950">
+                              {tpl.name}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1" aria-hidden="true">
+                              {tpl.stages.map((st, idx) => (
+                                <span
+                                  key={`${tpl.key}-dot-${idx}`}
+                                  className="h-2 w-2 rounded-full"
+                                  style={{ backgroundColor: st.color }}
+                                />
+                              ))}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Единственное поле названия воронки */}
+                  <div>
+                    <label className="block text-[12px] font-medium text-neutral-600">
+                      {t("crm.settingsModal.pipelineNameLabel")}
+                    </label>
+                    <input
+                      autoFocus
+                      value={newPipelineName}
+                      onChange={(e) => setNewPipelineName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && newPipelineName.trim()) {
+                          e.preventDefault();
+                          void handleCreatePipeline();
+                        }
+                      }}
+                      placeholder={t("crm.settingsModal.createNamePlaceholder")}
+                      className="mt-1 h-10 w-full rounded-xl border border-neutral-200 bg-[#ffffff] px-3 font-sans text-[14px] font-medium text-neutral-950 outline-none placeholder:text-neutral-400 focus:border-neutral-400"
+                    />
+                  </div>
+
+                  {/* Редактор преднастроенных этапов */}
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-sans text-[11px] font-medium uppercase tracking-[0.06em] text-neutral-400">
+                        {t("crm.settingsModal.stagesTitle")}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => addStageToList(setNewStages, newStages)}
+                        className="inline-flex cursor-pointer items-center gap-1 font-sans text-[12.5px] font-medium text-[#cf0234] hover:underline"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>{t("crm.settingsModal.addStage")}</span>
+                      </button>
+                    </div>
+                    <div className="mt-2.5 space-y-2">
+                      {newStages.map((stage, index) => (
+                        <div
+                          key={stage.key}
+                          className="flex flex-wrap items-center gap-2 rounded-xl border border-neutral-200/80 bg-[#ffffff] p-2"
+                        >
+                          <StageColorPicker
+                            value={stage.color}
+                            onChange={(val) => {
+                              setNewStages((prev) =>
+                                prev.map((item, idx) =>
+                                  idx === index ? { ...item, color: val } : item,
+                                ),
+                              );
+                            }}
+                          />
+                          <input
+                            value={stage.name}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setNewStages((prev) =>
+                                prev.map((item, idx) =>
+                                  idx === index ? { ...item, name: val } : item,
+                                ),
+                              );
+                            }}
+                            className="h-9 min-w-[160px] flex-1 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 font-sans text-[13px] outline-none"
+                          />
+                          <select
+                            value={stage.stageType}
+                            onChange={(e) => {
+                              const val = e.target.value as CrmStageType;
+                              setNewStages((prev) =>
+                                prev.map((item, idx) =>
+                                  idx === index ? { ...item, stageType: val } : item,
+                                ),
+                              );
+                            }}
+                            className="h-9 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 font-sans text-[12.5px] outline-none"
+                          >
+                            <option value="active">{t("crm.settingsModal.stageTypeActive")}</option>
+                            <option value="won">{t("crm.settingsModal.stageTypeWon")}</option>
+                            <option value="lost">{t("crm.settingsModal.stageTypeLost")}</option>
+                          </select>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={index === 0}
+                              onClick={() => moveNewStage(index, -1)}
+                              className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-neutral-200 bg-[#ffffff] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-35"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={index === newStages.length - 1}
+                              onClick={() => moveNewStage(index, 1)}
+                              className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-neutral-200 bg-[#ffffff] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 disabled:cursor-not-allowed disabled:opacity-35"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={newStages.length <= 1}
+                              onClick={() =>
+                                setNewStages((prev) => prev.filter((_, idx) => idx !== index))
+                              }
+                              className="grid h-8 w-8 cursor-pointer place-items-center rounded-lg border border-neutral-200 bg-[#ffffff] text-neutral-400 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-35"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : current ? (
                 <>
                   <div className="flex flex-wrap items-end justify-between gap-3">
                     <div className="min-w-[240px] flex-1">
@@ -579,7 +881,7 @@ export function CrmSettingsModal({
                         type="button"
                         disabled={deletingPipeline}
                         onClick={() => void handleDeletePipeline()}
-                        className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-[12.5px] font-medium text-[#cf0234]"
+                        className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-[12.5px] font-medium text-[#cf0234] transition-colors hover:bg-rose-100/70 disabled:opacity-50"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         <span>{t("crm.settingsModal.deletePipeline")}</span>
@@ -588,19 +890,75 @@ export function CrmSettingsModal({
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="font-sans text-[11px] font-medium uppercase tracking-[0.06em] text-neutral-400">
                         {t("crm.settingsModal.stagesTitle")}
                       </h3>
                       {canManageSettings ? (
-                        <button
-                          type="button"
-                          onClick={addStage}
-                          className="inline-flex cursor-pointer items-center gap-1 font-sans text-[12.5px] font-medium text-[#cf0234] hover:underline"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          <span>{t("crm.settingsModal.addStage")}</span>
-                        </button>
+                        <div className="flex items-center gap-3">
+                          <div ref={applyTemplateRef} className="relative">
+                            <button
+                              type="button"
+                              aria-expanded={applyTemplateOpen}
+                              onClick={() => setApplyTemplateOpen((prev) => !prev)}
+                              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 font-sans text-[12px] font-medium text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-50"
+                            >
+                              <LayoutTemplate className="h-3.5 w-3.5 text-neutral-500" aria-hidden="true" />
+                              <span>{t("crm.settingsModal.applyTemplateButton")}</span>
+                              <ChevronDown className="h-3 w-3 text-neutral-400" aria-hidden="true" />
+                            </button>
+                            {applyTemplateOpen ? (
+                              <div className="absolute right-0 z-30 mt-1.5 w-[280px] rounded-xl border border-neutral-200 bg-[#ffffff] p-1.5 shadow-xl">
+                                <p className="px-2.5 py-1.5 font-sans text-[10.5px] font-semibold uppercase tracking-wider text-neutral-400">
+                                  {t("crm.settingsModal.applyTemplateTitle")}
+                                </p>
+                                <div className="max-h-[260px] space-y-0.5 overflow-y-auto">
+                                  {editTemplates.map((tpl) => (
+                                    <button
+                                      key={tpl.key}
+                                      type="button"
+                                      onClick={() => {
+                                        setStages(
+                                          applyTemplateStagesPreservingIds(tpl.stages, stages),
+                                        );
+                                        setNeedsMoveTarget(false);
+                                        setApplyTemplateOpen(false);
+                                        toast.success(
+                                          t("crm.settingsModal.templateAppliedToast", {
+                                            name: tpl.name,
+                                          }),
+                                        );
+                                      }}
+                                      className="flex w-full cursor-pointer flex-col items-start gap-1 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-neutral-100"
+                                    >
+                                      <span className="font-sans text-[12.5px] font-medium text-neutral-900">
+                                        {tpl.name}
+                                      </span>
+                                      <span className="flex items-center gap-1" aria-hidden="true">
+                                        {tpl.stages.map((st, idx) => (
+                                          <span
+                                            key={`${tpl.key}-menu-dot-${idx}`}
+                                            className="h-1.5 w-1.5 rounded-full"
+                                            style={{ backgroundColor: st.color }}
+                                          />
+                                        ))}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={addStage}
+                            className="inline-flex cursor-pointer items-center gap-1 font-sans text-[12.5px] font-medium text-[#cf0234] hover:underline"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>{t("crm.settingsModal.addStage")}</span>
+                          </button>
+                        </div>
                       ) : null}
                     </div>
 
@@ -1154,24 +1512,59 @@ export function CrmSettingsModal({
         </div>
 
         <footer className="flex items-center justify-end gap-2 border-t border-neutral-100 px-6 py-4">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-9 cursor-pointer rounded-xl border border-neutral-200 bg-[#ffffff] px-4 font-sans text-[13px] font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
-          >
-            <span>{t("common.close")}</span>
-          </button>
-          {tab === "pipelines" && canManageSettings ? (
-            <button
-              type="button"
-              disabled={savingPipeline || !current}
-              onClick={() => void handleSavePipeline()}
-              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-strike px-4 font-sans text-[13px] font-medium text-[#ffffff] transition-colors hover:bg-[#b5022d] disabled:opacity-60"
-            >
-              {savingPipeline ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              <span>{t("crm.settingsModal.savePipeline")}</span>
-            </button>
-          ) : null}
+          {tab === "pipelines" && creatingNew && canManageSettings ? (
+            <>
+              <button
+                type="button"
+                disabled={savingPipeline}
+                onClick={() => {
+                  setCreatingNew(false);
+                  setError("");
+                }}
+                className="h-9 cursor-pointer rounded-xl border border-neutral-200 bg-[#ffffff] px-4 font-sans text-[13px] font-medium text-neutral-700 transition-colors hover:bg-neutral-50 disabled:opacity-60"
+              >
+                <span>{t("common.cancel")}</span>
+              </button>
+              <button
+                type="button"
+                disabled={savingPipeline || !newPipelineName.trim()}
+                onClick={() => void handleCreatePipeline()}
+                className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-strike px-4 font-sans text-[13px] font-medium text-[#ffffff] transition-colors hover:bg-[#b5022d] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {savingPipeline ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                <span>
+                  {savingPipeline
+                    ? t("crm.settingsModal.savingButton")
+                    : t("crm.settingsModal.createPipelineSubmit")}
+                </span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-9 cursor-pointer rounded-xl border border-neutral-200 bg-[#ffffff] px-4 font-sans text-[13px] font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
+              >
+                <span>{t("common.close")}</span>
+              </button>
+              {tab === "pipelines" && canManageSettings ? (
+                <button
+                  type="button"
+                  disabled={savingPipeline || !current}
+                  onClick={() => void handleSavePipeline()}
+                  className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-strike px-4 font-sans text-[13px] font-medium text-[#ffffff] transition-colors hover:bg-[#b5022d] disabled:opacity-60"
+                >
+                  {savingPipeline ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                  <span>
+                    {savingPipeline
+                      ? t("crm.settingsModal.savingButton")
+                      : t("crm.settingsModal.savePipeline")}
+                  </span>
+                </button>
+              ) : null}
+            </>
+          )}
         </footer>
       </div>
     </div>
