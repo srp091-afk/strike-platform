@@ -6,6 +6,7 @@ import { getWorkspaceContext } from "@/lib/account-context";
 import { getAuthenticatedUserId, type NotificationSettings } from "@/lib/auth-user";
 import { getDictionary, type AppDictionary } from "@/lib/i18n";
 import { getServerLocale } from "@/lib/i18n/server";
+import { serializeNotificationSettings } from "@/lib/notifications/preferences";
 import { readTimeZone } from "@/lib/outreach-schedule";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
@@ -122,6 +123,9 @@ export async function saveWorkspace(
     lowBalance: formData.get("low_balance") === "on",
     subscription: formData.get("subscription") === "on",
     channelAlerts: formData.get("channel_alerts") === "on",
+    crmAiMeetings: formData.get("crm_ai_meetings") === "on",
+    crmHandoff: formData.get("crm_handoff") === "on",
+    crmAutoMessages: formData.get("crm_auto_messages") === "on",
   };
   const requested = String(formData.get("timezone") ?? "").trim();
   const timezone = readTimeZone(requested);
@@ -135,11 +139,7 @@ export async function saveWorkspace(
     const { error } = await supabase
       .from("profiles")
       .update({
-        notification_settings: {
-          low_balance: notifications.lowBalance,
-          subscription: notifications.subscription,
-          channel_alerts: notifications.channelAlerts,
-        },
+        notification_settings: serializeNotificationSettings(notifications),
         timezone,
       })
       .eq("id", userId);

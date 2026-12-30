@@ -28,7 +28,7 @@ export async function GET() {
     const walletUserId = access.activeAccountId || account.id;
 
     const [cabinetNotices, supportNotices] = await Promise.all([
-      readCabinetNotices(walletUserId),
+      readCabinetNotices(walletUserId, account.id),
       adminStatus?.isAdmin ? readPlatformAdminSupportNotices(20) : Promise.resolve([]),
     ]);
 

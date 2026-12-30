@@ -4,18 +4,19 @@ import type { User } from "@supabase/supabase-js";
 import { cache } from "react";
 
 import { normalizeAppLocale, type AppLocale } from "@/lib/i18n/types";
+import {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  parseNotificationSettings,
+  type NotificationSettings,
+} from "@/lib/notifications/preferences";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
+
+export type { NotificationSettings };
 
 const DEV_USER_ID = "b361877b-db6c-4fd4-bf25-6a4c97bdbb7d";
 
 export type SignInMethod = "email" | "google";
-
-export type NotificationSettings = {
-  lowBalance: boolean;
-  subscription: boolean;
-  channelAlerts: boolean;
-};
 
 export type AccountProfile = {
   id: string;
@@ -119,11 +120,7 @@ export const getAccountProfile = cache(async (): Promise<AccountProfile | null> 
   };
 });
 
-const DEFAULT_NOTIFICATIONS: NotificationSettings = {
-  lowBalance: true,
-  subscription: true,
-  channelAlerts: true,
-};
+const DEFAULT_NOTIFICATIONS: NotificationSettings = DEFAULT_NOTIFICATION_SETTINGS;
 
 async function readOwnProfile(admin: ReturnType<typeof createSupabaseAdminClient>, userId: string) {
   const full = await admin
@@ -167,12 +164,7 @@ async function readOwnProfile(admin: ReturnType<typeof createSupabaseAdminClient
 }
 
 function readNotifications(value: unknown): NotificationSettings {
-  const record = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-  return {
-    lowBalance: record.low_balance !== false,
-    subscription: record.subscription !== false,
-    channelAlerts: record.channel_alerts !== false,
-  };
+  return parseNotificationSettings(value);
 }
 
 function signInMethodsOf(user: User): SignInMethod[] {

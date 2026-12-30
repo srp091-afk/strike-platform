@@ -45,7 +45,7 @@ export async function SidebarData() {
       : Promise.resolve(null),
     account ? getPlatformAdminStatus().catch(() => null) : Promise.resolve(null),
     walletUserId && allowCabinetNotices
-      ? readCabinetNotices(walletUserId)
+      ? readCabinetNotices(walletUserId, account?.id)
       : Promise.resolve([]),
     canAccessSection(permissions, "ai-tasks")
       ? canUseAssistantPro()

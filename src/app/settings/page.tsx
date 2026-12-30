@@ -22,18 +22,42 @@ export const metadata: Metadata = {
   title: "Settings",
 };
 
-export default function SettingsPage() {
+type SettingsTab = "profile" | "security" | "notifications" | "access";
+
+function resolveSettingsTab(raw: string | string[] | undefined): SettingsTab {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (
+    value === "profile" ||
+    value === "security" ||
+    value === "notifications" ||
+    value === "access"
+  ) {
+    return value;
+  }
+  return "profile";
+}
+
+export default function SettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string | string[] }>;
+}) {
   return (
     <Suspense fallback={<div className="mx-auto max-w-6xl px-6 py-10"><div className="h-64 max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 shadow-sm" /></div>}>
-      <SettingsContent />
+      <SettingsContent searchParams={searchParams} />
     </Suspense>
   );
 }
 
-async function SettingsContent() {
+async function SettingsContent({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string | string[] }>;
+}) {
   await io();
-  const locale = await getServerLocale();
+  const [locale, resolvedParams] = await Promise.all([getServerLocale(), searchParams]);
   const dict = getDictionary(locale);
+  const initialTab = resolveSettingsTab(resolvedParams.tab);
 
   return (
     <PageFrame
@@ -41,12 +65,12 @@ async function SettingsContent() {
       title={dict.settings.title}
       description={dict.settings.description}
     >
-      <SettingsData />
+      <SettingsData initialTab={initialTab} />
     </PageFrame>
   );
 }
 
-async function SettingsData() {
+async function SettingsData({ initialTab }: { initialTab: SettingsTab }) {
   const workspace = await requireWorkspaceSection("settings");
   const [account, locale] = await Promise.all([getAccountProfile(), getServerLocale()]);
   const dict = getDictionary(locale);
@@ -86,7 +110,7 @@ async function SettingsData() {
           isSeatOnly={isSeatOnly}
         />
       ) : null}
-      <Tabs defaultValue="profile" className="max-w-2xl">
+      <Tabs key={initialTab} defaultValue={initialTab} className="max-w-2xl">
         <TabsList className="h-auto justify-start overflow-x-auto">
           <TabsTrigger value="profile" className="shrink-0">
             <span>{dict.settings.tabs.profile}</span>

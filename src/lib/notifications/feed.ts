@@ -4,6 +4,13 @@ export type CabinetNotice = {
   id: string;
   tone: "warning" | "info";
   category: NoticeCategory;
+  preferenceKey?:
+    | "lowBalance"
+    | "subscription"
+    | "channelAlerts"
+    | "crmAiMeetings"
+    | "crmHandoff"
+    | "crmAutoMessages";
   title: string;
   detail: string;
   href: string;

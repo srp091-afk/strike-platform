@@ -13,6 +13,13 @@ import {
   noticeReadKey,
   type CabinetNotice,
 } from "../notifications/feed";
+import {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  classifyCrmAutomationNotice,
+  filterNoticesByPreferences,
+  parseNotificationSettings,
+  resolveCrmAutomationNoticeTitle,
+} from "../notifications/preferences";
 
 const CABINET_ID = "11111111-1111-4111-8111-111111111111";
 
@@ -181,5 +188,131 @@ describe("notifications feed", () => {
     assert.equal(formatNoticeRelativeTime(yesterday, "sk", now), "Včera, 21:05");
 
     assert.match(formatNoticeRelativeTime(older, "ru", now), /20/);
+  });
+
+  it("classifies CRM automation notices and resolves clear titles", () => {
+    assert.equal(
+      classifyCrmAutomationNotice({
+        metadata: { source: "chat_agent", eventReason: "Назначена встреча", extractedData: {} },
+        body: "Квалификация ИИ (Продажник): Назначена встреча",
+      }),
+      "crm_ai_meetings",
+    );
+    assert.equal(
+      resolveCrmAutomationNoticeTitle("crm_ai_meetings"),
+      "Квалификация ИИ · Встреча",
+    );
+
+    assert.equal(
+      classifyCrmAutomationNotice({
+        metadata: { kind: "handoff_to_project", projectId: "p1" },
+        body: "Передана в реализацию → Дом",
+      }),
+      "crm_handoff",
+    );
+    assert.equal(
+      classifyCrmAutomationNotice({
+        metadata: { kind: "created_from_deal", sourceDealId: "d1" },
+        body: "Создан из сделки: Дом",
+      }),
+      "crm_handoff",
+    );
+    assert.equal(resolveCrmAutomationNoticeTitle("crm_handoff"), "Передача в реализацию");
+
+    assert.equal(
+      classifyCrmAutomationNotice({
+        metadata: { source: "lead_whatsapp_followup", channel: "whatsapp", stepIndex: 0 },
+        body: "WhatsApp: отправлено первое сообщение по заявке",
+      }),
+      "crm_auto_messages",
+    );
+    assert.equal(
+      classifyCrmAutomationNotice({
+        metadata: { source: "lead_whatsapp_followup", status: "failed_no_whatsapp" },
+        body: "WhatsApp: номер +421900111222 не найден в WhatsApp",
+      }),
+      "crm_auto_messages",
+    );
+    assert.equal(
+      resolveCrmAutomationNoticeTitle("crm_auto_messages", {
+        metadata: { source: "lead_whatsapp_followup" },
+        body: "WhatsApp: отправлен дожим №1",
+      }),
+      "Автоотправка WhatsApp",
+    );
+    assert.equal(
+      classifyCrmAutomationNotice({
+        metadata: { stageName: "Квалификация", triggerId: "t1" },
+        body: "Сделка перешла на этап",
+      }),
+      "crm_auto_messages",
+    );
+  });
+
+  it("applies noise-free defaults and reveals handoff / auto-messages when enabled", () => {
+    const defaults = parseNotificationSettings({});
+    assert.deepEqual(defaults, DEFAULT_NOTIFICATION_SETTINGS);
+    assert.equal(defaults.crmAiMeetings, true);
+    assert.equal(defaults.crmHandoff, false);
+    assert.equal(defaults.crmAutoMessages, false);
+
+    const feed: CabinetNotice[] = [
+      makeNotice({
+        id: "support-1",
+        category: "support",
+        tone: "warning",
+        createdAt: "2026-12-30T11:55:00Z",
+      }),
+      makeNotice({
+        id: "site-1",
+        category: "site",
+        createdAt: "2026-12-30T11:50:00Z",
+      }),
+      makeNotice({
+        id: "wa-down",
+        category: "channel",
+        preferenceKey: "channelAlerts",
+        tone: "warning",
+        createdAt: "2026-12-30T11:45:00Z",
+      }),
+      makeNotice({
+        id: "ai-meeting",
+        category: "crm",
+        preferenceKey: "crmAiMeetings",
+        createdAt: "2026-12-30T11:40:00Z",
+      }),
+      makeNotice({
+        id: "handoff-1",
+        category: "crm",
+        preferenceKey: "crmHandoff",
+        createdAt: "2026-12-30T11:35:00Z",
+      }),
+      makeNotice({
+        id: "wa-auto-1",
+        category: "crm",
+        preferenceKey: "crmAutoMessages",
+        createdAt: "2026-12-30T11:30:00Z",
+      }),
+    ];
+
+    const defaultVisible = filterNoticesByPreferences(feed, defaults);
+    assert.deepEqual(
+      defaultVisible.map((n) => n.id),
+      ["support-1", "site-1", "wa-down", "ai-meeting"],
+    );
+
+    const withHandoff = filterNoticesByPreferences(
+      feed,
+      parseNotificationSettings({ crm_handoff: true }),
+    );
+    assert.ok(withHandoff.some((n) => n.id === "handoff-1"));
+    assert.ok(!withHandoff.some((n) => n.id === "wa-auto-1"));
+
+    const withAuto = filterNoticesByPreferences(
+      feed,
+      parseNotificationSettings({ crm_auto_messages: true }),
+    );
+    assert.ok(withAuto.some((n) => n.id === "wa-auto-1"));
+    assert.ok(!withAuto.some((n) => n.id === "handoff-1"));
   });
 });

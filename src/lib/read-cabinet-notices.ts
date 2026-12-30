@@ -4,32 +4,40 @@ import { readActiveChannels } from "@/lib/agent-models";
 import type { NotificationSettings } from "@/lib/auth-user";
 import { collectCabinetNotices, type CabinetNotice, type ChannelAlert } from "@/lib/cabinet-notices";
 import { buildNotificationFeed, NOTICE_WINDOW_DAYS } from "@/lib/notifications/feed";
+import {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  classifyCrmAutomationNotice,
+  crmNoticeKindToPreferenceKey,
+  filterNoticesByPreferences,
+  isCrmAutomationNoticeEnabled,
+  parseNotificationSettings,
+  resolveCrmAutomationNoticeTitle,
+} from "@/lib/notifications/preferences";
 import { readTimeZone } from "@/lib/outreach-schedule";
 import { isMissingSiteTransfersTableError } from "@/lib/sites/transfer-site";
 import { isMissingSystemRoleColumnError } from "@/lib/support/pure";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
-const DEFAULTS: NotificationSettings = {
-  lowBalance: true,
-  subscription: true,
-  channelAlerts: true,
-};
+const DEFAULTS: NotificationSettings = DEFAULT_NOTIFICATION_SETTINGS;
 
 const RECENT_MS = 5 * 24 * 60 * 60 * 1000;
 const WINDOW_MS = NOTICE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 
-export async function readCabinetNotices(userId: string): Promise<CabinetNotice[]> {
+export async function readCabinetNotices(
+  userId: string,
+  prefsUserId?: string,
+): Promise<CabinetNotice[]> {
   if (!userId) return [];
   try {
     const admin = createSupabaseAdminClient();
-    const [prefs, credits, subscription, recent, channels, crmNotices, transferNotices] =
+    const prefs = await readPrefs(admin, prefsUserId || userId);
+    const [credits, subscription, recent, channels, crmNotices, transferNotices] =
       await Promise.all([
-        readPrefs(admin, userId),
         readCredits(admin, userId),
         readSubscription(admin, userId),
         readRecentSubscription(admin, userId),
         readChannelAlerts(admin, userId),
-        readCrmAutomationNotices(admin, userId),
+        readCrmAutomationNotices(admin, userId, prefs.notifications),
         readSiteTransferNotices(admin, userId),
       ]);
     const raw: CabinetNotice[] = [
@@ -47,7 +55,7 @@ export async function readCabinetNotices(userId: string): Promise<CabinetNotice[
         channels,
       }),
     ];
-    return buildNotificationFeed(raw);
+    return buildNotificationFeed(filterNoticesByPreferences(raw, prefs.notifications));
   } catch (error) {
     console.error("[notices]", error instanceof Error ? error.message : error);
     return [];
@@ -73,15 +81,7 @@ async function readPrefs(admin: ReturnType<typeof createSupabaseAdminClient>, us
 }
 
 function readNotifications(value: unknown): NotificationSettings {
-  const record =
-    value && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : {};
-  return {
-    lowBalance: record.low_balance !== false,
-    subscription: record.subscription !== false,
-    channelAlerts: record.channel_alerts !== false,
-  };
+  return parseNotificationSettings(value);
 }
 
 async function readCredits(admin: ReturnType<typeof createSupabaseAdminClient>, userId: string) {
@@ -328,7 +328,15 @@ async function readIntegrationsForNotices(
 async function readCrmAutomationNotices(
   admin: ReturnType<typeof createSupabaseAdminClient>,
   userId: string,
+  notifications: NotificationSettings,
 ): Promise<CabinetNotice[]> {
+  if (
+    !notifications.crmAiMeetings &&
+    !notifications.crmHandoff &&
+    !notifications.crmAutoMessages
+  ) {
+    return [];
+  }
   try {
     const since = new Date(Date.now() - WINDOW_MS).toISOString();
     const res = await admin
@@ -338,10 +346,11 @@ async function readCrmAutomationNotices(
       .eq("type", "automation_notice")
       .gte("created_at", since)
       .order("created_at", { ascending: false })
-      .limit(40);
+      .limit(60);
     if (res.error || !res.data) return [];
 
-    return res.data.map((row) => {
+    const notices: CabinetNotice[] = [];
+    for (const row of res.data) {
       const record = row as Record<string, unknown>;
       const id = String(record.id);
       const dealId = typeof record.deal_id === "string" ? record.deal_id : "";
@@ -350,20 +359,26 @@ async function readCrmAutomationNotices(
           ? (record.metadata as Record<string, unknown>)
           : {};
       const kind = typeof meta.kind === "string" ? meta.kind : "";
-      const stageName = typeof meta.stageName === "string" ? meta.stageName : "";
       const body = typeof record.body === "string" ? record.body.trim() : "";
       const createdAt =
         typeof record.created_at === "string" && record.created_at
           ? record.created_at
           : new Date().toISOString();
 
+      const noticeKind = classifyCrmAutomationNotice({ metadata: meta, body });
+      if (!isCrmAutomationNoticeEnabled(noticeKind, notifications)) continue;
+
+      const preferenceKey = crmNoticeKindToPreferenceKey(noticeKind);
+      const title = resolveCrmAutomationNoticeTitle(noticeKind, { metadata: meta, body });
+
       if (kind === "handoff_to_project") {
         const projectId = typeof meta.projectId === "string" ? meta.projectId : "";
-        return {
+        notices.push({
           id: projectId ? `crm-handoff-${projectId}` : `crm-activity-${id}`,
-          tone: "info" as const,
-          category: "crm" as const,
-          title: "Передано в реализацию",
+          tone: "info",
+          category: "crm",
+          preferenceKey,
+          title,
           detail: body || "Сделка передана в воронку проектов.",
           href: projectId
             ? `/crm?tab=projects&deal=${encodeURIComponent(projectId)}`
@@ -371,15 +386,17 @@ async function readCrmAutomationNotices(
           createdAt,
           dedupGroupKey: projectId ? `handoff:${projectId}` : null,
           dedupPriority: 2,
-        };
+        });
+        continue;
       }
 
       if (kind === "created_from_deal") {
-        return {
+        notices.push({
           id: `crm-activity-${id}`,
-          tone: "info" as const,
-          category: "crm" as const,
-          title: "Создан проект",
+          tone: "info",
+          category: "crm",
+          preferenceKey,
+          title,
           detail: body || "Создан новый проект из выигранной сделки.",
           href: dealId
             ? `/crm?tab=projects&deal=${encodeURIComponent(dealId)}`
@@ -387,19 +404,25 @@ async function readCrmAutomationNotices(
           createdAt,
           dedupGroupKey: dealId ? `handoff:${dealId}` : null,
           dedupPriority: 1,
-        };
+        });
+        continue;
       }
 
-      return {
+      notices.push({
         id: `crm-activity-${id}`,
-        tone: "info" as const,
-        category: "crm" as const,
-        title: stageName ? `CRM: ${stageName}` : "Автоматизация CRM",
+        tone:
+          typeof meta.status === "string" && meta.status === "failed_no_whatsapp"
+            ? "warning"
+            : "info",
+        category: "crm",
+        preferenceKey,
+        title,
         detail: body || "Сработал триггер этапа воронки.",
         href: dealId ? `/crm?deal=${encodeURIComponent(dealId)}` : "/crm",
         createdAt,
-      };
-    });
+      });
+    }
+    return notices;
   } catch {
     return [];
   }

@@ -6,6 +6,7 @@ import {
   CreditCard,
   Globe,
   MessageSquareWarning,
+  Settings,
   Trash2,
   WifiOff,
   Workflow,
@@ -365,6 +366,15 @@ export function NoticeBell({
                       {unreadCount === 0 ? <span>{t("shell.notices.clearRead")}</span> : null}
                     </button>
                   ) : null}
+                  <Link
+                    href="/settings?tab=notifications"
+                    onClick={() => setOpen(false)}
+                    title={t("shell.notices.settingsTooltip")}
+                    aria-label={t("shell.notices.settingsTooltip")}
+                    className="grid size-7 shrink-0 place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700"
+                  >
+                    <Settings className="h-[15px] w-[15px]" strokeWidth={1.75} aria-hidden="true" />
+                  </Link>
                 </div>
               </div>
 
