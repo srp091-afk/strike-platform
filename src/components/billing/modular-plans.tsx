@@ -53,7 +53,7 @@ const THEMES = {
     title: "text-[#ffffff]",
     muted: "text-neutral-400",
     faint: "text-neutral-500",
-    divider: "border-[#ffffff]/10",
+    divider: "border-[#ffffff]/[0.08]",
     feature: "text-neutral-300",
     check: "bg-[#ffffff]/10 text-neutral-200",
     checkHot: "bg-indigo-400/20 text-indigo-200",
@@ -63,11 +63,11 @@ const THEMES = {
     btnCurrent: "border border-rose-400/30 bg-rose-500/10 text-rose-300",
     btnSoon: "cursor-not-allowed border border-[#ffffff]/10 bg-[#ffffff]/5 text-neutral-500",
     notice: "border-[#ffffff]/10 bg-[#ffffff]/5 text-neutral-300",
-    bonusBox: "border-[#ffffff]/10 bg-[#ffffff]/[0.04]",
-    bonusBadge: "bg-[#ffffff]/10 text-neutral-200",
+    bonusEyebrow: "text-[#ffffff]/45",
     bonusTitle: "text-[#ffffff]",
-    bonusDetail: "text-neutral-400",
-    bonusIcon: "text-neutral-300",
+    bonusDetail: "text-[#ffffff]/55",
+    bonusIcon: "text-[#ffffff]",
+    bonusIconHot: "text-strike",
   },
   light: {
     tabsWrap: "border-neutral-200 bg-neutral-100/80",
@@ -89,11 +89,11 @@ const THEMES = {
     btnCurrent: "border border-rose-200 bg-rose-50 text-strike",
     btnSoon: "cursor-not-allowed border border-neutral-200 bg-neutral-100 text-neutral-400",
     notice: "border-neutral-200 bg-neutral-50 text-neutral-600",
-    bonusBox: "border-neutral-200 bg-neutral-50",
-    bonusBadge: "border border-neutral-200 bg-[#ffffff] text-neutral-700",
+    bonusEyebrow: "text-neutral-400",
     bonusTitle: "text-neutral-900",
     bonusDetail: "text-neutral-500",
-    bonusIcon: "text-neutral-600",
+    bonusIcon: "text-neutral-900",
+    bonusIconHot: "text-strike",
   },
 } as const;
 
@@ -172,7 +172,6 @@ export function ModularPlans({
             currentStatus={sitesStatus}
             pendingKey={pendingKey}
             onSelect={onSelect}
-            onSwitchToBundle={() => switchTab("bundle")}
           />
         </div>
       ) : (
@@ -292,6 +291,12 @@ function PlanCard({
           ) : null}
         </div>
 
+        {tier.tagline ? (
+          <p className={cn("mt-2 min-h-[38px] font-sans text-xs leading-5", th.muted)}>
+            <span>{tier.tagline[lang]}</span>
+          </p>
+        ) : null}
+
         <div className="mt-5 flex items-baseline gap-1.5">
           <span className={cn("font-sans text-[36px] font-semibold leading-none tracking-[-0.035em] tabular-nums", th.title)}>
             ${tier.price}
@@ -324,35 +329,41 @@ function PlanCard({
           {!comingSoon && !isCurrent && !pending ? <ArrowRight className="size-4" strokeWidth={2} /> : null}
         </button>
 
-        {showIncludedSitesBonus ? (
-          <div className={cn("mt-5 flex items-start gap-2.5 rounded-xl border px-3 py-2.5", th.bonusBox)}>
-            <Globe className={cn("mt-0.5 size-4 shrink-0", th.bonusIcon)} strokeWidth={1.75} aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className={cn("font-sans text-[12.5px] font-semibold leading-tight", th.bonusTitle)}>
-                  {AGENTS_INCLUDED_SITES_BONUS.title[lang]}
-                </span>
-                <span className={cn("rounded-full px-1.5 py-0.5 font-sans text-[10px] font-semibold leading-none", th.bonusBadge)}>
-                  {AGENTS_INCLUDED_SITES_BONUS.badge[lang]}
-                </span>
-              </div>
-              <p className={cn("mt-0.5 font-sans text-[11.5px] leading-snug", th.bonusDetail)}>
-                <span>{AGENTS_INCLUDED_SITES_BONUS.detail[lang]}</span>
-              </p>
-            </div>
-          </div>
-        ) : null}
-
-        <ul className={cn("mt-6 grid gap-3 border-t pt-5 font-sans text-sm", th.divider)}>
+        <ul className={cn("mt-6 flex-1 space-y-3 border-t pt-5 font-sans text-sm", th.divider)}>
           {tier.features.map((feature) => (
             <li key={feature.ru} className={cn("flex items-start gap-3", th.feature)}>
               <span className={cn("mt-0.5 grid size-5 shrink-0 place-items-center rounded-full", hot ? th.checkHot : th.check)}>
                 <Check className="size-3" strokeWidth={3} />
               </span>
-              <span>{feature[lang]}</span>
+              <span className="leading-snug">{feature[lang]}</span>
             </li>
           ))}
         </ul>
+
+        {showIncludedSitesBonus ? (
+          <div className={cn("mt-5 border-t pt-4", th.divider)}>
+            <p className={cn("font-sans text-[11px] font-medium uppercase tracking-[0.06em]", th.bonusEyebrow)}>
+              <span>{AGENTS_INCLUDED_SITES_BONUS.eyebrow[lang]}</span>
+            </p>
+            <div className="mt-2.5 flex items-start gap-3">
+              <span className="mt-0.5 grid size-5 shrink-0 place-items-center">
+                <Globe
+                  className={cn("size-[15px]", hot ? th.bonusIconHot : th.bonusIcon)}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+              </span>
+              <div className="min-w-0">
+                <p className={cn("font-sans text-sm font-medium leading-snug", th.bonusTitle)}>
+                  <span>{AGENTS_INCLUDED_SITES_BONUS.title[lang]}</span>
+                </p>
+                <p className={cn("mt-0.5 font-sans text-xs leading-snug", th.bonusDetail)}>
+                  <span>{AGENTS_INCLUDED_SITES_BONUS.detail[lang]}</span>
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );

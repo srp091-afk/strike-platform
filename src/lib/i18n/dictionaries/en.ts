@@ -3116,9 +3116,9 @@ export const en = {
     cancelButton: "Cancel",
   },
   billing: {
-    sitesIncludedBadge: "Included",
-    sitesIncludedTitle: "Websites Starter included",
-    sitesIncludedDetail: "up to 3 sites, unlimited leads & 3 domains",
+    sitesIncludedEyebrow: "Included in plan",
+    sitesIncludedTitle: "Websites Starter",
+    sitesIncludedDetail: "up to 3 sites, 3 domains & unlimited leads",
     sitesIncludedInAgents: "Included in AI Agents plan",
     sitesStarterIncludedFootnote: "Already included in any paid AI Agents plan",
     bundleAgentsFeature: "AI Agents Pro: up to 10 agents (incl. voice)",

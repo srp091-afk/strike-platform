@@ -3116,9 +3116,9 @@ export const sk = {
     cancelButton: "Zrušiť",
   },
   billing: {
-    sitesIncludedBadge: "Zahrnuté",
-    sitesIncludedTitle: "Weby Starter v cene",
-    sitesIncludedDetail: "až 3 weby, neobmedzené dopyty a 3 domény",
+    sitesIncludedEyebrow: "Súčasť predplatného",
+    sitesIncludedTitle: "Weby Starter",
+    sitesIncludedDetail: "až 3 weby, 3 domény a neobmedzené dopyty",
     sitesIncludedInAgents: "Zahrnuté v tarife AI-Agentov",
     sitesStarterIncludedFootnote: "Už zahrnuté v akejkoľvek platenej tarife AI-Agentov",
     bundleAgentsFeature: "AI-Agenti Pro: až 10 agentov (vrátane hlasových)",

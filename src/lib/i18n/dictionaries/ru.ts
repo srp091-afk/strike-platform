@@ -3114,9 +3114,9 @@ export const ru = {
     cancelButton: "Отмена",
   },
   billing: {
-    sitesIncludedBadge: "Включено",
-    sitesIncludedTitle: "Сайты Starter включены",
-    sitesIncludedDetail: "до 3 сайтов, безлимит заявок и 3 домена",
+    sitesIncludedEyebrow: "Входит в подписку",
+    sitesIncludedTitle: "Сайты Starter",
+    sitesIncludedDetail: "до 3 сайтов, 3 домена и безлимит заявок",
     sitesIncludedInAgents: "Включено в тариф AI-Агентов",
     sitesStarterIncludedFootnote: "Уже включено в любой платный тариф AI-Агентов",
     bundleAgentsFeature: "AI-Агенты Pro: до 10 агентов (включая голосовых)",

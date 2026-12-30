@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, Check, Loader2, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowRight, Check, Loader2, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 
 import type { Lang } from "@/lib/billing-catalog";
@@ -38,7 +38,6 @@ export function SitesPlansShowcase({
   pendingKey,
   onSelect,
   onSelectFree,
-  onSwitchToBundle,
 }: {
   theme: "light" | "dark";
   lang?: Lang;
@@ -47,7 +46,6 @@ export function SitesPlansShowcase({
   pendingKey?: string | null;
   onSelect: (checkoutKey: string) => void;
   onSelectFree?: () => void;
-  onSwitchToBundle?: () => void;
 }) {
   const [interval, setInterval] = useState<BillingInterval>("monthly");
   const isDark = theme === "dark";
@@ -463,40 +461,6 @@ export function SitesPlansShowcase({
         <ShieldCheck className={cn("h-4 w-4 shrink-0", isDark ? "text-neutral-300" : "text-neutral-500")} />
         <span>{SITES_SHARED_BASE_FEATURES[lang]}</span>
       </div>
-
-      {onSwitchToBundle ? (
-        <div className="flex flex-col items-start justify-between gap-4 rounded-2xl border border-neutral-800 bg-neutral-950 p-5 text-[#ffffff] sm:flex-row sm:items-center sm:px-6">
-          <div className="flex items-start gap-3">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#cf0234]/20 text-[#ff4d79]">
-              <Sparkles className="h-4 w-4" />
-            </span>
-            <div>
-              <p className="font-sans text-sm font-semibold text-[#ffffff]">
-                <span>
-                  {lang === "ru"
-                    ? "Хотите, чтобы AI-агент сам писал каждому лиду с сайта в WhatsApp через 10 секунд?"
-                    : "Want an AI agent to message every website lead on WhatsApp in 10 seconds?"}
-                </span>
-              </p>
-              <p className="mt-0.5 font-sans text-xs text-neutral-400">
-                <span>
-                  {lang === "ru"
-                    ? "Подключите все модули на одном общем балансе STRIKE Credits со скидкой."
-                    : "Get every module on one shared STRIKE Credits balance with a discount."}
-                </span>
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onSwitchToBundle}
-            className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#ffffff] px-4 font-sans text-xs font-semibold text-neutral-950 transition hover:bg-neutral-200"
-          >
-            <span>{lang === "ru" ? "Бандл STRIKE Business" : "STRIKE Business Bundle"}</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      ) : null}
     </div>
   );
 }

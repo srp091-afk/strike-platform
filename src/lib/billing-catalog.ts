@@ -11,12 +11,13 @@ export type Tier = {
   /** Значение в profiles.tier_* (для bundle — не используется). */
   id: string;
   name: string;
+  tagline?: Text2;
   price: number;
   popular?: boolean;
   features: Text2[];
 };
 
-export const MODULE_ORDER: ModuleId[] = ["agents", "smm", "ads", "sites", "bundle"];
+export const MODULE_ORDER: ModuleId[] = ["agents", "sites", "smm", "ads", "bundle"];
 
 export const MODULE_LABELS: Record<ModuleId, Text2> = {
   agents: { ru: "AI-Агенты", en: "AI Agents" },
@@ -48,35 +49,53 @@ export const TIERS: Record<Exclude<ModuleId, "bundle">, Tier[]> = {
     {
       id: "start",
       name: "Start",
+      tagline: {
+        ru: "Для запуска AI-продаж и автоматизации заявок",
+        en: "For launching AI sales and lead automation",
+      },
       price: 49,
       features: [
-        { ru: "3 AI-агента", en: "3 AI agents" },
-        sc("5 000"),
-        { ru: "Текстовые каналы (Мессенджеры, соцсети и Web)", en: "Text channels (messengers, social networks and Web)" },
-        { ru: "Базовый Web-to-Knowledge (до 10 страниц/файлов)", en: "Basic Web-to-Knowledge (up to 10 pages/files)" },
+        { ru: "До 3 AI-агентов и 5 000 SC в месяц", en: "Up to 3 AI agents & 5,000 SC / month" },
+        { ru: "Каналы: WhatsApp, Telegram, Instagram и Web-виджет", en: "Channels: WhatsApp, Telegram, Instagram & Web widget" },
+        { ru: "Встроенная STRIKE CRM (воронки продаж, проекты и задачи)", en: "Built-in STRIKE CRM (sales pipelines, projects & tasks)" },
+        { ru: "Модуль «Лидогенерация» (поиск клиентов и рассылки)", en: "Lead Generation module (lead discovery & outreach)" },
+        { ru: "Автоотправка в WhatsApp и дожимы по заявкам с сайта", en: "Automated WhatsApp first-touch & follow-ups for site leads" },
+        { ru: "База знаний (Web-to-Knowledge): до 10 файлов и 10 веб-страниц", en: "Knowledge base (Web-to-Knowledge): up to 10 files & 10 web pages" },
       ],
     },
     {
       id: "pro",
       name: "Pro",
+      tagline: {
+        ru: "Для роста продаж, голоса и глубокой автоматизации",
+        en: "For scaling sales, voice AI, and deep automation",
+      },
       price: 99,
       popular: true,
       features: [
-        { ru: "10 AI-агентов", en: "10 AI agents" },
-        sc("12 000"),
-        { ru: "Голосовые ИИ-агенты", en: "Voice AI agents" },
-        { ru: "Глубокий Web-to-Knowledge (до 100 страниц)", en: "Deep Web-to-Knowledge (up to 100 pages)" },
+        { ru: "До 10 AI-агентов и 12 000 SC в месяц", en: "Up to 10 AI agents & 12,000 SC / month" },
+        { ru: "Голосовые ИИ-агенты + все текстовые каналы", en: "Voice AI agents + all text channels" },
+        { ru: "Встроенная STRIKE CRM, автопередача в проекты и аналитика", en: "Built-in STRIKE CRM, auto project handoff & analytics" },
+        { ru: "Модуль «Лидогенерация» и автоворонки в мессенджерах", en: "Lead Generation module & messenger sequences" },
+        { ru: "Автоотправка в WhatsApp, дожимы и AI-квалификация лидов", en: "Automated WhatsApp follow-ups & AI lead qualification" },
+        { ru: "Глубокая база знаний: до 100 файлов и 100 веб-страниц", en: "Deep knowledge base: up to 100 files & 100 web pages" },
       ],
     },
     {
       id: "agency",
       name: "Agency",
+      tagline: {
+        ru: "Для агентств, команд и ведения клиентских проектов",
+        en: "For agencies, teams, and managing client workspaces",
+      },
       price: 249,
       features: [
-        { ru: "Безлимитные AI-агенты", en: "Unlimited AI agents" },
-        sc("35 000"),
-        { ru: "White-label (веб-виджет без логотипа)", en: "White-label (web widget without a logo)" },
-        { ru: "Приоритетная поддержка и API", en: "Priority support and API" },
+        { ru: "Безлимит AI-агентов и 35 000 SC в месяц", en: "Unlimited AI agents & 35,000 SC / month" },
+        { ru: "Голосовые ИИ-агенты + все каналы и интеграции", en: "Voice AI agents + all channels & integrations" },
+        { ru: "STRIKE CRM с командными доступами и аналитикой", en: "STRIKE CRM with team access & analytics" },
+        { ru: "Модуль «Лидогенерация» и полная автоматизация продаж", en: "Lead Generation module & full sales automation" },
+        { ru: "Максимальная база знаний: до 500 файлов и 500 веб-страниц", en: "Maximum knowledge base: up to 500 files & 500 web pages" },
+        { ru: "White-label (веб-виджет без логотипа STRIKE), API и приоритетная поддержка", en: "White-label (unbranded web widget), API & priority support" },
       ],
     },
   ],
@@ -115,9 +134,9 @@ export const TIERS: Record<Exclude<ModuleId, "bundle">, Tier[]> = {
 };
 
 export const AGENTS_INCLUDED_SITES_BONUS = {
-  badge: { ru: "Включено", en: "Included" },
-  title: { ru: "Сайты Starter включены", en: "Websites Starter included" },
-  detail: { ru: "до 3 сайтов, безлимит заявок и 3 домена", en: "up to 3 sites, unlimited leads & 3 domains" },
+  eyebrow: { ru: "Входит в подписку", en: "Included in plan" },
+  title: { ru: "Сайты Starter", en: "Websites Starter" },
+  detail: { ru: "до 3 сайтов, 3 домена и безлимит заявок", en: "up to 3 sites, 3 domains & unlimited leads" },
 } as const;
 
 export const BUNDLE: Tier = {

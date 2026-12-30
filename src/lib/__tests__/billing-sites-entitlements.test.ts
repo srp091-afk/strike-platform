@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { AGENTS_INCLUDED_SITES_BONUS, BUNDLE } from "@/lib/billing-catalog";
+import { AGENTS_INCLUDED_SITES_BONUS, BUNDLE, MODULE_ORDER, TIERS } from "@/lib/billing-catalog";
 import {
   getIncludedSitesTierFromAgents,
   resolveEffectiveSitesTier,
@@ -119,5 +119,10 @@ describe("billing Sites Starter inclusion & Business bundle alignment", () => {
 
     assert.match(AGENTS_INCLUDED_SITES_BONUS.title.ru, /Starter/);
     assert.match(AGENTS_INCLUDED_SITES_BONUS.detail.ru, /3 сайтов/);
+    assert.deepEqual(MODULE_ORDER, ["agents", "sites", "smm", "ads", "bundle"]);
+    for (const tier of TIERS.agents) {
+      assert.ok(tier.tagline?.ru && tier.tagline?.en);
+      assert.equal(tier.features.length, 6);
+    }
   });
 });
