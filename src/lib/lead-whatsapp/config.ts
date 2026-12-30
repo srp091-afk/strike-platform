@@ -9,6 +9,9 @@ import {
   MAX_EXACT_TEXT_LENGTH,
   MAX_EXACT_TEXT_VARIANTS,
   normalizeExactTextVariants,
+  pickExactTextVariant,
+  type PickExactTextVariantOptions,
+  type PickedExactTextVariant,
 } from "@/lib/outreach/exact-text-variants";
 
 export type LeadInboundSourceType = "funnel" | "meta_lead_form";
@@ -163,16 +166,33 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
   return Math.min(max, Math.max(min, Math.round(num)));
 }
 
-function normalizeVariants(value: unknown): string[] {
+export type NormalizeLeadWhatsAppConfigOptions = {
+  /** Keep empty/whitespace-only slots and trailing spaces while editing in the UI. */
+  preserveDraftVariants?: boolean;
+};
+
+function normalizeDraftVariants(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    result.push(item.slice(0, MAX_EXACT_TEXT_LENGTH));
+    if (result.length >= MAX_EXACT_TEXT_VARIANTS) break;
+  }
+  return result;
+}
+
+function normalizeVariants(value: unknown, preserveDraft = false): string[] {
+  if (preserveDraft) return normalizeDraftVariants(value);
   return normalizeExactTextVariants(value)
     .map((item) => item.slice(0, MAX_EXACT_TEXT_LENGTH))
     .slice(0, MAX_EXACT_TEXT_VARIANTS);
 }
 
-function normalizeAiPrompt(value: unknown): string {
-  return typeof value === "string"
-    ? value.trim().slice(0, MAX_LEAD_WHATSAPP_AI_PROMPT_LENGTH)
-    : "";
+function normalizeAiPrompt(value: unknown, preserveDraft = false): string {
+  if (typeof value !== "string") return "";
+  const clipped = value.slice(0, MAX_LEAD_WHATSAPP_AI_PROMPT_LENGTH);
+  return preserveDraft ? clipped : clipped.trim();
 }
 
 function normalizeMessageMode(value: unknown): LeadWhatsAppMessageMode {
@@ -198,7 +218,11 @@ function normalizeDedupeWindowHours(value: unknown): number {
   return Math.min(168, Math.max(1, Math.round(num)));
 }
 
-export function normalizeLeadWhatsAppConfig(raw: unknown): LeadWhatsAppConfig {
+export function normalizeLeadWhatsAppConfig(
+  raw: unknown,
+  options?: NormalizeLeadWhatsAppConfigOptions,
+): LeadWhatsAppConfig {
+  const preserveDraft = options?.preserveDraftVariants === true;
   const obj = asRecord(raw);
   const firstRaw = asRecord(obj.firstMessage ?? obj.first_message);
 
@@ -222,8 +246,8 @@ export function normalizeLeadWhatsAppConfig(raw: unknown): LeadWhatsAppConfig {
     workEndHour,
     timezone: normalizeTimeZone(firstRaw.timezone ?? obj.timezone),
     mode: normalizeMessageMode(firstRaw.mode),
-    aiPrompt: normalizeAiPrompt(firstRaw.aiPrompt ?? firstRaw.ai_prompt),
-    exactVariants: normalizeVariants(firstRaw.exactVariants ?? firstRaw.exact_variants),
+    aiPrompt: normalizeAiPrompt(firstRaw.aiPrompt ?? firstRaw.ai_prompt, preserveDraft),
+    exactVariants: normalizeVariants(firstRaw.exactVariants ?? firstRaw.exact_variants, preserveDraft),
   };
 
   const rawFollowUps = obj.followUps ?? obj.follow_ups;
@@ -236,8 +260,8 @@ export function normalizeLeadWhatsAppConfig(raw: unknown): LeadWhatsAppConfig {
         enabled: item.enabled === true,
         delayMinutes: clampInt(item.delayMinutes ?? item.delay_minutes, 15, 10_080, defaultDelay),
         mode: normalizeMessageMode(item.mode),
-        aiPrompt: normalizeAiPrompt(item.aiPrompt ?? item.ai_prompt),
-        exactVariants: normalizeVariants(item.exactVariants ?? item.exact_variants),
+        aiPrompt: normalizeAiPrompt(item.aiPrompt ?? item.ai_prompt, preserveDraft),
+        exactVariants: normalizeVariants(item.exactVariants ?? item.exact_variants, preserveDraft),
       });
     }
   }
@@ -311,6 +335,14 @@ export function buildStepsSnapshot(config: LeadWhatsAppConfig): LeadWhatsAppStep
   }
 
   return steps;
+}
+
+export function pickLeadWhatsAppExactVariant(
+  variants: readonly string[],
+  options?: PickExactTextVariantOptions,
+): PickedExactTextVariant | null {
+  const clean = normalizeExactTextVariants(variants);
+  return pickExactTextVariant(clean, options);
 }
 
 export function normalizePhoneDigits(

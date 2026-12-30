@@ -39,7 +39,6 @@ import {
 import {
   MAX_EXACT_TEXT_LENGTH,
   MAX_EXACT_TEXT_VARIANTS,
-  getEditableExactTextVariants,
 } from "@/lib/outreach/exact-text-variants";
 import { isWhatsAppOutreachChannel } from "@/lib/outreach-types";
 
@@ -109,7 +108,10 @@ export function SiteWhatsAppFollowupSection({
   const loading = !loaded;
 
   const config = useMemo(
-    () => normalizeLeadWhatsAppConfig(rawConfig ?? DEFAULT_LEAD_WHATSAPP_CONFIG),
+    () =>
+      normalizeLeadWhatsAppConfig(rawConfig ?? DEFAULT_LEAD_WHATSAPP_CONFIG, {
+        preserveDraftVariants: true,
+      }),
     [rawConfig],
   );
 
@@ -184,7 +186,7 @@ export function SiteWhatsAppFollowupSection({
     : t("sites.whatsappFollowup.badgeDisabled");
 
   function emit(next: LeadWhatsAppConfig) {
-    onChange(normalizeLeadWhatsAppConfig(next));
+    onChange(normalizeLeadWhatsAppConfig(next, { preserveDraftVariants: true }));
   }
 
   function handleToggleEnabled(enabled: boolean) {
@@ -864,7 +866,8 @@ function MessageEditor({
   onVariantsChange: (variants: string[]) => void;
 }) {
   const { t } = useI18n();
-  const editable = getEditableExactTextVariants(exactVariants);
+  const editable =
+    exactVariants.length > 0 ? exactVariants.slice(0, MAX_EXACT_TEXT_VARIANTS) : [""];
   const [activeVariantIdx, setActiveVariantIdx] = useState(0);
   const textareaRefs = useRef<Array<HTMLTextAreaElement | null>>([]);
 
@@ -898,8 +901,12 @@ function MessageEditor({
   function addVariant() {
     if (editable.length >= MAX_EXACT_TEXT_VARIANTS) return;
     const nextList = [...editable, ""];
+    const nextIdx = nextList.length - 1;
     onVariantsChange(nextList);
-    setActiveVariantIdx(nextList.length - 1);
+    setActiveVariantIdx(nextIdx);
+    window.requestAnimationFrame(() => {
+      textareaRefs.current[nextIdx]?.focus();
+    });
   }
 
   function removeVariant(idx: number) {

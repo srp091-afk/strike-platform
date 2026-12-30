@@ -7,6 +7,7 @@ import {
   countEnabledFollowUps,
   normalizeLeadWhatsAppConfig,
   normalizePhoneDigits,
+  pickLeadWhatsAppExactVariant,
   shouldSkipLegacyWhatsAppAutomation,
 } from "@/lib/lead-whatsapp/config";
 import { buildSampleLeadFromQuizSchema } from "@/lib/lead-whatsapp/preview";
@@ -419,4 +420,88 @@ test("shouldSkipLegacyWhatsAppAutomation prevents duplicate sends when new autom
   assert.equal(shouldSkipLegacyWhatsAppAutomation({ enabled: false }), false);
   assert.equal(shouldSkipLegacyWhatsAppAutomation(null), false);
   assert.equal(shouldSkipLegacyWhatsAppAutomation(undefined), false);
+});
+
+test("preserveDraftVariants keeps empty exact-text slots up to 5 during editing while buildStepsSnapshot drops them", () => {
+  const draft = normalizeLeadWhatsAppConfig(
+    {
+      enabled: true,
+      firstMessage: {
+        mode: "exact",
+        aiPrompt: "Keep trailing space ",
+        exactVariants: ["Привет!", "", "   ", "Добрый день", "Здравствуйте", "Лишний 6-й"],
+      },
+      followUps: [
+        {
+          enabled: true,
+          delayMinutes: 120,
+          mode: "exact",
+          exactVariants: ["FU1-1", ""],
+        },
+        {
+          enabled: true,
+          delayMinutes: 1440,
+          mode: "exact",
+          exactVariants: ["", "FU2-1", ""],
+        },
+      ],
+    },
+    { preserveDraftVariants: true },
+  );
+
+  // Draft editing preserves empty slots and trailing whitespace, capped at 5
+  assert.deepEqual(draft.firstMessage.exactVariants, [
+    "Привет!",
+    "",
+    "   ",
+    "Добрый день",
+    "Здравствуйте",
+  ]);
+  assert.equal(draft.firstMessage.aiPrompt, "Keep trailing space ");
+  assert.deepEqual(draft.followUps[0]!.exactVariants, ["FU1-1", ""]);
+  assert.deepEqual(draft.followUps[1]!.exactVariants, ["", "FU2-1", ""]);
+
+  // Adding a second empty slot starting from [""] works and does not collapse
+  const twoEmptySlots = normalizeLeadWhatsAppConfig(
+    {
+      enabled: true,
+      firstMessage: { mode: "exact", exactVariants: ["", ""] },
+    },
+    { preserveDraftVariants: true },
+  );
+  assert.deepEqual(twoEmptySlots.firstMessage.exactVariants, ["", ""]);
+
+  // Strict snapshot strips empty/whitespace slots while preserving all filled variants
+  const snapshot = buildStepsSnapshot(draft);
+  assert.equal(snapshot.length, 3);
+  assert.deepEqual(snapshot[0]!.exactVariants, ["Привет!", "Добрый день", "Здравствуйте"]);
+  assert.deepEqual(snapshot[1]!.exactVariants, ["FU1-1"]);
+  assert.deepEqual(snapshot[2]!.exactVariants, ["FU2-1"]);
+});
+
+test("pickLeadWhatsAppExactVariant rotates across all non-empty variants and never picks empty slots", () => {
+  const variantsWithGaps = ["", "Вариант A", "   ", "Вариант B", "Вариант C"];
+  const pickedTexts = new Set<string>();
+  const rngValues = [0, 0.25, 0.49, 0.5, 0.75, 0.99];
+  for (const r of rngValues) {
+    const picked = pickLeadWhatsAppExactVariant(variantsWithGaps, { rng: () => r });
+    assert.ok(picked, "Expected a variant to be selected");
+    assert.ok(picked.text.trim().length > 0, "Empty slot must never be selected");
+    pickedTexts.add(picked.text);
+  }
+  assert.deepEqual(pickedTexts, new Set(["Вариант A", "Вариант B", "Вариант C"]));
+
+  // Only empty/whitespace slots -> returns null safely
+  assert.equal(pickLeadWhatsAppExactVariant(["", "   "]), null);
+  assert.equal(pickLeadWhatsAppExactVariant([]), null);
+
+  // 5 non-empty variants: every slot reachable with uniform RNG sweep
+  const five = ["V1", "V2", "V3", "V4", "V5"];
+  const seenFive = new Set<string>();
+  for (const r of [0.05, 0.25, 0.45, 0.65, 0.85]) {
+    const picked = pickLeadWhatsAppExactVariant(five, { rng: () => r });
+    assert.ok(picked);
+    seenFive.add(picked.text);
+  }
+  assert.deepEqual(seenFive, new Set(five));
 });

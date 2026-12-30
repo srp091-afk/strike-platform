@@ -23,6 +23,7 @@ import {
   isMissingLeadWhatsAppTableError,
   normalizeLeadWhatsAppConfig,
   normalizePhoneDigits,
+  pickLeadWhatsAppExactVariant,
   type LeadInboundAnswer,
   type LeadInboundEvent,
   type LeadInboundSourceType,
@@ -39,7 +40,6 @@ import {
 } from "@/lib/lead-whatsapp/scheduler";
 import { isValidIanaTimeZone } from "@/lib/leads/sequence-schedule";
 import { getOpenAI } from "@/lib/openai";
-import { pickExactTextVariant } from "@/lib/outreach/exact-text-variants";
 import { isWhatsAppOutreachChannel } from "@/lib/outreach-types";
 import { parseQuizSchema } from "@/lib/sites/quiz-schema";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -992,7 +992,7 @@ async function generateStepMessageText(input: {
   }
 
   if (input.step.mode === "exact") {
-    const picked = pickExactTextVariant(input.step.exactVariants);
+    const picked = pickLeadWhatsAppExactVariant(input.step.exactVariants);
     if (!picked) {
       throw new Error("Не задан ни один вариант текста сообщения.");
     }
