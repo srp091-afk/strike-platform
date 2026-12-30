@@ -18,6 +18,7 @@ export async function fireDealCreatedHooks(input: {
   sourceLabel?: string | null;
   dealTitle?: string | null;
   contactName?: string | null;
+  skipLegacyWhatsAppAutomation?: boolean;
 }): Promise<void> {
   await Promise.allSettled([
     dispatchCrmEvent(input.userId, "deal.created", {
@@ -37,10 +38,14 @@ export async function fireDealCreatedHooks(input: {
       contactId: input.contactId,
       contactName: input.contactName ?? null,
     }),
-    runDealCreatedAutomations({
-      userId: input.userId,
-      dealId: input.dealId,
-    }),
+    ...(input.skipLegacyWhatsAppAutomation
+      ? []
+      : [
+          runDealCreatedAutomations({
+            userId: input.userId,
+            dealId: input.dealId,
+          }),
+        ]),
   ]);
 }
 

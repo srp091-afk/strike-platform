@@ -8,6 +8,8 @@ import {
   Loader2,
   MessageCircle,
   Plus,
+  RefreshCw,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 
@@ -57,8 +59,23 @@ type AgentOption = {
   name: string;
 };
 
+type PreviewSample = {
+  leadName: string;
+  answersSummary: string;
+  source: "latest_submission" | "quiz_schema";
+};
+
+type StepPreviewState = {
+  loading: boolean;
+  message: string | null;
+  error: string | null;
+  sample: PreviewSample | null;
+};
+
 type Props = {
   siteId: string;
+  siteTitle: string;
+  siteLanguage: string;
   siteAgentId: string;
   agents: AgentOption[];
   config: LeadWhatsAppConfig | undefined;
@@ -71,6 +88,8 @@ function formatHourOption(hour: number): string {
 
 export function SiteWhatsAppFollowupSection({
   siteId,
+  siteTitle,
+  siteLanguage,
   siteAgentId,
   agents: fallbackAgents,
   config: rawConfig,
@@ -85,6 +104,7 @@ export function SiteWhatsAppFollowupSection({
   const [defaultTimezone, setDefaultTimezone] = useState<string>(
     DEFAULT_LEAD_WHATSAPP_CONFIG.firstMessage.timezone,
   );
+  const [previews, setPreviews] = useState<Partial<Record<0 | 1 | 2, StepPreviewState>>>({});
   const loaded = loadedSiteId === siteId;
   const loading = !loaded;
 
@@ -237,6 +257,95 @@ export function SiteWhatsAppFollowupSection({
     emit({ ...config, followUps: base });
   }
 
+  async function runAiPreview(stepIndex: 0 | 1 | 2, aiPrompt: string) {
+    if (!effectiveAgentId) {
+      setPreviews((current) => ({
+        ...current,
+        [stepIndex]: {
+          loading: false,
+          message: null,
+          error: t("sites.whatsappFollowup.previewSelectAgentHint"),
+          sample: null,
+        },
+      }));
+      return;
+    }
+
+    const previousMessage =
+      stepIndex === 1
+        ? previews[0]?.message ?? undefined
+        : stepIndex === 2
+          ? previews[1]?.message || previews[0]?.message || undefined
+          : undefined;
+
+    setPreviews((current) => ({
+      ...current,
+      [stepIndex]: {
+        loading: true,
+        message: current[stepIndex]?.message ?? null,
+        error: null,
+        sample: current[stepIndex]?.sample ?? null,
+      },
+    }));
+
+    try {
+      const response = await fetch(
+        `/api/sites/${encodeURIComponent(siteId)}/whatsapp-followup/preview`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            stepIndex,
+            agentId: effectiveAgentId,
+            aiPrompt,
+            previousMessage,
+            draftTitle: siteTitle,
+            draftLanguage: siteLanguage,
+          }),
+        },
+      );
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+        sample?: PreviewSample;
+      } | null;
+
+      if (!response.ok || !data?.ok || !data.message) {
+        setPreviews((current) => ({
+          ...current,
+          [stepIndex]: {
+            loading: false,
+            message: null,
+            error: data?.error || t("sites.whatsappFollowup.previewErrorFallback"),
+            sample: null,
+          },
+        }));
+        return;
+      }
+
+      setPreviews((current) => ({
+        ...current,
+        [stepIndex]: {
+          loading: false,
+          message: data.message ?? null,
+          error: null,
+          sample: data.sample ?? null,
+        },
+      }));
+    } catch {
+      setPreviews((current) => ({
+        ...current,
+        [stepIndex]: {
+          loading: false,
+          message: null,
+          error: t("sites.whatsappFollowup.previewErrorFallback"),
+          sample: null,
+        },
+      }));
+    }
+  }
+
   function delayFirstLabel(sec: number): string {
     if (sec === 0) return t("sites.whatsappFollowup.delayNow");
     if (sec < 60) return t("sites.whatsappFollowup.delaySec", { count: sec });
@@ -284,7 +393,7 @@ export function SiteWhatsAppFollowupSection({
       switchControl={{
         checked: config.enabled,
         label: t("sites.whatsappFollowup.title"),
-        accent: "strike",
+        accent: "ink",
         onChange: handleToggleEnabled,
       }}
     >
@@ -332,7 +441,7 @@ export function SiteWhatsAppFollowupSection({
                   value={effectiveAgentId}
                   onChange={handleSelectAgent}
                   options={[
-                    { value: "", label: t("sites.whatsappFollowup.agentAuto") },
+                    { value: "", label: t("sites.whatsappFollowup.agentPlaceholder") },
                     ...agents.map((agent) => ({ value: agent.id, label: agent.name })),
                   ]}
                 />
@@ -510,7 +619,7 @@ export function SiteWhatsAppFollowupSection({
                 {t("sites.whatsappFollowup.dedupeHint")}
               </p>
             </div>
-            <StrikeSwitch
+            <InkSwitch
               checked={config.dedupeWindowHours > 0}
               label={t("sites.whatsappFollowup.dedupeLabel")}
               onChange={(checked) =>
@@ -532,6 +641,9 @@ export function SiteWhatsAppFollowupSection({
             chips={chips}
             aiHint={t("sites.whatsappFollowup.firstAiHint")}
             aiPlaceholder={t("sites.whatsappFollowup.firstAiPlaceholder")}
+            canPreview={Boolean(effectiveAgentId)}
+            previewState={previews[0]}
+            onGeneratePreview={() => void runAiPreview(0, config.firstMessage.aiPrompt)}
             onModeChange={(mode) =>
               emit({ ...config, firstMessage: { ...config.firstMessage, mode } })
             }
@@ -564,6 +676,9 @@ export function SiteWhatsAppFollowupSection({
             delayLabelFn={delayFollowUpLabel}
             aiHint={t("sites.whatsappFollowup.followUpAiHint")}
             aiPlaceholder={t("sites.whatsappFollowup.followUpAiPlaceholder")}
+            canPreview={Boolean(effectiveAgentId)}
+            previewState={previews[1]}
+            onGeneratePreview={() => void runAiPreview(1, followUp1.aiPrompt)}
             onChange={(patch) => updateFollowUp(0, patch)}
           />
 
@@ -577,6 +692,9 @@ export function SiteWhatsAppFollowupSection({
             delayLabelFn={delayFollowUpLabel}
             aiHint={t("sites.whatsappFollowup.followUpAiHint")}
             aiPlaceholder={t("sites.whatsappFollowup.followUpAiPlaceholder")}
+            canPreview={Boolean(effectiveAgentId)}
+            previewState={previews[2]}
+            onGeneratePreview={() => void runAiPreview(2, followUp2.aiPrompt)}
             onChange={(patch) => updateFollowUp(1, patch)}
           />
         </section>
@@ -585,7 +703,7 @@ export function SiteWhatsAppFollowupSection({
   );
 }
 
-function StrikeSwitch({
+function InkSwitch({
   checked,
   label,
   disabled = false,
@@ -603,15 +721,17 @@ function StrikeSwitch({
       aria-checked={checked}
       aria-label={label}
       disabled={disabled}
+      style={{ backgroundColor: checked ? "#09090b" : "#e4e4e7" }}
       onClick={() => {
         if (!disabled) onChange(!checked);
       }}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border-0 p-0 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[#cf0234]/45 focus-visible:ring-offset-1 ${
-        checked ? "bg-strike" : "bg-neutral-200"
-      } ${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border-0 p-0 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/35 focus-visible:ring-offset-1 ${
+        disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
+      }`}
     >
       <span
         aria-hidden="true"
+        style={{ backgroundColor: "#ffffff", width: "1rem", height: "1rem" }}
         className={`pointer-events-none block h-4 w-4 rounded-full bg-[#ffffff] shadow-xs transition-transform ${
           checked ? "translate-x-4" : "translate-x-0.5"
         }`}
@@ -630,6 +750,9 @@ function FollowUpCard({
   delayLabelFn,
   aiHint,
   aiPlaceholder,
+  canPreview,
+  previewState,
+  onGeneratePreview,
   onChange,
 }: {
   title: string;
@@ -641,6 +764,9 @@ function FollowUpCard({
   delayLabelFn: (minutes: number) => string;
   aiHint: string;
   aiPlaceholder: string;
+  canPreview: boolean;
+  previewState?: StepPreviewState;
+  onGeneratePreview: () => void;
   onChange: (patch: Partial<LeadWhatsAppFollowUpConfig>) => void;
 }) {
   return (
@@ -656,7 +782,7 @@ function FollowUpCard({
             <p className="mt-0.5 text-xs text-neutral-500">{disabledHint}</p>
           ) : null}
         </div>
-        <StrikeSwitch
+        <InkSwitch
           checked={!disabled && config.enabled}
           disabled={disabled}
           label={title}
@@ -697,6 +823,9 @@ function FollowUpCard({
             chips={chips}
             aiHint={aiHint}
             aiPlaceholder={aiPlaceholder}
+            canPreview={canPreview}
+            previewState={previewState}
+            onGeneratePreview={onGeneratePreview}
             onModeChange={(mode) => onChange({ mode })}
             onAiPromptChange={(aiPrompt) => onChange({ aiPrompt })}
             onVariantsChange={(exactVariants) => onChange({ exactVariants })}
@@ -714,6 +843,9 @@ function MessageEditor({
   chips,
   aiHint,
   aiPlaceholder,
+  canPreview,
+  previewState,
+  onGeneratePreview,
   onModeChange,
   onAiPromptChange,
   onVariantsChange,
@@ -724,6 +856,9 @@ function MessageEditor({
   chips: readonly string[];
   aiHint: string;
   aiPlaceholder: string;
+  canPreview: boolean;
+  previewState?: StepPreviewState;
+  onGeneratePreview: () => void;
   onModeChange: (mode: LeadWhatsAppMessageMode) => void;
   onAiPromptChange: (value: string) => void;
   onVariantsChange: (variants: string[]) => void;
@@ -809,7 +944,7 @@ function MessageEditor({
       </div>
 
       {mode === "ai" ? (
-        <div className="space-y-1.5">
+        <div className="space-y-2.5">
           <label className="block">
             <span className={settingsLabelClass}>
               {t("sites.whatsappFollowup.aiPromptLabel")}
@@ -825,6 +960,66 @@ function MessageEditor({
             />
           </label>
           <p className="text-xs leading-5 text-neutral-500">{aiHint}</p>
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+            <button
+              type="button"
+              disabled={!canPreview || Boolean(previewState?.loading)}
+              onClick={onGeneratePreview}
+              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-neutral-200 bg-[#ffffff] px-3 text-xs font-medium text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              {previewState?.loading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-neutral-600" aria-hidden />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5 text-neutral-700" aria-hidden />
+              )}
+              <span>
+                {previewState?.loading
+                  ? t("sites.whatsappFollowup.previewGenerating")
+                  : t("sites.whatsappFollowup.previewButton")}
+              </span>
+            </button>
+            {!canPreview ? (
+              <span className="text-xs text-neutral-500">
+                {t("sites.whatsappFollowup.previewSelectAgentHint")}
+              </span>
+            ) : null}
+          </div>
+
+          {previewState?.error ? (
+            <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {previewState.error}
+            </p>
+          ) : null}
+
+          {previewState?.message ? (
+            <div className="space-y-2 rounded-xl border border-neutral-200 bg-neutral-50/90 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-neutral-500">
+                  {previewState.sample?.source === "latest_submission"
+                    ? t("sites.whatsappFollowup.previewSourceSubmission", {
+                        name: previewState.sample.leadName,
+                      })
+                    : t("sites.whatsappFollowup.previewSourceQuiz")}
+                </span>
+                <button
+                  type="button"
+                  disabled={Boolean(previewState.loading) || !canPreview}
+                  onClick={onGeneratePreview}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-neutral-200/70 hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${previewState.loading ? "animate-spin" : ""}`}
+                    aria-hidden
+                  />
+                  <span>{t("sites.whatsappFollowup.previewRegenerate")}</span>
+                </button>
+              </div>
+              <p className="whitespace-pre-wrap text-sm leading-relaxed text-neutral-900">
+                {previewState.message}
+              </p>
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="space-y-2.5">

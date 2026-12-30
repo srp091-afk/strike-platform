@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { ArrowDown, ArrowLeft, ArrowRightLeft, ArrowUp, Ban, BarChart3, Bot, Check, CheckCircle2, ChevronDown, ChevronUp, Code2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Lock, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Shield, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRightLeft, ArrowUp, Ban, BarChart3, Briefcase, Check, CheckCircle2, ChevronDown, ChevronUp, Code2, Copy, ExternalLink, Globe, GripVertical, Home, ImagePlus, Languages, Loader2, Lock, Monitor, PanelLeft, PanelRight, Play, Plus, Search, Shield, Smartphone, Sparkles, Trash2, UserRound, X } from "lucide-react";
 import {
   DndContext,
   DragOverlay,
@@ -113,7 +113,7 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
   const [analytics, setAnalytics] = useState(site.analytics);
   const [seo, setSeo] = useState(site.seo);
   const [crmConfig, setCrmConfig] = useState<SiteCrmConfig>(() => normalizeSiteCrmConfig(site.crmConfig));
-  const [agentId, setAgentId] = useState(site.agentId ?? "");
+  const agentId = site.agentId ?? "";
   const [subdomain, setSubdomain] = useState(site.subdomain ?? "");
   const [customDomain, setCustomDomain] = useState(site.customDomain ?? "");
   const [domainNote, setDomainNote] = useState("");
@@ -425,7 +425,6 @@ export function QuizStudio({ site, agents, initialPanel = "flow", sitesPlan = "f
       domainNote={domainNote}
       onSubdomain={setSubdomain}
       onDomain={setCustomDomain}
-      onAgent={setAgentId}
       onAnalytics={setAnalytics}
       onSeo={setSeo}
       onCheck={() => void checkDomain(site.id, setDomainNote)}
@@ -980,7 +979,6 @@ function Settings(props: {
   onIntegrations: (integrations: QuizSchema["integrations"]) => void;
   onSubdomain: (value: string) => void;
   onDomain: (value: string) => void;
-  onAgent: (value: string) => void;
   onAnalytics: (value: AnalyticsConfig) => void;
   onSeo: (value: SeoConfig) => void;
   onCheck: () => void;
@@ -1000,7 +998,6 @@ function Settings(props: {
   const languageOptions = getSiteLanguageOptions();
   const targetConfig = getSiteLanguageConfig(props.language);
 
-  const linkedAgent = props.agents.find((agent) => agent.id === props.agentId);
   const activeCounters = [
     props.analytics.metaPixelId,
     props.analytics.ga4Id,
@@ -1193,47 +1190,36 @@ function Settings(props: {
         <SettingsAccordionRow
           icon={
             <SettingsIcon tone="bg-amber-50 text-amber-600">
-              <Bot className="h-4 w-4" aria-hidden />
+              <Briefcase className="h-4 w-4" aria-hidden />
             </SettingsIcon>
           }
-          title="CRM и AI-агент"
-          description="Сохранение заявок в CRM и автоматический запуск диалога агентом"
+          title={t("sites.crmRouting.cardTitle")}
+          description={t("sites.crmRouting.cardDescription")}
           open={Boolean(openRows.crm)}
           onToggleOpen={() => toggleRow("crm")}
           badge={
-            !props.crmConfig.enabled ? (
-              <SettingsStatusPill label={t("sites.crmRouting.badgeDisabled")} active={false} />
-            ) : linkedAgent ? (
-              <SettingsStatusPill label={`${t("sites.crmRouting.badgeConnected")} · ${linkedAgent.name}`} active />
-            ) : (
-              <SettingsStatusPill label={t("sites.crmRouting.badgeCrmOnly")} plain />
-            )
+            <SettingsStatusPill
+              label={
+                props.crmConfig.enabled
+                  ? t("sites.crmRouting.badgeEnabled")
+                  : t("sites.crmRouting.badgeOff")
+              }
+              active={props.crmConfig.enabled}
+            />
           }
         >
-          <div className="space-y-4">
-            <SiteCrmRoutingSection
-              siteId={props.siteId}
-              value={props.crmConfig}
-              onChange={props.onCrmConfig}
-              variant="light"
-            />
-            <label className="block">
-              <span className={settingsLabelClass}>AI-агент</span>
-              <StudioSelect
-                ariaLabel="AI-агент"
-                value={props.agentId}
-                onChange={props.onAgent}
-                options={[{ value: "", label: "Не привязан" }, ...props.agents.map((agent) => ({ value: agent.id, label: agent.name }))]}
-              />
-              <p className="mt-1.5 text-xs leading-snug text-neutral-400">
-                <span>Выбранный агент автоматически подхватит диалог с новой заявкой.</span>
-              </p>
-            </label>
-          </div>
+          <SiteCrmRoutingSection
+            siteId={props.siteId}
+            value={props.crmConfig}
+            onChange={props.onCrmConfig}
+            variant="light"
+          />
         </SettingsAccordionRow>
 
         <SiteWhatsAppFollowupSection
           siteId={props.siteId}
+          siteTitle={props.title}
+          siteLanguage={props.language}
           siteAgentId={props.agentId}
           agents={props.agents}
           config={props.integrations?.whatsapp_auto_followup}

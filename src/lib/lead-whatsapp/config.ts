@@ -320,6 +320,16 @@ export function normalizePhoneDigits(
   return phoneToWhatsAppDigits(raw, defaultCountryCode ? { defaultCountryCode } : undefined);
 }
 
+/**
+ * Returns true when the site's new `whatsapp_auto_followup` automation is enabled,
+ * so legacy deal-created WhatsApp greeting automation MUST be skipped to avoid double sends.
+ */
+export function shouldSkipLegacyWhatsAppAutomation(
+  config: Pick<LeadWhatsAppConfig, "enabled"> | null | undefined,
+): boolean {
+  return config?.enabled === true;
+}
+
 export function isMissingLeadWhatsAppTableError(err: unknown): boolean {
   if (!err) return false;
   const obj = typeof err === "object" ? (err as { code?: unknown; message?: unknown }) : null;

@@ -737,6 +737,7 @@ export async function syncBookingToCrm(input: {
   messenger?: string | null;
   answers?: ReadonlyArray<{ question?: string; answer?: string; stepId?: string }>;
   metaAttribution?: Record<string, unknown> | null;
+  skipLegacyWhatsAppAutomation?: boolean;
 }): Promise<{ dealId: string | null; contactId: string | null }> {
   const { admin, ownerId, booking } = input;
   const hasMetaAttr =
@@ -848,6 +849,7 @@ export async function syncBookingToCrm(input: {
           sourceLabel: input.siteTitle,
           dealTitle: input.name || input.siteTitle,
           contactName: input.name || null,
+          skipLegacyWhatsAppAutomation: input.skipLegacyWhatsAppAutomation,
         }).catch((err) =>
           console.error("[funnel-booking-hooks]", err instanceof Error ? err.message : err),
         );

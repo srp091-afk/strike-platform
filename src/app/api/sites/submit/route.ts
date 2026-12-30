@@ -18,6 +18,7 @@ import {
   syncBookingToCrm,
 } from "@/lib/funnels/calendar-booking-server";
 import { handleSiteFormSubmitForEmailSequences } from "@/lib/leads/email-sequence-server";
+import { shouldSkipLegacyWhatsAppAutomation } from "@/lib/lead-whatsapp/config";
 import { enqueueLeadWhatsAppSequence } from "@/lib/lead-whatsapp/server";
 import {
   isMissingMetaCapiColumnError,
@@ -270,6 +271,7 @@ export async function POST(request: Request) {
     parseQuizSchema(site.data.draft_schema).integrations?.whatsapp_auto_followup ??
     schema.integrations?.whatsapp_auto_followup ??
     null;
+  const skipLegacyWhatsAppAutomation = shouldSkipLegacyWhatsAppAutomation(leadWhatsAppConfig);
 
   const needsImmediateDeal = Boolean(
     bookingCfg?.enabled && (bookingCfg.displayMode === "after_contact" || bookedMeeting),
@@ -334,6 +336,7 @@ export async function POST(request: Request) {
                 sourceLabel: siteTitle,
                 dealTitle: name || siteTitle,
                 contactName: name || null,
+                skipLegacyWhatsAppAutomation,
               }),
             ]
           : []),
@@ -355,6 +358,7 @@ export async function POST(request: Request) {
                 messenger,
                 answers,
                 metaAttribution,
+                skipLegacyWhatsAppAutomation,
               }),
             ]
           : []),
@@ -493,6 +497,7 @@ export async function POST(request: Request) {
                   sourceLabel: siteTitle,
                   dealTitle: name || siteTitle,
                   contactName: name || null,
+                  skipLegacyWhatsAppAutomation,
                 });
               }
               if (email) {

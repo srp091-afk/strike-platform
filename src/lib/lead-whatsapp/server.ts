@@ -896,6 +896,86 @@ async function upsertConversationForSequence(
   return String(inserted.data.id);
 }
 
+/**
+ * Unified AI message generator used by both production sequence delivery and dry-run test preview.
+ */
+export async function generateLeadWhatsAppAiMessage(input: {
+  agentSystemPrompt: string | null;
+  agentModel: string | null;
+  stepIndex: 0 | 1 | 2;
+  aiPrompt: string;
+  language: string;
+  sourceTitle: string;
+  leadContextFormatted: string;
+  previousMessages?: string[];
+}): Promise<string> {
+  const openai = getOpenAI();
+  const configuredModel = normalizeAgentModel(input.agentModel);
+  const model = configuredModel.includes("gpt-6") ? configuredModel : "gpt-4o-mini";
+  const language = str(input.language).toLowerCase() || "ru";
+  const languageInstruction =
+    language.startsWith("sk")
+      ? "Пиши строго на словацком языке (slovenčina)."
+      : language.startsWith("en")
+        ? "Write strictly in English."
+        : "Пиши на языке заявки клиента (по умолчанию — русский).";
+
+  const isFollowUp = input.stepIndex > 0;
+  const previousTexts = (input.previousMessages ?? [])
+    .map((text) => text.trim())
+    .filter(Boolean)
+    .map((text, idx) => `Сообщение №${idx + 1}: ${text}`)
+    .join("\n");
+
+  const systemParts = [
+    input.agentSystemPrompt?.trim() || "You are a helpful sales assistant.",
+    "",
+    isFollowUp
+      ? `ЗАДАЧА: Напиши мягкое, естественное FOLLOW-UP сообщение №${input.stepIndex} в WhatsApp клиенту, который оставил заявку, но пока не ответил на предыдущее сообщение.`
+      : "ЗАДАЧА: Напиши ПЕРВОЕ сообщение клиенту в WhatsApp сразу после его заявки с сайта/квиза.",
+    "ПРАВИЛА:",
+    "- Коротко (2–3 предложения), живо, дружелюбно, без канцелярита и спама.",
+    "- БЕЗ Markdown (никаких **, #, списков и буллетов).",
+    "- БЕЗ кавычек и пояснений — верни только готовый текст сообщения.",
+    `- ${languageInstruction}`,
+    isFollowUp
+      ? "- Не повторяй дословно прошлое сообщение и не дави; предложи помощь или короткий уточняющий вопрос."
+      : "- Естественно упомяни 1–2 детали из заявки (сайт/ответы квиза) и задай один лёгкий вопрос.",
+  ];
+  if (input.aiPrompt.trim()) {
+    systemParts.push(`ДОПОЛНИТЕЛЬНОЕ ПОЖЕЛАНИЕ: ${input.aiPrompt.trim()}`);
+  }
+
+  const userParts = [
+    "Контекст заявки клиента:",
+    input.leadContextFormatted || `Сайт: ${input.sourceTitle}`,
+  ];
+  if (isFollowUp && previousTexts) {
+    userParts.push("", "Ранее отправленные сообщения без ответа клиента:", previousTexts);
+  }
+  userParts.push("", "Сформируй текст сообщения для WhatsApp.");
+
+  const completion = await openai.chat.completions.create({
+    model,
+    temperature: model.includes("gpt-6") ? 1 : 0.7,
+    max_completion_tokens: 320,
+    messages: [
+      { role: "system", content: systemParts.join("\n") },
+      { role: "user", content: userParts.join("\n") },
+    ],
+  });
+
+  const text = (completion.choices[0]?.message?.content ?? "")
+    .trim()
+    .replace(/^["«“]|["»”]$/g, "")
+    .trim();
+
+  if (!text) {
+    throw new Error("ИИ не вернул текст сообщения.");
+  }
+  return text.slice(0, 1500);
+}
+
 async function generateStepMessageText(input: {
   agent: AgentWhatsAppRow;
   step: LeadWhatsAppStepSnapshot;
@@ -930,69 +1010,16 @@ async function generateStepMessageText(input: {
     return rendered;
   }
 
-  const openai = getOpenAI();
-  const configuredModel = normalizeAgentModel(input.agent.model);
-  const model = configuredModel.includes("gpt-6") ? configuredModel : "gpt-4o-mini";
-  const language = str(ctx.language).toLowerCase() || "ru";
-  const languageInstruction =
-    language.startsWith("sk")
-      ? "Пиши строго на словацком языке (slovenčina)."
-      : language.startsWith("en")
-        ? "Write strictly in English."
-        : "Пиши на языке заявки клиента (по умолчанию — русский).";
-
-  const isFollowUp = input.step.stepIndex > 0;
-  const previousTexts = (input.enrollment.sent_messages ?? [])
-    .map((m, idx) => `Сообщение №${idx + 1}: ${m.text}`)
-    .join("\n");
-
-  const systemParts = [
-    input.agent.system_prompt?.trim() || "You are a helpful sales assistant.",
-    "",
-    isFollowUp
-      ? `ЗАДАЧА: Напиши мягкое, естественное FOLLOW-UP сообщение №${input.step.stepIndex} в WhatsApp клиенту, который оставил заявку, но пока не ответил на предыдущее сообщение.`
-      : "ЗАДАЧА: Напиши ПЕРВОЕ сообщение клиенту в WhatsApp сразу после его заявки с сайта/квиза.",
-    "ПРАВИЛА:",
-    "- Коротко (2–3 предложения), живо, дружелюбно, без канцелярита и спама.",
-    "- БЕЗ Markdown (никаких **, #, списков и буллетов).",
-    "- БЕЗ кавычек и пояснений — верни только готовый текст сообщения.",
-    `- ${languageInstruction}`,
-    isFollowUp
-      ? "- Не повторяй дословно прошлое сообщение и не дави; предложи помощь или короткий уточняющий вопрос."
-      : "- Естественно упомяни 1–2 детали из заявки (сайт/ответы квиза) и задай один лёгкий вопрос.",
-  ];
-  if (input.step.aiPrompt.trim()) {
-    systemParts.push(`ДОПОЛНИТЕЛЬНОЕ ПОЖЕЛАНИЕ: ${input.step.aiPrompt.trim()}`);
-  }
-
-  const userParts = [
-    "Контекст заявки клиента:",
-    input.leadContextData.formatted || `Сайт: ${sourceTitle}`,
-  ];
-  if (isFollowUp && previousTexts) {
-    userParts.push("", "Ранее отправленные сообщения без ответа клиента:", previousTexts);
-  }
-  userParts.push("", "Сформируй текст сообщения для WhatsApp.");
-
-  const completion = await openai.chat.completions.create({
-    model,
-    temperature: model.includes("gpt-6") ? 1 : 0.7,
-    max_completion_tokens: 320,
-    messages: [
-      { role: "system", content: systemParts.join("\n") },
-      { role: "user", content: userParts.join("\n") },
-    ],
+  return generateLeadWhatsAppAiMessage({
+    agentSystemPrompt: input.agent.system_prompt,
+    agentModel: input.agent.model,
+    stepIndex: input.step.stepIndex,
+    aiPrompt: input.step.aiPrompt,
+    language: str(ctx.language).toLowerCase() || "ru",
+    sourceTitle,
+    leadContextFormatted: input.leadContextData.formatted || `Сайт: ${sourceTitle}`,
+    previousMessages: (input.enrollment.sent_messages ?? []).map((m) => m.text),
   });
-
-  const text = (completion.choices[0]?.message?.content ?? "")
-    .trim()
-    .replace(/^["«“]|["»”]$/g, "")
-    .trim();
-
-  if (!text) {
-    throw new Error("ИИ не вернул текст сообщения.");
-  }
-  return text.slice(0, 1500);
 }
 
 async function evaluateEnrollmentStopSignals(

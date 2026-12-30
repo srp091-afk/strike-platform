@@ -7,7 +7,9 @@ import {
   countEnabledFollowUps,
   normalizeLeadWhatsAppConfig,
   normalizePhoneDigits,
+  shouldSkipLegacyWhatsAppAutomation,
 } from "@/lib/lead-whatsapp/config";
+import { buildSampleLeadFromQuizSchema } from "@/lib/lead-whatsapp/preview";
 import {
   computeNextRunAt,
   evaluateFollowUpStopReason,
@@ -323,4 +325,98 @@ test("normalizePhoneDigits and isNoWhatsAppProviderError behave safely", () => {
   assert.equal(isNoWhatsAppProviderError("Number is not registered on WhatsApp"), true);
   assert.equal(isNoWhatsAppProviderError('{"exists":false}'), true);
   assert.equal(isNoWhatsAppProviderError("Network timeout"), false);
+});
+
+test("buildSampleLeadFromQuizSchema builds realistic samples per language from quiz steps", () => {
+  const baseSteps = [
+    {
+      id: "s1",
+      order: 0,
+      title: "Typ strechy?",
+      subtitle: "",
+      required: true,
+      type: "single_choice" as const,
+      options: [
+        { id: "o1", label: "Šikmá strecha", description: "", imageUrl: "", nextStepId: null, priceImpact: 0 },
+        { id: "o2", label: "Plochá strecha", description: "", imageUrl: "", nextStepId: null, priceImpact: 0 },
+      ],
+      sliderConfig: { min: 0, max: 100, step: 1, unit: "", defaultValue: 20 },
+      placeholder: "",
+      expertTip: "",
+      helper: { enabled: false, mode: "inherit" as const, text: "", customVideoUrl: null, customVideoPosterUrl: null, aiAvatar: { avatarId: null, script: "", voiceStyle: "calm" as const, status: "idle" as const, videoUrl: null } },
+    },
+    {
+      id: "s2",
+      order: 1,
+      title: "Spotreba elektriny",
+      subtitle: "",
+      required: true,
+      type: "range_slider" as const,
+      options: [],
+      sliderConfig: { min: 100, max: 1000, step: 50, unit: "kWh", defaultValue: 450 },
+      placeholder: "",
+      expertTip: "",
+      helper: { enabled: false, mode: "inherit" as const, text: "", customVideoUrl: null, customVideoPosterUrl: null, aiAvatar: { avatarId: null, script: "", voiceStyle: "calm" as const, status: "idle" as const, videoUrl: null } },
+    },
+    {
+      id: "s3",
+      order: 2,
+      title: "Doplnky",
+      subtitle: "",
+      required: false,
+      type: "multi_choice" as const,
+      options: [
+        { id: "m1", label: "Batéria", description: "", imageUrl: "", nextStepId: null, priceImpact: 0 },
+        { id: "m2", label: "Wallbox", description: "", imageUrl: "", nextStepId: null, priceImpact: 0 },
+        { id: "m3", label: "Servis", description: "", imageUrl: "", nextStepId: null, priceImpact: 0 },
+      ],
+      sliderConfig: { min: 0, max: 100, step: 1, unit: "", defaultValue: 20 },
+      placeholder: "",
+      expertTip: "",
+      helper: { enabled: false, mode: "inherit" as const, text: "", customVideoUrl: null, customVideoPosterUrl: null, aiAvatar: { avatarId: null, script: "", voiceStyle: "calm" as const, status: "idle" as const, videoUrl: null } },
+    },
+    {
+      id: "s4",
+      order: 3,
+      title: "Poznámka",
+      subtitle: "",
+      required: false,
+      type: "text_input" as const,
+      options: [],
+      sliderConfig: { min: 0, max: 100, step: 1, unit: "", defaultValue: 20 },
+      placeholder: "",
+      expertTip: "",
+      helper: { enabled: false, mode: "inherit" as const, text: "", customVideoUrl: null, customVideoPosterUrl: null, aiAvatar: { avatarId: null, script: "", voiceStyle: "calm" as const, status: "idle" as const, videoUrl: null } },
+    },
+  ];
+
+  const skSample = buildSampleLeadFromQuizSchema({
+    schema: { language: "sk", steps: baseSteps },
+    siteTitle: "Solárne panely",
+  });
+  assert.equal(skSample.source, "quiz_schema");
+  assert.equal(skSample.leadName, "Jozef");
+  assert.equal(skSample.answers[0]?.answer, "Šikmá strecha");
+  assert.equal(skSample.answers[1]?.answer, "450 kWh");
+  assert.equal(skSample.answers[2]?.answer, "Batéria, Wallbox");
+  assert.equal(skSample.answers[3]?.answer, "Detaily rád preberiem v chate");
+
+  const ruSample = buildSampleLeadFromQuizSchema({
+    schema: { language: "ru", steps: baseSteps },
+    siteTitle: "Солнечные панели",
+  });
+  assert.equal(ruSample.leadName, "Алексей");
+
+  const enSample = buildSampleLeadFromQuizSchema({
+    schema: { language: "en", steps: baseSteps },
+    siteTitle: "Solar Panels",
+  });
+  assert.equal(enSample.leadName, "Alex");
+});
+
+test("shouldSkipLegacyWhatsAppAutomation prevents duplicate sends when new automation is enabled", () => {
+  assert.equal(shouldSkipLegacyWhatsAppAutomation({ enabled: true }), true);
+  assert.equal(shouldSkipLegacyWhatsAppAutomation({ enabled: false }), false);
+  assert.equal(shouldSkipLegacyWhatsAppAutomation(null), false);
+  assert.equal(shouldSkipLegacyWhatsAppAutomation(undefined), false);
 });
