@@ -528,85 +528,86 @@ export function TasksView({
 
           <span className="hidden h-5 w-px bg-neutral-200 sm:block" aria-hidden="true" />
 
-          {/* Зона 2: Индикатор срочности «Просроченные» */}
-          {(() => {
-            const overdueCount = counts.overdue ?? 0;
-            const active = bucket === "overdue";
-            const hasOverdue = overdueCount > 0;
-            return (
-              <button
-                type="button"
-                aria-pressed={active}
-                onClick={() => setBucket("overdue")}
-                className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border px-3 text-[13px] font-medium transition-colors ${
-                  hasOverdue
-                    ? active
-                      ? "border-rose-300 bg-rose-600 text-[#ffffff]"
-                      : "border-rose-200/80 bg-rose-50/70 text-rose-700 hover:bg-rose-50"
-                    : active
-                      ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
-                      : "border-neutral-200/80 bg-[#ffffff] text-neutral-400 hover:text-neutral-600"
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`h-1.5 w-1.5 rounded-full ${
+          {/* Зона 2: Вкладки «Выполненные» и «Просроченные» рядом в компактной строке */}
+          <div className="flex flex-wrap items-center gap-2">
+            {(() => {
+              const completedCount = counts.completed ?? 0;
+              const active = bucket === "completed";
+              return (
+                <button
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setBucket("completed")}
+                  className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border px-3 text-[13px] font-medium transition-colors ${
                     active
-                      ? "bg-[#ffffff]"
-                      : hasOverdue
-                        ? "bg-rose-500"
-                        : "bg-neutral-300"
-                  }`}
-                />
-                <span>{bucketLabel("overdue")}</span>
-                <span
-                  className={`text-[12px] tabular-nums ${
-                    active
-                      ? hasOverdue
-                        ? "text-[#ffffff]/90"
-                        : "text-[#ffffff]/80"
-                      : hasOverdue
-                        ? "text-rose-600"
-                        : "text-neutral-400"
+                      ? "border-emerald-200 bg-emerald-50/90 text-emerald-800 shadow-xs"
+                      : "border-neutral-200/80 bg-[#ffffff] text-neutral-600 hover:border-neutral-300 hover:text-neutral-900"
                   }`}
                 >
-                  {overdueCount}
-                </span>
-              </button>
-            );
-          })()}
+                  <CheckCircle2
+                    className="h-3.5 w-3.5 shrink-0 text-emerald-600"
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
+                  <span>{bucketLabel("completed")}</span>
+                  <span
+                    className={`text-[12px] tabular-nums ${
+                      active ? "text-emerald-700" : "text-neutral-400"
+                    }`}
+                  >
+                    {completedCount}
+                  </span>
+                </button>
+              );
+            })()}
 
-          {/* Зона 3: Отделённая справа вкладка «Выполненные» */}
-          {(() => {
-            const completedCount = counts.completed ?? 0;
-            const active = bucket === "completed";
-            return (
-              <button
-                type="button"
-                aria-pressed={active}
-                onClick={() => setBucket("completed")}
-                className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border px-3 text-[13px] font-medium transition-colors sm:ml-auto ${
-                  active
-                    ? "border-emerald-200 bg-emerald-50/90 text-emerald-800 shadow-xs"
-                    : "border-neutral-200/80 bg-[#ffffff] text-neutral-600 hover:border-neutral-300 hover:text-neutral-900"
-                }`}
-              >
-                <CheckCircle2
-                  className="h-3.5 w-3.5 shrink-0 text-emerald-600"
-                  strokeWidth={2}
-                  aria-hidden="true"
-                />
-                <span>{bucketLabel("completed")}</span>
-                <span
-                  className={`text-[12px] tabular-nums ${
-                    active ? "text-emerald-700" : "text-neutral-400"
+            {(() => {
+              const overdueCount = counts.overdue ?? 0;
+              const active = bucket === "overdue";
+              const hasOverdue = overdueCount > 0;
+              return (
+                <button
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setBucket("overdue")}
+                  className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border px-3 text-[13px] font-medium transition-colors ${
+                    hasOverdue
+                      ? active
+                        ? "border-rose-300 bg-rose-600 text-[#ffffff]"
+                        : "border-rose-200/80 bg-rose-50/70 text-rose-700 hover:bg-rose-50"
+                      : active
+                        ? "border-neutral-900 bg-neutral-900 text-[#ffffff]"
+                        : "border-neutral-200/80 bg-[#ffffff] text-neutral-400 hover:text-neutral-600"
                   }`}
                 >
-                  {completedCount}
-                </span>
-              </button>
-            );
-          })()}
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      active
+                        ? "bg-[#ffffff]"
+                        : hasOverdue
+                          ? "bg-rose-500"
+                          : "bg-neutral-300"
+                    }`}
+                  />
+                  <span>{bucketLabel("overdue")}</span>
+                  <span
+                    className={`text-[12px] tabular-nums ${
+                      active
+                        ? hasOverdue
+                          ? "text-[#ffffff]/90"
+                          : "text-[#ffffff]/80"
+                        : hasOverdue
+                          ? "text-rose-600"
+                          : "text-neutral-400"
+                    }`}
+                  >
+                    {overdueCount}
+                  </span>
+                </button>
+              );
+            })()}
+          </div>
         </div>
       ) : (
         <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-neutral-200/90 bg-[#ffffff] px-4 py-2.5">
