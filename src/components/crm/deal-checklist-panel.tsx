@@ -28,24 +28,25 @@ export function DealChecklistPanel({
   const [error, setError] = useState("");
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     void crmFetch<{ items: CrmChecklistItem[]; progress: CrmChecklistProgress }>(
       `/api/crm/deals/${dealId}/checklist`,
+      { signal: controller.signal },
     )
       .then((res) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setItems(res.items);
         setError("");
         onProgressChange?.(res.progress);
         setLoading(false);
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (controller.signal.aborted || (err as { name?: string })?.name === "AbortError") return;
         setError(err instanceof Error ? err.message : t("crm.projects.errLoadChecklist"));
         setLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dealId]);
@@ -244,7 +245,13 @@ export function DealChecklistPanel({
         </div>
       )}
 
-      <form onSubmit={(e) => void handleAdd(e)} className="mt-4 flex gap-2">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleAdd(e);
+        }}
+        className="mt-4 flex gap-2"
+      >
         <input
           value={draftTitle}
           maxLength={200}

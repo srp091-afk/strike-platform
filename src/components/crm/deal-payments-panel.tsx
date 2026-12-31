@@ -73,24 +73,25 @@ export function DealPaymentsPanel({
   const [error, setError] = useState("");
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     void crmFetch<{ payments: CrmDealPayment[]; summary: CrmPaymentSummary }>(
       `/api/crm/deals/${dealId}/payments`,
+      { signal: controller.signal },
     )
       .then((res) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setPayments(res.payments);
         setError("");
         onSummaryChange?.(res.summary);
         setLoading(false);
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (controller.signal.aborted || (err as { name?: string })?.name === "AbortError") return;
         setError(err instanceof Error ? err.message : t("crm.projects.errLoadPayments"));
         setLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dealId]);
@@ -429,7 +430,10 @@ export function DealPaymentsPanel({
                 return (
                   <form
                     key={payment.id}
-                    onSubmit={(e) => void handleSaveEdit(e, payment)}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleSaveEdit(e, payment);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === "Escape") {
                         e.stopPropagation();
@@ -609,7 +613,10 @@ export function DealPaymentsPanel({
 
       {/* Компактная форма добавления платежа */}
       <form
-        onSubmit={(e) => void handleAddPayment(e)}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleAddPayment(e);
+        }}
         className="mt-4 space-y-2.5 rounded-2xl border border-neutral-200 bg-neutral-50/50 p-3.5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -87,6 +87,147 @@ export const DEFAULT_DEALS_LIMIT = 50;
 export const MAX_DEALS_LIMIT = 100;
 export const DEFAULT_CONTACTS_LIMIT = 40;
 export const MAX_CONTACTS_LIMIT = 100;
+export const IN_FILTER_SAFE_MAX = 100;
+const USER_SCOPED_FETCH_LIMIT = 10000;
+const BATCH_CONCURRENCY = 5;
+
+export type DealPaymentSummaryRow = {
+  deal_id: string;
+  amount: number;
+  status: "planned" | "paid";
+  due_date: string | null;
+};
+
+export async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+
+  async function worker() {
+    while (true) {
+      const idx = nextIndex++;
+      if (idx >= items.length) return;
+      results[idx] = await fn(items[idx]!);
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => worker()));
+  return results;
+}
+
+export function chunkArray<T>(items: readonly T[], size: number): T[][] {
+  if (items.length === 0) return [];
+  const safeSize = Math.max(1, size);
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += safeSize) {
+    chunks.push(items.slice(i, i + safeSize));
+  }
+  return chunks;
+}
+
+function mapPaymentSummaryDbRow(row: Record<string, unknown>): DealPaymentSummaryRow {
+  return {
+    deal_id: str(row.deal_id),
+    amount: normalizeAmount(row.amount),
+    status: row.status === "paid" ? "paid" : "planned",
+    due_date: normalizeIsoDateOnly(row.due_date),
+  };
+}
+
+/**
+ * Fetches ALL crm_deal_payments summary rows for a user in a single query.
+ * Returns `null` if the user hits the 10,000-row safety cap (caller should fall back to chunked `.in()`),
+ * or `[]` if the table is missing or empty.
+ */
+export async function fetchAllUserPaymentSummaryRows(
+  supabase: SupabaseClient,
+  userId: string,
+  options?: { paidOnly?: boolean },
+): Promise<DealPaymentSummaryRow[] | null> {
+  const selectCols = options?.paidOnly ? "deal_id, amount" : "deal_id, amount, status, due_date";
+  let query = supabase
+    .from("crm_deal_payments")
+    .select(selectCols)
+    .eq("user_id", userId);
+  if (options?.paidOnly) {
+    query = query.eq("status", "paid");
+  }
+  const res = await query.limit(USER_SCOPED_FETCH_LIMIT);
+  if (res.error) {
+    if (isMissingProjectsTableError(res.error.message)) return [];
+    return [];
+  }
+  const rows = (res.data ?? []) as unknown as Array<Record<string, unknown>>;
+  if (rows.length >= USER_SCOPED_FETCH_LIMIT) return null;
+  return rows.map((row) =>
+    options?.paidOnly
+      ? {
+          deal_id: str(row.deal_id),
+          amount: normalizeAmount(row.amount),
+          status: "paid" as const,
+          due_date: null,
+        }
+      : mapPaymentSummaryDbRow(row),
+  );
+}
+
+/**
+ * Safe batch loader for `crm_deal_payments` summary rows.
+ * Never passes >100 UUIDs in a single PostgREST `.in()` URL filter.
+ */
+export async function fetchDealPaymentsSummaryRows(
+  supabase: SupabaseClient,
+  userId: string,
+  dealIds: readonly string[],
+  options?: { paidOnly?: boolean },
+): Promise<DealPaymentSummaryRow[]> {
+  const uniqueIds = [...new Set(dealIds.filter((id) => isCrmUuid(id)))];
+  if (uniqueIds.length === 0) return [];
+
+  const selectCols = options?.paidOnly ? "deal_id, amount" : "deal_id, amount, status, due_date";
+
+  const fetchChunk = async (batch: string[]): Promise<DealPaymentSummaryRow[]> => {
+    let query = supabase
+      .from("crm_deal_payments")
+      .select(selectCols)
+      .eq("user_id", userId)
+      .in("deal_id", batch);
+    if (options?.paidOnly) {
+      query = query.eq("status", "paid");
+    }
+    const res = await query;
+    if (res.error || !Array.isArray(res.data)) return [];
+    return (res.data as unknown as Array<Record<string, unknown>>).map((row) =>
+      options?.paidOnly
+        ? {
+            deal_id: str(row.deal_id),
+            amount: normalizeAmount(row.amount),
+            status: "paid" as const,
+            due_date: null,
+          }
+        : mapPaymentSummaryDbRow(row),
+    );
+  };
+
+  if (uniqueIds.length <= IN_FILTER_SAFE_MAX) {
+    return fetchChunk(uniqueIds);
+  }
+
+  const userRows = await fetchAllUserPaymentSummaryRows(supabase, userId, options);
+  if (userRows !== null) {
+    const idSet = new Set(uniqueIds);
+    return userRows.filter((row) => idSet.has(row.deal_id));
+  }
+
+  const chunks = chunkArray(uniqueIds, IN_FILTER_SAFE_MAX);
+  const chunkResults = await runWithConcurrency(chunks, BATCH_CONCURRENCY, fetchChunk);
+  return chunkResults.flat();
+}
 
 export class CrmValidationError extends Error {
   readonly status: number;
@@ -304,17 +445,154 @@ export function mapDealRow(row: Record<string, unknown>): CrmDeal {
   };
 }
 
+export function mapContactRowLean(
+  row: Record<string, unknown>,
+  userIdFallback = "",
+): CrmContact {
+  const phone = strOrNull(row.phone);
+  const email = strOrNull(row.email);
+  return {
+    id: str(row.id),
+    userId: str(row.user_id) || userIdFallback,
+    name: str(row.name),
+    phone,
+    phoneNormalized: phone ? normalizePhone(phone) : null,
+    email,
+    emailNormalized: email ? normalizeEmail(email) : null,
+    company: strOrNull(row.company),
+    address: strOrNull(row.address),
+    telegramHandle: null,
+    instagramHandle: null,
+    tags: [],
+    customFields: {},
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at) || str(row.created_at),
+  };
+}
+
+export function mapDealRowLean(
+  row: Record<string, unknown>,
+  userIdFallback = "",
+): CrmDeal {
+  const rawContact = Array.isArray(row.contact) ? row.contact[0] : row.contact;
+  const contact =
+    rawContact && typeof rawContact === "object"
+      ? mapContactRowLean(rawContact as Record<string, unknown>, userIdFallback)
+      : null;
+
+  return {
+    id: str(row.id),
+    userId: str(row.user_id) || userIdFallback,
+    pipelineId: str(row.pipeline_id),
+    stageId: str(row.stage_id),
+    contactId: strOrNull(row.contact_id),
+    legacyLeadId: strOrNull(row.legacy_lead_id),
+    ...(row.agent_id !== undefined ? { agentId: strOrNull(row.agent_id) } : {}),
+    title: str(row.title) || "Сделка",
+    amount: normalizeAmount(row.amount),
+    currency: normalizeCurrency(row.currency),
+    position: typeof row.position === "number" ? row.position : Number(row.position) || 0,
+    source: str(row.source) || "manual",
+    sourceLabel: strOrNull(row.source_label),
+    utm: {},
+    answers: {},
+    notes: null,
+    tags: normalizeTags(row.tags),
+    lostReason: strOrNull(row.lost_reason),
+    closedAt: strOrNull(row.closed_at),
+    nextTaskAt: strOrNull(row.next_task_at),
+    conversationId: strOrNull(row.conversation_id),
+    ownerId: strOrNull(row.owner_id),
+    ownerName: strOrNull(row.owner_name),
+    customFields: {},
+    sourceDealId: row.source_deal_id !== undefined ? strOrNull(row.source_deal_id) : null,
+    projectStartDate: row.project_start_date !== undefined ? normalizeIsoDateOnly(row.project_start_date) : null,
+    projectDueDate: row.project_due_date !== undefined ? normalizeIsoDateOnly(row.project_due_date) : null,
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at) || str(row.created_at),
+    contact,
+  };
+}
+
+/**
+ * Strips non-card/non-list fields and null/empty optional keys before JSON serialization
+ * on `GET /api/crm/deals` so large Kanban responses stay compact (<400-500 KB).
+ * Full deal details (`answers`, `utm`, `notes`, `customFields`, full `contact`) are loaded
+ * on demand via `GET /api/crm/deals/[id]` when DealDrawer opens.
+ */
+export function stripLeanDealForTransport(deal: CrmDeal): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    id: deal.id,
+    pipelineId: deal.pipelineId,
+    stageId: deal.stageId,
+    title: deal.title,
+    amount: deal.amount,
+    currency: deal.currency,
+    position: deal.position,
+    source: deal.source,
+    tags: deal.tags,
+    createdAt: deal.createdAt,
+    updatedAt: deal.updatedAt,
+  };
+  if (deal.contactId) out.contactId = deal.contactId;
+  if (deal.legacyLeadId) out.legacyLeadId = deal.legacyLeadId;
+  if (deal.agentId) out.agentId = deal.agentId;
+  if (deal.agentName) out.agentName = deal.agentName;
+  if (deal.sourceLabel) out.sourceLabel = deal.sourceLabel;
+  if (deal.lostReason) out.lostReason = deal.lostReason;
+  if (deal.closedAt) out.closedAt = deal.closedAt;
+  if (deal.nextTaskAt) out.nextTaskAt = deal.nextTaskAt;
+  if (deal.conversationId) out.conversationId = deal.conversationId;
+  if (deal.ownerId) out.ownerId = deal.ownerId;
+  if (deal.ownerName) out.ownerName = deal.ownerName;
+  if (deal.sourceDealId) out.sourceDealId = deal.sourceDealId;
+  if (deal.sourceDealTitle) out.sourceDealTitle = deal.sourceDealTitle;
+  if (deal.linkedProject) out.linkedProject = deal.linkedProject;
+  if (deal.projectStartDate) out.projectStartDate = deal.projectStartDate;
+  if (deal.projectDueDate) out.projectDueDate = deal.projectDueDate;
+  if (deal.checklistProgress) out.checklistProgress = deal.checklistProgress;
+  if (deal.paymentSummary) out.paymentSummary = deal.paymentSummary;
+  if (deal.isLockedByPlan) out.isLockedByPlan = true;
+
+  if (deal.contact) {
+    const c: Record<string, unknown> = {
+      id: deal.contact.id,
+      name: deal.contact.name,
+    };
+    if (deal.contact.phone) c.phone = deal.contact.phone;
+    if (deal.contact.email) c.email = deal.contact.email;
+    if (deal.contact.company) c.company = deal.contact.company;
+    if (deal.contact.address) c.address = deal.contact.address;
+    if (deal.contact.isLockedByPlan) c.isLockedByPlan = true;
+    out.contact = c;
+  } else {
+    out.contact = null;
+  }
+
+  return out;
+}
+
 const CONTACT_SELECT =
   "id, user_id, name, phone, phone_normalized, email, email_normalized, company, address, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at";
 
 const CONTACT_SELECT_LEGACY =
   "id, user_id, name, phone, phone_normalized, email, email_normalized, company, telegram_handle, instagram_handle, tags, custom_fields, created_at, updated_at";
 
+const CONTACT_SELECT_LEAN = "id, name, phone, email, company, address";
+const CONTACT_SELECT_LEAN_LEGACY = "id, name, phone, email, company";
+
 function buildDealSelect(hasAddress: boolean, hasAgentId: boolean, hasProjectCols: boolean): string {
   const agentCol = hasAgentId ? ", agent_id" : "";
   const projectCols = hasProjectCols ? ", source_deal_id, project_start_date, project_due_date" : "";
   const contactCols = hasAddress ? CONTACT_SELECT : CONTACT_SELECT_LEGACY;
   return `id, user_id, pipeline_id, stage_id, contact_id, legacy_lead_id${agentCol}${projectCols}, title, amount, currency, position, source, source_label, utm, answers, notes, tags, lost_reason, closed_at, next_task_at, conversation_id, owner_id, owner_name, custom_fields, created_at, updated_at, contact:crm_contacts(${contactCols})`;
+}
+
+function buildDealSelectLean(hasAddress: boolean, hasAgentId: boolean, hasProjectCols: boolean): string {
+  const agentCol = hasAgentId ? ", agent_id" : "";
+  const projectCols = hasProjectCols ? ", source_deal_id, project_start_date, project_due_date" : "";
+  const contactCols = hasAddress ? CONTACT_SELECT_LEAN : CONTACT_SELECT_LEAN_LEGACY;
+  return `id, pipeline_id, stage_id, contact_id, legacy_lead_id${agentCol}${projectCols}, title, amount, currency, position, source, source_label, tags, lost_reason, closed_at, next_task_at, conversation_id, owner_id, owner_name, created_at, updated_at, contact:crm_contacts(${contactCols})`;
 }
 
 export async function hydrateDealsAgentNamesCore(
@@ -359,11 +637,12 @@ export async function hydrateDealsAgentNamesCore(
 
 async function execDealSelectWithFallback<T>(
   run: (selectExpr: string) => PromiseLike<{ data: T; error: { message: string; code?: string } | null }>,
+  builder: (hasAddress: boolean, hasAgentId: boolean, hasProjectCols: boolean) => string = buildDealSelect,
 ): Promise<{ data: T; error: { message: string; code?: string } | null; hasAgentId: boolean; hasProjectCols: boolean }> {
   let hasAddress = true;
   let hasAgentId = true;
   let hasProjectCols = true;
-  let res = await run(buildDealSelect(hasAddress, hasAgentId, hasProjectCols));
+  let res = await run(builder(hasAddress, hasAgentId, hasProjectCols));
   for (let attempt = 0; attempt < 3 && res.error; attempt += 1) {
     let changed = false;
     if (hasAddress && isMissingContactAddressColumnError(res.error.message)) {
@@ -379,9 +658,15 @@ async function execDealSelectWithFallback<T>(
       changed = true;
     }
     if (!changed) break;
-    res = await run(buildDealSelect(hasAddress, hasAgentId, hasProjectCols));
+    res = await run(builder(hasAddress, hasAgentId, hasProjectCols));
   }
   return { ...res, hasAgentId, hasProjectCols };
+}
+
+async function execDealSelectLeanWithFallback<T>(
+  run: (selectExpr: string) => PromiseLike<{ data: T; error: { message: string; code?: string } | null }>,
+): Promise<{ data: T; error: { message: string; code?: string } | null; hasAgentId: boolean; hasProjectCols: boolean }> {
+  return execDealSelectWithFallback(run, buildDealSelectLean);
 }
 
 export function parseLimit(raw: string | number | null | undefined, def: number, max: number): number {
@@ -2111,6 +2396,7 @@ export type ListDealsOptions = {
   limit?: number;
   offset?: number;
   scopeFilter?: { crmScope: CrmScope; actorId: string } | null;
+  preloadedPipelines?: { pipelines: CrmPipeline[]; defaultPipeline: CrmPipeline };
 };
 
 async function findMatchingContactIdsByAddress(
@@ -2317,12 +2603,16 @@ export async function searchDealsForPickerCore(
   return filterDealsForTaskPicker(hydratedAll, q, limit);
 }
 
-export async function listDealsCore(
+export async function listDealsWithPaymentsCore(
   supabase: SupabaseClient,
   userId: string,
   options?: ListDealsOptions,
-): Promise<CrmDealsPageResult> {
-  const { pipelines, defaultPipeline } = await ensureDefaultPipelineCore(supabase, userId);
+): Promise<{
+  result: CrmDealsPageResult;
+  preloadedPayments?: DealPaymentSummaryRow[];
+}> {
+  const { pipelines, defaultPipeline } =
+    options?.preloadedPipelines ?? (await ensureDefaultPipelineCore(supabase, userId));
   const pipeline =
     (options?.pipelineId && isCrmUuid(options.pipelineId)
       ? pipelines.find((p) => p.id === options.pipelineId)
@@ -2384,25 +2674,27 @@ export async function listDealsCore(
       emptyStats[st.id] = { count: 0, totalAmount: 0 };
     }
     return {
-      pipeline,
-      deals: [],
-      stageStats: emptyStats,
-      kpi: {
-        totalActiveCount: 0,
-        totalActiveAmount: 0,
-        newCount: 0,
-        inProgressCount: 0,
-        wonCount: 0,
-        wonAmount: 0,
-        lostCount: 0,
-        paidAmount: 0,
-        paidByCurrency: {},
+      result: {
+        pipeline,
+        deals: [],
+        stageStats: emptyStats,
+        kpi: {
+          totalActiveCount: 0,
+          totalActiveAmount: 0,
+          newCount: 0,
+          inProgressCount: 0,
+          wonCount: 0,
+          wonAmount: 0,
+          lostCount: 0,
+          paidAmount: 0,
+          paidByCurrency: {},
+        },
+        counts: { open: 0, won: 0, lost: 0 },
+        hasMore: false,
+        nextOffset: null,
+        totalCount: 0,
+        availableTags: [],
       },
-      counts: { open: 0, won: 0, lost: 0 },
-      hasMore: false,
-      nextOffset: null,
-      totalCount: 0,
-      availableTags: [],
     };
   }
 
@@ -2415,6 +2707,48 @@ export async function listDealsCore(
       ? new Set(addressMatch.ids)
       : null;
   const searchOr = buildDealsSearchOr(q, matchingContactIds);
+
+  const activeIds = pipeline.stages
+    .filter((stage) => stage.stageType === "active")
+    .map((stage) => stage.id);
+  const wonIds = pipeline.stages
+    .filter((stage) => stage.stageType === "won")
+    .map((stage) => stage.id);
+  const lostIds = pipeline.stages
+    .filter((stage) => stage.stageType === "lost")
+    .map((stage) => stage.id);
+
+  let targetStageIds: string[] | null = null;
+  let stageFilterEmpty = false;
+  if (stageIds.length > 0) {
+    if (effectiveStatus !== "all") {
+      const expectedType = effectiveStatus === "open" ? "active" : effectiveStatus;
+      const matchingIds = stageIds.filter((id) => {
+        const st = pipeline.stages.find((stage) => stage.id === id);
+        return st && st.stageType === expectedType;
+      });
+      if (matchingIds.length === 0) {
+        stageFilterEmpty = true;
+      } else {
+        targetStageIds = matchingIds;
+      }
+    } else {
+      targetStageIds = stageIds;
+    }
+  } else if (effectiveStatus === "open") {
+    targetStageIds = activeIds;
+  } else if (effectiveStatus === "won") {
+    targetStageIds = wonIds;
+  } else if (effectiveStatus === "lost") {
+    targetStageIds = lostIds;
+  }
+
+  const maxLimit = view === "kanban" ? 1000 : MAX_DEALS_LIMIT;
+  const limit = parseLimit(options?.limit, DEFAULT_DEALS_LIMIT, maxLimit);
+  const offset = parseOffset(options?.offset);
+  const needsInMemoryProcessing =
+    Boolean(addressContactIdSet) || sort === "stage_asc" || sort === "stage_desc";
+  const skipDealsFetch = stageFilterEmpty || Boolean(targetStageIds && targetStageIds.length === 0);
 
   // Stats query (filtered by search/source/tag/date/owner/agent/address/amount, across all stages of the pipeline)
   const buildStatsQuery = (applyAgentFilter: boolean) => {
@@ -2438,199 +2772,7 @@ export async function listDealsCore(
     return qBuilder.limit(5000);
   };
 
-  let statsRes = await buildStatsQuery(Boolean(agentFilter));
-  let agentIdColumnMissing = false;
-  if (statsRes.error && agentFilter && isMissingAgentIdColumnError(statsRes.error.message)) {
-    agentIdColumnMissing = true;
-    if (agentFilter !== "none") {
-      const emptyStats: Record<string, { count: number; totalAmount: number }> = {};
-      for (const st of pipeline.stages) {
-        emptyStats[st.id] = { count: 0, totalAmount: 0 };
-      }
-      return {
-        pipeline,
-        deals: [],
-        stageStats: emptyStats,
-        kpi: {
-          totalActiveCount: 0,
-          totalActiveAmount: 0,
-          newCount: 0,
-          inProgressCount: 0,
-          wonCount: 0,
-          wonAmount: 0,
-          lostCount: 0,
-          paidAmount: 0,
-          paidByCurrency: {},
-        },
-        counts: { open: 0, won: 0, lost: 0 },
-        hasMore: false,
-        nextOffset: null,
-        totalCount: 0,
-        availableTags: [],
-      };
-    }
-    statsRes = await buildStatsQuery(false);
-  }
-  if (statsRes.error) throwDbError(statsRes.error.message);
-
-  const rawStatsRows = (statsRes.data ?? []) as unknown as Array<{
-    id?: string;
-    stage_id: string;
-    amount: number | string | null;
-    currency?: string | null;
-    next_task_at?: string | null;
-    tags?: string[] | null;
-    contact_id?: string | null;
-  }>;
-  const allStatsRows = addressContactIdSet
-    ? rawStatsRows.filter((row) => Boolean(row.contact_id && addressContactIdSet.has(row.contact_id)))
-    : rawStatsRows;
-
-  const tagSet = new Set<string>();
-  for (const row of allStatsRows) {
-    if (Array.isArray(row.tags)) {
-      for (const tVal of row.tags) {
-        if (typeof tVal === "string" && tVal.trim()) {
-          tagSet.add(tVal.trim());
-        }
-      }
-    }
-  }
-  const availableTags = [...tagSet].sort((a, b) => a.localeCompare(b, "ru")).slice(0, 50);
-
-  const paidByDealId = new Map<string, number>();
-  if (pipeline.kind !== "projects" && allStatsRows.length > 0) {
-    const lostStageIdSet = new Set(
-      pipeline.stages.filter((stage) => stage.stageType === "lost").map((stage) => stage.id),
-    );
-    const nonLostDealIds = allStatsRows
-      .filter((row) => !lostStageIdSet.has(row.stage_id) && typeof row.id === "string" && isCrmUuid(row.id))
-      .map((row) => row.id as string);
-
-    const chunkSize = 500;
-    for (let i = 0; i < nonLostDealIds.length; i += chunkSize) {
-      const batch = nonLostDealIds.slice(i, i + chunkSize);
-      const payRes = await supabase
-        .from("crm_deal_payments")
-        .select("deal_id, amount")
-        .eq("user_id", userId)
-        .eq("status", "paid")
-        .in("deal_id", batch);
-      if (payRes.error) {
-        if (isMissingProjectsTableError(payRes.error.message)) break;
-        break;
-      }
-      for (const pRow of (payRes.data ?? []) as Array<Record<string, unknown>>) {
-        const did = str(pRow.deal_id);
-        if (!did) continue;
-        paidByDealId.set(
-          did,
-          Math.round(((paidByDealId.get(did) ?? 0) + normalizeAmount(pRow.amount)) * 100) / 100,
-        );
-      }
-    }
-  }
-
-  const baseAgg = computeStageStatsAndKpi(allStatsRows, pipeline.stages, paidByDealId);
-  const counts = {
-    open: baseAgg.kpi.totalActiveCount,
-    won: baseAgg.kpi.wonCount,
-    lost: baseAgg.kpi.lostCount,
-  };
-  let stageStats = baseAgg.stageStats;
-  let kpi = baseAgg.kpi;
-  const filteredStatsRows =
-    taskStatus === "overdue" || taskStatus === "no_task" || taskStatus === "scheduled"
-      ? allStatsRows.filter((row) => {
-          const due = typeof row.next_task_at === "string" ? row.next_task_at : null;
-          if (taskStatus === "overdue") return Boolean(due && due < nowIso);
-          if (taskStatus === "no_task") return !due;
-          return Boolean(due && due >= nowIso);
-        })
-      : allStatsRows;
-
-  if (taskStatus === "overdue" || taskStatus === "no_task" || taskStatus === "scheduled") {
-    const taskAgg = computeStageStatsAndKpi(filteredStatsRows, pipeline.stages, paidByDealId);
-    stageStats = taskAgg.stageStats;
-    kpi = {
-      ...taskAgg.kpi,
-      wonCount: baseAgg.kpi.wonCount,
-      wonAmount: baseAgg.kpi.wonAmount,
-      wonAmountsByCurrency: baseAgg.kpi.wonAmountsByCurrency,
-      lostCount: baseAgg.kpi.lostCount,
-      paidAmount: baseAgg.kpi.paidAmount,
-      paidByCurrency: baseAgg.kpi.paidByCurrency,
-    };
-  }
-
-  // Deals query
-  const maxLimit = view === "kanban" ? 1000 : MAX_DEALS_LIMIT;
-  const limit = parseLimit(options?.limit, DEFAULT_DEALS_LIMIT, maxLimit);
-  const offset = parseOffset(options?.offset);
-
-  const activeIds = pipeline.stages
-    .filter((stage) => stage.stageType === "active")
-    .map((stage) => stage.id);
-  const wonIds = pipeline.stages
-    .filter((stage) => stage.stageType === "won")
-    .map((stage) => stage.id);
-  const lostIds = pipeline.stages
-    .filter((stage) => stage.stageType === "lost")
-    .map((stage) => stage.id);
-
-  let targetStageIds: string[] | null = null;
-  if (stageIds.length > 0) {
-    if (effectiveStatus !== "all") {
-      const expectedType = effectiveStatus === "open" ? "active" : effectiveStatus;
-      const matchingIds = stageIds.filter((id) => {
-        const st = pipeline.stages.find((stage) => stage.id === id);
-        return st && st.stageType === expectedType;
-      });
-      if (matchingIds.length === 0) {
-        return {
-          pipeline,
-          deals: [],
-          stageStats,
-          kpi,
-          counts,
-          hasMore: false,
-          nextOffset: null,
-          totalCount: 0,
-          availableTags,
-        };
-      }
-      targetStageIds = matchingIds;
-    } else {
-      targetStageIds = stageIds;
-    }
-  } else if (effectiveStatus === "open") {
-    targetStageIds = activeIds;
-  } else if (effectiveStatus === "won") {
-    targetStageIds = wonIds;
-  } else if (effectiveStatus === "lost") {
-    targetStageIds = lostIds;
-  }
-
-  if (targetStageIds && targetStageIds.length === 0) {
-    return {
-      pipeline,
-      deals: [],
-      stageStats,
-      kpi,
-      counts,
-      hasMore: false,
-      nextOffset: null,
-      totalCount: 0,
-      availableTags,
-    };
-  }
-
-  const targetStageIdSet = targetStageIds ? new Set(targetStageIds) : null;
-  const totalCount = targetStageIdSet
-    ? filteredStatsRows.filter((row) => targetStageIdSet.has(row.stage_id)).length
-    : filteredStatsRows.length;
-
-  const runDealsListQuery = (selectExpr: string) => {
+  const runDealsListQuery = (selectExpr: string, applyAgentFilter = true) => {
     let qBuilder = supabase
       .from("crm_deals")
       .select(selectExpr)
@@ -2649,7 +2791,7 @@ export async function listDealsCore(
     if (amountMax !== null) qBuilder = qBuilder.lte("amount", amountMax);
     if (addressSqlIds) qBuilder = qBuilder.in("contact_id", addressSqlIds);
     qBuilder = applyDealsOwnerAndScope(qBuilder, ownerId, options?.scopeFilter);
-    if (!agentIdColumnMissing) {
+    if (applyAgentFilter) {
       if (agentFilter === "none") qBuilder = qBuilder.is("agent_id", null);
       else if (agentFilter) qBuilder = qBuilder.eq("agent_id", agentFilter);
     }
@@ -2696,18 +2838,189 @@ export async function listDealsCore(
     }
   };
 
+  const executeDealsFetch = (applyAgentFilter: boolean) => {
+    if (skipDealsFetch) return Promise.resolve(null);
+    if (view === "kanban" && effectiveStatus === "open") {
+      const kanbanLimit = Math.min(1000, Math.max(limit, 1000));
+      return execDealSelectLeanWithFallback((selectExpr) =>
+        applySqlOrder(runDealsListQuery(selectExpr, applyAgentFilter)).limit(kanbanLimit),
+      );
+    }
+    if (needsInMemoryProcessing) {
+      return execDealSelectLeanWithFallback((selectExpr) =>
+        applySqlOrder(runDealsListQuery(selectExpr, applyAgentFilter)).limit(1500),
+      );
+    }
+    return execDealSelectLeanWithFallback((selectExpr) =>
+      applySqlOrder(runDealsListQuery(selectExpr, applyAgentFilter)).range(offset, offset + limit),
+    );
+  };
+
+  // Run stats, lean deals, and user-scoped payments in ONE parallel wave (eliminates sequential waterfall!)
+  const [initialStatsRes, initialDealsRes, prefetchedPayments] = await Promise.all([
+    buildStatsQuery(Boolean(agentFilter)),
+    executeDealsFetch(Boolean(agentFilter)),
+    fetchAllUserPaymentSummaryRows(supabase, userId),
+  ]);
+
+  let statsRes = initialStatsRes;
+  let dealsRes = initialDealsRes;
+  if (statsRes.error && agentFilter && isMissingAgentIdColumnError(statsRes.error.message)) {
+    if (agentFilter !== "none") {
+      const emptyStats: Record<string, { count: number; totalAmount: number }> = {};
+      for (const st of pipeline.stages) {
+        emptyStats[st.id] = { count: 0, totalAmount: 0 };
+      }
+      return {
+        result: {
+          pipeline,
+          deals: [],
+          stageStats: emptyStats,
+          kpi: {
+            totalActiveCount: 0,
+            totalActiveAmount: 0,
+            newCount: 0,
+            inProgressCount: 0,
+            wonCount: 0,
+            wonAmount: 0,
+            lostCount: 0,
+            paidAmount: 0,
+            paidByCurrency: {},
+          },
+          counts: { open: 0, won: 0, lost: 0 },
+          hasMore: false,
+          nextOffset: null,
+          totalCount: 0,
+          availableTags: [],
+        },
+        preloadedPayments: prefetchedPayments ?? undefined,
+      };
+    }
+    [statsRes, dealsRes] = await Promise.all([
+      buildStatsQuery(false),
+      executeDealsFetch(false),
+    ]);
+  }
+  if (statsRes.error) throwDbError(statsRes.error.message);
+
+  const rawStatsRows = (statsRes.data ?? []) as unknown as Array<{
+    id?: string;
+    stage_id: string;
+    amount: number | string | null;
+    currency?: string | null;
+    next_task_at?: string | null;
+    tags?: string[] | null;
+    contact_id?: string | null;
+  }>;
+  const allStatsRows = addressContactIdSet
+    ? rawStatsRows.filter((row) => Boolean(row.contact_id && addressContactIdSet.has(row.contact_id)))
+    : rawStatsRows;
+
+  const tagSet = new Set<string>();
+  for (const row of allStatsRows) {
+    if (Array.isArray(row.tags)) {
+      for (const tVal of row.tags) {
+        if (typeof tVal === "string" && tVal.trim()) {
+          tagSet.add(tVal.trim());
+        }
+      }
+    }
+  }
+  const availableTags = [...tagSet].sort((a, b) => a.localeCompare(b, "ru")).slice(0, 50);
+
+  let resolvedPaymentRows: DealPaymentSummaryRow[] | undefined = prefetchedPayments ?? undefined;
+  const paidByDealId = new Map<string, number>();
+  if (pipeline.kind !== "projects" && allStatsRows.length > 0) {
+    const lostStageIdSet = new Set(
+      pipeline.stages.filter((stage) => stage.stageType === "lost").map((stage) => stage.id),
+    );
+    const nonLostDealIdSet = new Set(
+      allStatsRows
+        .filter((row) => !lostStageIdSet.has(row.stage_id) && typeof row.id === "string" && isCrmUuid(row.id))
+        .map((row) => row.id as string),
+    );
+
+    if (nonLostDealIdSet.size > 0) {
+      if (resolvedPaymentRows === undefined) {
+        resolvedPaymentRows = await fetchDealPaymentsSummaryRows(
+          supabase,
+          userId,
+          [...nonLostDealIdSet],
+          { paidOnly: true },
+        );
+      }
+      for (const pRow of resolvedPaymentRows) {
+        if (pRow.status !== "paid" || !nonLostDealIdSet.has(pRow.deal_id)) continue;
+        paidByDealId.set(
+          pRow.deal_id,
+          Math.round(((paidByDealId.get(pRow.deal_id) ?? 0) + pRow.amount) * 100) / 100,
+        );
+      }
+    }
+  }
+
+  const baseAgg = computeStageStatsAndKpi(allStatsRows, pipeline.stages, paidByDealId);
+  const counts = {
+    open: baseAgg.kpi.totalActiveCount,
+    won: baseAgg.kpi.wonCount,
+    lost: baseAgg.kpi.lostCount,
+  };
+  let stageStats = baseAgg.stageStats;
+  let kpi = baseAgg.kpi;
+  const filteredStatsRows =
+    taskStatus === "overdue" || taskStatus === "no_task" || taskStatus === "scheduled"
+      ? allStatsRows.filter((row) => {
+          const due = typeof row.next_task_at === "string" ? row.next_task_at : null;
+          if (taskStatus === "overdue") return Boolean(due && due < nowIso);
+          if (taskStatus === "no_task") return !due;
+          return Boolean(due && due >= nowIso);
+        })
+      : allStatsRows;
+
+  if (taskStatus === "overdue" || taskStatus === "no_task" || taskStatus === "scheduled") {
+    const taskAgg = computeStageStatsAndKpi(filteredStatsRows, pipeline.stages, paidByDealId);
+    stageStats = taskAgg.stageStats;
+    kpi = {
+      ...taskAgg.kpi,
+      wonCount: baseAgg.kpi.wonCount,
+      wonAmount: baseAgg.kpi.wonAmount,
+      wonAmountsByCurrency: baseAgg.kpi.wonAmountsByCurrency,
+      lostCount: baseAgg.kpi.lostCount,
+      paidAmount: baseAgg.kpi.paidAmount,
+      paidByCurrency: baseAgg.kpi.paidByCurrency,
+    };
+  }
+
+  if (skipDealsFetch || !dealsRes) {
+    return {
+      result: {
+        pipeline,
+        deals: [],
+        stageStats,
+        kpi,
+        counts,
+        hasMore: false,
+        nextOffset: null,
+        totalCount: 0,
+        availableTags,
+      },
+      preloadedPayments: resolvedPaymentRows,
+    };
+  }
+
+  if (dealsRes.error) throwDbError(dealsRes.error.message);
+
+  const targetStageIdSet = targetStageIds ? new Set(targetStageIds) : null;
+  const totalCount = targetStageIdSet
+    ? filteredStatsRows.filter((row) => targetStageIdSet.has(row.stage_id)).length
+    : filteredStatsRows.length;
+
   const stagePositionById = new Map(pipeline.stages.map((st) => [st.id, st.position]));
-  const needsInMemoryProcessing =
-    Boolean(addressContactIdSet) || sort === "stage_asc" || sort === "stage_desc";
 
   if (view === "kanban" && effectiveStatus === "open") {
-    const kanbanLimit = Math.min(1000, Math.max(limit, 1000));
-    const res = await execDealSelectWithFallback((selectExpr) =>
-      applySqlOrder(runDealsListQuery(selectExpr)).limit(kanbanLimit),
+    let deals = ((dealsRes.data ?? []) as unknown as Array<Record<string, unknown>>).map((row) =>
+      mapDealRowLean(row, userId),
     );
-    if (res.error) throwDbError(res.error.message);
-
-    let deals = ((res.data ?? []) as unknown as Array<Record<string, unknown>>).map(mapDealRow);
     if (addressContactIdSet) {
       deals = deals.filter((d) => Boolean(d.contactId && addressContactIdSet.has(d.contactId)));
     }
@@ -2715,25 +3028,25 @@ export async function listDealsCore(
     deals = await hydrateDealsAgentNamesCore(supabase, userId, deals);
 
     return {
-      pipeline,
-      deals,
-      stageStats,
-      kpi,
-      counts,
-      hasMore: false,
-      nextOffset: null,
-      totalCount,
-      availableTags,
+      result: {
+        pipeline,
+        deals,
+        stageStats,
+        kpi,
+        counts,
+        hasMore: false,
+        nextOffset: null,
+        totalCount,
+        availableTags,
+      },
+      preloadedPayments: resolvedPaymentRows,
     };
   }
 
   if (needsInMemoryProcessing) {
-    const res = await execDealSelectWithFallback((selectExpr) =>
-      applySqlOrder(runDealsListQuery(selectExpr)).limit(1500),
+    let deals = ((dealsRes.data ?? []) as unknown as Array<Record<string, unknown>>).map((row) =>
+      mapDealRowLean(row, userId),
     );
-    if (res.error) throwDbError(res.error.message);
-
-    let deals = ((res.data ?? []) as unknown as Array<Record<string, unknown>>).map(mapDealRow);
     if (addressContactIdSet) {
       deals = deals.filter((d) => Boolean(d.contactId && addressContactIdSet.has(d.contactId)));
     }
@@ -2747,6 +3060,33 @@ export async function listDealsCore(
     const nextOffset = hasMore ? offset + limit : null;
 
     return {
+      result: {
+        pipeline,
+        deals: pageDeals,
+        stageStats,
+        kpi,
+        counts,
+        hasMore,
+        nextOffset,
+        totalCount: deals.length,
+        availableTags,
+      },
+      preloadedPayments: resolvedPaymentRows,
+    };
+  }
+
+  const rows = (dealsRes.data ?? []) as unknown as Array<Record<string, unknown>>;
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const nextOffset = hasMore ? offset + limit : null;
+  const pageDeals = await hydrateDealsAgentNamesCore(
+    supabase,
+    userId,
+    pageRows.map((row) => mapDealRowLean(row, userId)),
+  );
+
+  return {
+    result: {
       pipeline,
       deals: pageDeals,
       stageStats,
@@ -2754,33 +3094,20 @@ export async function listDealsCore(
       counts,
       hasMore,
       nextOffset,
-      totalCount: deals.length,
+      totalCount,
       availableTags,
-    };
-  }
-
-  const res = await execDealSelectWithFallback((selectExpr) =>
-    applySqlOrder(runDealsListQuery(selectExpr)).range(offset, offset + limit),
-  );
-  if (res.error) throwDbError(res.error.message);
-
-  const rows = (res.data ?? []) as unknown as Array<Record<string, unknown>>;
-  const hasMore = rows.length > limit;
-  const pageRows = hasMore ? rows.slice(0, limit) : rows;
-  const nextOffset = hasMore ? offset + limit : null;
-  const pageDeals = await hydrateDealsAgentNamesCore(supabase, userId, pageRows.map(mapDealRow));
-
-  return {
-    pipeline,
-    deals: pageDeals,
-    stageStats,
-    kpi,
-    counts,
-    hasMore,
-    nextOffset,
-    totalCount,
-    availableTags,
+    },
+    preloadedPayments: resolvedPaymentRows,
   };
+}
+
+export async function listDealsCore(
+  supabase: SupabaseClient,
+  userId: string,
+  options?: ListDealsOptions,
+): Promise<CrmDealsPageResult> {
+  const { result } = await listDealsWithPaymentsCore(supabase, userId, options);
+  return result;
 }
 
 export async function createDealCore(

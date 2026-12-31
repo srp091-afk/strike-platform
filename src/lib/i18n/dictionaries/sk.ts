@@ -3226,4 +3226,13 @@ export const sk = {
     close: "Zavrieť",
     applyKeys: "Použiť kľúče",
   },
+  errorBoundary: {
+    title: "Pri zobrazovaní stránky nastala chyba",
+    crmTitle: "V CRM nastala neočakávaná chyba",
+    description: "Technické podrobnosti sme zapísali do denníka. Skúste to znova alebo obnovte stránku.",
+    crmDescription: "Technické podrobnosti sme zapísali do denníka. Vaše údaje sú v bezpečí — skúste to znova alebo obnovte stránku.",
+    tryAgain: "Skúsiť znova",
+    reloadPage: "Obnoviť stránku",
+    errorCodeLabel: "Kód chyby",
+  },
 } satisfies AppDictionary;

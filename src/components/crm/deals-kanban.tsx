@@ -30,6 +30,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import {
+  memo,
+  useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -55,6 +57,8 @@ type DealsKanbanProps = {
   stageStats: Record<string, CrmStageStats>;
   defaultCurrency?: string;
   nowMs: number | null;
+  loading?: boolean;
+  resetKey?: string;
   onOpenDeal: (dealId: string) => void;
   onMoveDeal: (deal: CrmDeal, targetStage: CrmStage) => void;
   onQuickCreateInStage: (stageId: string) => void;
@@ -76,13 +80,23 @@ export function DealsKanban({
   stageStats,
   defaultCurrency = "USD",
   nowMs,
+  loading = false,
+  resetKey,
   onOpenDeal,
   onMoveDeal,
   onQuickCreateInStage,
 }: DealsKanbanProps) {
   const { t } = useI18n();
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
-  const [visibleLimits, setVisibleLimits] = useState<Record<string, number>>({});
+  const currentResetKey = resetKey ?? pipeline.id;
+  const [visibleState, setVisibleState] = useState<{
+    key: string;
+    map: Record<string, number>;
+  }>({ key: currentResetKey, map: {} });
+  const visibleLimits = useMemo(
+    () => (visibleState.key === currentResetKey ? visibleState.map : {}),
+    [visibleState, currentResetKey],
+  );
   const [isPanning, setIsPanning] = useState(false);
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -95,10 +109,26 @@ export function DealsKanban({
   );
 
   const isProjectBoard = pipeline.kind === "projects";
-  const activeStages = pipeline.stages.filter((stage) => stage.stageType === "active");
+  const activeStages = useMemo(
+    () => pipeline.stages.filter((stage) => stage.stageType === "active"),
+    [pipeline.stages],
+  );
   const wonStage = pipeline.stages.find((stage) => stage.stageType === "won") ?? null;
   const lostStage = pipeline.stages.find((stage) => stage.stageType === "lost") ?? null;
   const activeDeal = activeDealId ? deals.find((d) => d.id === activeDealId) ?? null : null;
+
+  const dealsByStage = useMemo(() => {
+    const map = new Map<string, CrmDeal[]>();
+    for (const deal of deals) {
+      const bucket = map.get(deal.stageId);
+      if (bucket) {
+        bucket.push(deal);
+      } else {
+        map.set(deal.stageId, [deal]);
+      }
+    }
+    return map;
+  }, [deals]);
 
   function handleBoardWheel(event: ReactWheelEvent<HTMLDivElement>) {
     const el = scrollerRef.current;
@@ -201,7 +231,7 @@ export function DealsKanban({
         }`}
       >
         {activeStages.map((stage) => {
-          const cards = deals.filter((deal) => deal.stageId === stage.id);
+          const cards = dealsByStage.get(stage.id) ?? [];
           const stat = stageStats[stage.id] ?? { count: cards.length, totalAmount: 0 };
           const dominantCurrency = cards[0]?.currency ?? defaultCurrency;
           const limit = visibleLimits[stage.id] ?? COLUMN_PAGE_SIZE;
@@ -216,10 +246,17 @@ export function DealsKanban({
               totalAmount={stat.totalAmount}
               amountsByCurrency={stat.amountsByCurrency}
               currency={dominantCurrency}
+              loading={loading}
               onQuickCreate={() => onQuickCreateInStage(stage.id)}
               quickCreateTitle={isProjectBoard ? t("crm.projects.newProject") : t("crm.deals.addDealToStage")}
             >
-              {visibleCards.length === 0 ? (
+              {loading ? (
+                <>
+                  <DealCardSkeleton />
+                  <DealCardSkeleton />
+                  <DealCardSkeleton />
+                </>
+              ) : visibleCards.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-neutral-200/80 px-3 py-6 text-center font-sans text-[12px] text-neutral-400">
                   <span>
                     {isProjectBoard ? t("crm.projects.columnEmpty") : t("crm.deals.columnEmpty")}
@@ -232,19 +269,25 @@ export function DealsKanban({
                     deal={deal}
                     nowMs={nowMs}
                     isProjectBoard={isProjectBoard}
-                    onOpen={() => onOpenDeal(deal.id)}
+                    onOpenDeal={onOpenDeal}
                   />
                 ))
               )}
 
-              {remaining > 0 ? (
+              {!loading && remaining > 0 ? (
                 <button
                   type="button"
                   onClick={() =>
-                    setVisibleLimits((prev) => ({
-                      ...prev,
-                      [stage.id]: limit + COLUMN_PAGE_SIZE,
-                    }))
+                    setVisibleState((prev) => {
+                      const base = prev.key === currentResetKey ? prev.map : {};
+                      return {
+                        key: currentResetKey,
+                        map: {
+                          ...base,
+                          [stage.id]: limit + COLUMN_PAGE_SIZE,
+                        },
+                      };
+                    })
                   }
                   className="mt-1 h-9 w-full shrink-0 cursor-pointer rounded-xl border border-neutral-200 bg-[#ffffff] px-3 text-[12px] font-medium text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-50"
                 >
@@ -299,6 +342,7 @@ function KanbanColumn({
   totalAmount,
   amountsByCurrency,
   currency,
+  loading = false,
   onQuickCreate,
   quickCreateTitle,
   children,
@@ -308,6 +352,7 @@ function KanbanColumn({
   totalAmount: number;
   amountsByCurrency?: Record<string, number>;
   currency: string;
+  loading?: boolean;
   onQuickCreate: () => void;
   quickCreateTitle: string;
   children: ReactNode;
@@ -332,13 +377,21 @@ function KanbanColumn({
             <h3 className="truncate font-sans text-[13px] font-semibold tracking-[-0.01em] text-neutral-900">
               <span>{localizeDefaultCrmLabel(stage.name, locale)}</span>
             </h3>
-            <span className="rounded-full bg-neutral-200/70 px-1.5 py-0.5 font-sans text-[11px] font-medium tabular-nums text-neutral-700">
-              {count}
-            </span>
+            {loading ? (
+              <span className="h-4 w-7 animate-pulse rounded-full bg-neutral-200/70" aria-hidden="true" />
+            ) : (
+              <span className="rounded-full bg-neutral-200/70 px-1.5 py-0.5 font-sans text-[11px] font-medium tabular-nums text-neutral-700">
+                {count}
+              </span>
+            )}
           </div>
-          <p className="mt-0.5 font-sans text-xs font-medium tabular-nums text-neutral-400">
-            <span>{formatMultiCurrencyAmounts(amountsByCurrency, totalAmount, currency)}</span>
-          </p>
+          {loading ? (
+            <div className="mt-1.5 h-3.5 w-20 animate-pulse rounded-md bg-neutral-200/70" aria-hidden="true" />
+          ) : (
+            <p className="mt-0.5 font-sans text-xs font-medium tabular-nums text-neutral-400">
+              <span>{formatMultiCurrencyAmounts(amountsByCurrency, totalAmount, currency)}</span>
+            </p>
+          )}
         </div>
         <button
           type="button"
@@ -356,16 +409,39 @@ function KanbanColumn({
   );
 }
 
-function DraggableDealCard({
+function DealCardSkeleton() {
+  return (
+    <div
+      aria-hidden="true"
+      className="shrink-0 rounded-xl border border-neutral-200/80 bg-[#ffffff] p-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="h-4 w-4/5 animate-pulse rounded-md bg-neutral-200/70" />
+        <div className="mt-1 h-2 w-2 shrink-0 animate-pulse rounded-full bg-neutral-200/70" />
+      </div>
+      <div className="mt-2 h-3 w-1/2 animate-pulse rounded-md bg-neutral-200/70" />
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <div className="h-4 w-16 animate-pulse rounded-md bg-neutral-200/70" />
+        <div className="h-4 w-14 animate-pulse rounded-full bg-neutral-200/70" />
+      </div>
+      <div className="mt-2.5 flex items-center justify-between gap-2">
+        <div className="h-3 w-20 animate-pulse rounded-md bg-neutral-200/70" />
+        <div className="h-3 w-12 animate-pulse rounded-md bg-neutral-200/70" />
+      </div>
+    </div>
+  );
+}
+
+const DraggableDealCard = memo(function DraggableDealCard({
   deal,
   nowMs,
   isProjectBoard,
-  onOpen,
+  onOpenDeal,
 }: {
   deal: CrmDeal;
   nowMs: number | null;
   isProjectBoard: boolean;
-  onOpen: () => void;
+  onOpenDeal: (dealId: string) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: deal.id,
@@ -380,7 +456,7 @@ function DraggableDealCard({
       data-deal-card="true"
       {...listeners}
       {...attributes}
-      onClick={onOpen}
+      onClick={() => onOpenDeal(deal.id)}
       className={`shrink-0 cursor-pointer select-none rounded-xl border border-neutral-200/80 bg-[#ffffff] p-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-shadow hover:border-neutral-300 hover:shadow-[0_2px_8px_rgba(0,0,0,0.05)] ${
         isDragging ? "opacity-35" : "opacity-100"
       }`}
@@ -388,7 +464,7 @@ function DraggableDealCard({
       <DealCardBody deal={deal} nowMs={nowMs} isProjectBoard={isProjectBoard} />
     </article>
   );
-}
+});
 
 function ownerInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -397,7 +473,7 @@ function ownerInitials(name: string): string {
   return `${parts[0]![0] ?? ""}${parts[1]![0] ?? ""}`.toUpperCase();
 }
 
-function DealCardBody({
+const DealCardBody = memo(function DealCardBody({
   deal,
   nowMs,
   isProjectBoard,
@@ -607,7 +683,7 @@ function DealCardBody({
       )}
     </>
   );
-}
+});
 
 function SourceIcon({ source }: { source: string }) {
   switch (source) {

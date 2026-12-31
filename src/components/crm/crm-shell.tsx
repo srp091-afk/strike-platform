@@ -34,6 +34,10 @@ import { NewDealModal } from "@/components/crm/new-deal-modal";
 import { ProjectsEmptyState } from "@/components/crm/projects-empty-state";
 import { TasksView } from "@/components/crm/tasks-view";
 import { toast } from "@/components/ui/toaster";
+import {
+  extractUnknownErrorDetails,
+  reportClientError,
+} from "@/lib/client-error-reporter";
 import { CRM_GUIDE_SEEN_KEY } from "@/lib/crm/crm-guide";
 import { filterPipelinesByKind, resolveWinHandoffFlow } from "@/lib/crm/projects";
 import type {
@@ -167,6 +171,33 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
     } catch {
       // Ignore URL errors.
     }
+  }, []);
+
+  useEffect(() => {
+    function onWindowError(event: ErrorEvent) {
+      const details = extractUnknownErrorDetails(event.error ?? event.message);
+      reportClientError({
+        source: "window-error",
+        name: details.name,
+        message: details.message || event.message || "Window error",
+        stack: details.stack,
+      });
+    }
+    function onUnhandledRejection(event: PromiseRejectionEvent) {
+      const details = extractUnknownErrorDetails(event.reason);
+      reportClientError({
+        source: "unhandled-rejection",
+        name: details.name,
+        message: details.message,
+        stack: details.stack,
+      });
+    }
+    window.addEventListener("error", onWindowError);
+    window.addEventListener("unhandledrejection", onUnhandledRejection);
+    return () => {
+      window.removeEventListener("error", onWindowError);
+      window.removeEventListener("unhandledrejection", onUnhandledRejection);
+    };
   }, []);
 
   useEffect(() => {
@@ -658,14 +689,32 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             setRefreshNonce((n) => n + 1);
           }}
           onSaveDeal={async (dealId, patch, optimistic) => {
+            const prevDeal = linkedOpenDeal;
             if (optimistic) setLinkedOpenDeal((prev) => (prev ? optimistic(prev) : prev));
-            const res = await crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${dealId}`, {
-              method: "PATCH",
-              body: JSON.stringify(patch),
-            });
-            setLinkedOpenDeal(res.deal);
-            setRefreshNonce((n) => n + 1);
-            return res.deal;
+            try {
+              const res = await crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${dealId}`, {
+                method: "PATCH",
+                body: JSON.stringify(patch),
+              });
+              setLinkedOpenDeal((prev) =>
+                prev && prev.id === dealId
+                  ? {
+                      ...res.deal,
+                      paymentSummary: res.deal.paymentSummary ?? prev.paymentSummary,
+                      checklistProgress: res.deal.checklistProgress ?? prev.checklistProgress,
+                      linkedProject: res.deal.linkedProject ?? prev.linkedProject,
+                    }
+                  : res.deal,
+              );
+              setRefreshNonce((n) => n + 1);
+              return res.deal;
+            } catch (err) {
+              if (prevDeal && prevDeal.id === dealId) {
+                setLinkedOpenDeal(prevDeal);
+              }
+              toast.error(err instanceof Error ? err.message : t("crm.errors.updateDeal"));
+              return null;
+            }
           }}
           onMoveDeal={(deal, targetStage: CrmStage) => {
             if (targetStage.stageType === "won") {
@@ -684,22 +733,26 @@ export function CrmShell({ viewerId }: { viewerId: string }) {
             void crmFetch<{ deal: CrmDeal; handoffProject?: CrmDeal }>(`/api/crm/deals/${deal.id}`, {
               method: "PATCH",
               body: JSON.stringify({ stageId: targetStage.id }),
-            }).then((res) => {
-              setLinkedOpenDeal(res.deal);
-              setRefreshNonce((n) => n + 1);
-              if (res.handoffProject) {
-                const projectId = res.handoffProject.id;
-                toast.success(
-                  t("crm.projects.handoffAutoToast", { title: res.handoffProject.title }),
-                  {
-                    action: {
-                      label: t("crm.projects.openProjectLink"),
-                      onClick: () => void openDealById(projectId),
+            })
+              .then((res) => {
+                setLinkedOpenDeal(res.deal);
+                setRefreshNonce((n) => n + 1);
+                if (res.handoffProject) {
+                  const projectId = res.handoffProject.id;
+                  toast.success(
+                    t("crm.projects.handoffAutoToast", { title: res.handoffProject.title }),
+                    {
+                      action: {
+                        label: t("crm.projects.openProjectLink"),
+                        onClick: () => void openDealById(projectId),
+                      },
                     },
-                  },
-                );
-              }
-            });
+                  );
+                }
+              })
+              .catch((err) => {
+                toast.error(err instanceof Error ? err.message : t("crm.errors.moveDeal"));
+              });
           }}
           onDeleteDeal={async (dealId) => {
             await crmFetch(`/api/crm/deals/${dealId}`, { method: "DELETE" });

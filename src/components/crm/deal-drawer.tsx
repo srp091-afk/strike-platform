@@ -231,6 +231,7 @@ export function DealDrawer({
   const [handoffBusy, setHandoffBusy] = useState(false);
   const [switchingPipeline, setSwitchingPipeline] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
+  const [hydratedDeal, setHydratedDeal] = useState<CrmDeal | null>(null);
   const [startDateDraft, setStartDateDraft] = useState(deal.projectStartDate ?? "");
   const [dueDateDraft, setDueDateDraft] = useState(deal.projectDueDate ?? "");
   const cached = timelineCache.get(deal.id);
@@ -242,17 +243,71 @@ export function DealDrawer({
   const [tagDraft, setTagDraft] = useState("");
   const [tagInputOpen, setTagInputOpen] = useState(false);
   const [attributionOpen, setAttributionOpen] = useState(false);
+  const answersTouchedRef = useRef(false);
+  const hasLoadedTimelineOnceRef = useRef(Boolean(cached));
   const [answersOpen, setAnswersOpen] = useState(() => {
-    const itemsLen = deal.answers.items?.length ?? 0;
-    const extractedLen = Object.keys(deal.answers.extractedData ?? {}).length;
+    const a = deal.answers ?? {};
+    const itemsLen = a.items?.length ?? 0;
+    const extractedLen = Object.keys(a.extractedData ?? {}).length;
     return (
       itemsLen > 0 ||
       extractedLen > 0 ||
-      Boolean(deal.answers.resultText) ||
-      Boolean(deal.answers.eventReason) ||
-      Boolean(deal.answers.booking)
+      Boolean(a.resultText) ||
+      Boolean(a.eventReason) ||
+      Boolean(a.booking)
     );
   });
+
+  const activeDeal = useMemo<CrmDeal>(() => {
+    const base = hydratedDeal ?? deal;
+    const hasKeys = (obj: Record<string, unknown> | undefined | null) =>
+      Boolean(obj && Object.keys(obj).length > 0);
+    const dealUtm = deal.utm ?? {};
+    const baseUtm = base.utm ?? {};
+    const dealAnswers = deal.answers ?? {};
+    const baseAnswers = base.answers ?? {};
+    const dealCustom = deal.customFields ?? {};
+    const baseCustom = base.customFields ?? {};
+    const mergedContact: CrmContact | null = deal.contact
+      ? {
+          ...(base.contact ?? deal.contact),
+          ...deal.contact,
+          telegramHandle: base.contact?.telegramHandle ?? deal.contact.telegramHandle ?? null,
+          instagramHandle: base.contact?.instagramHandle ?? deal.contact.instagramHandle ?? null,
+          tags: Array.isArray(deal.contact.tags)
+            ? deal.contact.tags
+            : Array.isArray(base.contact?.tags)
+              ? base.contact.tags
+              : [],
+          customFields: hasKeys(deal.contact.customFields)
+            ? deal.contact.customFields
+            : base.contact?.customFields ?? {},
+        }
+      : base.contact ?? null;
+    return {
+      ...base,
+      ...deal,
+      userId: deal.userId || base.userId || "",
+      utm: hasKeys(dealUtm) ? dealUtm : baseUtm,
+      answers: hasKeys(dealAnswers as Record<string, unknown>) ? dealAnswers : baseAnswers,
+      notes: deal.notes ?? base.notes ?? null,
+      customFields: hasKeys(dealCustom) ? dealCustom : baseCustom,
+      tags: Array.isArray(deal.tags)
+        ? deal.tags
+        : Array.isArray(base.tags)
+          ? base.tags
+          : [],
+      contact: mergedContact,
+    };
+  }, [deal, hydratedDeal]);
+
+  const safeUtm = activeDeal.utm ?? {};
+  const safeAnswers = activeDeal.answers ?? {};
+  const safeTags = useMemo(
+    () => (Array.isArray(activeDeal.tags) ? activeDeal.tags : []),
+    [activeDeal.tags],
+  );
+  const safeCustomFields = activeDeal.customFields ?? {};
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -389,6 +444,32 @@ export function DealDrawer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose, deletingDeal, deleteModalOpen, manualHandoffOpen, editingTitle, actionsMenuOpen]);
 
+  // Hydrate full deal details on demand (Kanban/List transport omits answers, utm, notes, customFields)
+  useEffect(() => {
+    const controller = new AbortController();
+    void crmFetch<{ deal: CrmDeal }>(`/api/crm/deals/${deal.id}`, {
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (controller.signal.aborted || !res.deal) return;
+        setHydratedDeal(res.deal);
+        if (!answersTouchedRef.current) {
+          const a = res.deal.answers ?? {};
+          const hasAnyAnswers =
+            (a.items?.length ?? 0) > 0 ||
+            Object.keys(a.extractedData ?? {}).length > 0 ||
+            Boolean(a.resultText) ||
+            Boolean(a.eventReason) ||
+            Boolean(a.booking);
+          if (hasAnyAnswers) setAnswersOpen(true);
+        }
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || (err as { name?: string })?.name === "AbortError") return;
+      });
+    return () => controller.abort();
+  }, [deal.id]);
+
   useEffect(() => {
     const controller = new AbortController();
     void crmFetch<CrmTasksPageResult>(
@@ -396,37 +477,54 @@ export function DealDrawer({
       { signal: controller.signal },
     )
       .then((res) => {
+        if (controller.signal.aborted) return;
         const fetchedAt = Date.now();
         setOpenTasks(res.tasks);
         setTasksLoaded(true);
         setNowMs(fetchedAt);
         setCachedDealTasks(deal.id, res.tasks, fetchedAt);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (controller.signal.aborted || (err as { name?: string })?.name === "AbortError") return;
+      });
     return () => controller.abort();
   }, [deal.id, timelineRefreshNonce]);
 
   useEffect(() => {
     const controller = new AbortController();
-    void crmFetch<CrmTimelineResponse>(
-      `/api/crm/deals/${deal.id}/timeline?filter=all&limit=250`,
-      { signal: controller.signal },
-    )
-      .then((res) => {
-        setAllTimelineItems(res.items);
-        setLinkedConversation(res.linkedConversation);
-        setSuggestedConversation(res.suggestedConversation);
-        setLatestAiSummary(res.latestAiSummary);
-        setCachedTimeline(deal.id, res);
-        setTimelineError("");
-        setTimelineLoading(false);
-      })
-      .catch((err) => {
-        if ((err as { name?: string }).name === "AbortError") return;
-        setTimelineError(err instanceof Error ? err.message : t("crm.drawer.errLoadTimeline"));
-        setTimelineLoading(false);
-      });
-    return () => controller.abort();
+    const delayMs = hasLoadedTimelineOnceRef.current ? 200 : 0;
+    const runFetch = () => {
+      void crmFetch<CrmTimelineResponse>(
+        `/api/crm/deals/${deal.id}/timeline?filter=all&limit=250`,
+        { signal: controller.signal },
+      )
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          hasLoadedTimelineOnceRef.current = true;
+          setAllTimelineItems(res.items);
+          setLinkedConversation(res.linkedConversation);
+          setSuggestedConversation(res.suggestedConversation);
+          setLatestAiSummary(res.latestAiSummary);
+          setCachedTimeline(deal.id, res);
+          setTimelineError("");
+          setTimelineLoading(false);
+        })
+        .catch((err) => {
+          if (controller.signal.aborted || (err as { name?: string })?.name === "AbortError") return;
+          setTimelineError(err instanceof Error ? err.message : t("crm.drawer.errLoadTimeline"));
+          setTimelineLoading(false);
+        });
+    };
+
+    if (delayMs === 0) {
+      runFetch();
+      return () => controller.abort();
+    }
+    const timer = window.setTimeout(runFetch, delayMs);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [deal.id, deal.stageId, deal.amount, deal.lostReason, timelineRefreshNonce, t]);
 
   const countsByFilter = useMemo(
@@ -473,26 +571,26 @@ export function DealDrawer({
   }, [tasksLoaded, nowMs, currentStage?.stageType, deal.closedAt, openTasks]);
 
   const digits = (contactPhone || "").replace(/\D/g, "");
-  const tgHandle = deal.contact?.telegramHandle?.replace(/^@/, "");
+  const tgHandle = activeDeal.contact?.telegramHandle?.replace(/^@/, "");
   const telegramUrl = tgHandle
     ? `https://t.me/${tgHandle}`
     : digits
       ? `https://t.me/+${digits}`
       : "";
 
-  const src = sourceAppearance(deal.source, locale);
-  const formattedDealDate = formatDealDate(deal.createdAt, locale);
-  const utmEntries = Object.entries(deal.utm).filter(([, value]) => Boolean(value));
-  const answerItems = deal.answers.items ?? [];
-  const extractedEntries = Object.entries(deal.answers.extractedData ?? {});
+  const src = sourceAppearance(activeDeal.source, locale);
+  const formattedDealDate = formatDealDate(activeDeal.createdAt, locale);
+  const utmEntries = Object.entries(safeUtm).filter(([, value]) => Boolean(value));
+  const answerItems = safeAnswers.items ?? [];
+  const extractedEntries = Object.entries(safeAnswers.extractedData ?? {});
   const answersCount =
     (answerItems.length > 0 ? answerItems.length : extractedEntries.length) +
-    (deal.answers.resultText ? 1 : 0) +
-    (deal.answers.eventReason ? 1 : 0) +
-    (deal.answers.booking ? 1 : 0);
+    (safeAnswers.resultText ? 1 : 0) +
+    (safeAnswers.eventReason ? 1 : 0) +
+    (safeAnswers.booking ? 1 : 0);
   const hasFormAnswers = answersCount > 0;
   const attributionCount =
-    utmEntries.length + (deal.answers.pageUrl ? 1 : 0) + (deal.answers.bonusTitle ? 1 : 0);
+    utmEntries.length + (safeAnswers.pageUrl ? 1 : 0) + (safeAnswers.bonusTitle ? 1 : 0);
 
   async function commitContactField(patch: {
     name?: string;
@@ -540,19 +638,19 @@ export function DealDrawer({
       setTagInputOpen(false);
       return;
     }
-    if (deal.tags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+    if (safeTags.some((t) => t.toLowerCase() === clean.toLowerCase())) {
       setTagDraft("");
       setTagInputOpen(false);
       return;
     }
-    const nextTags = [...deal.tags, clean].slice(0, 20);
+    const nextTags = [...safeTags, clean].slice(0, 20);
     setTagDraft("");
     setTagInputOpen(false);
     void onSaveDeal(deal.id, { tags: nextTags }, (item) => ({ ...item, tags: nextTags }));
   }
 
   function removeTag(tag: string) {
-    const nextTags = deal.tags.filter((t) => t !== tag);
+    const nextTags = safeTags.filter((t) => t !== tag);
     void onSaveDeal(deal.id, { tags: nextTags }, (item) => ({ ...item, tags: nextTags }));
   }
 
@@ -1742,14 +1840,19 @@ export function DealDrawer({
               <div className="px-6 py-4">
                 <CustomFieldsEditor
                   definitions={dealFieldDefinitions}
-                  values={deal.customFields}
+                  values={safeCustomFields}
                   onSavePatch={async (patch) => {
+                    setHydratedDeal((prev) =>
+                      prev
+                        ? { ...prev, customFields: { ...(prev.customFields ?? {}), ...patch } }
+                        : prev,
+                    );
                     await onSaveDeal(
                       deal.id,
                       { customFields: patch },
                       (item) => ({
                         ...item,
-                        customFields: { ...item.customFields, ...patch },
+                        customFields: { ...(item.customFields ?? {}), ...patch },
                       }),
                     );
                   }}
@@ -2047,7 +2150,7 @@ export function DealDrawer({
                 <span>{t("crm.drawer.sectionTags")}</span>
               </p>
               <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                {deal.tags.map((tag) => (
+                {safeTags.map((tag) => (
                   <span
                     key={tag}
                     className="group/tag inline-flex items-center gap-1 rounded-full bg-neutral-200/65 px-2.5 py-1 text-xs font-medium text-neutral-700 transition hover:bg-neutral-200"
@@ -2103,7 +2206,10 @@ export function DealDrawer({
                 <button
                   type="button"
                   aria-expanded={answersOpen}
-                  onClick={() => setAnswersOpen((prev) => !prev)}
+                  onClick={() => {
+                    answersTouchedRef.current = true;
+                    setAnswersOpen((prev) => !prev);
+                  }}
                   className="flex w-full cursor-pointer items-center justify-between gap-2 px-6 py-3.5 text-left transition-colors hover:bg-neutral-100/80"
                 >
                   <span className="flex min-w-0 items-center gap-2">
@@ -2121,38 +2227,38 @@ export function DealDrawer({
                 </button>
                 {answersOpen ? (
                   <div className="space-y-3 px-6 pb-5 pt-1">
-                    {deal.answers.booking ? (
+                    {safeAnswers.booking ? (
                       <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/70 p-3">
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
                           <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                           <span>{t("funnelBooking.runner.crmBookingLabel")}</span>
                         </div>
                         <p className="mt-1 text-[13px] font-medium text-neutral-900">
-                          {deal.answers.booking.startAt
+                          {safeAnswers.booking.startAt
                             ? formatBookingDateTime(
-                                deal.answers.booking.startAt,
-                                deal.answers.booking.timezone || "UTC",
+                                safeAnswers.booking.startAt,
+                                safeAnswers.booking.timezone || "UTC",
                                 locale,
                               )
-                            : deal.answers.booking.title || deal.answers.booking.provider}
-                          {deal.answers.booking.timezone ? (
+                            : safeAnswers.booking.title || safeAnswers.booking.provider}
+                          {safeAnswers.booking.timezone ? (
                             <span className="ml-1.5 text-xs font-normal text-neutral-500">
-                              {deal.answers.booking.timezone}
+                              {safeAnswers.booking.timezone}
                             </span>
                           ) : null}
                         </p>
-                        {deal.answers.booking.meetUrl ? (
+                        {safeAnswers.booking.meetUrl ? (
                           <a
-                            href={deal.answers.booking.meetUrl}
+                            href={safeAnswers.booking.meetUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-emerald-700 underline underline-offset-2 hover:text-emerald-900"
                           >
                             <span>{t("funnelBooking.runner.openMeetButton")}</span>
                           </a>
-                        ) : deal.answers.booking.eventUrl ? (
+                        ) : safeAnswers.booking.eventUrl ? (
                           <a
-                            href={deal.answers.booking.eventUrl}
+                            href={safeAnswers.booking.eventUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-emerald-700 underline underline-offset-2 hover:text-emerald-900"
@@ -2162,19 +2268,19 @@ export function DealDrawer({
                         ) : null}
                       </div>
                     ) : null}
-                    {deal.answers.eventReason ? (
+                    {safeAnswers.eventReason ? (
                       <div>
                         <p className="text-xs text-neutral-500"><span>{t("crm.drawer.eventReasonLabel")}</span></p>
                         <p className="mt-0.5 break-words text-[13px] font-medium text-neutral-900">
-                          {deal.answers.eventReason}
+                          {safeAnswers.eventReason}
                         </p>
                       </div>
                     ) : null}
-                    {deal.answers.resultText ? (
+                    {safeAnswers.resultText ? (
                       <div>
                         <p className="text-xs text-neutral-500"><span>{t("crm.drawer.resultLabel")}</span></p>
                         <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] font-medium text-neutral-900">
-                          {deal.answers.resultText}
+                          {safeAnswers.resultText}
                         </p>
                       </div>
                     ) : null}
@@ -2250,9 +2356,9 @@ export function DealDrawer({
                   <div className="flex items-start justify-between gap-3">
                     <span className="shrink-0 text-neutral-500"><span>{t("crm.deals.colSource")}</span></span>
                     <span className="min-w-0 break-all text-right font-medium text-neutral-900">
-                      {deal.answers.siteId ? (
+                      {safeAnswers.siteId ? (
                         <Link
-                          href={`/funnels/${deal.answers.siteId}`}
+                          href={`/funnels/${safeAnswers.siteId}`}
                           className="underline-offset-2 hover:underline"
                         >
                           {deal.sourceLabel || src.label}
@@ -2262,19 +2368,19 @@ export function DealDrawer({
                       )}
                     </span>
                   </div>
-                  {deal.answers.bonusTitle ? (
+                  {safeAnswers.bonusTitle ? (
                     <div className="flex items-start justify-between gap-3">
                       <span className="shrink-0 text-neutral-500"><span>{t("crm.drawer.bonusLabel")}</span></span>
                       <span className="min-w-0 break-words text-right font-medium text-neutral-900">
-                        {deal.answers.bonusTitle}
+                        {safeAnswers.bonusTitle}
                       </span>
                     </div>
                   ) : null}
-                  {deal.answers.pageUrl ? (
+                  {safeAnswers.pageUrl ? (
                     <div className="flex items-start justify-between gap-3">
                       <span className="shrink-0 text-neutral-500"><span>{t("crm.drawer.pageUrlLabel")}</span></span>
                       <span className="min-w-0 break-all text-right font-medium text-neutral-800">
-                        {deal.answers.pageUrl}
+                        {safeAnswers.pageUrl}
                       </span>
                     </div>
                   ) : null}

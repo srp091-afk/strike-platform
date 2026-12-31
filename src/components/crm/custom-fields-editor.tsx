@@ -23,11 +23,11 @@ export function CustomFieldsEditor({
 
   return (
     <section className="space-y-2.5">
-      <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
         <span>{t("crm.drawer.sectionCustomFields")}</span>
       </p>
 
-      <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3">
+      <div className="space-y-2 rounded-xl border border-neutral-200/80 bg-neutral-50/50 p-3">
         {definitions.map((field) => {
           const stored = values[field.fieldKey];
 
@@ -36,7 +36,7 @@ export function CustomFieldsEditor({
             return (
               <label
                 key={field.id}
-                className="flex cursor-pointer items-center justify-between gap-2 py-0.5 text-[12.5px] text-zinc-800"
+                className="flex cursor-pointer items-center justify-between gap-2 py-0.5 text-[12.5px] text-neutral-800"
               >
                 <span>{field.label}</span>
                 <input
@@ -53,7 +53,7 @@ export function CustomFieldsEditor({
             const strVal = typeof stored === "string" ? stored : "";
             return (
               <div key={field.id}>
-                <label className="block text-[11px] text-zinc-500">
+                <label className="block text-[11px] text-neutral-500">
                   <span>{field.label}</span>
                 </label>
                 <select
@@ -61,7 +61,7 @@ export function CustomFieldsEditor({
                   onChange={(e) =>
                     void onSavePatch({ [field.fieldKey]: e.target.value || null })
                   }
-                  className="mt-1 h-8 w-full rounded-lg border border-zinc-200 bg-white px-2 text-[12.5px] text-zinc-900 outline-none"
+                  className="mt-1 h-8 w-full rounded-lg border border-neutral-200 bg-[#ffffff] px-2 text-[12.5px] text-neutral-900 outline-none"
                 >
                   <option value="">{t("crm.drawer.customFieldsEmpty")}</option>
                   {field.options.map((opt) => (
@@ -78,7 +78,7 @@ export function CustomFieldsEditor({
             const strVal = typeof stored === "string" ? stored.slice(0, 10) : "";
             return (
               <div key={field.id}>
-                <label className="block text-[11px] text-zinc-500">
+                <label className="block text-[11px] text-neutral-500">
                   <span>{field.label}</span>
                 </label>
                 <input
@@ -87,7 +87,7 @@ export function CustomFieldsEditor({
                   onChange={(e) =>
                     void onSavePatch({ [field.fieldKey]: e.target.value || null })
                   }
-                  className="mt-1 h-8 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-[12.5px] text-zinc-900 outline-none"
+                  className="mt-1 h-8 w-full rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[12.5px] text-neutral-900 outline-none"
                 />
               </div>
             );
@@ -102,7 +102,7 @@ export function CustomFieldsEditor({
 
           return (
             <div key={field.id}>
-              <label className="block text-[11px] text-zinc-500">
+              <label className="block text-[11px] text-neutral-500">
                 <span>{field.label}</span>
               </label>
               <input
@@ -124,7 +124,7 @@ export function CustomFieldsEditor({
                 onKeyDown={(e) => {
                   if (e.key === "Enter") (e.target as HTMLInputElement).blur();
                 }}
-                className="mt-1 h-8 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-[12.5px] text-zinc-900 outline-none"
+                className="mt-1 h-8 w-full rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[12.5px] text-neutral-900 outline-none"
               />
             </div>
           );

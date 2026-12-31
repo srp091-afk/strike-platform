@@ -10,11 +10,12 @@ import {
   DEFAULT_DEALS_LIMIT,
   MAX_DEALS_LIMIT,
   createDealCore,
-  listDealsCore,
-  listPipelinesWithStagesCore,
+  ensureDefaultPipelineCore,
+  listDealsWithPaymentsCore,
   parseLimit,
   parseOffset,
   searchDealsForPickerCore,
+  stripLeanDealForTransport,
 } from "@/lib/crm/core";
 import { normalizeDealSort } from "@/lib/crm/deal-filters";
 import {
@@ -106,38 +107,46 @@ export async function GET(request: Request) {
         : parseLimit(url.searchParams.get("limit"), DEFAULT_DEALS_LIMIT, MAX_DEALS_LIMIT);
     const requestedOffset = parseOffset(url.searchParams.get("offset"));
 
-    const [result, lockedIds, allPipelines] = await Promise.all([
-      listDealsCore(admin, ctx.userId, {
-        pipelineId: url.searchParams.get("pipelineId"),
-        view: projectFilter ? "kanban" : view,
-        q: url.searchParams.get("q"),
-        stageId: url.searchParams.get("stageId"),
-        stageIds,
-        source: url.searchParams.get("source"),
-        tag: url.searchParams.get("tag"),
-        address: url.searchParams.get("address"),
-        amountMin,
-        amountMax,
-        ownerId: url.searchParams.get("ownerId"),
-        agentId: url.searchParams.get("agentId"),
-        status,
-        taskStatus,
-        dateFrom: url.searchParams.get("dateFrom"),
-        dateTo: url.searchParams.get("dateTo"),
-        sort,
-        limit: projectFilter ? 1000 : requestedLimit,
-        offset: projectFilter ? 0 : requestedOffset,
-        scopeFilter,
-      }),
+    // Fetch pipelines + locked site IDs once in parallel (eliminates duplicate pipeline round-trip)
+    const [pipelineBundle, lockedIds] = await Promise.all([
+      ensureDefaultPipelineCore(admin, ctx.userId),
       getLockedSiteSubmissionIds(admin, ctx.userId),
-      listPipelinesWithStagesCore(admin, ctx.userId),
     ]);
+    const allPipelines = pipelineBundle.pipelines;
+
+    const { result, preloadedPayments } = await listDealsWithPaymentsCore(admin, ctx.userId, {
+      pipelineId: url.searchParams.get("pipelineId"),
+      view: projectFilter ? "kanban" : view,
+      q: url.searchParams.get("q"),
+      stageId: url.searchParams.get("stageId"),
+      stageIds,
+      source: url.searchParams.get("source"),
+      tag: url.searchParams.get("tag"),
+      address: url.searchParams.get("address"),
+      amountMin,
+      amountMax,
+      ownerId: url.searchParams.get("ownerId"),
+      agentId: url.searchParams.get("agentId"),
+      status,
+      taskStatus,
+      dateFrom: url.searchParams.get("dateFrom"),
+      dateTo: url.searchParams.get("dateTo"),
+      sort,
+      limit: projectFilter ? 1000 : requestedLimit,
+      offset: projectFilter ? 0 : requestedOffset,
+      scopeFilter,
+      preloadedPipelines: {
+        pipelines: pipelineBundle.pipelines,
+        defaultPipeline: pipelineBundle.defaultPipeline,
+      },
+    });
 
     const hydratedDeals = await hydrateDealsProjectMetaCore(
       admin,
       ctx.userId,
       result.deals,
       allPipelines,
+      { preloadedPayments },
     );
 
     let finalDeals = hydratedDeals;
@@ -185,7 +194,9 @@ export async function GET(request: Request) {
           }));
       }
 
-      const kpiRes = await computeProjectsKpiCore(admin, ctx.userId, allActiveRows, todayIso);
+      const kpiRes = await computeProjectsKpiCore(admin, ctx.userId, allActiveRows, todayIso, {
+        preloadedPayments,
+      });
       projectsKpi = kpiRes.kpi;
 
       if (projectFilter === "overdue_deadline") {
@@ -220,16 +231,18 @@ export async function GET(request: Request) {
       }
     }
 
+    const maskedDeals =
+      lockedIds.size > 0
+        ? finalDeals.map((deal) => maskLockedCrmDeal(deal, lockedIds))
+        : finalDeals;
+
     return Response.json({
       ...result,
       ...(projectsKpi ? { projectsKpi } : {}),
       totalCount,
       hasMore,
       nextOffset,
-      deals:
-        lockedIds.size > 0
-          ? finalDeals.map((deal) => maskLockedCrmDeal(deal, lockedIds))
-          : finalDeals,
+      deals: maskedDeals.map(stripLeanDealForTransport),
     });
   } catch (error) {
     return crmErrorResponse(error, "Не удалось загрузить сделки CRM.", 401);

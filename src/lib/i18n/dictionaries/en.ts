@@ -3226,4 +3226,13 @@ export const en = {
     close: "Close",
     applyKeys: "Apply keys",
   },
+  errorBoundary: {
+    title: "Something went wrong while rendering this page",
+    crmTitle: "Something went wrong in CRM",
+    description: "We logged the technical details. Try again or reload the page.",
+    crmDescription: "We logged the technical details. Your data is safe — try again or reload the page.",
+    tryAgain: "Try again",
+    reloadPage: "Reload page",
+    errorCodeLabel: "Error code",
+  },
 } satisfies AppDictionary;

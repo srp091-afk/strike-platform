@@ -2,15 +2,20 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import {
   CrmValidationError,
+  IN_FILTER_SAFE_MAX,
+  chunkArray,
   createPipelineCore,
   ensureDefaultPipelineCore,
+  fetchDealPaymentsSummaryRows,
   getDealByIdCore,
   isMissingAgentIdColumnError,
   isMissingDealProjectsColumnError,
   isMissingPipelineProjectsColumnError,
   isMissingProjectsTableError,
   listPipelinesWithStagesCore,
+  runWithConcurrency,
   updatePipelineCore,
+  type DealPaymentSummaryRow,
 } from "@/lib/crm/core";
 import { isCrmUuid, normalizeAmount, normalizeCurrency } from "@/lib/crm/normalize";
 import {
@@ -96,14 +101,136 @@ function throwProjectsDbError(message: string): never {
 }
 
 // ---------------------------------------------------------------------------
-// Batch Hydration (zero N+1)
+// Batch Hydration (zero N+1, safe PostgREST URL sizes)
 // ---------------------------------------------------------------------------
+
+const META_USER_SCOPED_LIMIT = 10000;
+const META_BATCH_CONCURRENCY = 5;
+
+async function fetchDealChecklistRows(
+  supabase: SupabaseClient,
+  userId: string,
+  dealIds: readonly string[],
+): Promise<Array<{ deal_id: string; is_done: boolean }>> {
+  const uniqueIds = [...new Set(dealIds.filter((id) => isCrmUuid(id)))];
+  if (uniqueIds.length === 0) return [];
+
+  const fetchChunk = async (batch: string[]) => {
+    const res = await supabase
+      .from("crm_deal_checklist_items")
+      .select("deal_id, is_done")
+      .eq("user_id", userId)
+      .in("deal_id", batch);
+    if (res.error || !Array.isArray(res.data)) return [];
+    return (res.data as Array<Record<string, unknown>>).map((row) => ({
+      deal_id: str(row.deal_id),
+      is_done: row.is_done === true,
+    }));
+  };
+
+  if (uniqueIds.length <= IN_FILTER_SAFE_MAX) {
+    return fetchChunk(uniqueIds);
+  }
+
+  const userRes = await supabase
+    .from("crm_deal_checklist_items")
+    .select("deal_id, is_done")
+    .eq("user_id", userId)
+    .limit(META_USER_SCOPED_LIMIT);
+  if (userRes.error) return [];
+  const rows = (userRes.data ?? []) as Array<Record<string, unknown>>;
+  if (rows.length < META_USER_SCOPED_LIMIT) {
+    const idSet = new Set(uniqueIds);
+    return rows
+      .map((row) => ({ deal_id: str(row.deal_id), is_done: row.is_done === true }))
+      .filter((row) => idSet.has(row.deal_id));
+  }
+
+  const chunks = chunkArray(uniqueIds, IN_FILTER_SAFE_MAX);
+  const results = await runWithConcurrency(chunks, META_BATCH_CONCURRENCY, fetchChunk);
+  return results.flat();
+}
+
+async function fetchSourceDealTitleRows(
+  supabase: SupabaseClient,
+  userId: string,
+  sourceDealIds: readonly string[],
+): Promise<Array<{ id: string; title: string }>> {
+  const uniqueIds = [...new Set(sourceDealIds.filter((id) => isCrmUuid(id)))];
+  if (uniqueIds.length === 0) return [];
+
+  const fetchChunk = async (batch: string[]) => {
+    const res = await supabase
+      .from("crm_deals")
+      .select("id, title")
+      .eq("user_id", userId)
+      .in("id", batch);
+    if (res.error || !Array.isArray(res.data)) return [];
+    return (res.data as Array<Record<string, unknown>>).map((row) => ({
+      id: str(row.id),
+      title: str(row.title),
+    }));
+  };
+
+  if (uniqueIds.length <= IN_FILTER_SAFE_MAX) {
+    return fetchChunk(uniqueIds);
+  }
+
+  const chunks = chunkArray(uniqueIds, IN_FILTER_SAFE_MAX);
+  const results = await runWithConcurrency(chunks, META_BATCH_CONCURRENCY, fetchChunk);
+  return results.flat();
+}
+
+async function fetchLinkedProjectsRows(
+  supabase: SupabaseClient,
+  userId: string,
+  dealIds: readonly string[],
+): Promise<Array<Record<string, unknown>>> {
+  const uniqueIds = [...new Set(dealIds.filter((id) => isCrmUuid(id)))];
+  if (uniqueIds.length === 0) return [];
+
+  const fetchChunk = async (batch: string[]) => {
+    const res = await supabase
+      .from("crm_deals")
+      .select("id, title, pipeline_id, stage_id, source_deal_id, created_at")
+      .eq("user_id", userId)
+      .in("source_deal_id", batch)
+      .order("created_at", { ascending: false });
+    if (res.error || !Array.isArray(res.data)) return [];
+    return res.data as Array<Record<string, unknown>>;
+  };
+
+  if (uniqueIds.length <= IN_FILTER_SAFE_MAX) {
+    return fetchChunk(uniqueIds);
+  }
+
+  const userRes = await supabase
+    .from("crm_deals")
+    .select("id, title, pipeline_id, stage_id, source_deal_id, created_at")
+    .eq("user_id", userId)
+    .not("source_deal_id", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(2000);
+  if (userRes.error) return [];
+  const rows = (userRes.data ?? []) as Array<Record<string, unknown>>;
+  if (rows.length < 2000) {
+    const idSet = new Set(uniqueIds);
+    return rows.filter((row) => idSet.has(str(row.source_deal_id)));
+  }
+
+  const chunks = chunkArray(uniqueIds, IN_FILTER_SAFE_MAX);
+  const results = await runWithConcurrency(chunks, META_BATCH_CONCURRENCY, fetchChunk);
+  return results
+    .flat()
+    .sort((a, b) => str(b.created_at).localeCompare(str(a.created_at)));
+}
 
 export async function hydrateDealsProjectMetaCore(
   supabase: SupabaseClient,
   userId: string,
   deals: CrmDeal[],
   pipelines: readonly CrmPipeline[],
+  options?: { preloadedPayments?: readonly DealPaymentSummaryRow[] },
 ): Promise<CrmDeal[]> {
   if (deals.length === 0) return deals;
 
@@ -120,71 +247,45 @@ export async function hydrateDealsProjectMetaCore(
 
   const today = todayIsoDate();
 
-  const [checklistRes, paymentsRes, sourceDealsRes, linkedProjectsRes] = await Promise.all([
-    supabase
-      .from("crm_deal_checklist_items")
-      .select("deal_id, is_done")
-      .eq("user_id", userId)
-      .in("deal_id", dealIds),
-    supabase
-      .from("crm_deal_payments")
-      .select("deal_id, amount, status, due_date")
-      .eq("user_id", userId)
-      .in("deal_id", dealIds),
-    sourceDealIds.length > 0
-      ? supabase
-          .from("crm_deals")
-          .select("id, title")
-          .eq("user_id", userId)
-          .in("id", sourceDealIds)
-      : Promise.resolve({ data: [], error: null }),
-    supabase
-      .from("crm_deals")
-      .select("id, title, pipeline_id, stage_id, source_deal_id, created_at")
-      .eq("user_id", userId)
-      .in("source_deal_id", dealIds)
-      .order("created_at", { ascending: false }),
+  const [checklistRows, paymentRows, sourceDealRows, linkedProjectRows] = await Promise.all([
+    fetchDealChecklistRows(supabase, userId, dealIds),
+    options?.preloadedPayments !== undefined
+      ? Promise.resolve(options.preloadedPayments)
+      : fetchDealPaymentsSummaryRows(supabase, userId, dealIds),
+    fetchSourceDealTitleRows(supabase, userId, sourceDealIds),
+    fetchLinkedProjectsRows(supabase, userId, dealIds),
   ]);
 
   // Checklist progress map
   const checklistBuckets = new Map<string, Array<{ isDone: boolean }>>();
-  if (!checklistRes.error && Array.isArray(checklistRes.data)) {
-    for (const row of checklistRes.data as Array<Record<string, unknown>>) {
-      const did = str(row.deal_id);
-      if (!did) continue;
-      const list = checklistBuckets.get(did) ?? [];
-      list.push({ isDone: row.is_done === true });
-      checklistBuckets.set(did, list);
-    }
+  for (const row of checklistRows) {
+    if (!row.deal_id) continue;
+    const list = checklistBuckets.get(row.deal_id) ?? [];
+    list.push({ isDone: row.is_done });
+    checklistBuckets.set(row.deal_id, list);
   }
 
   // Payments map
+  const dealIdSet = new Set(dealIds);
   const paymentBuckets = new Map<
     string,
     Array<{ amount: number; status: CrmPaymentStatus; dueDate: string | null }>
   >();
-  if (!paymentsRes.error && Array.isArray(paymentsRes.data)) {
-    for (const row of paymentsRes.data as Array<Record<string, unknown>>) {
-      const did = str(row.deal_id);
-      if (!did) continue;
-      const list = paymentBuckets.get(did) ?? [];
-      list.push({
-        amount: normalizeAmount(row.amount),
-        status: row.status === "paid" ? "paid" : "planned",
-        dueDate: normalizeIsoDateOnly(row.due_date),
-      });
-      paymentBuckets.set(did, list);
-    }
+  for (const row of paymentRows) {
+    if (!row.deal_id || !dealIdSet.has(row.deal_id)) continue;
+    const list = paymentBuckets.get(row.deal_id) ?? [];
+    list.push({
+      amount: normalizeAmount(row.amount),
+      status: row.status === "paid" ? "paid" : "planned",
+      dueDate: normalizeIsoDateOnly(row.due_date),
+    });
+    paymentBuckets.set(row.deal_id, list);
   }
 
   // Source deal title map
   const sourceTitleMap = new Map<string, string>();
-  if (!sourceDealsRes.error && Array.isArray(sourceDealsRes.data)) {
-    for (const row of sourceDealsRes.data as Array<Record<string, unknown>>) {
-      const id = str(row.id);
-      const title = str(row.title);
-      if (id && title) sourceTitleMap.set(id, title);
-    }
+  for (const row of sourceDealRows) {
+    if (row.id && row.title) sourceTitleMap.set(row.id, row.title);
   }
 
   // Linked project map (source_deal_id -> latest linked project)
@@ -198,23 +299,21 @@ export async function hydrateDealsProjectMetaCore(
   }
 
   const linkedProjectMap = new Map<string, CrmLinkedProjectRef>();
-  if (!linkedProjectsRes.error && Array.isArray(linkedProjectsRes.data)) {
-    for (const row of linkedProjectsRes.data as Array<Record<string, unknown>>) {
-      const srcId = str(row.source_deal_id);
-      if (!srcId || linkedProjectMap.has(srcId)) continue;
-      const pipelineId = str(row.pipeline_id);
-      const stageId = str(row.stage_id);
-      const st = stageById.get(stageId);
-      linkedProjectMap.set(srcId, {
-        id: str(row.id),
-        title: str(row.title) || "Проект",
-        pipelineId,
-        pipelineName: pipelineNameById.get(pipelineId) ?? null,
-        stageId,
-        stageName: st?.name ?? null,
-        stageColor: st?.color ?? null,
-      });
-    }
+  for (const row of linkedProjectRows) {
+    const srcId = str(row.source_deal_id);
+    if (!srcId || linkedProjectMap.has(srcId)) continue;
+    const pipelineId = str(row.pipeline_id);
+    const stageId = str(row.stage_id);
+    const st = stageById.get(stageId);
+    linkedProjectMap.set(srcId, {
+      id: str(row.id),
+      title: str(row.title) || "Проект",
+      pipelineId,
+      pipelineName: pipelineNameById.get(pipelineId) ?? null,
+      stageId,
+      stageName: st?.name ?? null,
+      stageColor: st?.color ?? null,
+    });
   }
 
   const pipelineKindById = new Map(pipelines.map((p) => [p.id, p.kind]));
@@ -258,6 +357,7 @@ export async function computeProjectsKpiCore(
     project_due_date?: string | null;
   }>,
   todayIso: string = todayIsoDate(),
+  options?: { preloadedPayments?: readonly DealPaymentSummaryRow[] },
 ): Promise<{ kpi: CrmProjectsKpi; paidByDealId: Map<string, number> }> {
   const paidByDealId = new Map<string, number>();
   if (activeRows.length === 0) {
@@ -278,19 +378,15 @@ export async function computeProjectsKpiCore(
 
   const activeIds = activeRows.map((r) => r.id).filter((id) => isCrmUuid(id));
   if (activeIds.length > 0) {
-    const payRes = await supabase
-      .from("crm_deal_payments")
-      .select("deal_id, amount, status")
-      .eq("user_id", userId)
-      .eq("status", "paid")
-      .in("deal_id", activeIds);
+    const activeIdSet = new Set(activeIds);
+    const payRows =
+      options?.preloadedPayments !== undefined
+        ? options.preloadedPayments
+        : await fetchDealPaymentsSummaryRows(supabase, userId, activeIds, { paidOnly: true });
 
-    if (!payRes.error && Array.isArray(payRes.data)) {
-      for (const row of payRes.data as Array<Record<string, unknown>>) {
-        const did = str(row.deal_id);
-        if (!did) continue;
-        paidByDealId.set(did, (paidByDealId.get(did) ?? 0) + normalizeAmount(row.amount));
-      }
+    for (const row of payRows) {
+      if (row.status !== "paid" || !activeIdSet.has(row.deal_id)) continue;
+      paidByDealId.set(row.deal_id, (paidByDealId.get(row.deal_id) ?? 0) + normalizeAmount(row.amount));
     }
   }
 
