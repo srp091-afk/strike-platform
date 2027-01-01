@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, CheckCircle2, Loader2, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { crmFetch, presetDueDate, taskTypeLabel, toLocalDateTimeInput } from "@/components/crm/crm-api";
 import {
@@ -34,7 +34,31 @@ export function TaskCompleteModal({
   const [nextDueLocal, setNextDueLocal] = useState(() =>
     toLocalDateTimeInput(presetDueDate("tomorrow10")),
   );
+  const [activePreset, setActivePreset] = useState<"2h" | "tomorrow10" | "3d" | null>("tomorrow10");
+  const [dueFlash, setDueFlash] = useState(false);
+  const dueFlashTimerRef = useRef<number | null>(null);
   const [nextAssigneeId, setNextAssigneeId] = useState(task.assigneeId ?? "");
+
+  useEffect(() => {
+    return () => {
+      if (dueFlashTimerRef.current !== null) {
+        window.clearTimeout(dueFlashTimerRef.current);
+      }
+    };
+  }, []);
+
+  function applyNextDuePreset(preset: "2h" | "tomorrow10" | "3d") {
+    setNextDueLocal(toLocalDateTimeInput(presetDueDate(preset)));
+    setActivePreset(preset);
+    if (dueFlashTimerRef.current !== null) {
+      window.clearTimeout(dueFlashTimerRef.current);
+    }
+    setDueFlash(true);
+    dueFlashTimerRef.current = window.setTimeout(() => {
+      setDueFlash(false);
+      dueFlashTimerRef.current = null;
+    }, 400);
+  }
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -155,29 +179,28 @@ export function TaskCompleteModal({
           </div>
 
           <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50/50 p-4">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={scheduleNext}
-              onClick={() => setScheduleNext((prev) => !prev)}
-              className="flex w-full cursor-pointer items-center justify-between gap-3 text-left"
-            >
+            <label className="flex w-full cursor-pointer select-none items-center justify-between gap-3">
               <span className="text-[13px] font-semibold text-neutral-900">
                 {t("crm.tasks.scheduleNextStep")}
               </span>
-              <span
-                aria-hidden="true"
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150 ${
-                  scheduleNext ? "bg-neutral-900" : "bg-neutral-200"
+              <button
+                type="button"
+                role="switch"
+                aria-checked={scheduleNext}
+                onClick={() => setScheduleNext((prev) => !prev)}
+                style={{ backgroundColor: scheduleNext ? "#171717" : "#d4d4d4" }}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 focus-visible:ring-offset-1 ${
+                  scheduleNext ? "bg-[#171717]" : "bg-[#d4d4d4]"
                 }`}
               >
                 <span
-                  className={`inline-block h-4 w-4 rounded-full bg-[#ffffff] shadow-xs transition-transform duration-150 ${
+                  aria-hidden="true"
+                  className={`inline-block h-4 w-4 rounded-full bg-[#ffffff] shadow-sm ring-1 ring-black/5 transition-transform duration-150 ${
                     scheduleNext ? "translate-x-[18px]" : "translate-x-[2px]"
                   }`}
                 />
-              </span>
-            </button>
+              </button>
+            </label>
 
             {scheduleNext ? (
               <div className="mt-3.5 space-y-3 border-t border-neutral-200/70 pt-3.5">
@@ -215,16 +238,30 @@ export function TaskCompleteModal({
                       ["tomorrow10", t("crm.tasks.presetTomorrow10")],
                       ["3d", t("crm.tasks.preset3d")],
                     ] as const
-                  ).map(([preset, label]) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setNextDueLocal(toLocalDateTimeInput(presetDueDate(preset)))}
-                      className="h-7 cursor-pointer rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[12px] font-medium text-neutral-600 transition-colors hover:border-neutral-300 hover:text-neutral-900"
-                    >
-                      <span>{label}</span>
-                    </button>
-                  ))}
+                  ).map(([preset, label]) => {
+                    const isActive = activePreset === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        aria-pressed={isActive}
+                        onClick={() => applyNextDuePreset(preset)}
+                        className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[12px] transition-all duration-150 active:scale-[0.96] ${
+                          isActive
+                            ? "border-[#171717] bg-neutral-100/80 font-medium text-neutral-950"
+                            : "border-neutral-200 bg-[#ffffff] text-neutral-600 hover:border-neutral-300 hover:text-neutral-900"
+                        }`}
+                      >
+                        {isActive ? (
+                          <span
+                            aria-hidden="true"
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#171717]"
+                          />
+                        ) : null}
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div
@@ -235,8 +272,15 @@ export function TaskCompleteModal({
                   <input
                     type="datetime-local"
                     value={nextDueLocal}
-                    onChange={(e) => setNextDueLocal(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-neutral-200 bg-[#ffffff] px-2.5 text-[12.5px] tabular-nums text-neutral-900 outline-none focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
+                    onChange={(e) => {
+                      setNextDueLocal(e.target.value);
+                      setActivePreset(null);
+                    }}
+                    className={`h-9 w-full rounded-lg border px-2.5 text-[12.5px] tabular-nums text-neutral-900 outline-none transition-all duration-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5 ${
+                      dueFlash
+                        ? "border-neutral-400 bg-neutral-50 ring-2 ring-neutral-900/12"
+                        : "border-neutral-200 bg-[#ffffff]"
+                    }`}
                   />
                   {teamMembers.length > 1 ? (
                     <select

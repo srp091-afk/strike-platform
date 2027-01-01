@@ -1417,7 +1417,33 @@ function TaskEditorModal({
     }
     return toLocalDateTimeInput(presetDueDateExtended("2h"));
   });
+  const [activePreset, setActivePreset] = useState<CrmExtendedDuePreset | null>(() =>
+    task?.dueAt && Number.isFinite(Date.parse(task.dueAt)) ? null : "2h",
+  );
+  const [dueFlash, setDueFlash] = useState(false);
+  const dueFlashTimerRef = useRef<number | null>(null);
   const [assigneeId, setAssigneeId] = useState(task?.assigneeId ?? teamMembers[0]?.userId ?? "");
+
+  useEffect(() => {
+    return () => {
+      if (dueFlashTimerRef.current !== null) {
+        window.clearTimeout(dueFlashTimerRef.current);
+      }
+    };
+  }, []);
+
+  function applyDuePreset(preset: CrmExtendedDuePreset) {
+    setDueLocal(toLocalDateTimeInput(presetDueDateExtended(preset)));
+    setActivePreset(preset);
+    if (dueFlashTimerRef.current !== null) {
+      window.clearTimeout(dueFlashTimerRef.current);
+    }
+    setDueFlash(true);
+    dueFlashTimerRef.current = window.setTimeout(() => {
+      setDueFlash(false);
+      dueFlashTimerRef.current = null;
+    }, 400);
+  }
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -1593,22 +1619,43 @@ function TaskEditorModal({
                 <span>{t("crm.tasks.dueDateLabel")}</span>
               </label>
               <div className="mb-2 flex flex-wrap gap-1.5">
-                {DUE_PRESETS.map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setDueLocal(toLocalDateTimeInput(presetDueDateExtended(preset)))}
-                    className="cursor-pointer rounded-full border border-neutral-200/90 bg-neutral-50 px-2.5 py-1 text-[11.5px] font-medium text-neutral-700 transition-colors hover:border-neutral-300 hover:bg-neutral-100"
-                  >
-                    <span>{presetLabel(preset)}</span>
-                  </button>
-                ))}
+                {DUE_PRESETS.map((preset) => {
+                  const isActive = activePreset === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => applyDuePreset(preset)}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] transition-all duration-150 active:scale-[0.96] ${
+                        isActive
+                          ? "border-[#171717] bg-neutral-100/80 font-medium text-neutral-950"
+                          : "border-neutral-200 bg-[#ffffff] text-neutral-600 hover:border-neutral-300 hover:text-neutral-900"
+                      }`}
+                    >
+                      {isActive ? (
+                        <span
+                          aria-hidden="true"
+                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#171717]"
+                        />
+                      ) : null}
+                      <span>{presetLabel(preset)}</span>
+                    </button>
+                  );
+                })}
               </div>
               <input
                 type="datetime-local"
                 value={dueLocal}
-                onChange={(e) => setDueLocal(e.target.value)}
-                className="h-10 w-full rounded-xl border border-neutral-200/90 bg-[#ffffff] px-3 text-[13px] tabular-nums text-neutral-900 outline-none transition-colors hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5"
+                onChange={(e) => {
+                  setDueLocal(e.target.value);
+                  setActivePreset(null);
+                }}
+                className={`h-10 w-full rounded-xl border px-3 text-[13px] tabular-nums text-neutral-900 outline-none transition-all duration-300 hover:border-neutral-300 focus:border-neutral-400 focus:ring-2 focus:ring-neutral-900/5 ${
+                  dueFlash
+                    ? "border-neutral-400 bg-neutral-50 ring-2 ring-neutral-900/12"
+                    : "border-neutral-200 bg-[#ffffff]"
+                }`}
               />
             </div>
 

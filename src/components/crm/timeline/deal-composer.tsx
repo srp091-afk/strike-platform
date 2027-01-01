@@ -99,6 +99,9 @@ export function DealComposer({
   const [taskDueLocal, setTaskDueLocal] = useState(() =>
     toLocalDateTimeInput(presetDueDate("2h")),
   );
+  const [activeTaskPreset, setActiveTaskPreset] = useState<"2h" | "tomorrow10" | "3d" | null>("2h");
+  const [taskDueFlash, setTaskDueFlash] = useState(false);
+  const taskDueFlashTimerRef = useRef<number | null>(null);
   const [taskAssigneeId, setTaskAssigneeId] = useState(dealOwnerId ?? teamMembers[0]?.userId ?? "");
 
   // Voice recording state
@@ -159,8 +162,24 @@ export function DealComposer({
   useEffect(() => {
     return () => {
       streamRef.current?.getTracks().forEach((track) => track.stop());
+      if (taskDueFlashTimerRef.current !== null) {
+        window.clearTimeout(taskDueFlashTimerRef.current);
+      }
     };
   }, []);
+
+  function applyTaskDuePreset(preset: "2h" | "tomorrow10" | "3d") {
+    setTaskDueLocal(toLocalDateTimeInput(presetDueDate(preset)));
+    setActiveTaskPreset(preset);
+    if (taskDueFlashTimerRef.current !== null) {
+      window.clearTimeout(taskDueFlashTimerRef.current);
+    }
+    setTaskDueFlash(true);
+    taskDueFlashTimerRef.current = window.setTimeout(() => {
+      setTaskDueFlash(false);
+      taskDueFlashTimerRef.current = null;
+    }, 400);
+  }
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -420,21 +439,42 @@ export function DealComposer({
                   ["tomorrow10", t("crm.drawer.presetTomorrow")],
                   ["3d", t("crm.drawer.preset3d")],
                 ] as const
-              ).map(([preset, label]) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setTaskDueLocal(toLocalDateTimeInput(presetDueDate(preset)))}
-                  className="rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-[11px] font-medium text-neutral-700 hover:border-neutral-300"
-                >
-                  <span>{label}</span>
-                </button>
-              ))}
+              ).map(([preset, label]) => {
+                const isActive = activeTaskPreset === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => applyTaskDuePreset(preset)}
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-all duration-150 active:scale-[0.96] ${
+                      isActive
+                        ? "border-[#171717] bg-neutral-100/80 font-medium text-neutral-950"
+                        : "border-neutral-200 bg-[#ffffff] text-neutral-600 hover:border-neutral-300 hover:text-neutral-900"
+                    }`}
+                  >
+                    {isActive ? (
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#171717]"
+                      />
+                    ) : null}
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
               <input
                 type="datetime-local"
                 value={taskDueLocal}
-                onChange={(e) => setTaskDueLocal(e.target.value)}
-                className="h-7 rounded-lg border border-neutral-200 px-2 text-[11.5px] outline-none"
+                onChange={(e) => {
+                  setTaskDueLocal(e.target.value);
+                  setActiveTaskPreset(null);
+                }}
+                className={`h-7 rounded-lg border px-2 text-[11.5px] tabular-nums text-neutral-900 outline-none transition-all duration-300 ${
+                  taskDueFlash
+                    ? "border-neutral-400 bg-neutral-50 ring-2 ring-neutral-900/12"
+                    : "border-neutral-200 bg-[#ffffff]"
+                }`}
               />
               {teamMembers.length > 1 ? (
                 <select
